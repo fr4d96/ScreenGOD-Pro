@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Home Assistant Linker</title>
+  <link rel="stylesheet" href="styles/ha-linker.css">
+</head>
+<body>
+  <div class="container">
+    <h1>🏠 Home Assistant Linker</h1>
+    
+    <div class="file-info" id="fileInfo">
+      <span class="file-label">Editing:</span>
+      <span class="file-name" id="fileName">ha-links.json</span>
+    </div>
+    
+    <div class="connection-status">
+      <div class="status-dot" id="statusDot"></div>
+      <span id="statusText">Connected to Home Assistant</span>
+    </div>
+
+    <div class="links-container" id="linksContainer">
+      <div class="empty-state">No links yet. Click + to add one.</div>
+    </div>
+
+    <button class="btn-add" id="btnAdd">+ Add Link</button>
+    <button class="btn-save" id="btnSave">💾 Save Configuration</button>
+  </div>
+
+  <!-- Load modules in order -->
+  <script src="automation/haState.js"></script>
+  <script src="automation/haAPI.js"></script>
+  <script src="automation/haUI.js"></script>
+  <script src="automation/linkRow.js"></script>
+  <script src="automation/haApp.js"></script>
+</body>
+</html>
+<!--
+    <button class="btn-add" id="btnAdd">+ Add Link</button>
+    <button class="btn-save" id="btnSave">💾 Save Configuration</button>
+  </div>
+
+   <script src="ha-linker.js"></script> -->
