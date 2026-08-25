@@ -17,9 +17,10 @@ class HomeAssistantClient extends EventEmitter {
     this.authenticated = false;
     this.mainWindow = null;
     this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 10;
-    this.reconnectDelay = 5000;
-    
+    this.reconnectBaseDelay = 5000;
+    this.maxReconnectDelay = 60000; // cap backoff, but keep retrying indefinitely
+    this.intentionalDisconnect = false;
+
     // Add this: Store pending requests
     this.pendingRequests = new Map();
   }
@@ -40,6 +41,7 @@ class HomeAssistantClient extends EventEmitter {
 
   connect() {
     return new Promise((resolve, reject) => {
+      this.intentionalDisconnect = false;
       const url = this.getWebSocketUrl();
       console.log(`Connecting to Home Assistant at ${url}...`);
 
@@ -270,23 +272,31 @@ class HomeAssistantClient extends EventEmitter {
   }
 
   attemptReconnect() {
-    if (this.reconnectAttempts < this.maxReconnectAttempts) {
-      this.reconnectAttempts++;
-      console.log(`Attempting to reconnect... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
-      
-      setTimeout(() => {
-        this.connect().catch(err => {
-          console.error('Reconnection failed:', err);
-        });
-      }, this.reconnectDelay);
-    } else {
-      console.error('Max reconnection attempts reached');
-      this.emit('max_reconnect_attempts');
+    if (this.intentionalDisconnect) {
+      console.log('Disconnect was intentional, not reconnecting.');
+      return;
     }
+
+    this.reconnectAttempts++;
+    // Exponential backoff, capped — retries indefinitely rather than giving
+    // up, since this runs unattended for the lifetime of the app.
+    const delay = Math.min(
+      this.reconnectBaseDelay * 2 ** (this.reconnectAttempts - 1),
+      this.maxReconnectDelay
+    );
+    console.log(`Attempting to reconnect in ${delay / 1000}s... (attempt ${this.reconnectAttempts})`);
+    this.emit('reconnecting', { attempt: this.reconnectAttempts, delayMs: delay });
+
+    setTimeout(() => {
+      this.connect().catch(err => {
+        console.error('Reconnection failed:', err);
+      });
+    }, delay);
   }
 
   disconnect() {
     return new Promise((resolve) => {
+      this.intentionalDisconnect = true;
       if (this.ws) {
         this.ws.close();
         this.ws = null;

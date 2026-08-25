@@ -32,7 +32,7 @@ let confirmPopup;
 let contextMenu;
 
 // Collection of translated clues objects to display if there is any
-translatedClues = null;
+let translatedClues = null;
 
 window.clueAPI.onSaveClues(() => {
   console.log("Save request received from menu.");

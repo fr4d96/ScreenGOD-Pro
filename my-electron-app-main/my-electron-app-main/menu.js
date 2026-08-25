@@ -1,5 +1,6 @@
 const { Menu, dialog, shell, BrowserWindow } = require("electron");
 const fileManager = require("./fileManager"); // Import your file manager
+const { ensureInDataFolder, pickAndImportFile } = require("./fileHelpers.js");
 const path = require("path");
 const fs = require("fs");
 
@@ -77,19 +78,12 @@ const createMenu = (mainWindow, secondWindow) => {
                 // Write a completely empty file
                 fs.writeFileSync(newFilePath, "");
 
-                // ✅ Update the path
-                const fileName = path.basename(newFilePath);
-                const destPath = path.join(dataFolderPath, fileName);
-
-                // Copy into data folder if created outside
-                if (!newFilePath.startsWith(dataFolderPath)) {
-                  fs.copyFileSync(newFilePath, destPath);
-                } else {
-                  fs.writeFileSync(destPath, ""); // already in data folder
-                }
-
-                // Save as relative
-                const relativePath = path.relative(dataFolderPath, destPath);
+                // Ensure a blank copy exists in the data folder (always
+                // overwrite — this is a brand new file, any same-named file
+                // in the data folder is stale by definition).
+                const relativePath = ensureInDataFolder(newFilePath, dataFolderPath, {
+                  overwrite: true,
+                });
                 fileManager.updateConfig("lastOpenedFile", relativePath);
 
                 mainWindow.setTitle(
@@ -303,20 +297,7 @@ const createMenu = (mainWindow, secondWindow) => {
 
             if (canceled || filePaths.length === 0) return;
 
-            const selectedPath = filePaths[0];
-            let relativePath;
-
-            // If selected file is not inside data folder, copy it there
-            if (!selectedPath.startsWith(dataFolderPath)) {
-              const fileName = path.basename(selectedPath);
-              const destPath = path.join(dataFolderPath, fileName);
-              if (!fs.existsSync(destPath)) {
-                fs.copyFileSync(selectedPath, destPath);
-              }
-              relativePath = fileName;
-            } else {
-              relativePath = path.basename(selectedPath);
-            }
+            const relativePath = ensureInDataFolder(filePaths[0], dataFolderPath);
 
             // Save the selected file path to config
             fileManager.updateConfig("haLinksFile", relativePath);
@@ -349,29 +330,7 @@ const createMenu = (mainWindow, secondWindow) => {
 
 async function selectFile(mainWindow, filters, title = "Select File") {
   const dataFolderPath = getDataFolderPath();
-
-  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-    title,
-    defaultPath: fs.existsSync(dataFolderPath) ? dataFolderPath : undefined,
-    properties: ["openFile"],
-    filters,
-  });
-
-  if (canceled || filePaths.length === 0) return null;
-
-  const selectedPath = filePaths[0];
-
-  // If selected file is not inside data folder, copy it there
-  if (!selectedPath.startsWith(dataFolderPath)) {
-    const fileName = path.basename(selectedPath);
-    const destPath = path.join(dataFolderPath, fileName);
-    if (!fs.existsSync(destPath)) {
-      fs.copyFileSync(selectedPath, destPath);
-    }
-    return path.relative(dataFolderPath, destPath); // ✅ relative to data folder
-  } else {
-    return path.relative(dataFolderPath, selectedPath); // ✅ relative to data folder
-  }
+  return pickAndImportFile(mainWindow, { filters, title, dataFolderPath });
 }
 
 module.exports = { createMenu, createHALinkerWindow };
