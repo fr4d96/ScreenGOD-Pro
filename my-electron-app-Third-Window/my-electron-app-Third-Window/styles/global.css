@@ -1,0 +1,119 @@
+/* Colors :
+red = #E53935
+blue = #1E88E5 */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: Arial, sans-serif;
+  background-color: #121111;
+  margin: 0px;
+  border: 5px solid transparent; /* Invisible by default */
+  height: 100vh;
+  overflow: hidden;
+  min-width: 750px;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  font-family: Arial, sans-serif;
+  font-size: 15px;
+}
+
+textarea {
+  background-color: #111;
+  color: white;
+}
+
+/* Wraps all containers nicely */
+.app-section {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 10px;
+  padding: 5px;
+  box-sizing: border-box;
+}
+
+.flash-green {
+  border-color: rgba(60, 238, 60, 0.7);
+  animation: flash-border 0.6s ease-out;
+}
+
+@keyframes flash-border {
+  0% {
+    border-color: rgba(100, 200, 100, 0.7);
+  }
+  100% {
+    border-color: transparent;
+  }
+}
+
+/* This sets your control section height */
+.control-section {
+  flex: 0 0 auto; /* Fixed height */
+  display: flex;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+/* Left side: split into screen and media */
+.left-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Right side */
+.right-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.separator-line {
+  height: 7px;
+  background-color: #000000;
+}
+
+.clue-section {
+  flex: 1 1 auto; /* Fill remaining space */
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto; /* Enable vertical scroll */
+  gap: 10px;
+  min-height: 0; /* Important for scroll to work inside flex container */
+  padding-right: 10px;
+}
+
+/* Scrollbar base style */
+.clue-section::-webkit-scrollbar {
+  width: 15px;
+  height: 10px;
+}
+
+/* Track (background behind the scrollbar thumb) */
+.clue-section::-webkit-scrollbar-track {
+  background: #1e1e1e; /* dark gray/black */
+}
+
+/* Thumb (the draggable bar) */
+.clue-section::-webkit-scrollbar-thumb {
+  background-color: #555; /* mid-gray */
+  border-radius: 6px;
+  border: 2px solid #1e1e1e; /* optional: padding effect */
+}
+
+/* On hover */
+.clue-section::-webkit-scrollbar-thumb:hover {
+  background-color: #888;
+}
+
+/* Optional: buttons (arrows at ends) */
+.clue-section::-webkit-scrollbar-button {
+  display: none; /* or style them if you like */
+}
