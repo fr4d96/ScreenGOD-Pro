@@ -1,6 +1,7 @@
 const { Menu, dialog, shell, BrowserWindow } = require("electron");
 const fileManager = require("./fileManager"); // Import your file manager
 const { ensureInDataFolder, pickAndImportFile } = require("./fileHelpers.js");
+const displayHub = require("./server/displayHub.js");
 const path = require("path");
 const fs = require("fs");
 
@@ -152,10 +153,12 @@ const createMenu = (mainWindow, secondWindow) => {
               // Update config file
               fileManager.updateConfig("wallpaper", relativePath);
 
-              // Send IPC message to renderer with new wallpaper relative path
-              secondWindow.webContents.send(
+              // Notify every display client (Electron's secondWindow and
+              // any WS display clients) of the new wallpaper
+              displayHub.sendMediaToDisplay(
                 "wallpaper-selected",
-                path.join(getDataFolderPath(), relativePath)
+                relativePath,
+                getDataFolderPath()
               );
 
               console.log(
@@ -211,13 +214,16 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("video", relativePath);
+              // Control panel just updates a file-name label - Electron only.
               mainWindow.webContents.send(
                 "video-selected",
                 path.join(getDataFolderPath(), relativePath)
               );
-              secondWindow.webContents.send(
+              // Guest display actually plays the video - needs every client.
+              displayHub.sendMediaToDisplay(
                 "video-selected",
-                path.join(getDataFolderPath(), relativePath)
+                relativePath,
+                getDataFolderPath()
               );
               console.log("Video set to:", relativePath);
             }

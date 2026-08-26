@@ -101,88 +101,100 @@ function register(ipcMain, { getHaClient }) {
     return config.haLinksFile || "ha-links.json";
   });
 
-  ipcMain.handle("get-ha-entities", async () => {
-    const haClient = getHaClient();
-    if (!haClient || !haClient.isAuthenticated) {
-      console.log("HA Client not authenticated");
-      return [];
-    }
-
-    try {
-      const states = await haClient.getStates();
-      return states.map((state) => ({
-        id: state.entity_id,
-        name: state.attributes.friendly_name || state.entity_id,
-        currentState: state.state,
-        domain: state.entity_id.split(".")[0], // Add domain for filtering
-        // Determine possible states based on entity domain
-        possibleStates: getPossibleStates(state),
-      }));
-    } catch (error) {
-      console.error("Error getting HA entities:", error);
-      return [];
-    }
-  });
+  ipcMain.handle("get-ha-entities", () => getHaEntities(getHaClient()));
 
   // Get all areas from Home Assistant
-  ipcMain.handle("get-ha-areas", async () => {
-    const haClient = getHaClient();
-    if (!haClient || !haClient.isAuthenticated) {
-      console.log("HA Client not authenticated");
-      return [{ id: "all", name: "All Areas" }];
-    }
-
-    try {
-      console.log("Attempting to get areas/domains from HA...");
-
-      // Get all entities with their states
-      const states = await haClient.getStates();
-
-      // Since Home Assistant doesn't expose area info in states,
-      // let's organize by domain (entity type) instead
-      const domainSet = new Set();
-      states.forEach((state) => {
-        const domain = state.entity_id.split(".")[0];
-        domainSet.add(domain);
-      });
-
-      // Convert to array and format with friendly names
-      const domainNames = {
-        switch: "Switches",
-        light: "Lights",
-        sensor: "Sensors",
-        binary_sensor: "Binary Sensors",
-        automation: "Automations",
-        input_boolean: "Input Booleans",
-        button: "Buttons",
-        cover: "Covers",
-        climate: "Climate",
-        media_player: "Media Players",
-        lock: "Locks",
-        scene: "Scenes",
-        script: "Scripts",
-        fan: "Fans",
-        alarm_control_panel: "Alarm Panels",
-        device_tracker: "Device Trackers",
-        person: "People",
-      };
-
-      const domains = Array.from(domainSet)
-        .map((domain) => ({
-          id: domain,
-          name: domainNames[domain] || domain.charAt(0).toUpperCase() + domain.slice(1).replace("_", " "),
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-
-      console.log("Found domains:", domains);
-
-      // Return with "All" option
-      return [{ id: "all", name: "All Entities" }, ...domains];
-    } catch (error) {
-      console.error("Error getting HA areas:", error);
-      return [{ id: "all", name: "All Entities" }];
-    }
-  });
+  ipcMain.handle("get-ha-areas", () => getHaAreas(getHaClient()));
 }
 
-module.exports = { register, getHALinksPath, setupHAEventListeners };
+// Extracted (taking haClient as a param rather than closing over a getter)
+// so the WS server (Phase 1) can call the same logic with its own reference
+// to the same haClient singleton, without duplicating the logic.
+async function getHaEntities(haClient) {
+  if (!haClient || !haClient.isAuthenticated) {
+    console.log("HA Client not authenticated");
+    return [];
+  }
+
+  try {
+    const states = await haClient.getStates();
+    return states.map((state) => ({
+      id: state.entity_id,
+      name: state.attributes.friendly_name || state.entity_id,
+      currentState: state.state,
+      domain: state.entity_id.split(".")[0], // Add domain for filtering
+      // Determine possible states based on entity domain
+      possibleStates: getPossibleStates(state),
+    }));
+  } catch (error) {
+    console.error("Error getting HA entities:", error);
+    return [];
+  }
+}
+
+async function getHaAreas(haClient) {
+  if (!haClient || !haClient.isAuthenticated) {
+    console.log("HA Client not authenticated");
+    return [{ id: "all", name: "All Areas" }];
+  }
+
+  try {
+    console.log("Attempting to get areas/domains from HA...");
+
+    // Get all entities with their states
+    const states = await haClient.getStates();
+
+    // Since Home Assistant doesn't expose area info in states,
+    // let's organize by domain (entity type) instead
+    const domainSet = new Set();
+    states.forEach((state) => {
+      const domain = state.entity_id.split(".")[0];
+      domainSet.add(domain);
+    });
+
+    // Convert to array and format with friendly names
+    const domainNames = {
+      switch: "Switches",
+      light: "Lights",
+      sensor: "Sensors",
+      binary_sensor: "Binary Sensors",
+      automation: "Automations",
+      input_boolean: "Input Booleans",
+      button: "Buttons",
+      cover: "Covers",
+      climate: "Climate",
+      media_player: "Media Players",
+      lock: "Locks",
+      scene: "Scenes",
+      script: "Scripts",
+      fan: "Fans",
+      alarm_control_panel: "Alarm Panels",
+      device_tracker: "Device Trackers",
+      person: "People",
+    };
+
+    const domains = Array.from(domainSet)
+      .map((domain) => ({
+        id: domain,
+        name: domainNames[domain] || domain.charAt(0).toUpperCase() + domain.slice(1).replace("_", " "),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    console.log("Found domains:", domains);
+
+    // Return with "All" option
+    return [{ id: "all", name: "All Entities" }, ...domains];
+  } catch (error) {
+    console.error("Error getting HA areas:", error);
+    return [{ id: "all", name: "All Entities" }];
+  }
+}
+
+module.exports = {
+  register,
+  getHALinksPath,
+  setupHAEventListeners,
+  getPossibleStates,
+  getHaEntities,
+  getHaAreas,
+};

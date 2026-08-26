@@ -38,26 +38,30 @@ function register(ipcMain) {
     saveDateTimes(start, end, time);
   });
 
-  ipcMain.handle("get-containers", () => {
-    try {
-      const clues = readClues();
-
-      if (!Array.isArray(clues)) {
-        console.log("No clues data found");
-        return [];
-      }
-
-      return clues
-        .filter((container) => container.uniqueID)
-        .map((container) => ({
-          id: container.uniqueID,
-          name: container.name || `Container ${container.uniqueID}`,
-        }));
-    } catch (error) {
-      console.error("Error getting containers:", error);
-      return [];
-    }
-  });
+  ipcMain.handle("get-containers", getContainers);
 }
 
-module.exports = { register };
+// Extracted so the WS server (Phase 1) can call the same logic directly
+// instead of duplicating it.
+function getContainers() {
+  try {
+    const clues = readClues();
+
+    if (!Array.isArray(clues)) {
+      console.log("No clues data found");
+      return [];
+    }
+
+    return clues
+      .filter((container) => container.uniqueID)
+      .map((container) => ({
+        id: container.uniqueID,
+        name: container.name || `Container ${container.uniqueID}`,
+      }));
+  } catch (error) {
+    console.error("Error getting containers:", error);
+    return [];
+  }
+}
+
+module.exports = { register, getContainers };

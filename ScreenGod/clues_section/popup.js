@@ -143,10 +143,7 @@ class Popup {
       // Determine the next clue ID within this container
       const uniqueID = getNextUniqueClueID();
       const dataFolder = await window.clueAPI.getDataFolderPath();
-      const fullPath = `file://${dataFolder.replace(
-        /\\/g,
-        "/"
-      )}/${this.selectedImagePath.replace(/\\/g, "/")}`;
+      const fullPath = window.mediaUrl(dataFolder, this.selectedImagePath);
       // Create a new ImageClue
       const imageClue = new ImageClue(
         uniqueID,

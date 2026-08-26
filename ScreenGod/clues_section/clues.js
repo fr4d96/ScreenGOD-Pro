@@ -338,10 +338,7 @@ async function loadClues() {
             clue.text
           );
         } else if (clue.type === "image") {
-          const fullPath = `file://${dataFolder.replace(
-            /\\/g,
-            "/"
-          )}/${clue.path.replace(/\\/g, "/")}`;
+          const fullPath = window.mediaUrl(dataFolder, clue.path);
           return new ImageClue(
             clue.uniqueID,
             clue.container,

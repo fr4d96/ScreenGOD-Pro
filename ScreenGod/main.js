@@ -13,12 +13,21 @@ const path = require("path");
 const fs = require("fs");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
 const { loadConfig } = require("./fileManager.js");
+const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const clueHandlers = require("./ipc/clueHandlers.js");
 const mediaHandlers = require("./ipc/mediaHandlers.js");
 const haHandlers = require("./ipc/haHandlers.js");
+const { startLocalServer } = require("./server/localServer.js");
 
 const isDev = !app.isPackaged; // true if running with `electron .`
+
+// Phase 1 (PLAN.md): local HTTP+WS server, running alongside the existing
+// Electron IPC path. Not exposed beyond localhost yet - see PLAN.md before
+// changing that.
+const LOCAL_SERVER_PORT = process.env.LOCAL_SERVER_PORT
+  ? parseInt(process.env.LOCAL_SERVER_PORT)
+  : 4173;
 
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
@@ -27,6 +36,7 @@ app.disableHardwareAcceleration();
 let mainWindow;
 let secondWindow;
 let haClient;
+let localServer;
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
@@ -144,6 +154,15 @@ app.whenReady().then(() => {
     .catch((error) => {
       console.error("Failed to connect to Home Assistant:", error);
     });
+
+  // Phase 1: local HTTP+WS server (see PLAN.md) - additive, runs alongside
+  // the Electron windows below, not instead of them.
+  localServer = startLocalServer({
+    port: LOCAL_SERVER_PORT,
+    getDataFolderPath,
+    appRootPath: __dirname,
+    getHaClient: () => haClient,
+  });
 
   // Get the primary display (screen)
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -279,5 +298,9 @@ app.on("before-quit", async () => {
   if (haClient) {
     console.log("Disconnecting from Home Assistant...");
     await haClient.disconnect();
+  }
+  if (localServer) {
+    console.log("Stopping local server...");
+    await localServer.stop();
   }
 });
