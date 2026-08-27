@@ -67,6 +67,27 @@ function resolveStaticFile(appRootPath, urlPath) {
   return resolved;
 }
 
+// Resolves `candidate` and confirms it really is inside `roomFolder`.
+//
+// The lexical `startsWith` check alone is NOT enough: a symlink inside a room
+// folder satisfies it while pointing anywhere on disk (verified - a symlink to
+// /etc/hosts was served through /media/). fs.realpathSync resolves symlinks on
+// both sides, so the comparison is between real locations. Returns null if the
+// path escapes, does not exist, or cannot be read.
+function containedRealPath(roomFolder, candidate) {
+  if (!candidate.startsWith(roomFolder + path.sep)) return null;
+
+  try {
+    const realRoot = fs.realpathSync(roomFolder);
+    const realTarget = fs.realpathSync(candidate);
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) return null;
+    return realTarget;
+  } catch {
+    // Missing file, broken symlink, or no permission - all are a 404 here.
+    return null;
+  }
+}
+
 // /media/<roomId>/<relative path> -> absolute path inside that room's folder.
 // Returns null for an unknown room or anything that escapes the room folder.
 function resolveMediaFile(urlPath) {
@@ -81,17 +102,21 @@ function resolveMediaFile(urlPath) {
   const relativePath = segments.join("/");
   if (!relativePath) return null;
 
-  const resolved = path.join(room.folderPath, relativePath);
-  if (!resolved.startsWith(room.folderPath + path.sep)) return null; // path traversal guard
-  return resolved;
+  return containedRealPath(room.folderPath, path.join(room.folderPath, relativePath));
 }
 
+// Same containment requirement as the HTTP route: this feeds a client-supplied
+// path straight to sharp. Unguarded, `get-thumbnail-path` with a traversal read
+// an image from outside the room, wrote a downscaled copy INTO the room's
+// thumbnails folder, and returned a servable URL for it - i.e. arbitrary image
+// exfiltration. Returns null if the path escapes the room.
 function mediaUrlToAbsolute(mediaUrl, room) {
   const rel = decodeURIComponent(String(mediaUrl).replace(/^\/media\//, ""));
   const segments = rel.split("/");
   // Tolerate both "/media/<roomId>/x.png" and a bare "x.png".
   if (segments[0] === room.id) segments.shift();
-  return path.join(room.folderPath, segments.join("/"));
+
+  return containedRealPath(room.folderPath, path.join(room.folderPath, segments.join("/")));
 }
 
 function absoluteToMediaUrl(absolutePath, room) {
@@ -140,6 +165,11 @@ function buildInvokeHandlers({ getHaClient }) {
 
     "get-thumbnail-path": async (room, mediaPath) => {
       const absoluteImagePath = mediaUrlToAbsolute(mediaPath, room);
+      if (!absoluteImagePath) {
+        console.warn(`[room:${room.id}] Rejected thumbnail request outside the room folder`);
+        return null;
+      }
+
       const thumbAbsolute = await getOrCreateThumbnail(absoluteImagePath, room);
       return absoluteToMediaUrl(thumbAbsolute, room);
     },

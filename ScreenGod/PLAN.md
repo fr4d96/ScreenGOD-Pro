@@ -24,7 +24,7 @@ Phase 0/1 are additive and behavior-preserving — the app keeps working exactly
 
 ## Related documents
 
-- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). Five open defects, of which **two are P1 and gate Phase 4**: a symlink escape in the `/media/` route, and an unvalidated `timer-command` that lets any client corrupt a running room's clock. Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
+- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). The two **P1** items (symlink escape in `/media/`, unvalidated `timer-command`) are **fixed**; one P2 and two P3 items remain open. Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
 
 ## How to use this file
 
@@ -147,7 +147,7 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 ## Phase 4 — LAN display rollout
 
-> **Blocked on [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) P1 items.** Both are harmless only while the server is bound to `127.0.0.1`; this phase is what changes that.
+> **Both P1 blockers from [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) are fixed** (path containment now realpath-based; timer commands validated). The remaining P2/P3 items there are still open, and this phase still requires the control-role authentication below before it ships.
 
 - [ ] Additional on-site PCs (browser/kiosk) point at `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`, replacing second-monitor cabling.
 - [ ] Server binds the LAN interface (not just localhost).
@@ -295,3 +295,11 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 **Notes:**
 - Break-testing **mutates real room data**. It created junk rooms (`etc`, `con`, `script-x-script`, a 64-char id) and rewrote `default`'s config to point at a junk clue file. All cleaned up afterwards and verified (`data/rooms/` back to `default` + `pirate-ship`, `pirate-ship` untouched, working tree clean) - but use a throwaway room next time and check `data/rooms/` when finished.
 - The most useful discriminator found: almost every issue is invisible on loopback and only becomes exploitable when Phase 4 binds the LAN. That is the right lens for triaging anything else found later.
+
+### 2026-08-27 — Claude Code session (P1 fixes)
+**Done:** Fixed both P1 items from BREAK-TEST-FINDINGS.md. (1) Path containment is now realpath-based (`containedRealPath()` in `server/localServer.js`), closing the symlink escape - and closing a **second, worse instance of the same bug found while fixing it**: `get-thumbnail-path` fed a client path straight to sharp with no containment, letting any readable image be copied into the room's thumbnails folder and served. (2) `timer-command` adjustments are validated in `server/roomTimer.js` - finite numbers only, no coercion, out-of-range rejected, plus a `clampClock()` backstop so a room can never hold a non-finite clock.
+**Next:** Phase 3. The remaining P2/P3 findings are open and tracked in BREAK-TEST-FINDINGS.md.
+**Notes:**
+- **The lesson worth keeping: a lexical path check is not a containment check.** Both bugs passed `startsWith(roomFolder + sep)`. Any new code that takes a client-supplied path must go through `containedRealPath()`, not a string comparison.
+- Finding the second instance came from asking "where else does a client-supplied path reach the filesystem?" rather than only fixing what the test happened to hit. Worth repeating for the P2/P3 items.
+- Rejecting out-of-range timer adjustments beat clamping them: the clamped version was still finite but produced a 25-hour clock on the guest display from a single hostile message.

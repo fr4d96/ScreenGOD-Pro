@@ -3,7 +3,8 @@
 Adversarial testing of the Phase 2 multi-room build (commit `9ed05a8`), driven
 directly against the WebSocket/HTTP server rather than through the UI.
 
-**Nothing here is fixed yet.** Tick items off as they are done, and keep the
+**Both P1 items are fixed** (2026-08-27, commit below); P2 and P3 remain open.
+Tick items off as they are done, and keep the
 "What held up" section — it records what has already been proven so it does not
 get re-tested from scratch.
 
@@ -16,9 +17,9 @@ Severity key: **P1** fix before Phase 4 · **P2** fix soon · **P3** tidy-up.
 
 ---
 
-## P1 — Symlink escape in the media route
+## P1 — Symlink escape in the media route  ✅ FIXED
 
-- [ ] Fixed
+- [x] Fixed — `containedRealPath()` in `server/localServer.js`
 
 `server/localServer.js` → `resolveMediaFile()` guards with a **string** check
 (`resolved.startsWith(room.folderPath + path.sep)`), which does not resolve
@@ -38,15 +39,35 @@ that file anyway). It stops being harmless in Phase 4, which binds the LAN
 fetchable. Room folders are exactly where operators drop files, and the Phase 2
 migration copies whatever was at the data root, symlinks included.
 
-**Fix:** `fs.realpathSync()` the resolved path, then re-check containment
-against the room folder (also realpath'd). Reject if it escapes. Apply the same
-treatment anywhere else a client-supplied path reaches the filesystem.
+**Fixed by** `containedRealPath(roomFolder, candidate)`: keeps the lexical
+check, then `fs.realpathSync()` on **both** sides and re-compares, returning
+null on escape, missing file, broken symlink or permission error.
+
+**A second instance of the same bug was found while fixing this** — and it was
+worse. `get-thumbnail-path` fed a client-supplied path straight to sharp with no
+containment at all:
+
+```
+get-thumbnail-path("/media/<room>/../../../outside-secret.png")
+  -> read an image from OUTSIDE the room folder
+  -> wrote a downscaled copy INTO <room>/thumbnails/
+  -> returned "/media/<room>/thumbnails/outside-secret.png", which then served (HTTP 200)
+```
+
+That is arbitrary image exfiltration for any file the app user can read, plus a
+(bounded) write into the room folder. `mediaUrlToAbsolute()` now goes through
+the same `containedRealPath()` and returns null, and the handler rejects with a
+warning instead of calling sharp.
+
+**Verified after the fix:** symlink to `/etc/hosts` → **HTTP 404** (was 200 with
+file contents); the thumbnail traversal → **null** (was a servable URL); a
+legitimate file in the room still serves **HTTP 200**.
 
 ---
 
-## P1 — `timer-command` payload is unvalidated; a client can corrupt a room's clock
+## P1 — `timer-command` payload is unvalidated; a client can corrupt a room's clock  ✅ FIXED
 
-- [ ] Fixed
+- [x] Fixed — `parseAdjustment()` / `clampClock()` in `server/roomTimer.js`
 
 `server/roomTimer.js` → `command()` does `state.totalSeconds += payload.seconds`
 with no type or range check, so a string **concatenates**.
@@ -66,9 +87,17 @@ with no type or range check, so a string **concatenates**.
 and admitting remote clients is the entire point of Phase 5. `isRed` also stops
 working, since `NaN < 0` is false.
 
-**Fix:** require `Number.isFinite(seconds)`, clamp to a sane range (e.g.
-±24 hours), and ignore the command otherwise. Consider validating
-`totalSeconds` on every mutation so the room can never hold a non-number.
+**Fixed by** `parseAdjustment()`: requires an actual finite `number` (no
+coercion — `null`, `true`, `{}`, `"abc"` are all rejected rather than turned
+into a surprise), truncates to whole seconds, and **rejects** anything beyond
+±24 h. Rejecting rather than clamping was deliberate: the first attempt clamped,
+which turned `1e15` into a perfectly finite but equally absurd 25-hour clock on
+the guest display. `clampClock()` then runs after every mutation as a backstop,
+so the room can never hold a non-finite `totalSeconds`.
+
+**Verified after the fix:** `"abc"`, `1e15`, `null`, `true`, `{}`, `NaN`,
+`Infinity`, `-1e9` and `86401` all leave the clock untouched at `60:00`; `86400`
+(the boundary) is accepted; and normal `±60`/`±120`/`reset` are unaffected.
 
 ---
 
