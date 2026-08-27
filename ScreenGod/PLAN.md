@@ -22,6 +22,10 @@ Phase 0/1 are additive and behavior-preserving — the app keeps working exactly
 
 ---
 
+## Related documents
+
+- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). Five open defects, of which **two are P1 and gate Phase 4**: a symlink escape in the `/media/` route, and an unvalidated `timer-command` that lets any client corrupt a running room's clock. Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
+
 ## How to use this file
 
 - **Before starting:** read this file top to bottom, find the first unchecked (`- [ ]`) item, and read its surrounding phase context before touching code.
@@ -142,6 +146,8 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - [ ] `preload.js`/`ipcMain` retired in favor of the WS router exclusively.
 
 ## Phase 4 — LAN display rollout
+
+> **Blocked on [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) P1 items.** Both are harmless only while the server is bound to `127.0.0.1`; this phase is what changes that.
 
 - [ ] Additional on-site PCs (browser/kiosk) point at `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`, replacing second-monitor cabling.
 - [ ] Server binds the LAN interface (not just localhost).
@@ -282,3 +288,10 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - The `close` stack is intentionally captured: if our own JS ever calls `win.close()`, it will show in that stack. A native-originated close shows only the emit frame, which itself rules JS out.
 - `lifecycleLogger.js` is diagnostic scaffolding. Remove it (and its `main.js` wiring) once the cause is found - it is not meant to ship.
 - The log only ever appends. If it is still in place months from now, cap or rotate it.
+
+### 2026-08-27 — Claude Code session (break-testing)
+**Done:** Committed all Phase 2 work as `9ed05a8` on branch `phase-2-multi-room`, then break-tested the running build directly over WS/HTTP. Findings written up in **BREAK-TEST-FINDINGS.md** (linked at the top of this file and from Phase 4): five open defects — two P1 (symlink escape in `/media/`, unvalidated `timer-command` corrupting a room's clock into `NaN:NaN`), one P2 (fs errors leaking absolute paths and breaking the `{success:false}` contract), two P3 (`create-clue-file ".."` making a hidden `...json`; Windows-reserved room ids like `con` accepted). Also recorded what held up, so it is not re-tested: room-id traversal, room targeting, malformed-frame handling, timer interval leaks, client-set leaks on abrupt disconnect, 2 MB payloads, and the static allowlist.
+**Next:** Phase 3 — or fix the two P1s first if Phase 4 is coming up soon; they are cheap and they gate it.
+**Notes:**
+- Break-testing **mutates real room data**. It created junk rooms (`etc`, `con`, `script-x-script`, a 64-char id) and rewrote `default`'s config to point at a junk clue file. All cleaned up afterwards and verified (`data/rooms/` back to `default` + `pirate-ship`, `pirate-ship` untouched, working tree clean) - but use a throwaway room next time and check `data/rooms/` when finished.
+- The most useful discriminator found: almost every issue is invisible on loopback and only becomes exploitable when Phase 4 binds the LAN. That is the right lens for triaging anything else found later.
