@@ -151,7 +151,7 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 - [ ] Additional on-site PCs (browser/kiosk) point at `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`, replacing second-monitor cabling.
 - [ ] Server binds the LAN interface (not just localhost).
-- [ ] Add basic control-role authentication (shared token/passphrase minimum) — required before this phase ships, not optional.
+- [ ] Add basic control-role authentication (shared token/passphrase minimum) — required before this phase ships, not optional. **This now also gates `POST /upload/<roomId>`**: unauthenticated on the LAN, that is a remote file-write on the venue's server PC. See [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md).
 
 ## Phase 5 — Tailscale remote access
 
@@ -303,3 +303,15 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - **The lesson worth keeping: a lexical path check is not a containment check.** Both bugs passed `startsWith(roomFolder + sep)`. Any new code that takes a client-supplied path must go through `containedRealPath()`, not a string comparison.
 - Finding the second instance came from asking "where else does a client-supplied path reach the filesystem?" rather than only fixing what the test happened to hit. Worth repeating for the P2/P3 items.
 - Rejecting out-of-range timer adjustments beat clamping them: the clamped version was still finite but produced a 25-hour clock on the guest display from a single hostile message.
+
+### 2026-08-27 — Claude Code session (media upload)
+**Done:** Closed the Phase 1 gap where `dialog:openImage` returned `null` over the web transport. Added `POST /upload/<roomId>` (raw-body streaming, not multipart - the browser sends a File as the body, so a large intro video streams to disk with no parser and no whole-file-in-memory step), plus `list-media`/`delete-media` invokes. Two entry points as agreed: the **admin page** gained per-room media upload with real progress (XHR, since `fetch` reports none), a file list with sizes, and delete; the **clue-image picker** now opens a browser file picker and uploads, returning a room-relative path - the exact shape Electron's dialog returns, so `popup.js` is unchanged. The Electron native dialog is untouched and still used on the server PC.
+**Next:** Phase 3. Note the new Phase 4 blocker below.
+**Notes:**
+- **`POST /upload/` is now a Phase 4 blocker alongside auth** and is recorded in BREAK-TEST-FINDINGS.md. Harmless on loopback; an unauthenticated remote file-write once the LAN bind lands.
+- **The extension allowlist is a security control, not a convenience.** Room folders are served from `/media/` on the same origin as the control page, so an uploaded `.html`/`.js` would be stored XSS with a path to controlling every room. Do not widen it casually.
+- Uploads stream to a `.part` temp file and rename on success, so an aborted upload cannot leave a half-written file that looks valid.
+- Names carrying a path are **rejected**, not stripped: `path.basename()` would have silently turned `../escape.png` into `escape.png`, which is contained but surprising. Browsers send bare filenames, so a path means something is wrong.
+- `delete-media` refuses to remove a file the room is using as its clue file, wallpaper, music, sound or video - that class of mistake is not recoverable from this UI.
+- Duplicate handling differs by entry point on purpose: the admin page asks before replacing; the clue picker auto-renames (`clue-photo-2.png`), because an operator adding a second photo should not be stopped to rename it.
+- **I reintroduced `alert()` in `webShim.js` and had to remove it** - the same mistake this file already warns about. Served pages now use `window.showRoomToast()`.

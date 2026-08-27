@@ -140,6 +140,39 @@
       .bar-label .paused-text { color: #d99a2b; }
       .idle { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 
+      .media { margin: 12px 0 4px; }
+      .media-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .media-list { display: grid; gap: 4px; margin-bottom: 8px; }
+      .media-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 5px 8px;
+      }
+      .media-item .name { flex: 1; word-break: break-all; }
+      .media-item .size { color: var(--muted); font-variant-numeric: tabular-nums; }
+      .media-item button { padding: 3px 8px; font-size: 12px; }
+      .progress-track {
+        height: 6px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 3px;
+        overflow: hidden;
+        margin-bottom: 8px;
+      }
+      .progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .15s linear; }
+
       dialog#ask {
         background: var(--panel);
         color: var(--text);
@@ -276,6 +309,36 @@
               ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
             })
         );
+      }
+
+      // XHR rather than fetch: fetch reports no upload progress, and a room's
+      // intro video can be hundreds of megabytes.
+      function uploadWithProgress(roomId, file, onExists, onProgress) {
+        return new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          const query = new URLSearchParams({ name: file.name, onExists });
+          xhr.open("POST", `/upload/${encodeURIComponent(roomId)}?${query.toString()}`);
+
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) onProgress(e.loaded / e.total);
+          };
+          xhr.onload = () => {
+            try {
+              resolve(JSON.parse(xhr.responseText));
+            } catch {
+              reject(new Error(`Upload failed (HTTP ${xhr.status})`));
+            }
+          };
+          xhr.onerror = () => reject(new Error("Network error during upload"));
+          xhr.send(file);
+        });
+      }
+
+      function humanSize(bytes) {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+        if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+        return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
       }
 
       // Promise-based replacement for confirm()/prompt(). Resolves to false /
@@ -438,6 +501,120 @@
         slot.append(wrap);
       }
 
+      // Media lives in the room's own folder; uploading here puts the file on
+      // the server PC, which is the whole point - a remote operator has no file
+      // dialog on that machine.
+      async function renderMedia(slot, room) {
+        const files = await invoke("list-media", room.id);
+
+        slot.textContent = "";
+
+        const head = el("div", "media-head");
+        head.append(el("span", null, `Media: ${files.length} file(s)`));
+
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.multiple = true;
+        picker.hidden = true;
+
+        const uploadBtn = el("button", null, "Upload media");
+        uploadBtn.onclick = () => picker.click();
+        head.append(uploadBtn);
+        head.append(picker);
+        slot.append(head);
+
+        const bar = el("div", "progress-track");
+        const fill = el("div", "progress-fill");
+        bar.append(fill);
+        bar.hidden = true;
+        slot.append(bar);
+
+        picker.onchange = guard(async () => {
+          const chosen = [...picker.files];
+          picker.value = "";
+          if (!chosen.length) return;
+
+          bar.hidden = false;
+          try {
+            for (let i = 0; i < chosen.length; i++) {
+              const file = chosen[i];
+              const label = `${file.name} (${i + 1}/${chosen.length})`;
+              setStatus(`Uploading ${label}...`, "");
+              fill.style.width = "0%";
+
+              let result = await uploadWithProgress(room.id, file, "error", (p) => {
+                fill.style.width = `${Math.round(p * 100)}%`;
+              });
+
+              // The server refuses to clobber silently; ask, then retry.
+              if (!result.success && result.exists) {
+                const replace = await ask({
+                  title: `${file.name} already exists in "${room.name}"`,
+                  paragraphs: [
+                    "Replacing it updates every clue and media setting that already points at this file name.",
+                  ],
+                  okLabel: "Replace",
+                });
+                if (!replace) { setStatus(`Skipped ${file.name}`, ""); continue; }
+
+                result = await uploadWithProgress(room.id, file, "overwrite", (p) => {
+                  fill.style.width = `${Math.round(p * 100)}%`;
+                });
+              }
+
+              if (!result.success) {
+                setStatus(`${file.name}: ${result.error}`, "error");
+                break;
+              }
+              setStatus(`Uploaded ${result.fileName}`, "ok");
+            }
+          } finally {
+            bar.hidden = true;
+            fill.style.width = "0%";
+          }
+
+          render();
+        });
+
+        if (!files.length) return;
+
+        const list = el("div", "media-list");
+        for (const file of files) {
+          const row = el("div", "media-item");
+
+          const link = el("a", "name", file.name);
+          link.href = file.url;
+          link.target = "_blank";
+          link.style.color = "var(--accent)";
+          link.style.textDecoration = "none";
+          row.append(link);
+
+          row.append(el("span", "size", humanSize(file.size)));
+
+          const del = el("button", null, "Delete");
+          del.onclick = guard(async () => {
+            const confirmed = await ask({
+              title: `Delete "${file.name}" from ${room.name}?`,
+              paragraphs: [
+                "This removes the file from the room's folder on the server. It cannot be undone.",
+                "Files currently in use as the room's clue file, wallpaper, music, sound or video are refused.",
+              ],
+              okLabel: "Delete",
+            });
+            if (!confirmed) return;
+
+            const result = await invoke("delete-media", room.id, file.name);
+            result.success
+              ? (setStatus(`Deleted ${file.name}`, "ok"), render())
+              : setStatus(result.error, "error");
+          });
+          row.append(del);
+
+          list.append(row);
+        }
+        slot.append(list);
+      }
+
       async function render() {
         const { rooms, activeRoomId } = await invoke("list-rooms");
         const activeRoom = rooms.find((r) => r.id === activeRoomId);
@@ -462,6 +639,10 @@
           const progress = el("div", "progress-slot");
           card.append(progress);
           renderProgress(progress, room);
+
+          const media = el("div", "media");
+          card.append(media);
+          await renderMedia(media, room);
 
           card.dataset.roomId = room.id;
           dynamic.set(room.id, { meta, progress });

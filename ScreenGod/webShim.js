@@ -98,6 +98,105 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     listeners.get(channel).add(callback);
   }
 
+  // Minimal in-page notice. Deliberately NOT alert(): native dialogs are
+  // suppressed in embedded/kiosk contexts, which is exactly where these pages
+  // run, and a silently swallowed alert means the operator gets no feedback.
+  function showToast(message, kind) {
+    let toast = document.getElementById("webshim-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "webshim-toast";
+      toast.style.cssText =
+        "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);" +
+        "z-index:2147483647;max-width:min(560px,90vw);padding:10px 16px;" +
+        "border-radius:6px;font:14px Arial,Helvetica,sans-serif;" +
+        "box-shadow:0 2px 12px rgba(0,0,0,.5);white-space:pre-wrap;";
+      document.body.appendChild(toast);
+    }
+
+    toast.style.background = kind === "error" ? "#5c211a" : "#1e3a2a";
+    toast.style.color = kind === "error" ? "#ffb3a8" : "#b7e7c8";
+    toast.style.border = `1px solid ${kind === "error" ? "#7a3b34" : "#2f6b48"}`;
+    toast.textContent = message;
+    toast.style.display = "block";
+
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => { toast.style.display = "none"; }, 6000);
+  }
+
+  window.showRoomToast = showToast;
+
+  // The web transport has no native file dialog, so "Browse Image" opens a
+  // browser file picker and uploads the file into the room's folder. The
+  // resolved value is a path RELATIVE to the room folder - exactly what
+  // Electron's dialog:openImage returns - so popup.js is unchanged.
+  async function uploadFile(file, { onExists = "rename" } = {}) {
+    const roomId = window.currentRoomId || (await invoke("get-room-id"));
+    const query = new URLSearchParams({ name: file.name, onExists });
+
+    const response = await fetch(
+      `/upload/${encodeURIComponent(roomId)}?${query.toString()}`,
+      { method: "POST", body: file }
+    );
+
+    const result = await response.json().catch(() => ({
+      success: false,
+      error: `Upload failed (HTTP ${response.status})`,
+    }));
+
+    if (!result.success) throw new Error(result.error || "Upload failed");
+    return result;
+  }
+
+  function pickAndUploadImage() {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/png,image/jpeg,image/gif,image/webp";
+      input.style.display = "none";
+      document.body.appendChild(input);
+
+      // "change" never fires if the picker is dismissed, so the promise would
+      // hang forever; window focus returning with no file selected is the
+      // signal that the operator cancelled.
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        input.remove();
+        resolve(value);
+      };
+
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        if (!file) return finish(null);
+
+        try {
+          showToast(`Uploading ${file.name}...`);
+          const result = await uploadFile(file);
+          showToast(`Uploaded ${result.fileName}`);
+          finish(result.fileName);
+        } catch (error) {
+          console.error("[webShim] Image upload failed:", error.message);
+          showToast(`Could not upload the image: ${error.message}`, "error");
+          finish(null);
+        }
+      });
+
+      window.addEventListener(
+        "focus",
+        () => setTimeout(() => { if (!input.files || !input.files.length) finish(null); }, 500),
+        { once: true }
+      );
+
+      input.click();
+    });
+  }
+
+  // Exposed so other pages (e.g. the control panel) can upload without
+  // going through the image picker.
+  window.uploadRoomMedia = uploadFile;
+
   window.clueAPI = {
     saveClues: (collection) => send("save-clues", collection),
     readClues: () => invoke("get-clues"),
@@ -108,7 +207,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   };
 
   window.electronAPI = {
-    openImageDialog: () => invoke("dialog:openImage"),
+    openImageDialog: () => pickAndUploadImage(),
     sendToMain: (channel, data) => send(channel, data),
     onFromMain: (channel, callback) => on(channel, callback),
     sendToSecondWindow: (channel, data) => send("to-second-window", { channel, data }),

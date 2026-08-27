@@ -33,6 +33,7 @@ const MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".ttf": "font/ttf",
   ".mp4": "video/mp4",
@@ -124,6 +125,174 @@ function absoluteToMediaUrl(absolutePath, room) {
   return `/media/${room.id}/${rel}`;
 }
 
+// ---------------------------------------------------------------------------
+// Uploads (PLAN.md: replaces the native file dialog, which cannot work over the
+// web transport - a remote operator has no file picker on the server PC).
+//
+// Deliberately a raw-body POST rather than multipart/form-data: the browser can
+// send a File as the request body directly, which streams to disk with no
+// parser and no whole-file-in-memory step. A room's intro video can be large.
+// ---------------------------------------------------------------------------
+
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+
+// Only media (plus .json for clue/translation files). This allowlist is a
+// SECURITY control, not a convenience: room folders are served from /media/ on
+// the same origin as the control page, so an uploaded .html or .js would be
+// stored XSS with a direct path to controlling every room.
+const UPLOADABLE_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp",
+  ".mp4", ".mp3", ".wav", ".ogg", ".m4a",
+  ".json",
+]);
+
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function sendJson(res, statusCode, body) {
+  if (res.headersSent) return;
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+// Returns a safe bare filename, or null. Never returns anything with a
+// directory part - the result is always joined onto the room folder and then
+// re-checked with containedRealPath().
+function sanitiseUploadName(raw, room) {
+  if (typeof raw !== "string") return null;
+
+  const trimmed = raw.trim();
+  const name = path.basename(trimmed);
+
+  // basename() would silently turn "../escape.png" into "escape.png", which is
+  // contained but surprising. A browser sends a bare filename, so anything
+  // carrying a directory part is bogus - reject rather than rewrite it.
+  if (name !== trimmed) return null;
+  if (!name || name === "." || name === "..") return null;
+  if (name.startsWith(".")) return null;            // no hidden files
+  if (name.length > 120) return null;
+  if (/[\/\\\0]/.test(name)) return null;
+
+  const ext = path.extname(name).toLowerCase();
+  if (!UPLOADABLE_EXTENSIONS.has(ext)) return null;
+
+  const stem = path.basename(name, path.extname(name));
+  if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
+
+  // Never let an upload clobber a room's own bookkeeping.
+  const lower = name.toLowerCase();
+  const haLinksFile = (room.loadConfig().haLinksFile || "ha-links.json").toLowerCase();
+  if (lower === "config.json" || lower === haLinksFile) return null;
+
+  return name;
+}
+
+// "clue.png" -> "clue-2.png" -> "clue-3.png" ... used by the clue-image picker,
+// where an operator adding a second photo of the same name should not have to
+// stop and rename it.
+function uniqueName(folder, fileName) {
+  const ext = path.extname(fileName);
+  const stem = path.basename(fileName, ext);
+
+  let candidate = fileName;
+  let n = 2;
+  while (fs.existsSync(path.join(folder, candidate))) {
+    candidate = `${stem}-${n}${ext}`;
+    n += 1;
+  }
+  return candidate;
+}
+
+// POST /upload/<roomId>?name=<file>&onExists=error|overwrite|rename
+function handleUpload(req, res, urlPath) {
+  const url = new URL(urlPath, "http://localhost");
+  const roomId = decodeURIComponent(url.pathname.replace(/^\/upload\/?/, ""));
+  const room = roomRegistry.getRoom(roomId);
+  if (!room) return sendJson(res, 404, { success: false, error: `Unknown room: ${roomId}` });
+
+  const fileName = sanitiseUploadName(url.searchParams.get("name"), room);
+  if (!fileName) {
+    return sendJson(res, 400, {
+      success: false,
+      error: "Unsupported or unsafe file name. Allowed: images, audio, video, .json",
+    });
+  }
+
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+    return sendJson(res, 413, { success: false, error: "File exceeds the upload limit" });
+  }
+
+  room.ensureFolder();
+
+  const onExists = url.searchParams.get("onExists") || "error";
+  let targetName = fileName;
+
+  if (fs.existsSync(path.join(room.folderPath, fileName))) {
+    if (onExists === "rename") targetName = uniqueName(room.folderPath, fileName);
+    else if (onExists !== "overwrite") {
+      return sendJson(res, 409, { success: false, error: `${fileName} already exists`, exists: true });
+    }
+  }
+
+  // Write to a temp file and rename on success, so an aborted upload can never
+  // leave a half-written file that looks usable.
+  const tempPath = path.join(
+    room.folderPath,
+    `.upload-${Date.now()}-${Math.random().toString(16).slice(2)}.part`
+  );
+
+  const out = fs.createWriteStream(tempPath);
+  let received = 0;
+  let failed = false;
+
+  const fail = (code, message) => {
+    if (failed) return;
+    failed = true;
+    out.destroy();
+    fs.rm(tempPath, { force: true }, () => {});
+    sendJson(res, code, { success: false, error: message });
+    req.destroy();
+  };
+
+  req.on("data", (chunk) => {
+    received += chunk.length;
+    if (received > MAX_UPLOAD_BYTES) fail(413, "File exceeds the upload limit");
+  });
+  req.on("aborted", () => fail(400, "Upload aborted"));
+  out.on("error", () => fail(500, "Could not write the file"));
+
+  out.on("finish", () => {
+    if (failed) return;
+
+    const finalPath = path.join(room.folderPath, targetName);
+    try {
+      fs.renameSync(tempPath, finalPath);
+    } catch (error) {
+      return fail(500, "Could not save the file");
+    }
+
+    // Same containment requirement as every other filesystem path here.
+    if (!containedRealPath(room.folderPath, finalPath)) {
+      fs.rm(finalPath, { force: true }, () => {});
+      return fail(400, "Rejected: resolved outside the room folder");
+    }
+
+    console.log(`[room:${room.id}] Uploaded ${targetName} (${received} bytes)`);
+    sendJson(res, 200, {
+      success: true,
+      fileName: targetName,
+      url: `/media/${room.id}/${encodeURIComponent(targetName)}`,
+      size: received,
+    });
+  });
+
+  req.pipe(out);
+}
+
 function serveFile(res, absolutePath) {
   fs.stat(absolutePath, (err, stats) => {
     if (err || !stats.isFile()) {
@@ -141,6 +310,11 @@ function serveFile(res, absolutePath) {
 
 function handleHttpRequest(req, res, { appRootPath }) {
   const urlPath = req.url || "/";
+
+  if (req.method === "POST") {
+    if (urlPath.startsWith("/upload/")) return handleUpload(req, res, urlPath);
+    return sendJson(res, 404, { success: false, error: "Not found" });
+  }
 
   const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
   if (mediaPath) return serveFile(res, mediaPath);
@@ -203,12 +377,74 @@ function buildInvokeHandlers({ getHaClient }) {
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
     "get-containers": async (room) => clueHandlers.getContainers(room),
 
+    // The web transport has no native file dialog - webShim.js opens a browser
+    // file picker and POSTs to /upload/<roomId> instead, so this channel is
+    // never reached from a browser client. Kept as a clear error in case some
+    // other client calls it.
     "dialog:openImage": async () => {
       console.warn(
-        "dialog:openImage was requested over the web transport - native file " +
-          "dialogs aren't available to a remote/browser client yet (Phase 1 limitation)."
+        "dialog:openImage is not available over the web transport - use the " +
+          "upload endpoint (see control_section/... and webShim.js)."
       );
       return null;
+    },
+
+    // Lets a client learn which room its socket resolved to, so it can build
+    // the upload URL without guessing.
+    "get-room-id": async (room) => room.id,
+
+    "list-media": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return [];
+
+      try {
+        return fs
+          .readdirSync(target.folderPath, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
+          .filter((entry) => UPLOADABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+          .filter((entry) => entry.name !== "config.json")
+          .map((entry) => ({
+            name: entry.name,
+            size: fs.statSync(path.join(target.folderPath, entry.name)).size,
+            url: `/media/${target.id}/${encodeURIComponent(entry.name)}`,
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      } catch (error) {
+        console.error(`[room:${target.id}] Error listing media:`, error.message);
+        return [];
+      }
+    },
+
+    "delete-media": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const safe = sanitiseUploadName(fileName, target);
+      if (!safe) return { success: false, error: "Invalid file name" };
+
+      // Refuse to delete anything the room is currently relying on - losing a
+      // room's wallpaper or clue file mid-setup is not a recoverable mistake
+      // from this UI.
+      const config = target.loadConfig();
+      if (config.lastOpenedFile === safe) {
+        return { success: false, error: `${safe} is this room's clue file - assign another first` };
+      }
+      for (const key of ["wallpaper", "music", "sound", "video"]) {
+        if (config[key] === safe) {
+          return { success: false, error: `${safe} is in use as this room's ${key}` };
+        }
+      }
+
+      const full = containedRealPath(target.folderPath, path.join(target.folderPath, safe));
+      if (!full) return { success: false, error: `No such file in room folder: ${safe}` };
+
+      try {
+        fs.unlinkSync(full);
+        console.log(`[room:${target.id}] Deleted ${safe}`);
+        return { success: true };
+      } catch (error) {
+        return { success: false, error: "Could not delete the file" };
+      }
     },
 
     // ---- room registry / admin surface (PLAN.md Phase 2) ------------------

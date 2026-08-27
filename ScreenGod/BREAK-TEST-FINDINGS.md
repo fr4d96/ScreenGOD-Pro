@@ -205,3 +205,41 @@ envelopes, and read replies. **Testing mutates real room data** — it created
 junk rooms and rewrote `default`'s config. All of it was cleaned up afterwards,
 but prefer a throwaway room, and check `git status` plus `data/rooms/` when
 finished.
+
+
+---
+
+## New: upload endpoint is a Phase 4 blocker
+
+- [ ] Gated behind authentication before the LAN bind
+
+`POST /upload/<roomId>` was added so media can be added from the admin page and
+the clue-image picker (a native file dialog cannot work for a remote operator —
+there is no file picker on the server PC). It writes into the room's folder.
+
+While the server is bound to `127.0.0.1` this is harmless. **The moment Phase 4
+binds the LAN without authentication, it is an unauthenticated remote
+file-write on the venue's server PC** — strictly worse than the read bugs fixed
+above. It must ship behind the control-role auth that Phase 4 already requires.
+
+Controls already in place (verified):
+
+| Attempt | Result |
+|---|---|
+| `../escape.png`, `dir/photo.png`, `..\win.png` | 400 — any name carrying a path is rejected outright, not silently stripped |
+| `evil.html`, `evil.js`, `no-extension` | 400 — extension allowlist (media + `.json` only) |
+| `config.json`, `ha-links.json` | 400 — cannot clobber a room's bookkeeping |
+| `.hidden.png` | 400 — no hidden files |
+| `con.png`, `NUL.mp4` | 400 — Windows reserved stems |
+| 200-char name | 400 — length cap |
+| duplicate name | 409 with `exists: true`, or auto-renamed in `onExists=rename` |
+| unknown room | 404 |
+| oversize | 413 — 512 MB cap, enforced on both `Content-Length` and the actual stream |
+
+The extension allowlist is the security-critical one: room folders are served
+from `/media/` **on the same origin as the control page**, so an uploaded
+`.html`/`.js` would be stored XSS with a path to controlling every room.
+
+Uploads stream to a `.part` temp file and are renamed on success, so an aborted
+upload cannot leave a half-written file that looks usable, and the final path is
+re-checked with `containedRealPath()`.
