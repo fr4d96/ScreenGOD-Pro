@@ -29,8 +29,23 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     return;
   }
 
-  const role = location.pathname.endsWith("secondWindow.html") ? "display" : "control";
-  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}`);
+  // A display page embedded as the control panel's preview connects as
+  // "preview": it receives everything a display does, but is not counted as a
+  // real display and never plays audio (control_section/virtualscreen.js).
+  const isPreview = new URLSearchParams(location.search).get("preview") === "1";
+  const role = location.pathname.endsWith("secondWindow.html")
+    ? (isPreview ? "preview" : "display")
+    : "control";
+
+  // PLAN.md Phase 2: a page declares which room it belongs to via ?room=<id>
+  // (e.g. secondWindow.html?room=heist for a LAN display PC). Omitting it
+  // falls back to the server's active room, which keeps Phase 1 URLs working.
+  const roomId = new URLSearchParams(location.search).get("room");
+  const roomParam = roomId ? `&room=${encodeURIComponent(roomId)}` : "";
+
+  window.currentRoomId = roomId || null;
+
+  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}`);
 
   let nextId = 0;
   const pending = new Map();
@@ -107,6 +122,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getHAEntities: () => invoke("get-ha-entities"),
     getHAAreas: () => invoke("get-ha-areas"),
     getContainers: () => invoke("get-containers"),
+    // Used by control_section/roomBar.js to show this room's display name.
+    listRooms: () => invoke("list-rooms"),
+    // Over HTTP the server is simply where this page came from.
+    getServerOrigin: () => Promise.resolve(location.origin),
     getHALinksFile: () => invoke("get-ha-links-file"),
     onDoMinimizeContainer: (callback) => on("do-minimize-container", callback),
     onDoMaximizeContainer: (callback) => on("do-maximize-container", callback),

@@ -22,8 +22,13 @@ SAVING CHANGES
 - Clues (create, edit, move, delete) are only saved when you click "Save".
 - Volume levels are also saved only when you click "Save".`;
 
-//Fix that
-const { getDataFolderPath } = require("./path.js");
+const roomRegistry = require("./server/roomRegistry.js");
+
+// PLAN.md Phase 2: every menu action operates on the ACTIVE room's folder.
+// Resolved per call (never cached) so switching rooms takes effect
+// immediately - a cached folder would silently write one room's imported
+// media into another room's folder.
+const getDataFolderPath = () => roomRegistry.getActiveRoom().folderPath;
 
 let haLinkerWindow = null;
 
@@ -60,7 +65,6 @@ function createHALinkerWindow() {
 
 // Add a media dropdown : wallpaper, music, sound and video button
 const createMenu = (mainWindow, secondWindow) => {
-  const dataFolderPath = getDataFolderPath();
   const menuTemplate = [
     {
       label: "New File",
@@ -68,7 +72,7 @@ const createMenu = (mainWindow, secondWindow) => {
         dialog
           .showSaveDialog(mainWindow, {
             title: "Create New Clue File",
-            defaultPath: path.join(dataFolderPath, "newFile.json"),
+            defaultPath: path.join(getDataFolderPath(), "newFile.json"),
             filters: [{ name: "JSON Files", extensions: ["json"] }],
           })
           .then((result) => {
@@ -82,7 +86,7 @@ const createMenu = (mainWindow, secondWindow) => {
                 // Ensure a blank copy exists in the data folder (always
                 // overwrite — this is a brand new file, any same-named file
                 // in the data folder is stale by definition).
-                const relativePath = ensureInDataFolder(newFilePath, dataFolderPath, {
+                const relativePath = ensureInDataFolder(newFilePath, getDataFolderPath(), {
                   overwrite: true,
                 });
                 fileManager.updateConfig("lastOpenedFile", relativePath);
@@ -158,7 +162,7 @@ const createMenu = (mainWindow, secondWindow) => {
               displayHub.sendMediaToDisplay(
                 "wallpaper-selected",
                 relativePath,
-                getDataFolderPath()
+                roomRegistry.getActiveRoom()
               );
 
               console.log(
@@ -223,7 +227,7 @@ const createMenu = (mainWindow, secondWindow) => {
               displayHub.sendMediaToDisplay(
                 "video-selected",
                 relativePath,
-                getDataFolderPath()
+                roomRegistry.getActiveRoom()
               );
               console.log("Video set to:", relativePath);
             }
@@ -268,7 +272,7 @@ const createMenu = (mainWindow, secondWindow) => {
     {
       label: "History",
       click() {
-        filePath = path.join(dataFolderPath, "history.txt");
+        filePath = roomRegistry.getActiveRoom().historyPath;
         shell.openPath(filePath).then((err) => {
           if (err) console.error("Error opening file:", err);
         });

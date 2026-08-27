@@ -3,22 +3,36 @@ require("dotenv").config();
 const {
   app,
   BrowserWindow,
-  desktopCapturer,
-  session,
   screen,
   Menu,
   ipcMain,
+  powerMonitor,
 } = require("electron");
 const path = require("path");
-const fs = require("fs");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
-const { loadConfig } = require("./fileManager.js");
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const clueHandlers = require("./ipc/clueHandlers.js");
 const mediaHandlers = require("./ipc/mediaHandlers.js");
 const haHandlers = require("./ipc/haHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
+const roomRegistry = require("./server/roomRegistry.js");
+const displayHub = require("./server/displayHub.js");
+const lifecycleLogger = require("./lifecycleLogger.js");
+
+// Diagnostics for the recurring unattended self-close. Started before
+// app.whenReady() so process-level events are covered from the very start.
+// Writes to data/lifecycle.log - remove once the cause is found.
+lifecycleLogger.init({ app, getDataFolderPath });
+
+// PLAN.md Phase 2: tell the room registry where the data root lives. Must
+// happen before anything touches a room, but after `app` exists - the
+// registry itself initialises lazily on first use.
+roomRegistry.configure({
+  getDataFolderPath,
+  // Which room THIS machine's Electron windows drive. See .env.example.
+  preferredRoom: process.env.ACTIVE_ROOM,
+});
 
 const isDev = !app.isPackaged; // true if running with `electron .`
 
@@ -47,7 +61,21 @@ mediaHandlers.register(ipcMain, {
 });
 haHandlers.register(ipcMain, { getHaClient: () => haClient });
 
+// The window title names the active room, so it has to be rebuilt whenever
+// that changes - not just at startup.
+function applyWindowTitle() {
+  if (!mainWindow) return;
+
+  const room = roomRegistry.getActiveRoom();
+  const relativePath = room.loadConfig().lastOpenedFile;
+  const fileLabel = relativePath ? path.parse(relativePath).name : "No file selected";
+
+  mainWindow.setTitle(`Screen Human - ${room.name} - ${fileLabel}`);
+}
+
 app.whenReady().then(() => {
+  lifecycleLogger.watchPower(powerMonitor);
+
   // Initialize Home Assistant client
   haClient = new HomeAssistantClient({
     host: process.env.HA_HOST,
@@ -64,9 +92,14 @@ app.whenReady().then(() => {
 
     const { entity_id, new_state, old_state } = event.data;
 
-    // Handle configured links
-    if (global.haLinks && global.haLinks.length > 0) {
-      const matchingLinks = global.haLinks.filter(
+    // PLAN.md Phase 2: links are per-room now. One Home Assistant instance
+    // serves the whole venue, so a single state change has to be resolved
+    // against every room's own link list - a room reacts only to the links it
+    // actually configured, and two rooms may legitimately watch the same
+    // entity. Actions are then sent to that room's control clients, never
+    // broadcast to all of them.
+    for (const room of roomRegistry.listRooms()) {
+      const matchingLinks = (room.haLinks || []).filter(
         (link) => link.triggerEntityId === entity_id
       );
 
@@ -104,17 +137,23 @@ app.whenReady().then(() => {
 
           // Execute action if condition is met
           if (conditionMet) {
-            console.log(`Executing action: ${link.action} on ${link.containerId}`);
+            console.log(
+              `[room:${room.id}] Executing action: ${link.action} on ${link.containerId}`
+            );
 
+            // Routed through displayHub so the action reaches this room's
+            // control clients on BOTH transports (Electron's mainWindow when
+            // this is the active room, plus any WS control clients), instead
+            // of only the local Electron window.
             switch (link.action) {
               case "minimize":
-                mainWindow?.webContents.send("do-minimize-container", link.containerId);
+                displayHub.toControl("do-minimize-container", link.containerId, room);
                 break;
               case "maximize":
-                mainWindow?.webContents.send("do-maximize-container", link.containerId);
+                displayHub.toControl("do-maximize-container", link.containerId, room);
                 break;
               case "toggle":
-                mainWindow?.webContents.send("do-toggle-container", link.containerId);
+                displayHub.toControl("do-toggle-container", link.containerId, room);
                 break;
             }
           } else {
@@ -130,18 +169,18 @@ app.whenReady().then(() => {
     console.log("Connected to Home Assistant!");
     haClient.subscribeEvents();
 
-    // Load saved links on startup
-    try {
-      const haLinksPath = haHandlers.getHALinksPath();
-      if (fs.existsSync(haLinksPath)) {
-        const savedLinks = JSON.parse(fs.readFileSync(haLinksPath, "utf8"));
-        haHandlers.setupHAEventListeners(savedLinks, haClient);
-        console.log(`Loaded ${savedLinks.length} HA links from: ${path.basename(haLinksPath)}`);
-      } else {
-        console.log("No HA links file found at:", haLinksPath);
+    // Load saved links on startup - for EVERY room, not just the active one.
+    // A background room's automations must keep firing even while the
+    // operator machine is showing a different room (PLAN.md Phase 2).
+    for (const room of roomRegistry.listRooms()) {
+      try {
+        const savedLinks = room.primeHaLinks();
+        console.log(
+          `[room:${room.id}] Loaded ${savedLinks.length} HA link(s) from: ${path.basename(room.haLinksPath)}`
+        );
+      } catch (error) {
+        console.error(`[room:${room.id}] Error loading HA links on startup:`, error);
       }
-    } catch (error) {
-      console.error("Error loading HA links on startup:", error);
     }
   });
 
@@ -155,11 +194,14 @@ app.whenReady().then(() => {
       console.error("Failed to connect to Home Assistant:", error);
     });
 
+  // The renderer loads its pages from disk (file://), so it cannot derive the
+  // local server's address itself - the display preview iframe needs it.
+  ipcMain.handle("get-server-origin", () => `http://localhost:${LOCAL_SERVER_PORT}`);
+
   // Phase 1: local HTTP+WS server (see PLAN.md) - additive, runs alongside
   // the Electron windows below, not instead of them.
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
-    getDataFolderPath,
     appRootPath: __dirname,
     getHaClient: () => haClient,
   });
@@ -199,16 +241,8 @@ app.whenReady().then(() => {
   mainWindow = new BrowserWindow(mainWindowOptions);
   haClient.setMainWindow(mainWindow);
 
-  // Makes sure the file name is in the window title
-  const config = loadConfig();
-  const relativePath = config.lastOpenedFile;
-
-  if (relativePath) {
-    const fileNameWithoutExt = path.parse(relativePath).name;
-    mainWindow.setTitle(`Screen Human - ${fileNameWithoutExt}`);
-  } else {
-    mainWindow.setTitle("Screen Human - No file selected");
-  }
+  // Makes sure the room and file name are in the window title
+  applyWindowTitle();
 
   // Create the second window
   // If there is a second display the second window will go there in full size, else will be small window on primary display for test
@@ -241,38 +275,25 @@ app.whenReady().then(() => {
 
   secondWindow = new BrowserWindow(secondWindowOptions);
 
-  // Screen capturer to capture second display if there is one else capture primary display
-  session.defaultSession.setDisplayMediaRequestHandler(
-    (request, callback) => {
-      const displays = screen.getAllDisplays(); // Move this inside to get latest list
-      const targetDisplay =
-        displays.length > 1 ? secondDisplay : screen.getPrimaryDisplay();
-      desktopCapturer.getSources({ types: ["screen"] }).then((sources) => {
-        const matchedSource = sources.find(
-          (source) => source.display_id === targetDisplay.id.toString()
-        );
-
-        if (matchedSource) {
-          callback({
-            video: matchedSource,
-            audio: "loopback", // Optional
-          });
-        } else {
-          console.warn(
-            "No matching display found, defaulting to first screen."
-          );
-          callback({
-            video: sources[0],
-            audio: "loopback",
-          });
-        }
-      });
-    },
-    { useSystemPicker: true }
-  );
-
   mainWindow.loadFile(path.join(__dirname, "index.html")); // Correct path
   secondWindow.loadFile("secondWindow.html");
+
+  // The room owns the clock and the clue state, so push the current values
+  // once each window's renderer is ready. WS clients get this on connect
+  // (server/localServer.js); the Electron windows have no such moment, and
+  // without it a reloaded window would sit at a blank 60:00 while the room
+  // is actually mid-game.
+  mainWindow.webContents.on("did-finish-load", () => {
+    const room = roomRegistry.getActiveRoom();
+    mainWindow.webContents.send("update-timer", room.timerPayload());
+    mainWindow.webContents.send("clue-state", room.gameState);
+  });
+
+  secondWindow.webContents.on("did-finish-load", () => {
+    const room = roomRegistry.getActiveRoom();
+    secondWindow.webContents.send("update-timer", room.timerPayload());
+    secondWindow.webContents.send("display-clue", room.gameState.clue);
+  });
 
   const menu = createMenu(mainWindow, secondWindow);
   Menu.setApplicationMenu(menu); // Set the custom menu
@@ -282,7 +303,25 @@ app.whenReady().then(() => {
     secondWindow.webContents.openDevTools();
   }
 
+  lifecycleLogger.watchWindow(mainWindow, "mainWindow");
+  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+
+  // Switching the active room has to actually re-point this machine's windows.
+  // displayHub starts routing the new room's events immediately, but the
+  // renderers still hold the OLD room's clue list, media config and timer -
+  // and if the new room is idle, nothing would ever arrive to correct them, so
+  // the window would sit on the old room indefinitely. Reloading re-runs every
+  // load-time fetch against the new active room, and the did-finish-load hook
+  // above then pushes it the room's live clock and clue.
+  roomRegistry.onActiveRoomChange((room) => {
+    console.log(`[rooms] Active room is now "${room.id}" - reloading local windows`);
+    applyWindowTitle();
+    mainWindow?.webContents.reload();
+    secondWindow?.webContents.reload();
+  });
+
   mainWindow.on("closed", () => {
+    lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
   });
   secondWindow.on("closed", () => {

@@ -1,20 +1,22 @@
 const { dialog } = require("electron");
-const { saveClues, readClues, saveDateTimes } = require("../fileManager.js");
-const { getDataFolderPath } = require("../path.js");
 const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const { ensureInDataFolder } = require("../fileHelpers.js");
+const roomRegistry = require("../server/roomRegistry.js");
 
 // Registers clue file, clue-image, and thumbnail related IPC handlers.
+// PLAN.md Phase 2: the Electron IPC path always acts on the ACTIVE room; the
+// WS path (server/localServer.js) passes an explicit room to the extracted
+// helpers below instead.
 function register(ipcMain) {
   // Handle IPC to save clues
   ipcMain.on("save-clues", (event, collection) => {
-    saveClues(collection); // Call saveClue function from fileManager
+    roomRegistry.getActiveRoom().saveClues(collection);
     event.reply("clues-saved", "Clues saved successfully!"); // Send response back to renderer
   });
 
   // Handle IPC to get clues
   ipcMain.handle("get-clues", () => {
-    return readClues(); // Return the current list of clues
+    return roomRegistry.getActiveRoom().readClues();
   });
 
   // Handle when browsing for image clue on the UI
@@ -26,26 +28,28 @@ function register(ipcMain) {
 
     if (canceled || filePaths.length === 0) return null;
 
-    return ensureInDataFolder(filePaths[0], getDataFolderPath());
+    // Imported images land inside the room's own folder - rooms are fully
+    // isolated, so nothing is written to the shared data root any more.
+    return ensureInDataFolder(filePaths[0], roomRegistry.getActiveRoom().folderPath);
   });
 
   ipcMain.handle("get-thumbnail-path", async (event, fullImagePath) => {
-    const thumbnailPath = await getOrCreateThumbnail(fullImagePath);
-    return thumbnailPath;
+    return getOrCreateThumbnail(fullImagePath, roomRegistry.getActiveRoom());
   });
 
   ipcMain.handle("save-times", (event, start, end, time) => {
-    saveDateTimes(start, end, time);
+    roomRegistry.getActiveRoom().saveDateTimes(start, end, time);
   });
 
-  ipcMain.handle("get-containers", getContainers);
+  ipcMain.handle("get-containers", () => getContainers());
 }
 
-// Extracted so the WS server (Phase 1) can call the same logic directly
-// instead of duplicating it.
-function getContainers() {
+// Extracted so the WS server can call the same logic directly instead of
+// duplicating it. `room` defaults to the active room for the Electron path.
+function getContainers(room) {
   try {
-    const clues = readClues();
+    const target = room || roomRegistry.getActiveRoom();
+    const clues = target.readClues();
 
     if (!Array.isArray(clues)) {
       console.log("No clues data found");

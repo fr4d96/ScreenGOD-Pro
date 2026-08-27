@@ -1,12 +1,48 @@
-let totalSeconds = 60 * 60; // Start at 60 minutes
-let timerInterval = null;
+// The room clock is owned by the SERVER (server/roomTimer.js). This file is
+// now a view: it renders whatever `update-timer` reports and sends operator
+// actions as `timer-command`.
+//
+// It used to own the clock itself, with its own setInterval and its own
+// `totalSeconds`. That made opening a second control page for a running room
+// destructive - the fresh page started at 60:00/stopped and immediately
+// broadcast that as the room's state, resetting the game. Any number of
+// control pages can now be open on the same room without disturbing it.
+
+// Local mirror of the server's state, kept only so this page (and
+// clues_section/clues.js, which reads `isRunning`) can render and branch.
+// Never authoritative - every change comes from the server.
+let totalSeconds = 60 * 60;
 let isRunning = false;
+
+function sendTimerCommand(action, payload) {
+  window.electronAPI.sendToMain("timer-command", { action, ...(payload || {}) });
+}
+
+// Render-only. Deliberately sends nothing: a control page that broadcast its
+// own idea of the time is exactly the bug this design removes.
+function renderTimer(timeString, isRed) {
+  const timer = document.getElementById("timer");
+  timer.textContent = timeString;
+  timer.classList.toggle("red", Boolean(isRed));
+
+  const playPause = document.getElementById("playPause");
+  if (playPause) playPause.textContent = isRunning ? "⏸️" : "▶️";
+}
+
+// Single source of truth for what this page shows.
+window.electronAPI.onFromMain("update-timer", (data) => {
+  if (!data) return;
+
+  totalSeconds = data.totalSeconds;
+  isRunning = Boolean(data.isRunning);
+  renderTimer(data.timeString, data.isRed);
+});
 
 window.electronAPI.onFromMain("video-ended", () => {
   // Check if game started
   if (startTimerAfterVideo) {
     console.log("Video finished. Now starting timer.");
-    toggleTimer();
+    sendTimerCommand("start");
     document.getElementById("play-btn-video").textContent = "▶️";
     startTimerAfterVideo = false;
   }
@@ -28,72 +64,24 @@ document
     }
   });
 
-function updateDisplay() {
-  const timer = document.getElementById("timer");
-
-  let absSeconds = Math.abs(totalSeconds);
-  const minutes = Math.floor(absSeconds / 60);
-  const seconds = absSeconds % 60;
-  const prefix = totalSeconds < 0 ? "-" : "";
-
-  const timeString = `${prefix}${String(minutes).padStart(2, "0")}:${String(
-    seconds
-  ).padStart(2, "0")}`;
-
-  const isRed = totalSeconds < 0 || totalSeconds < 5 * 60;
-  if (isRed) {
-    timer.classList.add("red");
-  } else {
-    timer.classList.remove("red");
-  }
-
-  timer.textContent = timeString;
-  // Send both time and red flag to second window
-  window.electronAPI.sendToMain("timer-update", { timeString, isRed });
-}
-
-function startTimer() {
-  if (timerInterval) return;
-
-  timerInterval = setInterval(() => {
-    totalSeconds--;
-    updateDisplay();
-  }, 1000);
-}
-
-function pauseTimer() {
-  clearInterval(timerInterval);
-  timerInterval = null;
-}
-
+// Kept under their original names so clues_section/clues.js (startGame /
+// stopGame) keeps calling them unchanged - they just send commands now.
 function toggleTimer() {
-  if (isRunning) {
-    pauseTimer();
-    document.getElementById("playPause").textContent = "▶️";
-  } else {
-    startTimer();
-    document.getElementById("playPause").textContent = "⏸️";
-  }
-  isRunning = !isRunning;
+  sendTimerCommand("toggle");
 }
 
 function resetTimer() {
-  pauseTimer();
-  isRunning = false;
-  totalSeconds = 60 * 60;
-  updateDisplay();
-  document.getElementById("playPause").textContent = "▶️";
+  sendTimerCommand("reset");
 }
 
 function addMinute() {
-  totalSeconds += 60;
-  updateDisplay();
+  sendTimerCommand("add", { seconds: 60 });
 }
 
 function removeMinute() {
-  totalSeconds -= 60;
-  updateDisplay();
+  sendTimerCommand("subtract", { seconds: 60 });
 }
 
-// Initial display
-updateDisplay();
+// Initial paint only. The server pushes this room's real clock as soon as the
+// connection is up, which overwrites whatever is drawn here.
+renderTimer("60:00", false);

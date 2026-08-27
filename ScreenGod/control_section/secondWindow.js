@@ -6,6 +6,18 @@ const secondVideo = document.getElementById("second-video");
 
 let endTextTimeout; // To track and cancel previous timeout
 
+// When this page is embedded as the control panel's preview it must stay
+// silent - otherwise the room's video audio would play out of the operator's
+// machine as well as the room. `muted` is forced on every play, since the
+// volume handlers below reassign `volume` from the room's config.
+const IS_PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
+if (IS_PREVIEW) {
+  secondVideo.muted = true;
+  secondVideo.addEventListener("play", () => {
+    secondVideo.muted = true;
+  });
+}
+
 window.electronAPI.onFromMain("update-timer", ({ timeString, isRed }) => {
   const timer = document.getElementById("timer");
   timer.textContent = timeString;

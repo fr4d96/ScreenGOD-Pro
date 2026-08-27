@@ -3,17 +3,26 @@ const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
 
-const { saveClues, readClues, saveDateTimes, loadConfig, updateConfig } = require("../fileManager.js");
 const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const displayHub = require("./displayHub.js");
+const roomRegistry = require("./roomRegistry.js");
+const roomTimer = require("./roomTimer.js");
 
-// Phase 1: proves the HTTP+WebSocket transport works, running ALONGSIDE the
-// existing Electron IPC path (not replacing it). Binds to localhost only -
-// no authentication yet. See PLAN.md Phase 1 for the full design and the
-// hard requirement to add auth before any LAN/remote rollout.
+// Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
+// Electron IPC path (not replacing it). Binds to localhost only - no
+// authentication yet. See PLAN.md Phase 4 for the hard requirement to add
+// auth before any LAN/remote rollout.
+//
+// PLAN.md Phase 2: every request and every socket is now scoped to a room.
+// - HTTP media URLs are /media/<roomId>/<path>, resolved inside that room's
+//   own folder (rooms are fully isolated - see server/room.js).
+// - WS clients declare their room at connect time (?room=<id>), and may
+//   override it per message via a `room` field on the envelope.
+// - Clients that send no room at all fall back to the active room, so Phase 1
+//   clients keep working unchanged.
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -35,7 +44,13 @@ const MIME_TYPES = {
 // Only these root-level files and top-level directories are servable -
 // deliberately not a generic static server over the whole app folder
 // (which would also expose node_modules, package.json, .env, etc).
-const STATIC_ROOT_FILES = ["index.html", "secondWindow.html", "haAutomiser.html", "webShim.js"];
+const STATIC_ROOT_FILES = [
+  "index.html",
+  "secondWindow.html",
+  "haAutomiser.html",
+  "rooms.html",
+  "webShim.js",
+];
 const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation"];
 
 function resolveStaticFile(appRootPath, urlPath) {
@@ -52,23 +67,36 @@ function resolveStaticFile(appRootPath, urlPath) {
   return resolved;
 }
 
-function resolveMediaFile(dataFolderPath, urlPath) {
-  let rel = decodeURIComponent(urlPath.split("?")[0]).replace(/^\/media\/?/, "");
+// /media/<roomId>/<relative path> -> absolute path inside that room's folder.
+// Returns null for an unknown room or anything that escapes the room folder.
+function resolveMediaFile(urlPath) {
+  const rel = decodeURIComponent(urlPath.split("?")[0]).replace(/^\/media\/?/, "");
   if (!rel) return null;
 
-  const resolved = path.join(dataFolderPath, rel);
-  if (!resolved.startsWith(dataFolderPath + path.sep)) return null; // path traversal guard
+  const segments = rel.split("/");
+  const roomId = segments.shift();
+  const room = roomRegistry.getRoom(roomId);
+  if (!room) return null;
+
+  const relativePath = segments.join("/");
+  if (!relativePath) return null;
+
+  const resolved = path.join(room.folderPath, relativePath);
+  if (!resolved.startsWith(room.folderPath + path.sep)) return null; // path traversal guard
   return resolved;
 }
 
-function mediaUrlToAbsolute(mediaUrl, dataFolderPath) {
+function mediaUrlToAbsolute(mediaUrl, room) {
   const rel = decodeURIComponent(String(mediaUrl).replace(/^\/media\//, ""));
-  return path.join(dataFolderPath, rel);
+  const segments = rel.split("/");
+  // Tolerate both "/media/<roomId>/x.png" and a bare "x.png".
+  if (segments[0] === room.id) segments.shift();
+  return path.join(room.folderPath, segments.join("/"));
 }
 
-function absoluteToMediaUrl(absolutePath, dataFolderPath) {
-  const rel = path.relative(dataFolderPath, absolutePath).replace(/\\/g, "/");
-  return `/media/${rel}`;
+function absoluteToMediaUrl(absolutePath, room) {
+  const rel = path.relative(room.folderPath, absolutePath).replace(/\\/g, "/");
+  return `/media/${room.id}/${rel}`;
 }
 
 function serveFile(res, absolutePath) {
@@ -86,10 +114,10 @@ function serveFile(res, absolutePath) {
   });
 }
 
-function handleHttpRequest(req, res, { appRootPath, getDataFolderPath }) {
+function handleHttpRequest(req, res, { appRootPath }) {
   const urlPath = req.url || "/";
 
-  const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(getDataFolderPath(), urlPath) : null;
+  const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
   if (mediaPath) return serveFile(res, mediaPath);
 
   const staticPath = resolveStaticFile(appRootPath, urlPath);
@@ -100,62 +128,50 @@ function handleHttpRequest(req, res, { appRootPath, getDataFolderPath }) {
 }
 
 // Request/response style handlers (today's ipcRenderer.invoke channels).
-// Bodies here reuse the same underlying functions the Electron IPC path
-// uses (fileManager/thumbnailLoader/ipc-module exports) rather than
-// reimplementing the logic.
-function buildInvokeHandlers({ getDataFolderPath, getHaClient }) {
+// Each receives the resolved Room as its final argument, so the same handler
+// serves any room without duplicating logic.
+function buildInvokeHandlers({ getHaClient }) {
   return {
-    "get-clues": async () => readClues(),
+    "get-clues": async (room) => room.readClues(),
 
-    "get-data-folder-path": async () => "/media",
+    // Room-scoped media base. Renderer code that joins this with a relative
+    // path keeps working unchanged - it just resolves into the room now.
+    "get-data-folder-path": async (room) => `/media/${room.id}`,
 
-    "get-thumbnail-path": async (mediaPath) => {
-      const dataFolderPath = getDataFolderPath();
-      const absoluteImagePath = mediaUrlToAbsolute(mediaPath, dataFolderPath);
-      const thumbAbsolute = await getOrCreateThumbnail(absoluteImagePath);
-      return absoluteToMediaUrl(thumbAbsolute, dataFolderPath);
+    "get-thumbnail-path": async (room, mediaPath) => {
+      const absoluteImagePath = mediaUrlToAbsolute(mediaPath, room);
+      const thumbAbsolute = await getOrCreateThumbnail(absoluteImagePath, room);
+      return absoluteToMediaUrl(thumbAbsolute, room);
     },
 
-    "save-times": async (start, end, time) => {
-      saveDateTimes(start, end, time);
+    "save-times": async (room, start, end, time) => {
+      room.saveDateTimes(start, end, time);
     },
 
-    "load-config": async () =>
-      mediaHandlers.resolveMediaConfig((relativePath) => `/media/${relativePath.replace(/\\/g, "/")}`),
+    "load-config": async (room) =>
+      mediaHandlers.resolveMediaConfig(
+        (relativePath) => `/media/${room.id}/${relativePath.replace(/\\/g, "/")}`,
+        room
+      ),
 
-    "load-ha-links": async () => {
+    "load-ha-links": async (room) => room.loadHaLinks(),
+
+    "save-ha-links": async (room, links) => {
       try {
-        const haLinksPath = haHandlers.getHALinksPath();
-        if (fs.existsSync(haLinksPath)) {
-          return JSON.parse(fs.readFileSync(haLinksPath, "utf8"));
-        }
-        return [];
-      } catch (error) {
-        console.error("Error loading HA links:", error);
-        return [];
-      }
-    },
-
-    "save-ha-links": async (links) => {
-      try {
-        const haLinksPath = haHandlers.getHALinksPath();
-        fs.writeFileSync(haLinksPath, JSON.stringify(links, null, 2), "utf8");
-        haHandlers.setupHAEventListeners(links, getHaClient());
+        room.saveHaLinks(links);
+        haHandlers.setupHAEventListeners(links, getHaClient(), room);
         return { success: true };
       } catch (error) {
-        console.error("Error saving HA links:", error);
+        console.error(`[room:${room.id}] Error saving HA links:`, error);
         return { success: false, error: error.message };
       }
     },
 
-    "get-ha-links-file": async () => {
-      const config = loadConfig();
-      return config.haLinksFile || "ha-links.json";
-    },
+    "get-ha-links-file": async (room) => room.loadConfig().haLinksFile || "ha-links.json",
 
     "get-ha-entities": async () => haHandlers.getHaEntities(getHaClient()),
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
-    "get-containers": async () => clueHandlers.getContainers(),
+    "get-containers": async (room) => clueHandlers.getContainers(room),
 
     "dialog:openImage": async () => {
       console.warn(
@@ -164,47 +180,167 @@ function buildInvokeHandlers({ getDataFolderPath, getHaClient }) {
       );
       return null;
     },
+
+    // ---- room registry / admin surface (PLAN.md Phase 2) ------------------
+
+    "list-rooms": async () => ({
+      activeRoomId: roomRegistry.getActiveRoom().id,
+      rooms: roomRegistry.listRooms().map((room) => room.toJSON()),
+    }),
+
+    "create-room": async (room, name) => {
+      try {
+        const created = roomRegistry.createRoom(name);
+        return { success: true, room: created.toJSON() };
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
+
+    "set-active-room": async (room, roomId) => {
+      const activated = roomRegistry.setActiveRoom(roomId);
+      if (!activated) return { success: false, error: `Unknown room: ${roomId}` };
+      return { success: true, room: activated.toJSON() };
+    },
+
+    // Clue files available to assign: any .json in the room's folder that
+    // isn't the room's own config or its HA links file.
+    "list-clue-files": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return [];
+
+      const haLinksFile = target.loadConfig().haLinksFile || "ha-links.json";
+      try {
+        return fs
+          .readdirSync(target.folderPath)
+          .filter((entry) => entry.toLowerCase().endsWith(".json"))
+          .filter((entry) => entry !== "config.json" && entry !== haLinksFile);
+      } catch (error) {
+        console.error(`[room:${target.id}] Error listing clue files:`, error);
+        return [];
+      }
+    },
+
+    "assign-clue-file": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      // Must be a plain file name inside the room folder - never a path.
+      if (!fileName || fileName.includes("/") || fileName.includes("\\")) {
+        return { success: false, error: "Invalid clue file name" };
+      }
+      if (!fs.existsSync(path.join(target.folderPath, fileName))) {
+        return { success: false, error: `No such file in room folder: ${fileName}` };
+      }
+
+      target.updateConfig("lastOpenedFile", fileName);
+      return { success: true, room: target.toJSON() };
+    },
+
+    "create-clue-file": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      if (!fileName || fileName.includes("/") || fileName.includes("\\")) {
+        return { success: false, error: "Invalid clue file name" };
+      }
+
+      const safeName = fileName.toLowerCase().endsWith(".json") ? fileName : `${fileName}.json`;
+      const fullPath = path.join(target.folderPath, safeName);
+      if (fs.existsSync(fullPath)) {
+        return { success: false, error: `${safeName} already exists` };
+      }
+
+      fs.writeFileSync(fullPath, "[]", "utf8");
+      target.updateConfig("lastOpenedFile", safeName);
+      return { success: true, fileName: safeName, room: target.toJSON() };
+    },
   };
 }
 
 // Fire-and-forget handlers (today's ipcRenderer.send channels). `ctx.reply`
 // sends an event back to just the client that sent the message (mirrors
-// ipcMain.on's `event.reply`).
+// ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
   return {
     "save-clues": (collection, ctx) => {
-      saveClues(collection);
+      ctx.room.saveClues(collection);
       ctx.reply("clues-saved", "Clues saved successfully!");
     },
-    "timer-update": (data) => displayHub.toDisplay("update-timer", data),
-    "to-second-window": ({ channel, data }) => displayHub.toDisplay(channel, data),
-    "to-main-window": ({ channel, data }) => displayHub.toControl(channel, data),
-    "send-clue": (clueObject) => displayHub.toDisplay("display-clue", clueObject),
-    "save-volumes": (volumes) => {
+    // The room clock is owned by the server (server/roomTimer.js). Control
+    // clients send actions; they no longer report time. The old
+    // "timer-update" channel is deliberately gone - a client that still sent
+    // it would be trying to overwrite a running game's state.
+    "timer-command": ({ action, ...payload } = {}, ctx) =>
+      roomTimer.command(ctx.room, action, payload),
+    "to-second-window": ({ channel, data }, ctx) => displayHub.toDisplay(channel, data, ctx.room),
+    "to-main-window": ({ channel, data }, ctx) => displayHub.toControl(channel, data, ctx.room),
+    // Clue state is owned by the room, not by a control page. Controls send
+    // the whole selection; the server stores it, renders it to the displays
+    // and mirrors it to every OTHER control so they stay in step.
+    "clue-state": (state, ctx) => {
+      const room = ctx.room;
+      room.gameState = {
+        clue: (state && state.clue) || null,
+        controlClue: (state && state.controlClue) || null,
+        clickedClueId: (state && state.clickedClueId) || null,
+        shownClueIds: Array.isArray(state && state.shownClueIds) ? state.shownClueIds : [],
+      };
+
+      displayHub.toDisplay("display-clue", room.gameState.clue, room);
+      displayHub.toControl("clue-state", room.gameState, room);
+    },
+    "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
-      updateConfig("volume_music", volume_music);
-      updateConfig("volume_sound", volume_sound);
-      updateConfig("volume_video", volume_video);
-      console.log("Volume levels updated in config:", volumes);
+      ctx.room.updateConfig("volume_music", volume_music);
+      ctx.room.updateConfig("volume_sound", volume_sound);
+      ctx.room.updateConfig("volume_video", volume_video);
+      console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
   };
 }
 
-function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient }) {
-  const invokeHandlers = buildInvokeHandlers({ getDataFolderPath, getHaClient });
+function startLocalServer({ port, appRootPath, getHaClient }) {
+  const invokeHandlers = buildInvokeHandlers({ getHaClient });
   const eventHandlers = buildEventHandlers();
 
   const httpServer = http.createServer((req, res) =>
-    handleHttpRequest(req, res, { appRootPath, getDataFolderPath })
+    handleHttpRequest(req, res, { appRootPath })
   );
 
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
 
   wss.on("connection", (ws, req) => {
     const url = new URL(req.url, "http://localhost");
-    const role = url.searchParams.get("role") === "display" ? "display" : "control";
-    displayHub.registerWsClient(ws, role);
-    console.log(`[localServer] WS client connected (role: ${role})`);
+    const requestedRole = url.searchParams.get("role");
+    const role =
+      requestedRole === "display"
+        ? "display"
+        : requestedRole === "preview"
+        ? "preview"
+        : "control";
+    const requestedRoomId = url.searchParams.get("room");
+
+    const room = roomRegistry.resolveRoom(requestedRoomId);
+    if (!room) {
+      console.warn(`[localServer] Rejecting WS client for unknown room: ${requestedRoomId}`);
+      ws.close(4004, `Unknown room: ${requestedRoomId}`);
+      return;
+    }
+
+    displayHub.registerWsClient(ws, role, room);
+    console.log(`[localServer] WS client connected (role: ${role}, room: ${room.id})`);
+
+    // Hand the newcomer the room's real state straight away, so a page opened
+    // mid-game shows the running clock and the clue already on the display
+    // instead of a fresh 60:00 and a blank board.
+    roomTimer.sendCurrentState(ws, room);
+    if (role === "control") {
+      displayHub.sendEventToClient(ws, "clue-state", room.gameState);
+    } else {
+      // Displays and previews alike render the clue, not the control state.
+      displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
+    }
 
     ws.on("message", async (raw) => {
       let msg;
@@ -215,6 +351,10 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient })
         return;
       }
 
+      // A message may target a different room than the socket's default -
+      // the admin page uses this to act on rooms it isn't connected to.
+      const msgRoom = msg.room ? roomRegistry.getRoom(msg.room) : room;
+
       if (msg.type === "invoke") {
         const handler = invokeHandlers[msg.channel];
         let ok = true;
@@ -222,7 +362,8 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient })
         let error;
         try {
           if (!handler) throw new Error(`Unknown channel: ${msg.channel}`);
-          result = await handler(...(msg.args || []));
+          if (!msgRoom) throw new Error(`Unknown room: ${msg.room}`);
+          result = await handler(msgRoom, ...(msg.args || []));
         } catch (err) {
           ok = false;
           error = err.message;
@@ -230,17 +371,24 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient })
         ws.send(JSON.stringify({ type: "invoke-reply", id: msg.id, ok, result, error }));
       } else if (msg.type === "event") {
         const handler = eventHandlers[msg.channel];
-        if (handler) {
-          handler(msg.data, { reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data) });
-        } else {
+        if (!handler) {
           console.warn(`[localServer] Unknown event channel: ${msg.channel}`);
+          return;
         }
+        if (!msgRoom) {
+          console.warn(`[localServer] Event for unknown room: ${msg.room}`);
+          return;
+        }
+        handler(msg.data, {
+          room: msgRoom,
+          reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data),
+        });
       }
     });
   });
 
-  // Bind explicitly to loopback only - Phase 1 has no authentication, so
-  // this must not be reachable from the LAN yet (see PLAN.md Phase 4).
+  // Bind explicitly to loopback only - Phase 2 still has no authentication,
+  // so this must not be reachable from the LAN yet (see PLAN.md Phase 4).
   httpServer.listen(port, "127.0.0.1", () => {
     console.log(`[localServer] Listening on http://localhost:${port}`);
   });
@@ -250,6 +398,9 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient })
     wss,
     stop: () =>
       new Promise((resolve) => {
+        // Clear any running room clocks first - a stray interval would keep
+        // the process alive after the server closed.
+        roomTimer.stopAll(roomRegistry.listRooms());
         wss.close(() => httpServer.close(resolve));
       }),
   };

@@ -1,25 +1,31 @@
-const fs = require("fs");
-const path = require("path");
-const { loadConfig } = require("../fileManager.js");
-const { getDataFolderPath } = require("../path.js");
+const roomRegistry = require("../server/roomRegistry.js");
 
-// Resolves the currently configured Home Assistant links file inside the data folder
-function getHALinksPath() {
-  const config = loadConfig();
-  const fileName = config.haLinksFile || "ha-links.json";
-  return path.join(getDataFolderPath(), fileName);
+// Resolves the configured Home Assistant links file inside a room's folder.
+// PLAN.md Phase 2: each room has its own links file, so this takes a room
+// (defaulting to the active room for the Electron IPC path).
+function getHALinksPath(room) {
+  return (room || roomRegistry.getActiveRoom()).haLinksPath;
 }
 
-// Stores the active links so the main-process HA event listener can match
-// incoming state changes against them. Kept as a `global` for now (same as
-// before this module split) — becomes per-room in the multi-room phase.
-function setupHAEventListeners(links, haClient) {
+// Stores the room's active links so the main-process HA event listener can
+// match incoming state changes against them.
+//
+// PLAN.md Phase 2: this used to write a single `global.haLinks`, which meant
+// every room shared one flat list and an HA trigger fired everywhere. Links
+// now live on the Room itself, and main.js's dispatcher walks the rooms to
+// find which ones actually care about a given entity.
+function setupHAEventListeners(links, haClient, room) {
+  const target = room || roomRegistry.getActiveRoom();
+
   if (!haClient || !haClient.isAuthenticated) {
     console.log("HA Client not connected, skipping event listener setup");
+    // Still record the links so they take effect once HA authenticates.
+    target.haLinks = links;
     return;
   }
-  console.log("Setting up HA event listeners for", links.length, "links");
-  global.haLinks = links;
+
+  console.log(`[room:${target.id}] Setting up HA event listeners for`, links.length, "links");
+  target.haLinks = links;
 }
 
 // Determine possible states based on entity type
@@ -64,31 +70,18 @@ function getPossibleStates(entityState) {
 // asynchronously in app.whenReady(), after this module is registered.
 function register(ipcMain, { getHaClient }) {
   ipcMain.handle("load-ha-links", () => {
-    try {
-      const haLinksPath = getHALinksPath();
-      console.log("Loading HA links from:", haLinksPath);
-
-      if (fs.existsSync(haLinksPath)) {
-        const data = fs.readFileSync(haLinksPath, "utf8");
-        return JSON.parse(data);
-      }
-
-      console.log("No HA links file found, returning empty array");
-      return [];
-    } catch (error) {
-      console.error("Error loading HA links:", error);
-      return [];
-    }
+    const room = roomRegistry.getActiveRoom();
+    console.log(`[room:${room.id}] Loading HA links from:`, room.haLinksPath);
+    return room.loadHaLinks();
   });
 
   ipcMain.handle("save-ha-links", (event, links) => {
     try {
-      const haLinksPath = getHALinksPath();
-      console.log("Saving HA links to:", haLinksPath);
+      const room = roomRegistry.getActiveRoom();
+      console.log(`[room:${room.id}] Saving HA links to:`, room.haLinksPath);
 
-      fs.writeFileSync(haLinksPath, JSON.stringify(links, null, 2), "utf8");
-      console.log("HA links saved successfully");
-      setupHAEventListeners(links, getHaClient());
+      room.saveHaLinks(links);
+      setupHAEventListeners(links, getHaClient(), room);
       return { success: true };
     } catch (error) {
       console.error("Error saving HA links:", error);
@@ -97,8 +90,7 @@ function register(ipcMain, { getHaClient }) {
   });
 
   ipcMain.handle("get-ha-links-file", () => {
-    const config = loadConfig();
-    return config.haLinksFile || "ha-links.json";
+    return roomRegistry.getActiveRoom().loadConfig().haLinksFile || "ha-links.json";
   });
 
   ipcMain.handle("get-ha-entities", () => getHaEntities(getHaClient()));

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, desktopCapturer } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("clueAPI", {
   saveClues: (collection) => ipcRenderer.send("save-clues", collection),
@@ -10,15 +10,12 @@ contextBridge.exposeInMainWorld("clueAPI", {
     ipcRenderer.invoke("get-thumbnail-path", fullImagePath),
 });
 
-contextBridge.exposeInMainWorld("screenAPI", {
-  getSources: async () => {
-    return await desktopCapturer.getSources({ types: ["screen"] });
-  },
-});
-
 contextBridge.exposeInMainWorld("electronAPI", {
   openImageDialog: () => ipcRenderer.invoke("dialog:openImage"),
   sendToMain: (channel, data) => ipcRenderer.send(channel, data),
+  // Electron loads these pages from disk, so the renderer needs to be told
+  // where the local HTTP server is (used by the display preview iframe).
+  getServerOrigin: () => ipcRenderer.invoke("get-server-origin"),
   onFromMain: (channel, callback) =>
     ipcRenderer.on(channel, (event, data) => callback(data)),
   sendToSecondWindow: (channel, data) => {

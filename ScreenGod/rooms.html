@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Screen Human - Rooms</title>
+    <style>
+      :root {
+        --bg: #121111;
+        --panel: #1e1e1e;
+        --panel-2: #262626;
+        --border: #3a3a3a;
+        --text: #f2f2f2;
+        --muted: #9a9a9a;
+        --accent: #3b82f6;
+        --green: #3fa45b;
+        --red: #c0392b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      .sub { color: var(--muted); margin-bottom: 24px; font-size: 14px; }
+      .bar {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+      }
+      input[type="text"] {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 12px;
+        border-radius: 4px;
+        min-width: 220px;
+        font-size: 14px;
+      }
+      button {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 14px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      button:hover { background: #333; }
+      button.primary { background: var(--accent); border-color: var(--accent); }
+      button.primary:hover { filter: brightness(1.1); }
+      .rooms { display: grid; gap: 14px; }
+      .room {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 16px 18px;
+      }
+      .room.active { border-color: var(--green); }
+      .room-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .room-name { font-size: 18px; font-weight: bold; }
+      .room-id { color: var(--muted); font-size: 13px; font-family: monospace; }
+      .badge {
+        background: var(--green);
+        color: #fff;
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 10px;
+        text-transform: uppercase;
+      }
+      .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+      .meta strong { color: var(--text); font-weight: normal; }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 8px 10px;
+        border-radius: 4px;
+        font-size: 14px;
+        min-width: 180px;
+      }
+      a.link {
+        color: var(--accent);
+        text-decoration: none;
+        font-size: 13px;
+        border: 1px solid var(--border);
+        padding: 8px 12px;
+        border-radius: 4px;
+      }
+      a.link:hover { background: var(--panel-2); }
+      /* Progress bar. The track is one hour; .bar-overflow deliberately sits
+         past the track's right edge so overtime visibly spills over. */
+      .bar-wrap { margin: 4px 0 12px; padding-right: 28%; }
+      .bar-track {
+        position: relative;
+        height: 10px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        overflow: visible;
+      }
+      .bar-fill {
+        position: absolute;
+        left: 0; top: 0; bottom: 0;
+        background: var(--green);
+        border-radius: 5px 0 0 5px;
+        transition: width 0.5s linear;
+      }
+      .bar-fill.warn { background: #d99a2b; }
+      .bar-fill.over { background: var(--red); border-radius: 5px 0 0 5px; }
+      .bar-overflow {
+        position: absolute;
+        left: 100%; top: -2px; bottom: -2px;
+        background: repeating-linear-gradient(
+          45deg, var(--red), var(--red) 4px, #8e2318 4px, #8e2318 8px
+        );
+        border-radius: 0 5px 5px 0;
+        transition: width 0.5s linear;
+      }
+      .bar-label {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .bar-label .over-text { color: #ff7a6b; font-weight: bold; }
+      .bar-label .paused-text { color: #d99a2b; }
+      .idle { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+
+      dialog#ask {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 20px 22px;
+        max-width: 520px;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      dialog#ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+      dialog#ask h2 { margin: 0 0 12px; font-size: 18px; }
+      dialog#ask p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #d8d8d8; }
+      dialog#ask p.warn {
+        color: #ffb3a8;
+        font-weight: bold;
+        border-left: 3px solid var(--red);
+        padding-left: 10px;
+      }
+      dialog#ask input {
+        width: 100%;
+        margin: 4px 0 12px;
+      }
+      .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+      .offline {
+        border: 1px solid #7a3b34;
+        background: #2a1c1a;
+        color: #ffb3a8;
+        padding: 12px 14px;
+        border-radius: 6px;
+        margin-bottom: 18px;
+        font-size: 14px;
+      }
+      .offline button { margin-left: 6px; }
+
+      button.danger { border-color: #7a3b34; color: #ffb3a8; }
+      button.danger:hover { background: #3a2320; }
+
+      #status {
+        margin-top: 18px;
+        font-size: 13px;
+        color: var(--muted);
+        min-height: 18px;
+      }
+      #status.error { color: #ff7a6b; }
+      #status.ok { color: #7ddc9a; }
+    </style>
+  </head>
+  <body>
+    <h1>Rooms</h1>
+    <div class="sub">
+      Each room owns its own folder under <code>data/rooms/</code> - config, clue
+      files, media and Home Assistant links are fully isolated per room.
+    </div>
+
+    <div class="bar">
+      <input type="text" id="new-room-name" placeholder="New room name (e.g. Pirate Ship)" />
+      <button class="primary" id="create-room">Create room</button>
+      <button id="refresh">Refresh</button>
+    </div>
+
+    <div class="offline" id="offline" hidden>
+      <strong>Not connected to ScreenGod.</strong>
+      The app does not appear to be running, so nothing on this page can take
+      effect. Start it, then
+      <button id="retry">reload this page</button>.
+    </div>
+
+    <div class="rooms" id="rooms"></div>
+    <div id="status"></div>
+
+    <!-- In-page dialog rather than window.confirm()/prompt(): native dialogs
+         are suppressed in some embedded browser contexts, where confirm()
+         returns false immediately and the action silently never runs. -->
+    <dialog id="ask">
+      <h2 id="ask-title"></h2>
+      <div id="ask-body"></div>
+      <input type="text" id="ask-input" hidden />
+      <div class="ask-actions">
+        <button id="ask-cancel">Cancel</button>
+        <button id="ask-ok" class="danger">Confirm</button>
+      </div>
+    </dialog>
+
+    <script>
+      // Minimal WebSocket client speaking the same envelope as webShim.js.
+      // Kept separate from webShim on purpose: this page administers rooms
+      // rather than acting as a control/display client for one of them.
+      const ws = new WebSocket(`ws://${location.host}/ws?role=control`);
+      const pending = new Map();
+      let nextId = 0;
+
+      // Reject rather than hang if the app is not running. Previously this
+      // promise simply never settled, so every button silently did nothing and
+      // the page looked like it had ignored the click.
+      const ready = new Promise((resolve, reject) => {
+        ws.addEventListener("open", resolve);
+        ws.addEventListener("error", () => reject(new Error(OFFLINE_MESSAGE)));
+        ws.addEventListener("close", () => reject(new Error(OFFLINE_MESSAGE)));
+      });
+      ready.catch(() => showOffline());
+
+      ws.addEventListener("message", (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type !== "invoke-reply") return;
+        const entry = pending.get(msg.id);
+        if (!entry) return;
+        pending.delete(msg.id);
+        msg.ok ? entry.resolve(msg.result) : entry.reject(new Error(msg.error));
+      });
+
+      ws.addEventListener("close", () => showOffline());
+
+      const OFFLINE_MESSAGE =
+        "Not connected to ScreenGod - the app does not appear to be running.";
+
+      function showOffline() {
+        const banner = document.getElementById("offline");
+        if (banner) banner.hidden = false;
+      }
+
+      function invoke(channel, ...args) {
+        // A closed socket must fail immediately and visibly, not queue forever.
+        if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
+          showOffline();
+          return Promise.reject(new Error(OFFLINE_MESSAGE));
+        }
+
+        return ready.then(
+          () =>
+            new Promise((resolve, reject) => {
+              const id = `a${nextId++}`;
+              pending.set(id, { resolve, reject });
+              ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
+            })
+        );
+      }
+
+      // Promise-based replacement for confirm()/prompt(). Resolves to false /
+      // null on cancel, true / the entered text on confirm.
+      function ask({ title, paragraphs = [], okLabel = "Confirm", input }) {
+        return new Promise((resolve) => {
+          const dlg = document.getElementById("ask");
+          const body = document.getElementById("ask-body");
+          const field = document.getElementById("ask-input");
+          const ok = document.getElementById("ask-ok");
+          const cancel = document.getElementById("ask-cancel");
+
+          document.getElementById("ask-title").textContent = title;
+          body.textContent = "";
+          for (const para of paragraphs) {
+            const node = document.createElement("p");
+            if (typeof para === "string") {
+              node.textContent = para;
+            } else {
+              node.textContent = para.text;
+              if (para.warn) node.className = "warn";
+            }
+            body.append(node);
+          }
+
+          field.hidden = !input;
+          if (input) {
+            field.value = input.value || "";
+            field.placeholder = input.placeholder || "";
+          }
+
+          ok.textContent = okLabel;
+
+          const finish = (value) => {
+            ok.onclick = null;
+            cancel.onclick = null;
+            dlg.onclose = null;
+            dlg.close();
+            resolve(value);
+          };
+
+          ok.onclick = () => finish(input ? field.value.trim() || null : true);
+          cancel.onclick = () => finish(input ? null : false);
+          // Esc closes the dialog without going through the buttons.
+          dlg.onclose = () => resolve(input ? null : false);
+
+          dlg.showModal();
+          if (input) field.focus();
+        });
+      }
+
+      // Any handler that talks to the server goes through this, so a failure
+      // (most often "the app isn't running") is reported instead of becoming a
+      // silent unhandled rejection.
+      function guard(fn) {
+        return async (...args) => {
+          try {
+            await fn(...args);
+          } catch (err) {
+            setStatus(err.message, "error");
+          }
+        };
+      }
+
+      function setStatus(text, kind) {
+        const el = document.getElementById("status");
+        el.textContent = text;
+        el.className = kind || "";
+      }
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      const ROOM_DURATION_FALLBACK = 60 * 60;
+      // Elements that the 1s tick refreshes in place. Rebuilding whole cards
+      // every second would reset the clue-file dropdowns mid-selection.
+      const dynamic = new Map();
+
+      function fmt(totalSeconds) {
+        const abs = Math.abs(Math.round(totalSeconds));
+        const m = Math.floor(abs / 60);
+        const sec = abs % 60;
+        return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+      }
+
+      function renderMeta(meta, room) {
+        meta.textContent = "";
+        meta.append(document.createTextNode("Clue file: "));
+        meta.append(el("strong", null, room.clueFile || "none assigned"));
+        meta.append(
+          document.createTextNode(
+            ` · ${room.controlClients} control / ${room.displayClients} display client(s) connected`
+          )
+        );
+      }
+
+      function renderProgress(slot, room) {
+        const duration = room.durationSeconds || ROOM_DURATION_FALLBACK;
+        const timer = room.timer;
+        const remaining = timer ? timer.totalSeconds : duration;
+        const elapsed = Math.max(0, duration - remaining);
+
+        slot.textContent = "";
+
+        // Nothing to show for a room that has never started (or was reset).
+        if (!timer || (!timer.isRunning && elapsed <= 0)) {
+          slot.append(el("div", "idle", "Not running"));
+          return;
+        }
+
+        const overtime = remaining < 0 ? -remaining : 0;
+        const pct = Math.min(100, (elapsed / duration) * 100);
+        // Cap how far the spill can reach so a long overtime can't blow out
+        // the card; the number beside it stays exact.
+        const overflowPct = overtime > 0 ? Math.min(25, (overtime / duration) * 100) : 0;
+
+        const wrap = el("div", "bar-wrap");
+        const track = el("div", "bar-track");
+
+        const fill = el("div", "bar-fill");
+        fill.style.width = `${pct}%`;
+        if (overtime > 0) fill.classList.add("over");
+        else if (timer.isRed) fill.classList.add("warn");
+        track.append(fill);
+
+        if (overflowPct > 0) {
+          const over = el("div", "bar-overflow");
+          over.style.width = `${overflowPct}%`;
+          track.append(over);
+        }
+
+        wrap.append(track);
+
+        const label = el("div", "bar-label");
+        label.append(el("span", null, `${fmt(elapsed)} elapsed of ${fmt(duration)}`));
+
+        const right = el("span");
+        if (overtime > 0) {
+          right.className = "over-text";
+          right.textContent = `+${fmt(overtime)} OVERTIME`;
+        } else if (!timer.isRunning) {
+          right.className = "paused-text";
+          right.textContent = `${fmt(remaining)} left · paused`;
+        } else {
+          right.textContent = `${fmt(remaining)} left`;
+        }
+        label.append(right);
+
+        // A running room with no control client means the operator's page
+        // went away - the bar below is the last thing it reported.
+        if (timer.isRunning && room.controlClients === 0) {
+          label.append(el("span", "over-text", "control disconnected"));
+        }
+
+        wrap.append(label);
+        slot.append(wrap);
+      }
+
+      async function render() {
+        const { rooms, activeRoomId } = await invoke("list-rooms");
+        const activeRoom = rooms.find((r) => r.id === activeRoomId);
+        const container = document.getElementById("rooms");
+        container.textContent = "";
+        dynamic.clear();
+
+        for (const room of rooms) {
+          const card = el("div", "room" + (room.id === activeRoomId ? " active" : ""));
+
+          const head = el("div", "room-head");
+          head.append(el("span", "room-name", room.name));
+          head.append(el("span", "room-id", room.id));
+          if (room.id === activeRoomId) head.append(el("span", "badge", "active"));
+          card.append(head);
+
+          const meta = el("div", "meta");
+          card.append(meta);
+          renderMeta(meta, room);
+
+          // Progress bar / idle line, rebuilt in place on every tick.
+          const progress = el("div", "progress-slot");
+          card.append(progress);
+          renderProgress(progress, room);
+
+          card.dataset.roomId = room.id;
+          dynamic.set(room.id, { meta, progress });
+
+          const row = el("div", "row");
+
+          // Assign an existing clue file from the room's own folder.
+          const select = document.createElement("select");
+          const files = await invoke("list-clue-files", room.id);
+          if (files.length === 0) {
+            const opt = document.createElement("option");
+            opt.textContent = "No .json clue files in this room folder";
+            opt.value = "";
+            select.append(opt);
+            select.disabled = true;
+          } else {
+            for (const file of files) {
+              const opt = document.createElement("option");
+              opt.value = file;
+              opt.textContent = file;
+              if (file === room.clueFile) opt.selected = true;
+              select.append(opt);
+            }
+          }
+          row.append(select);
+
+          const assign = el("button", null, "Assign");
+          assign.disabled = files.length === 0;
+          assign.onclick = guard(async () => {
+            const result = await invoke("assign-clue-file", room.id, select.value);
+            result.success
+              ? (setStatus(`Assigned ${select.value} to ${room.name}`, "ok"), render())
+              : setStatus(result.error, "error");
+          });
+          row.append(assign);
+
+          const createFile = el("button", null, "New clue file");
+          createFile.onclick = guard(async () => {
+            const name = await ask({
+              title: `New clue file for "${room.name}"`,
+              paragraphs: [
+                "Creates an empty clue file in this room's folder and assigns it.",
+              ],
+              okLabel: "Create",
+              input: { value: "clues.json", placeholder: "clues.json" },
+            });
+            if (!name) return;
+            const result = await invoke("create-clue-file", room.id, name);
+            result.success
+              ? (setStatus(`Created ${result.fileName} in ${room.name}`, "ok"), render())
+              : setStatus(result.error, "error");
+          });
+          row.append(createFile);
+
+          if (room.id !== activeRoomId) {
+            const activate = el("button", "danger", "Make active");
+            activate.title =
+              "The active room is the one this PC's local app controls.";
+
+            // Confirm first: this re-points the local machine and replaces a
+            // setting that persists across restarts, so it must not happen on
+            // a mis-click - especially mid-game.
+            activate.onclick = guard(async () => {
+              const current = activeRoom ? `"${activeRoom.name}"` : "the current room";
+
+              const paragraphs = [
+                `The active room is the one THIS computer's local app controls. ` +
+                  `This replaces the current setting (${current}) and is remembered ` +
+                  `across restarts.`,
+              ];
+
+              if (activeRoom && activeRoom.timer && activeRoom.timer.isRunning) {
+                paragraphs.push({
+                  warn: true,
+                  text:
+                    `${current} is running right now (${activeRoom.timer.timeString} ` +
+                    `on the clock). This PC's local windows will stop following it ` +
+                    `and switch to "${room.name}".`,
+                });
+              }
+
+              paragraphs.push(
+                "No room data is deleted and no running game is stopped - other " +
+                  "control pages keep working. This PC's local windows reload so " +
+                  "they pick up the new room."
+              );
+
+              const confirmed = await ask({
+                title: `Make "${room.name}" the active room on this PC?`,
+                paragraphs,
+                okLabel: "Make active",
+              });
+
+              if (!confirmed) {
+                setStatus("Active room unchanged", "");
+                return;
+              }
+
+              const result = await invoke("set-active-room", room.id);
+              result.success
+                ? (setStatus(`${room.name} is now the active room on this PC`, "ok"), render())
+                : setStatus(result.error, "error");
+            });
+            row.append(activate);
+          }
+
+          const control = el("a", "link", "Open control");
+          control.href = `/index.html?room=${encodeURIComponent(room.id)}`;
+          control.target = "_blank";
+          row.append(control);
+
+          const display = el("a", "link", "Open display");
+          display.href = `/secondWindow.html?room=${encodeURIComponent(room.id)}`;
+          display.target = "_blank";
+          row.append(display);
+
+          card.append(row);
+          container.append(card);
+        }
+      }
+
+      document.getElementById("create-room").onclick = guard(async () => {
+        const input = document.getElementById("new-room-name");
+        const name = input.value.trim();
+        if (!name) return setStatus("Enter a room name first", "error");
+
+        const result = await invoke("create-room", name);
+        if (result.success) {
+          input.value = "";
+          setStatus(`Created room "${result.room.name}" (${result.room.id})`, "ok");
+          render();
+        } else {
+          setStatus(result.error, "error");
+        }
+      });
+
+      document.getElementById("refresh").onclick = guard(() => render());
+      document.getElementById("retry").onclick = () => location.reload();
+
+      // Live refresh. Only the meta line and the progress bar are touched;
+      // a change in the set of rooms triggers a full rebuild instead.
+      async function tick() {
+        try {
+          const { rooms } = await invoke("list-rooms");
+          const ids = rooms.map((r) => r.id).sort().join(",");
+          const known = [...dynamic.keys()].sort().join(",");
+          if (ids !== known) return render();
+
+          for (const room of rooms) {
+            const slot = dynamic.get(room.id);
+            if (!slot) continue;
+            renderMeta(slot.meta, room);
+            renderProgress(slot.progress, room);
+          }
+        } catch (err) {
+          /* transient - the next tick will retry */
+        }
+      }
+
+      render()
+        .then(() => setInterval(tick, 1000))
+        .catch((err) => setStatus(err.message, "error"));
+    </script>
+  </body>
+</html>

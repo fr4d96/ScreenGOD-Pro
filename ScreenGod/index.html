@@ -12,6 +12,15 @@
     <link rel="stylesheet" href="styles/media-control.css" />
   </head>
   <body>
+    <!-- Room bar: only shown when this page is served over HTTP (i.e. opened
+         from rooms.html in a browser). Inside Electron the page is loaded
+         from disk via file://, where /rooms.html would not resolve and the
+         native menu bar is the navigation instead - so it stays hidden. -->
+    <div id="room-bar" class="room-bar hidden">
+      <a class="room-bar-back" href="/rooms.html">&#8592; Rooms</a>
+      <span class="room-bar-name" id="room-bar-name"></span>
+    </div>
+
     <!-- Everything under the Menu strip -->
     <div class="app-section">
       <!-- Top Section: Media control -->
@@ -19,14 +28,16 @@
         <!-- Left Section: Virtual Screen -->
         <div class="left-section">
           <div class="virtual-screen-section">
-            <div class="virtual-screen">
-              <video
-                id="screen-video"
-                autoplay
-                muted
-                style="width: 100%; height: 100%; object-fit: cover"
-                playsinline
-              ></video>
+            <!-- Live copy of this room's guest display. Not a screen
+                 capture: it is the real display page, receiving the same
+                 state over the same transport, scaled down. Works from any
+                 machine - see control_section/virtualscreen.js. -->
+            <div class="virtual-screen" id="preview-frame">
+              <iframe
+                id="display-preview"
+                title="Live display preview"
+                scrolling="no"
+              ></iframe>
             </div>
           </div>
           <div class="media-section">
@@ -254,6 +265,7 @@
     <!-- Tooltip div to display content -->
     <div id="tooltip" class="tooltip hidden"></div>
     <script src="webShim.js"></script>
+    <script src="control_section/roomBar.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>
