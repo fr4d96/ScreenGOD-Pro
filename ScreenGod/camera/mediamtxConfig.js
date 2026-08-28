@@ -67,13 +67,19 @@ function ensureMediaMtxDir(userDataPath) {
 // YAML generation
 // ---------------------------------------------------------------------------
 
-// Phase C1 enables only what the camera feature actually needs:
+// Only what the camera feature actually needs is enabled:
 //   - Control API      (process health + path status)
 //   - WebRTC / WHEP    (how the renderer will consume video from Phase C5)
-//   - RTSP             (how Foscam cameras will be pulled from Phase C2)
+//   - RTSP             (how Foscam cameras are pulled, Phase C2 onwards)
 // Everything else (HLS, RTMP, SRT, MoQ, playback, metrics, pprof) is off.
 //
-// `paths` is deliberately an empty map: no cameras are configured in C1.
+// `paths` is supplied by the caller. It is empty when no camera is configured;
+// in Phase C2 it carries the single `camera-test-sub` path, and from Phase C3
+// the generated `cam-<id>-sub` / `cam-<id>-main` paths.
+//
+// Path values arriving here contain the credentialed RTSP source URL. That is
+// unavoidable - MediaMTX needs it - and this file is written under userData,
+// outside the repository. It must never be logged or copied elsewhere.
 function buildConfigYaml({ paths = {} } = {}) {
   const pathsBlock = renderPathsBlock(paths);
 
@@ -142,14 +148,14 @@ pathDefaults:
   rtspTransport: tcp
 
 ###############################################
-# Paths. Empty in Phase C1 - no cameras are configured yet.
+# Paths - one entry per camera stream ScreenGod pulls.
 
 ${pathsBlock}
 `;
 }
 
-// Minimal YAML emitter for the path map. Phase C1 only ever produces an empty
-// map; the shape is here so Phase C3 has an obvious place to grow into.
+// Minimal YAML emitter for the path map: `{ name: { option: value } }`.
+// Phase C3 can feed it many cameras without changing anything here.
 function renderPathsBlock(paths) {
   const names = Object.keys(paths);
   if (names.length === 0) return "paths: {}";
@@ -200,6 +206,16 @@ function redactStreamUrl(url) {
   return url.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@]*@/, "$1***:***@");
 }
 
+// Same idea, but for text that merely *contains* URLs rather than being one -
+// notably MediaMTX's own stdout/stderr, which is forwarded into ScreenGod's log
+// and can quote a source URL back at us in an error message
+// ("failed to connect to rtsp://user:pass@host..."). Every line of MediaMTX
+// output goes through here before it is printed (Phase C2).
+function redactCredentialsInText(text) {
+  if (typeof text !== "string" || !text) return text;
+  return text.replace(/\b([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^\s/@]*@/g, "$1***:***@");
+}
+
 module.exports = {
   ENDPOINTS,
   CONTROL_API_BASE,
@@ -212,4 +228,5 @@ module.exports = {
   buildConfigYaml,
   writeConfig,
   redactStreamUrl,
+  redactCredentialsInText,
 };

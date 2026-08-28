@@ -3,16 +3,20 @@ const http = require("http");
 const { resolveMediaMtxBinary } = require("./mediamtxBinary.js");
 const mediamtxConfig = require("./mediamtxConfig.js");
 const { MediaMtxProcess } = require("./mediamtxProcess.js");
+const testCameraSource = require("./testCameraSource.js");
 
-// Phase C1 (CAMERA_PLAN.md): the single object main.js talks to for cameras.
+// Phase C1/C2 (CAMERA_PLAN.md): the single object main.js talks to for cameras.
 //
-// It orchestrates the three pieces below it and owns none of their detail:
-//   mediamtxBinary.js  - where the executable is
-//   mediamtxConfig.js  - what configuration it runs with, and where that lives
-//   mediamtxProcess.js - the child process lifecycle
+// It orchestrates the pieces below it and owns none of their detail:
+//   mediamtxBinary.js    - where the executable is
+//   mediamtxConfig.js    - what configuration it runs with, and where that lives
+//   mediamtxProcess.js   - the child process lifecycle
+//   testCameraSource.js  - TEMPORARY: which camera(s) to configure (Phase C2)
 //
-// Nothing here starts a camera. C1 brings up MediaMTX with zero paths; camera
-// configuration arrives in Phase C2/C3.
+// Phase C2 adds exactly one camera path (`camera-test-sub`) and watches the
+// Control API to report it online/offline. Phase C3 replaces
+// testCameraSource.js with a real persisted config store; the only thing that
+// changes here is the `_loadCameras()` call below.
 
 const LOG_PREFIX = "[Camera]";
 
@@ -20,6 +24,18 @@ const LOG_PREFIX = "[Camera]";
 const HEALTH_CHECK_TIMEOUT_MS = 10000;
 const HEALTH_CHECK_INTERVAL_MS = 250;
 const HEALTH_CHECK_REQUEST_TIMEOUT_MS = 2000;
+
+// How often to ask the Control API whether the configured paths are actually
+// receiving their camera. 3s is responsive enough for a Game Master console
+// without hammering the API (MediaMTX serves it on the same goroutine pool as
+// media, so a tight poll is not free).
+const PATH_POLL_INTERVAL_MS = 3000;
+
+// Grace window after the monitor starts, during which a path that has never
+// been online yet is treated as "still connecting" rather than offline. It only
+// suppresses the *first* offline announcement for a never-seen path; a camera
+// that is genuinely unreachable is reported as offline once this expires.
+const SOURCE_CONNECT_GRACE_MS = 15000;
 
 class CameraService {
   // `userDataPath`, `appRootPath`, `resourcesPath` and `packaged` are passed
@@ -41,6 +57,17 @@ class CameraService {
 
     this.startPromise = null;
     this.exitHooksInstalled = false;
+
+    // Phase C2: configured path names, and the last known online/offline state
+    // of each. Credentials live only inside `this.cameraPaths` (which goes
+    // straight into the generated YAML) and are never read back out for
+    // logging - `this.cameraDescriptions` holds the redacted form.
+    this.cameraPaths = {};
+    this.cameraDescriptions = [];
+    // pathName -> "unknown" | "online" | "offline"
+    this.pathStates = new Map();
+    this.pathPollTimer = null;
+    this.pathGraceDeadline = 0;
   }
 
   // ---- lifecycle ----------------------------------------------------------
@@ -87,10 +114,13 @@ class CameraService {
         `(${this.binary.packaged ? "packaged" : "development"}): ${this.binary.binaryPath}`
     );
 
-    // 2. Generate the config under userData (never into the app directory).
+    // 2. Work out which camera paths to configure, then generate the config
+    //    under userData (never into the app directory).
+    this._loadCameras();
+
     try {
       mediamtxConfig.ensureMediaMtxDir(this.userDataPath);
-      this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: {} });
+      this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
       console.log(`${LOG_PREFIX} MediaMTX config written to ${this.configPath}`);
     } catch (error) {
       console.error(`${LOG_PREFIX} Could not write MediaMTX config:`, error.message);
@@ -129,10 +159,15 @@ class CameraService {
       `${LOG_PREFIX} MediaMTX Control API is reachable at ${mediamtxConfig.CONTROL_API_BASE} ` +
         `(${health.pathCount} path(s) configured).`
     );
+
+    // 5. Watch the configured paths and report online/offline transitions.
+    this._startPathMonitor();
+
     return this.getStatus();
   }
 
   async stop() {
+    this._stopPathMonitor();
     if (!this.process) {
       this.state = "stopped";
       return;
@@ -143,9 +178,12 @@ class CameraService {
 
   async restart() {
     if (!this.process) return this.start();
+    this._stopPathMonitor();
+
     // Regenerate the config first so a restart always picks up current settings.
+    this._loadCameras();
     try {
-      this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: {} });
+      this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
     } catch (error) {
       console.error(`${LOG_PREFIX} Could not rewrite MediaMTX config before restart:`, error.message);
     }
@@ -154,6 +192,7 @@ class CameraService {
     const health = await this.waitForHealthy();
     this.state = health.ok ? "online" : "degraded";
     this.lastError = health.ok ? null : health.error;
+    if (health.ok) this._startPathMonitor();
     return this.getStatus();
   }
 
@@ -171,7 +210,121 @@ class CameraService {
       configPath: this.configPath,
       controlApi: mediamtxConfig.CONTROL_API_BASE,
       lastError: this.lastError,
+      // Credential-free by construction: cameraDescriptions never holds a
+      // password (see _loadCameras).
+      cameras: this.cameraDescriptions.map((camera) => ({
+        ...camera,
+        state: this.pathStates.get(camera.pathName) || "unknown",
+      })),
     };
+  }
+
+  // ---- camera configuration -----------------------------------------------
+
+  // The seam Phase C3 replaces. Today: one temporary path read from `.env`.
+  // Tomorrow: cameraConfigStore.js returning many paths from persisted,
+  // safeStorage-encrypted records. Everything downstream of here already
+  // handles an arbitrary number of paths.
+  _loadCameras() {
+    const previousStates = this.pathStates;
+    this.cameraPaths = {};
+    this.cameraDescriptions = [];
+    this.pathStates = new Map();
+
+    const camera = testCameraSource.readTestCamera();
+
+    if (!camera.configured) {
+      // Entirely normal - a clone with no `.env`, or a machine with no test
+      // camera. MediaMTX still comes up, just with no paths.
+      console.log(`${LOG_PREFIX} No camera paths configured: ${camera.reason}.`);
+      return;
+    }
+
+    this.cameraPaths = camera.paths;
+    this.cameraDescriptions = [
+      {
+        pathName: camera.pathName,
+        // Redacted at the source - the credentialed URL exists only inside
+        // this.cameraPaths, on its way to the generated YAML.
+        source: camera.redactedSource,
+        whepUrl: `${mediamtxConfig.WEBRTC_BASE}/${camera.pathName}/whep`,
+        playerUrl: `${mediamtxConfig.WEBRTC_BASE}/${camera.pathName}`,
+      },
+    ];
+
+    for (const description of this.cameraDescriptions) {
+      // Carry a known state across a restart so a reload doesn't re-announce
+      // "online" for a camera that never went away.
+      this.pathStates.set(description.pathName, previousStates.get(description.pathName) || "unknown");
+      console.log(`${LOG_PREFIX} Configured path "${description.pathName}" <- ${description.source}`);
+    }
+  }
+
+  // ---- path monitoring (Phase C2) -----------------------------------------
+
+  _startPathMonitor() {
+    this._stopPathMonitor();
+    if (this.cameraDescriptions.length === 0) return;
+
+    const poll = () => {
+      this.pollPathStates().catch(() => {
+        /* pollPathStates never rejects; belt and braces */
+      });
+    };
+
+    // MediaMTX starts dialling the camera at the same moment we start polling,
+    // and an RTSP handshake takes a moment. Without this window the very first
+    // poll reports "offline" for a camera that is simply still connecting, and
+    // the log reads "offline" then "online" on every single startup. Within the
+    // window a not-yet-ready path stays quiet; after it, or once the path has
+    // been online at least once, offline is announced normally.
+    this.pathGraceDeadline = Date.now() + SOURCE_CONNECT_GRACE_MS;
+
+    this.pathPollTimer = setInterval(poll, PATH_POLL_INTERVAL_MS);
+    // A status poll must never be the reason the process stays alive.
+    this.pathPollTimer.unref?.();
+    poll(); // first check immediately rather than after a full interval
+  }
+
+  _stopPathMonitor() {
+    if (this.pathPollTimer) {
+      clearInterval(this.pathPollTimer);
+      this.pathPollTimer = null;
+    }
+  }
+
+  // Asks the Control API which paths are actually receiving their camera and
+  // logs only the transitions. Resolves (never rejects).
+  async pollPathStates() {
+    if (!this.isRunning()) return;
+
+    const result = await this.checkHealth();
+    if (!result.ok) {
+      // The API being briefly unreachable is not evidence that a camera went
+      // away, so states are left alone. A genuinely dead MediaMTX is handled by
+      // mediamtxProcess's exit detection, not here.
+      return;
+    }
+
+    const items = Array.isArray(result.body && result.body.items) ? result.body.items : [];
+    const byName = new Map(items.map((item) => [item.name, item]));
+
+    const withinGrace = Date.now() < this.pathGraceDeadline;
+
+    for (const description of this.cameraDescriptions) {
+      const item = byName.get(description.pathName);
+      const next = isPathOnline(item) ? "online" : "offline";
+      const previous = this.pathStates.get(description.pathName);
+      if (next === previous) continue;
+
+      // A path that has never been up yet, and is still inside the startup
+      // window, is "connecting" rather than "offline". Don't announce it.
+      if (next === "offline" && previous === "unknown" && withinGrace) continue;
+
+      this.pathStates.set(description.pathName, next);
+      // The exact log shape CAMERA_PLAN.md Phase C2 asks for.
+      console.log(`${LOG_PREFIX} ${description.pathName} ${next}`);
+    }
   }
 
   // ---- health check -------------------------------------------------------
@@ -257,6 +410,7 @@ class CameraService {
     this.exitHooksInstalled = true;
 
     const kill = () => {
+      this._stopPathMonitor();
       if (this.process) this.process.killSync();
     };
 
@@ -272,4 +426,21 @@ class CameraService {
   }
 }
 
-module.exports = { CameraService };
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+// A MediaMTX v3 path item looks like:
+//
+//   { name, confName, source: { type, id } | null, ready: bool, readyTime,
+//     tracks: [...], bytesReceived, bytesSent, readers: [...] }
+//
+// "online" means MediaMTX has an attached source AND has finished negotiating
+// it. `ready` alone is the authoritative flag, but a path can also appear with
+// source: null while it is still dialling the camera, so both are checked.
+function isPathOnline(item) {
+  if (!item) return false;
+  return item.ready === true && item.source !== null && item.source !== undefined;
+}
+
+module.exports = { CameraService, isPathOnline };

@@ -1852,3 +1852,186 @@ CAMERA_PLAN.md   this entry
 **Next:** Phase C2 — first Foscam camera through MediaMTX. NOT started.
 
 **Commit:** `feat(camera): add managed MediaMTX runtime`
+---
+
+## 2026-08-28 — Phase C2 — COMPLETE
+
+```text
+Date:        2026-08-28
+Phase:       C2 — First Foscam Camera Through MediaMTX
+Completed:   Yes
+```
+
+**Objective met:** the full transport chain `Foscam -> RTSP -> MediaMTX -> WebRTC/WHEP`
+is proven end to end, with real moving video, before any camera UI exists.
+
+**Files added**
+
+```text
+camera/testCameraSource.js   TEMPORARY single-camera source, read from .env
+```
+
+**Files changed**
+
+```text
+camera/cameraService.js      configures camera paths; polls the Control API and
+                             logs online/offline transitions
+camera/mediamtxConfig.js     added redactCredentialsInText(); comments updated
+                             now that `paths` is no longer always empty
+camera/mediamtxProcess.js    MediaMTX's own stdout/stderr is redacted before it
+                             reaches ScreenGod's log
+.env.example                 documented the temporary FOSCAM_TEST_* variables
+CAMERA_PLAN.md               this entry
+```
+
+**Credential handling**
+
+- Credentials live only in `ScreenGod/.env`, which is gitignored. They reach the
+  process through the existing `require("dotenv").config()` at the top of
+  `main.js` — the same mechanism as `HA_HOST` / `HA_TOKEN`. No new loader.
+- `testCameraSource.js` is the only place that assembles the credentialed RTSP
+  URL. It hands it to `mediamtxConfig.writeConfig()` and, in the same return
+  value, a pre-redacted copy (`redactedSource`) for everything that logs.
+  `cameraService` never reads the credentialed form back out.
+- Username and password are percent-encoded into the userinfo component, so
+  Foscam passwords containing `@ : / ? #` still produce a URL MediaMTX parses.
+- MediaMTX quotes source URLs back in some of its own error messages, so every
+  line of its stdout/stderr now passes through `redactCredentialsInText()`
+  before being printed. This closed a real leak path that C1 did not have.
+- The generated `<userData>/mediamtx/mediamtx.yml` does contain the real URL.
+  That is unavoidable — MediaMTX requires it — and that file lives outside the
+  repository. It is never copied into the repo or logged.
+- A missing or blank `.env` is a normal state: `readTestCamera()` reports
+  `configured: false`, ScreenGod logs one clear line
+  (`[Camera] No camera paths configured: ...`) and starts normally with no
+  camera path. Nothing throws.
+
+**MediaMTX path configuration**
+
+```text
+paths:
+  camera-test-sub:
+    source: "rtsp://***:***@192.168.178.44:88/videoSub"
+    rtspTransport: "tcp"
+    sourceOnDemand: false
+```
+
+Option names were confirmed against the running v1.20.1 binary rather than
+guessed: `GET /v3/config/pathdefaults/get` lists `rtspTransport`, and the binary
+carries the string
+`parameter 'sourceProtocol' is deprecated and has been replaced with 'rtspTransport'`.
+`sourceProtocol` was therefore NOT used. `sourceOnDemand: false` keeps the
+substream continuously pulled, matching what C3 wants for grid substreams.
+
+Only `videoSub` is configured. `videoMain` was deliberately left out — C2's
+acceptance criteria do not require it, and adding a second always-on 1080p pull
+is not free.
+
+**Status logging**
+
+`cameraService` polls `http://127.0.0.1:9997/v3/paths/list` every 3s and logs only
+transitions, in the shape the plan asks for:
+
+```text
+[Camera] MediaMTX started (pid NNNNN).
+[Camera] camera-test-sub online
+[Camera] camera-test-sub offline
+```
+
+A path counts as online when the Control API reports `ready: true` **and** a
+non-null `source`. If the Control API itself is briefly unreachable the cached
+states are left untouched — an unreachable API is not evidence that a camera
+went away, and a genuinely dead MediaMTX is already detected by
+`mediamtxProcess`'s exit handling. The poll timer is `unref()`d and is cancelled
+on `stop()`, `restart()` and the process exit hooks.
+
+There is a 15s grace window after the monitor starts. MediaMTX begins dialling
+the camera at the same instant polling begins, and an RTSP handshake is not
+instant, so without it the very first poll reports "offline" for a camera that
+is merely still connecting and every startup logs "offline" then "online". The
+window only suppresses the *first* offline announcement for a path that has
+never been online; a camera that is genuinely unreachable is still reported
+offline once it expires (verified below).
+
+**Tests performed**
+
+- MediaMTX ingests the camera. `GET /v3/paths/list` reports
+  `ready: true`, `online: true`, `source: {type: "rtspSource"}`,
+  `tracks: ["H264","G711"]`, `bytesReceived` climbing (2,049,580 on first check).
+  Pass.
+- Generated config verified through the API: `GET /v3/config/paths/get/camera-test-sub`
+  returns `rtspTransport: "tcp"`, `sourceOnDemand: false`. Pass.
+- Browser playback at `http://127.0.0.1:8889/camera-test-sub` — real moving
+  picture, not a black rectangle. `<video>` reached `readyState 4`, 1280x720,
+  `currentTime` advancing; two canvas samples 1.5s apart differ, and the frame
+  is not blank (luma mean ~85, range 2-255). Pass.
+- WHEP endpoint. `OPTIONS /camera-test-sub/whep` -> `204` with
+  `Accept-Post: application/sdp` (a non-existent path returns `500` instead, so
+  the 204 is path-specific). A bare `GET` returns `405` by design. A real
+  `POST` with a generated SDP offer returned `201 Created` plus a `Location`
+  resource URL, and the resulting peer connection decoded frames. Pass.
+- Codec. Negotiated `video/H264` `profile-level-id=42e01f` (constrained
+  baseline, level 3.1), 1280x720, ~11 fps, `framesDecoded` advancing; audio
+  `PCMU/8000` (Foscam G.711 mu-law). **No H.265** — no transcoding needed, and
+  none was added. MediaMTX does remux to change H264 packetization-mode from 0
+  to 1, which it does natively and cheaply.
+- Offline/online transitions. The running path was pointed at an unreachable
+  source via the Control API; `[Camera] camera-test-sub offline` appeared within
+  one poll. Restarting ScreenGod regenerated the config from `.env` and
+  `[Camera] camera-test-sub online` appeared again. Both directions proven.
+  (The API patch is in-memory only — the on-disk YAML was confirmed untouched.)
+- Camera unreachable from the very first poll (started with the host/port
+  overridden to `127.0.0.1:1`): exactly one `camera-test-sub offline` after the
+  grace window, and the redacted source logged the overridden address. The grace
+  window delays a genuine offline, it does not suppress it. Pass.
+- Clean startup logs a single `camera-test-sub online` with no spurious
+  preceding `offline`. Pass.
+- Blank credentials (username/password overridden to whitespace): ScreenGod
+  started normally, logged
+  `[Camera] No camera paths configured: ... FOSCAM_TEST_USERNAME, FOSCAM_TEST_PASSWORD`,
+  MediaMTX came up with `itemCount: 0`, nothing threw. Pass.
+- Credential leakage. Scanned the full `/tmp/screengod.log` and every repo file
+  (excluding `.env`, `node_modules`, `vendor`, `data`) for the literal username,
+  the literal password, and `rtsp://<userinfo>@`. Log: 0 username, 0 password,
+  0 credentialed URLs, 1 correctly redacted `rtsp://***:***@` line. Repo: 0
+  password anywhere; every `rtsp://...@` literal in the repo is a documentation
+  placeholder (`USERNAME:PASSWORD`, `user:pass`, `username:password`) or the
+  template expression in `testCameraSource.js`. The username string does appear
+  twice in the repo, both times as a coincidental substring of ordinary English
+  words in prose that predates this phase — not a credential.
+- Regression. Control panel (`/index.html`) and guest display
+  (`/secondWindow.html`) both render over `localServer`. Sending a custom clue
+  and changing the timer on the control page propagated live to the display page
+  (`60:00` -> `62:00`, clue text appeared) via `displayHub`. Pass.
+- Shutdown. Graceful quit (Apple Event): MediaMTX received SIGTERM, exit
+  classified as expected, `[Camera] MediaMTX stopped.`, `pgrep -fl mediamtx`
+  empty. `pkill` of Electron: the SIGTERM exit hook's `killSync()` fired, again
+  leaving no orphan. Pass.
+
+**Issues**
+
+- None blocking. MediaMTX's own error output was found to be capable of echoing
+  a credentialed source URL back into ScreenGod's log; that is now redacted at
+  the forwarding point rather than relied upon not to happen.
+
+**Known limitations**
+
+- The camera is configured from `.env`, not persisted configuration — by design,
+  and explicitly temporary. `testCameraSource.js` is the single seam Phase C3
+  replaces with `cameraConfigStore.js`; `cameraService._loadCameras()` is the
+  only call site.
+- One camera, one stream. No `videoMain`, no multi-camera, no hot reload — all
+  Phase C3.
+- No UI, no IPC, no preload changes — Phase C4/C5, untouched here.
+- The known C1 shutdown behaviour persists: `haClient.disconnect()` and
+  `localServer.stop()` both hit their 5s deadlines when a browser tab holds a
+  connection open. Expected, documented in the C1 entry, not a new fault.
+  MediaMTX is stopped first and is never the step that gets cut short.
+- Windows still unexercised (no packaged build, no `taskkill` path).
+- Substream is 1280x720 @ ~11fps, which is larger than the 640x360-ish the plan
+  recommends for a multi-camera grid. Fine for one camera; worth revisiting
+  camera-side at Phase C7 rather than in ScreenGod.
+
+**Next:** Phase C3 — persistent secure camera configuration. NOT started.
+
+**Commit:** `feat(camera): connect first Foscam stream through MediaMTX`

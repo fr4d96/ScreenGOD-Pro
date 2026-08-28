@@ -2,6 +2,8 @@ const { spawn, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
+const { redactCredentialsInText } = require("./mediamtxConfig.js");
+
 // Owns the MediaMTX child process and nothing else: spawning it, stopping it,
 // noticing when it dies on its own, and making sure there is never more than
 // one of it.
@@ -407,8 +409,12 @@ function isMediaMtxProcess(pid) {
 
 // MediaMTX logs one line per event; forward them with a prefix so they're
 // distinguishable from ScreenGod's own output.
+//
+// MediaMTX quotes source URLs back in some of its own messages, and from Phase
+// C2 those URLs carry Foscam credentials - so every line is redacted before it
+// reaches ScreenGod's log (CAMERA_PLAN.md: never print rtsp://user:pass@...).
 function logMediaMtxOutput(chunk, stream) {
-  const text = chunk.toString().trimEnd();
+  const text = redactCredentialsInText(chunk.toString().trimEnd());
   if (!text) return;
   for (const line of text.split("\n")) {
     if (stream === "stderr") console.error(`${LOG_PREFIX} [mediamtx] ${line}`);
