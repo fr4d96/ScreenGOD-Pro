@@ -2272,3 +2272,255 @@ Foscam at `192.168.178.44:88`)
 **Next:** Phase C4 — camera API for Electron and browser transport. NOT started.
 
 **Commit:** `feat(camera): add persistent secure Foscam configuration`
+
+---
+
+## 2026-08-28 — Phase C4 — COMPLETE
+
+```text
+Date:        2026-08-28
+Phase:       C4 — Camera API for Electron and Browser Transport
+Completed:   Yes
+```
+
+**Objective met:** the renderer can list cameras, read safe WHEP URLs, show per-camera
+online/offline status, add/edit/delete cameras, test a connection and restart the camera
+service — over **both** transports (Electron IPC and the Phase 1 HTTP/WS server) — and no
+API on either transport can return a password, the stored ciphertext, or a credentialed
+RTSP URL.
+
+**Files added**
+
+```text
+ipc/cameraHandlers.js         the renderer-facing camera API: seven operations, the
+                              credential-safe status model, the safeMessage() redaction
+                              gate, and a self-contained RTSP DESCRIBE test client
+```
+
+**Files changed**
+
+```text
+preload.js                    exposes window.cameraAPI over contextBridge
+webShim.js                    the same window.cameraAPI over the WS transport
+server/localServer.js         seven camera invoke channels, delegating to the SAME
+                              cameraHandlers functions the IPC path uses
+main.js                       registers cameraHandlers; passes getCameraService into
+                              startLocalServer
+CAMERA_PLAN.md                this entry
+```
+
+Nothing under `camera/` was changed. C4 wraps the Phase C3 store and service exactly as
+that phase intended; no camera module needed a new accessor to make this API possible.
+
+**The API**
+
+```text
+window.cameraAPI.getCameras()            get-cameras
+window.cameraAPI.getCameraStatus()       get-camera-status
+window.cameraAPI.saveCamera(camera)      save-camera
+window.cameraAPI.deleteCamera(id)        delete-camera
+window.cameraAPI.testCamera(camera)      test-camera
+window.cameraAPI.getStreamInfo(id)       get-camera-stream-info
+window.cameraAPI.restartService()        restart-camera-service
+```
+
+Channel names are flat kebab-case like `get-clues` / `load-ha-links`, all
+`ipcMain.handle` (every operation is request/response). `register(ipcMain, {
+getCameraService })` takes a getter, for the same reason `haHandlers` takes
+`getHaClient`. The bodies are exported plain functions taking the service as a
+parameter, so `server/localServer.js` calls the same logic instead of duplicating it —
+the arrangement `clueHandlers.getContainers` / `haHandlers.getHaEntities` already use.
+
+There is deliberately **no** `getCameraPassword()`, no `getRtspUrlWithCredentials()`, and
+nothing else under any name that could return one. `saveCamera()` and `testCamera()` accept
+a plaintext password going *in* (that is what the Phase C6 form needs) and the
+`KEEP_EXISTING_PASSWORD` sentinel — `"__SCREENGOD_KEEP_EXISTING_PASSWORD__"` — leaves the
+stored password untouched. Verified: the stored ciphertext is byte-identical before and
+after a sentinel edit.
+
+**Status model**
+
+```json
+{"service": "online",
+ "serviceError": null,
+ "cameras": [{"id": "entrance", "name": "Entrance", "enabled": true,
+              "state": "online", "lastError": null},
+             {"id": "store-room", "name": "Store Room", "enabled": true,
+              "state": "offline", "lastError": "RTSP source unavailable"}]}
+```
+
+`state` is exactly one of `disabled | connecting | online | offline | error`, and is
+CameraService's existing `_cameraState()` — the same path monitor, the same 15s startup
+grace window, no parallel state machine. Anything unrecognised degrades to `connecting`,
+and a camera cannot be reported `online`/`offline` while MediaMTX itself is
+`stopped`/`degraded`/`unavailable`: it becomes `error` carrying the service's reason,
+because "connecting" forever would be a lie.
+
+`lastError` is credential-free by construction. Every string leaving the module passes
+through `safeMessage()`, which applies `redactStreamUrl()`, then
+`redactCredentialsInText()`, then a deliberately greedy third sweep for any surviving
+`://<anything>@`, and caps the length. A MediaMTX error quoting a source URL therefore
+cannot carry credentials to a renderer even if a future MediaMTX phrases it differently.
+MediaMTX exposes no per-path reason through the Control API, so a plain offline substream
+reports the generic `RTSP source unavailable` — the specific cause stays in the log, which
+is where the redaction already lives.
+
+**getStreamInfo**
+
+```json
+{"id": "entrance", "name": "Entrance", "enabled": true,
+ "subPathName": "cam-entrance-sub", "mainPathName": "cam-entrance-main",
+ "subWhepUrl": "http://127.0.0.1:8889/cam-entrance-sub/whep",
+ "mainWhepUrl": "http://127.0.0.1:8889/cam-entrance-main/whep"}
+```
+
+Built from the camera ID and `WEBRTC_BASE`, so it answers correctly even when MediaMTX is
+not running. `null` for an unknown ID; `mainWhepUrl` is `null` for a camera with no main
+stream.
+
+**testCamera**
+
+Runs entirely in the main process and speaks RTSP to the camera **directly** — a single
+`DESCRIBE`, with digest (or basic) authentication if challenged, no `SETUP` and no `PLAY`.
+That choice does two things at once: MediaMTX is never involved, so testing cannot disturb
+a substream someone is watching, and the test works for a camera that has not been saved
+yet, which is what Phase C6's "Test Connection" button needs.
+
+Fixed, safe result strings — the URL, the username and the password are never part of a
+result, and a socket error's own message is never echoed:
+
+```text
+Success | Authentication failed | Connection refused | Connection timed out |
+Camera unreachable | Host not found | The camera closed the connection |
+Stream unavailable | The camera did not answer as an RTSP device |
+Camera settings are invalid | Enter the camera password before testing |
+Camera service unavailable | Connection failed
+```
+
+For an existing camera tested with the sentinel (or with no password field at all), the
+stored password is reached through `CameraConfigStore.buildMediaMtxPaths()` — the store's
+**one** decryption point — rather than by adding a second one. A disabled camera generates
+no paths, so `enabled` is flipped in memory only, for the duration of that synchronous
+call, and restored in a `finally`; nothing is written to disk.
+
+`MediaMTX unavailable` is listed in the plan as a possible result but is **not** produced:
+the test bypasses MediaMTX entirely, which is precisely what makes it non-disruptive.
+
+**Web transport**
+
+The same seven channels are registered in `buildInvokeHandlers()` and call the same
+`cameraHandlers` functions, so browser clients get identical replies. `webShim.js` builds
+the identical `window.cameraAPI` on top of the existing WS invoke envelope, so a renderer
+script cannot tell which transport it is on.
+
+Camera **video** is deliberately absent from that path and must stay absent: WHEP goes
+browser/Electron -> MediaMTX (127.0.0.1:8889) directly, never through `localServer`, the
+WebSocket or `displayHub`. Only configuration, status and commands travel there.
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, one real
+Foscam at `192.168.178.44:88`). Electron IPC was exercised in the real renderer over the
+DevTools protocol (`--remote-debugging-port`), so every call went through the actual
+`preload.js` contextBridge; the web transport was exercised in a browser tab on
+`http://localhost:4173/index.html` through `webShim.js`.
+
+- **getCameras** (both transports): one camera, `hasPassword: true`, and **no**
+  `encryptedPassword`, no password field and no URL of any kind. Pass.
+- **getStreamInfo("entrance")** (both transports): the two WHEP URLs exactly as specified
+  above; `null` for an unknown ID. Pass.
+- **getCameraStatus** (both transports): `service: "online"` with `entrance` `online` from
+  the live service; after a second, unreachable camera was added it reported
+  `offline / "RTSP source unavailable"` beside it. Only the five allowed states occurred.
+  Pass.
+- **saveCamera round trip.** A second camera (`192.168.178.99`, id `store-room`) was
+  created from the renderer, appeared in `getCameras()`, and MediaMTX hot-reloaded to four
+  paths with the PID unchanged. A sentinel edit renamed it and left the stored ciphertext
+  byte-identical (SHA-256 of the base64 compared before and after). Blank password rejected
+  with the "leave the field untouched" message; `192.168.1.999` rejected as an invalid
+  host. Deleted afterwards; store and MediaMTX both back to `entrance` alone. A third
+  camera was created and deleted over the **web** transport, and an isolated create/delete
+  cycle over IPC verified `hotReloaded: true` in both directions. Pass.
+- **testCamera.** Real camera with the stored password (sentinel, and with the password
+  field omitted entirely): `Success` (RTSP 200). Wrong password against the real camera:
+  `Authentication failed` (401). Unreachable saved camera: `Connection timed out`. Same
+  host as an **unsaved** camera with a typed password: `Camera unreachable`. Loopback port
+  with no listener: `Connection refused`. Real camera with a nonexistent stream path:
+  `Stream unavailable` (404). No password for an unsaved camera:
+  `Enter the camera password before testing`. Malformed host: the validation message. Pass.
+- **testCamera does not disturb the live stream.** `cam-entrance-sub` stayed `ready: true`
+  with `bytesReceived` climbing across the tests (12,473,162 -> 12,481,694), and the store
+  was unchanged by any test. Pass.
+- **restartService.** MediaMTX pid 89716 -> 90639, exactly one process, Control API back,
+  `cam-entrance-sub` online again with a fresh byte counter, status `online` afterwards.
+  Pass.
+- **Credential-exposure audit.** From the real renderer: enumerated `window.cameraAPI`
+  (`for..in` and `getOwnPropertyNames` — seven functions, nothing inherited, nothing
+  hidden), called all of them across 14 probes including undefined/empty arguments and a
+  deliberate echo attempt (`saveCamera({id:'entrance', password: <sentinel>})`), serialised
+  every result and scanned the blob. Result: **0** occurrences of the real password, **0**
+  of the store ciphertext, **0** `rtsp://` strings, **0** `scheme://userinfo@` URLs, and no
+  `password`/`encryptedPassword` key anywhere. Statically: `decryptString` still has
+  exactly **one** call site in the whole repository (`cameraConfigStore._decrypt`); the
+  only credential-bearing values in `ipc/cameraHandlers.js` live in
+  `prepareTestTarget`/`passwordFromStore`/`rtspDescribe`, none of which is exported, and
+  `testCamera()` returns only a fixed string from the table above. `preload.js` and
+  `webShim.js` contain no password, RTSP or credential handling at all. Pass.
+  The camera **username** *is* returned by `getCameras()` — deliberate, unchanged from
+  Phase C3's `listCameras()`, and required by the Phase C6 form. Passwords are not.
+- **Credential leak check.** `/tmp/screengod.log`: 0 occurrences of the real username, 0 of
+  the real password, 0 of the three throwaway test passwords, 0 credentialed
+  `scheme://...@` URLs, 55 correctly redacted `***:***@` URLs. Repository (58 tracked and
+  untracked files, excluding `.env`, `node_modules`, `vendor`, `data`): 0 password hits;
+  all 17 `://...@` literals are documentation placeholders (`rtsp://USERNAME:PASSWORD@`),
+  source templates, or npm's `git+ssh://git@`. The username string appears three times, all
+  coincidental English prose ("administration", "admin surface") — including one in this
+  phase's own new comment about camera administration. `git status` confirmed `.env` and
+  `cameras.json` are not staged (`cameras.json` lives under `userData` and is not in the
+  repository at all). Pass.
+- **Regression.** Control panel and guest display both render over `localServer`; a clue
+  and a timer change sent from the control page appeared live on the display page
+  (`60:00` -> `62:00`, clue text shown) via `displayHub`, so `webShim.js` is unaffected. The
+  real camera still streams: `http://127.0.0.1:8889/cam-entrance-sub` gave `readyState 4`,
+  1280x720, `currentTime` advancing 4.723 -> 7.245 over 2.5s. The only console error on the
+  control page is the pre-existing screen-capture permission denial in a plain browser tab.
+  Pass.
+- **Shutdown.** Graceful quit (Apple Event): MediaMTX stopped first, SIGTERM, "exited as
+  expected", then HA and `localServer`, with **no** step hitting its deadline once the
+  browser tabs were closed. `pgrep -fl mediamtx` empty, no Electron left. Pass.
+
+**Issues**
+
+- One transient hot-reload **verification** failure, observed only when three
+  configuration changes were issued inside about one second (edit, delete, delete, from a
+  single scripted batch): the first delete's verification gave up after its 8s window with
+  `MediaMTX still has removed path(s): ...`, and MediaMTX's own
+  `reloading configuration (file changed)` arrived immediately afterwards and applied the
+  final state. The next verification passed and the configured paths were correct, so the
+  change did land — the report was pessimistic, not the reload. This is Phase C3's
+  verification timing meeting machine-speed edits, not a C4 defect; isolated create/edit/
+  delete operations (what a UI produces) verified `hotReloaded: true` every time.
+
+**Known limitations**
+
+- **The web transport still has no authentication** (Phase 1 / PLAN.md Phase 4). These
+  channels add camera *administration* — save, delete, test, restart — to what an
+  unauthenticated client of `localServer` can do. Everything stays bound to `127.0.0.1`,
+  MediaMTX stays loopback-only, and this phase does not widen any binding, but the risk
+  grows with the surface: authentication must land **before** `localServer` is exposed to
+  LAN or Tailscale, and that is explicitly out of scope here. Flagged in
+  `server/localServer.js` beside the channels themselves.
+- A page served to another machine could hold `window.cameraAPI` but could not play any
+  video, because MediaMTX is loopback-only. Camera video for remote clients is a separate
+  problem and is untouched.
+- `testCamera()` tests the **substream** path only. A camera whose main stream is
+  misconfigured still tests as `Success`.
+- `testCamera()` needs a password: for a saved camera it uses the stored one, but if that
+  password cannot be decrypted (a store copied from another machine) it reports the store's
+  own actionable message rather than dialling.
+- No UI, no `<video>` element, no settings form — Phases C5 and C6, untouched here.
+- Only one physical camera exists, so the multi-camera assertions again used one real
+  camera plus deliberately unreachable ones.
+- Windows still unexercised.
+
+**Next:** Phase C5 — ScreenGod camera grid UI. NOT started.
+
+**Commit:** `feat(camera): expose camera management API`

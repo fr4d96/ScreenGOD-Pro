@@ -83,3 +83,24 @@ contextBridge.exposeInMainWorld("mediaAPI", {
 
   saveVolumes: (volumes) => ipcRenderer.send("save-volumes", volumes),
 });
+
+// ==================== CAMERA APIs (Phase C4) ====================
+//
+// Configuration, status and commands only. Camera VIDEO never travels this
+// bridge: getStreamInfo() hands back WHEP URLs and the renderer connects to
+// MediaMTX (127.0.0.1:8889) directly.
+//
+// A plaintext password may travel renderer -> main inside saveCamera()/
+// testCamera() - that is how the Phase C6 settings form works. Nothing here
+// can carry one back: there is deliberately no getCameraPassword(), no
+// getRtspUrlWithCredentials(), and no other accessor that returns a password,
+// ciphertext or a credentialed RTSP URL. See ipc/cameraHandlers.js.
+contextBridge.exposeInMainWorld("cameraAPI", {
+  getCameras: () => ipcRenderer.invoke("get-cameras"),
+  getCameraStatus: () => ipcRenderer.invoke("get-camera-status"),
+  saveCamera: (camera) => ipcRenderer.invoke("save-camera", camera),
+  deleteCamera: (id) => ipcRenderer.invoke("delete-camera", id),
+  testCamera: (camera) => ipcRenderer.invoke("test-camera", camera),
+  getStreamInfo: (id) => ipcRenderer.invoke("get-camera-stream-info", id),
+  restartService: () => ipcRenderer.invoke("restart-camera-service"),
+});

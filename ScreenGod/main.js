@@ -19,6 +19,7 @@ const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const clueHandlers = require("./ipc/clueHandlers.js");
 const mediaHandlers = require("./ipc/mediaHandlers.js");
 const haHandlers = require("./ipc/haHandlers.js");
+const cameraHandlers = require("./ipc/cameraHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
 const { CameraService } = require("./camera/cameraService.js");
 
@@ -64,6 +65,10 @@ mediaHandlers.register(ipcMain, {
   getSecondWindow: () => secondWindow,
 });
 haHandlers.register(ipcMain, { getHaClient: () => haClient });
+// Phase C4: the renderer-facing camera API. Configuration, status and commands
+// only - camera video goes from the renderer straight to MediaMTX over WHEP and
+// never through IPC, localServer or the WebSocket.
+cameraHandlers.register(ipcMain, { getCameraService: () => cameraService });
 
 app.whenReady().then(async () => {
   // Initialize Home Assistant client
@@ -180,6 +185,7 @@ app.whenReady().then(async () => {
     getDataFolderPath,
     appRootPath: __dirname,
     getHaClient: () => haClient,
+    getCameraService: () => cameraService,
   });
 
   // Get the primary display (screen)

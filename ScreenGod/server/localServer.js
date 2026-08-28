@@ -8,6 +8,7 @@ const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
+const cameraHandlers = require("../ipc/cameraHandlers.js");
 const displayHub = require("./displayHub.js");
 
 // Phase 1: proves the HTTP+WebSocket transport works, running ALONGSIDE the
@@ -103,7 +104,9 @@ function handleHttpRequest(req, res, { appRootPath, getDataFolderPath }) {
 // Bodies here reuse the same underlying functions the Electron IPC path
 // uses (fileManager/thumbnailLoader/ipc-module exports) rather than
 // reimplementing the logic.
-function buildInvokeHandlers({ getDataFolderPath, getHaClient }) {
+function buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService }) {
+  const cameraService = () => (getCameraService ? getCameraService() : null);
+
   return {
     "get-clues": async () => readClues(),
 
@@ -157,6 +160,29 @@ function buildInvokeHandlers({ getDataFolderPath, getHaClient }) {
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
     "get-containers": async () => clueHandlers.getContainers(),
 
+    // ---- cameras (Phase C4) ----------------------------------------------
+    //
+    // The same functions the Electron IPC handlers call, not a reimplementation
+    // (the pattern the HA and clue channels above already use). Every reply is
+    // credential-free by construction: see the security model at the top of
+    // ipc/cameraHandlers.js.
+    //
+    // Camera VIDEO is deliberately NOT here and must never be added: WHEP goes
+    // browser -> MediaMTX directly, never through this WebSocket.
+    //
+    // SECURITY: this transport still has no authentication (Phase 1 / PLAN.md
+    // Phase 4). It stays bound to loopback, so these channels are no more
+    // reachable than the clue and HA channels already beside them - but they do
+    // add camera administration to what an unauthenticated local client can do.
+    // Authentication must land before this server is exposed to LAN/Tailscale.
+    "get-cameras": async () => cameraHandlers.getCameras(cameraService()),
+    "get-camera-status": async () => cameraHandlers.getCameraStatus(cameraService()),
+    "get-camera-stream-info": async (id) => cameraHandlers.getStreamInfo(cameraService(), id),
+    "save-camera": async (camera) => cameraHandlers.saveCamera(cameraService(), camera),
+    "delete-camera": async (id) => cameraHandlers.deleteCamera(cameraService(), id),
+    "test-camera": async (camera) => cameraHandlers.testCamera(cameraService(), camera),
+    "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
+
     "dialog:openImage": async () => {
       console.warn(
         "dialog:openImage was requested over the web transport - native file " +
@@ -190,8 +216,8 @@ function buildEventHandlers() {
   };
 }
 
-function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient }) {
-  const invokeHandlers = buildInvokeHandlers({ getDataFolderPath, getHaClient });
+function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient, getCameraService }) {
+  const invokeHandlers = buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService });
   const eventHandlers = buildEventHandlers();
 
   const httpServer = http.createServer((req, res) =>

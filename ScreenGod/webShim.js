@@ -121,4 +121,23 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onVideoSelected: (callback) => on("video-selected", callback),
     saveVolumes: (volumes) => send("save-volumes", volumes),
   };
+
+  // Phase C4: the same camera API the Electron preload exposes, over the WS
+  // transport, so camera configuration is not Electron-IPC-only.
+  //
+  // Camera VIDEO is deliberately absent: getStreamInfo() returns WHEP URLs and
+  // the page connects to MediaMTX directly. Video must NEVER be proxied
+  // through this WebSocket (CAMERA_PLAN.md Phase C4). Note that MediaMTX is
+  // loopback-only, so a page served to another machine can hold this API but
+  // cannot reach the video - that, and authentication, is Phase C4's stated
+  // out-of-scope work.
+  window.cameraAPI = {
+    getCameras: () => invoke("get-cameras"),
+    getCameraStatus: () => invoke("get-camera-status"),
+    saveCamera: (camera) => invoke("save-camera", camera),
+    deleteCamera: (id) => invoke("delete-camera", id),
+    testCamera: (camera) => invoke("test-camera", camera),
+    getStreamInfo: (id) => invoke("get-camera-stream-info", id),
+    restartService: () => invoke("restart-camera-service"),
+  };
 })();

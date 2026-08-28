@@ -1,0 +1,675 @@
+const crypto = require("crypto");
+const net = require("net");
+
+const mediamtxConfig = require("../camera/mediamtxConfig.js");
+const cameraConfigStore = require("../camera/cameraConfigStore.js");
+
+const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
+
+// Phase C4 (CAMERA_PLAN.md): the renderer-facing camera API.
+//
+// SECURITY MODEL — the whole point of this module
+//
+//   Everything below is a one-way valve. A plaintext password can travel
+//   renderer -> main (that is how Phase C6's settings form saves a camera),
+//   and NOTHING that can identify, echo or reconstruct a password travels
+//   main -> renderer.
+//
+//   There is deliberately no getCameraPassword(), no getRtspUrl(), and no
+//   accessor of any other name that could return one. Phase C3 built the store
+//   so that this layer has nothing dangerous to expose: listCameras() already
+//   strips even the ciphertext, and the ONLY place a credentialed RTSP URL is
+//   assembled is CameraConfigStore.buildMediaMtxPaths(), in the main process,
+//   on its way into the generated YAML.
+//
+//   Every string that leaves this module for a renderer goes through
+//   safeMessage() first, so a MediaMTX or RTSP error that quotes a source URL
+//   cannot carry credentials out with it.
+//
+//   Camera VIDEO never passes through here, through localServer or through the
+//   WebSocket. The renderer is handed WHEP URLs (getStreamInfo) and connects to
+//   MediaMTX directly. This module carries configuration, status and commands
+//   only.
+//
+// The exported plain functions (getCameras, getCameraStatus, ...) take the
+// service as a parameter rather than closing over a getter, so server/
+// localServer.js can call exactly the same logic for web clients instead of
+// duplicating it — the same arrangement haHandlers/clueHandlers use.
+
+const LOG_PREFIX = "[Camera]";
+
+// The five renderer-facing camera states CAMERA_PLAN.md Phase C4 defines.
+// Nothing else may ever reach a renderer.
+const RENDERER_CAMERA_STATES = ["disabled", "connecting", "online", "offline", "error"];
+
+// Generic reason for a camera whose substream is simply not up. MediaMTX does
+// not give a per-path reason through the Control API, so a specific cause is
+// only available in the log — which is exactly where a credentialed URL would
+// be, so it stays there.
+const OFFLINE_REASON = "RTSP source unavailable";
+
+const MAX_MESSAGE_LENGTH = 300;
+
+// Test-connection tuning. The whole exchange is a single RTSP DESCRIBE, so it
+// is cheap and short-lived.
+const TEST_CONNECT_TIMEOUT_MS = 6000;
+const TEST_TOTAL_TIMEOUT_MS = 10000;
+
+// ---------------------------------------------------------------------------
+// Credential-safe strings
+// ---------------------------------------------------------------------------
+
+// Everything that leaves this module as human-readable text passes through
+// here. Belt, braces and a third pass:
+//   1. redactStreamUrl        - a string that IS a URL
+//   2. redactCredentialsInText - URLs embedded in a longer message
+//   3. a deliberately greedy final sweep for any surviving "://<anything>@",
+//      in case a future error format defeats the two patterns above
+function safeMessage(value, fallback = null) {
+  if (value === null || value === undefined) return fallback;
+
+  const raw = Array.isArray(value) ? value.filter(Boolean).join(" ") : String(value);
+  const trimmed = raw.trim().replace(/\s+/g, " ");
+  if (!trimmed) return fallback;
+
+  let text = mediamtxConfig.redactStreamUrl(trimmed);
+  text = mediamtxConfig.redactCredentialsInText(text);
+  text = text.replace(/(:\/\/)[^\s]*@/g, "$1***:***@");
+
+  if (text.length > MAX_MESSAGE_LENGTH) text = `${text.slice(0, MAX_MESSAGE_LENGTH - 1)}…`;
+  return text;
+}
+
+function safeMessages(values, fallback) {
+  if (!Array.isArray(values)) {
+    const single = safeMessage(values, null);
+    return single ? [single] : [fallback];
+  }
+  const mapped = values.map((value) => safeMessage(value, null)).filter(Boolean);
+  return mapped.length > 0 ? mapped : [fallback];
+}
+
+// A store/service result ({ ok, camera, errors, ... }) on its way to a
+// renderer. Redacts the error strings and drops anything not explicitly listed.
+function safeResult(result, fallbackError) {
+  if (!result || typeof result !== "object") {
+    return { ok: false, errors: [fallbackError] };
+  }
+  if (!result.ok) {
+    return { ok: false, errors: safeMessages(result.errors, fallbackError) };
+  }
+
+  const safe = { ok: true };
+  // `camera` is already credential-free: everything the store returns to a
+  // caller has been through toSafeCamera() (encryptedPassword -> hasPassword).
+  if (result.camera) safe.camera = result.camera;
+  if (result.id) safe.id = result.id;
+  if (result.reload) {
+    safe.reload = {
+      ok: !!result.reload.ok,
+      hotReloaded: !!result.reload.hotReloaded,
+      restarted: !!result.reload.restarted,
+      error: safeMessage(result.reload.error, null),
+    };
+  }
+  return safe;
+}
+
+// ---------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------
+
+// The credential-free camera list. Straight from the Phase C3 store, which
+// already strips the ciphertext and reports `hasPassword: true|false` instead.
+function getCameras(cameraService) {
+  if (!cameraService) return [];
+  try {
+    return cameraService.getCameras();
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not list cameras:`, error.message);
+    return [];
+  }
+}
+
+// { service, serviceError, cameras: [{ id, name, enabled, state, lastError }] }
+//
+// Per-camera `state` is CameraService's own view (it already owns the
+// online/offline transitions and the 15s startup grace window) mapped onto the
+// five renderer-facing states — no second state machine is built here.
+function getCameraStatus(cameraService) {
+  if (!cameraService) {
+    return { service: "unavailable", serviceError: "The camera service is not available.", cameras: [] };
+  }
+
+  let status;
+  try {
+    status = cameraService.getStatus();
+  } catch (error) {
+    return { service: "unavailable", serviceError: safeMessage(error.message, "Camera status is unavailable."), cameras: [] };
+  }
+
+  const serviceState = status.state || "stopped";
+  const serviceError = safeMessage(status.lastError, null);
+  // MediaMTX not actually serving means no camera can be reported as online or
+  // offline honestly — "connecting" would be a lie that never resolves.
+  const serviceBroken = serviceState === "unavailable" || serviceState === "degraded" || serviceState === "stopped";
+
+  const cameras = (status.cameras || []).map((camera) => {
+    let state = RENDERER_CAMERA_STATES.includes(camera.state) ? camera.state : "connecting";
+    let lastError = safeMessage(camera.error, null);
+
+    if (state !== "disabled" && state !== "error" && serviceBroken) {
+      state = "error";
+      lastError = serviceError || "The camera service is not running.";
+    } else if (state === "offline" && !lastError) {
+      lastError = OFFLINE_REASON;
+    }
+
+    return {
+      id: camera.id,
+      name: camera.name,
+      enabled: !!camera.enabled,
+      state,
+      lastError: lastError || null,
+    };
+  });
+
+  return { service: serviceState, serviceError, cameras };
+}
+
+// Safe playback information for one camera: WHEP URLs and MediaMTX path names,
+// nothing else. This is what Phase C5's <video> elements consume, and it is the
+// reason camera video never needs to touch localServer — the renderer talks to
+// MediaMTX directly.
+//
+// Returns null when there is no such camera.
+function getStreamInfo(cameraService, id) {
+  const cameraId = typeof id === "string" ? id.trim().toLowerCase() : "";
+  if (!cameraId) return null;
+
+  const camera = getCameras(cameraService).find((entry) => entry.id === cameraId);
+  if (!camera) return null;
+
+  const subPathName = subPathNameFor(camera.id);
+  const mainPathName = camera.mainStreamPath ? mainPathNameFor(camera.id) : null;
+  const base = mediamtxConfig.WEBRTC_BASE;
+
+  return {
+    id: camera.id,
+    name: camera.name,
+    enabled: !!camera.enabled,
+    subPathName,
+    mainPathName,
+    subWhepUrl: `${base}/${subPathName}/whep`,
+    mainWhepUrl: mainPathName ? `${base}/${mainPathName}/whep` : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------
+
+// Create (no `id`) or edit (`id` present). `camera.password` is the plaintext
+// on its way IN — the one direction a credential is allowed to travel. Pass
+// KEEP_EXISTING_PASSWORD (or omit the field) on an edit to leave the stored
+// password alone; that is the sentinel Phase C6's form uses for an untouched
+// password field.
+async function saveCamera(cameraService, camera) {
+  if (!cameraService) return { ok: false, errors: ["The camera service is not available."] };
+  try {
+    return safeResult(await cameraService.saveCamera(camera), "The camera could not be saved.");
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not save camera:`, error.message);
+    return { ok: false, errors: [safeMessage(error.message, "The camera could not be saved.")] };
+  }
+}
+
+async function deleteCamera(cameraService, id) {
+  if (!cameraService) return { ok: false, errors: ["The camera service is not available."] };
+  try {
+    return safeResult(await cameraService.deleteCamera(id), "The camera could not be deleted.");
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not delete camera:`, error.message);
+    return { ok: false, errors: [safeMessage(error.message, "The camera could not be deleted.")] };
+  }
+}
+
+// Restarts MediaMTX and reports the resulting status. Ordinary configuration
+// changes do NOT need this (Phase C3 hot-reloads), so this is the operator's
+// "kick it" button, not part of the save path.
+async function restartService(cameraService) {
+  if (!cameraService) {
+    return { ok: false, errors: ["The camera service is not available."], status: getCameraStatus(null) };
+  }
+  try {
+    await cameraService.restart();
+    const status = getCameraStatus(cameraService);
+    return { ok: status.service === "online", status };
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not restart the camera service:`, error.message);
+    return {
+      ok: false,
+      errors: [safeMessage(error.message, "The camera service could not be restarted.")],
+      status: getCameraStatus(cameraService),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Test connection
+// ---------------------------------------------------------------------------
+//
+// Runs entirely in the main process and speaks RTSP to the camera directly —
+// one DESCRIBE, no SETUP, no PLAY. That matters twice over:
+//
+//   * It does not touch MediaMTX at all, so testing a camera cannot disturb
+//     a substream that is currently being watched.
+//   * It works for a camera that has not been saved yet, which is what Phase
+//     C6's "Test Connection" button needs.
+//
+// The result is one of a fixed set of safe strings. The RTSP URL, the
+// username and the password are never part of it.
+
+const TEST_RESULTS = {
+  success: "Success",
+  authFailed: "Authentication failed",
+  connectionRefused: "Connection refused",
+  connectionTimedOut: "Connection timed out",
+  unreachable: "Camera unreachable",
+  hostNotFound: "Host not found",
+  connectionClosed: "The camera closed the connection",
+  streamUnavailable: "Stream unavailable",
+  notRtsp: "The camera did not answer as an RTSP device",
+  invalidSettings: "Camera settings are invalid",
+  noPassword: "Enter the camera password before testing",
+  serviceUnavailable: "Camera service unavailable",
+  failed: "Connection failed",
+};
+
+async function testCamera(cameraService, input) {
+  if (!cameraService) {
+    return { ok: false, code: "service-unavailable", message: TEST_RESULTS.serviceUnavailable };
+  }
+
+  const prepared = prepareTestTarget(cameraService, input);
+  if (!prepared.ok) return { ok: false, code: prepared.code, message: prepared.message };
+
+  const { host, port, username, password, streamPath } = prepared.target;
+
+  // Logged redacted, exactly like every other camera log line.
+  console.log(`${LOG_PREFIX} Testing rtsp://***:***@${host}:${port}/${streamPath} ...`);
+
+  const outcome = await rtspDescribe({ host, port, username, password, streamPath });
+  console.log(`${LOG_PREFIX} Test result for ${host}:${port} - ${outcome.message}`);
+  return outcome;
+}
+
+// Works out what to dial and with which credentials, WITHOUT ever putting a
+// password into a returned/logged value.
+//
+// The password comes from one of two places:
+//   * the plaintext the caller supplied (a new camera, or a changed password)
+//   * the stored, encrypted one, reached through the store's single decryption
+//     point (buildMediaMtxPaths) when the caller sends the "unchanged"
+//     sentinel or no password at all for an existing camera
+function prepareTestTarget(cameraService, input) {
+  const record = input && typeof input === "object" ? input : {};
+  const store = cameraService.configStore;
+
+  const storedId = typeof record.id === "string" ? record.id.trim().toLowerCase() : "";
+  const stored = storedId ? store.getCamera(storedId) : null;
+
+  // An edit form sends only what it knows; merge over the stored record so a
+  // test on a partially-edited camera still has a complete target.
+  const merged = stored ? { ...stripPassword(toPlainRecord(stored)), ...stripPassword(record) } : stripPassword(record);
+
+  // Validate the shape (host, port, username, stream path, transport) but
+  // without uniqueness checks — nothing is being saved here.
+  const validation = validateCamera({ ...merged, name: merged.name || "Test camera" }, { existingIds: new Set() });
+  if (!validation.ok) {
+    return { ok: false, code: "invalid", message: safeMessages(validation.errors, TEST_RESULTS.invalidSettings)[0] };
+  }
+  const camera = validation.camera;
+
+  const supplied = record.password;
+  const hasSupplied =
+    typeof supplied === "string" && supplied.length > 0 && supplied !== KEEP_EXISTING_PASSWORD;
+
+  if (hasSupplied) {
+    return {
+      ok: true,
+      target: {
+        host: camera.host,
+        port: camera.rtspPort,
+        username: camera.username,
+        password: supplied,
+        streamPath: camera.subStreamPath,
+      },
+    };
+  }
+
+  if (!stored) {
+    return { ok: false, code: "no-password", message: TEST_RESULTS.noPassword };
+  }
+
+  const recovered = passwordFromStore(store, stored.id);
+  if (!recovered.ok) {
+    return { ok: false, code: "no-password", message: recovered.message };
+  }
+
+  return {
+    ok: true,
+    target: {
+      host: camera.host,
+      port: camera.rtspPort,
+      username: camera.username,
+      password: recovered.password,
+      streamPath: camera.subStreamPath,
+    },
+  };
+}
+
+// Recovers a stored camera's password for a main-process-only RTSP test.
+//
+// It goes through CameraConfigStore.buildMediaMtxPaths() rather than adding a
+// second decryption site: that function is the store's one decryption point,
+// and the credentialed URL it produces never leaves this process. A disabled
+// camera (or a disabled service) generates no paths, so `enabled` is flipped
+// IN MEMORY ONLY for the duration of the synchronous build and restored
+// immediately — nothing is written to disk.
+function passwordFromStore(store, id) {
+  let built;
+  try {
+    built = withTemporarilyEnabled(store, id, () => store.buildMediaMtxPaths());
+  } catch (error) {
+    return { ok: false, message: safeMessage(error.message, TEST_RESULTS.noPassword) };
+  }
+
+  const description = built.cameras.find((entry) => entry.id === id);
+  if (!description) return { ok: false, message: TEST_RESULTS.noPassword };
+
+  const pathDefinition = built.paths[description.subPathName] || built.paths[description.mainPathName];
+  if (!pathDefinition || typeof pathDefinition.source !== "string") {
+    // Most often an undecryptable password (a store copied between machines).
+    return { ok: false, message: safeMessage(description.error, TEST_RESULTS.noPassword) };
+  }
+
+  const userinfo = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^@/]*)@/.exec(pathDefinition.source);
+  if (!userinfo) return { ok: false, message: TEST_RESULTS.noPassword };
+
+  const separator = userinfo[1].indexOf(":");
+  if (separator === -1) return { ok: false, message: TEST_RESULTS.noPassword };
+
+  try {
+    return { ok: true, password: decodeURIComponent(userinfo[1].slice(separator + 1)) };
+  } catch {
+    return { ok: false, message: TEST_RESULTS.noPassword };
+  }
+}
+
+// Synchronous and self-restoring: JavaScript is single-threaded and
+// buildMediaMtxPaths() is synchronous, so no other code can observe the
+// temporarily-flipped flags.
+function withTemporarilyEnabled(store, id, fn) {
+  const config = store.ensureLoaded();
+  const record = config.cameras.find((camera) => camera.id === id);
+
+  const previousService = config.enabled;
+  const previousCamera = record ? record.enabled : undefined;
+
+  config.enabled = true;
+  if (record) record.enabled = true;
+
+  try {
+    return fn();
+  } finally {
+    config.enabled = previousService;
+    if (record) record.enabled = previousCamera;
+  }
+}
+
+function toPlainRecord(stored) {
+  return {
+    id: stored.id,
+    name: stored.name,
+    enabled: stored.enabled,
+    host: stored.host,
+    rtspPort: stored.rtspPort,
+    username: stored.username,
+    subStreamPath: stored.subStreamPath,
+    mainStreamPath: stored.mainStreamPath,
+    transport: stored.transport,
+    roomId: stored.roomId,
+  };
+}
+
+// Guarantees a password can never ride along inside a record that is merged,
+// validated, logged or returned.
+function stripPassword(record) {
+  const { password, encryptedPassword, ...rest } = record || {};
+  return rest;
+}
+
+// One RTSP DESCRIBE, with digest/basic authentication if the camera asks for
+// it. Resolves (never rejects) with { ok, code, message, status? }.
+function rtspDescribe({ host, port, username, password, streamPath }) {
+  return new Promise((resolve) => {
+    const uri = `rtsp://${host}:${port}/${streamPath}`;
+    let settled = false;
+    let buffer = "";
+    let cseq = 0;
+    let triedAuth = false;
+
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(totalTimer);
+      try {
+        socket.destroy();
+      } catch {
+        /* already gone */
+      }
+      resolve(outcome);
+    };
+
+    const totalTimer = setTimeout(
+      () => finish({ ok: false, code: "timeout", message: TEST_RESULTS.connectionTimedOut }),
+      TEST_TOTAL_TIMEOUT_MS
+    );
+    totalTimer.unref?.();
+
+    const socket = net.connect({ host, port });
+    // latin1 keeps one character equal to one byte, so Content-Length (bytes)
+    // can be compared against string length while reading the SDP body.
+    socket.setEncoding("latin1");
+    socket.setTimeout(TEST_CONNECT_TIMEOUT_MS);
+
+    const send = (authorization) => {
+      cseq += 1;
+      const lines = [
+        `DESCRIBE ${uri} RTSP/1.0`,
+        `CSeq: ${cseq}`,
+        "User-Agent: ScreenGod",
+        "Accept: application/sdp",
+      ];
+      if (authorization) lines.push(`Authorization: ${authorization}`);
+      socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+    };
+
+    socket.on("connect", () => send(null));
+
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      const message = readRtspMessage(buffer);
+      if (!message) return;
+      buffer = buffer.slice(message.consumed);
+
+      if (message.status === 401 && !triedAuth) {
+        triedAuth = true;
+        const authorization = buildAuthorization({
+          challenge: message.headers["www-authenticate"],
+          username,
+          password,
+          method: "DESCRIBE",
+          uri,
+        });
+        if (!authorization) {
+          finish({ ok: false, code: "auth-failed", message: TEST_RESULTS.authFailed, status: 401 });
+          return;
+        }
+        send(authorization);
+        return;
+      }
+
+      finish(classifyRtspStatus(message.status));
+    });
+
+    socket.on("timeout", () => {
+      finish({ ok: false, code: "timeout", message: TEST_RESULTS.connectionTimedOut });
+    });
+
+    socket.on("error", (error) => finish(classifySocketError(error)));
+
+    socket.on("close", () => {
+      finish({ ok: false, code: "closed", message: TEST_RESULTS.connectionClosed });
+    });
+  });
+}
+
+// Returns { status, headers, consumed } once a complete RTSP message (headers
+// plus any Content-Length body) is in the buffer, otherwise null.
+function readRtspMessage(buffer) {
+  const headerEnd = buffer.indexOf("\r\n\r\n");
+  if (headerEnd === -1) return null;
+
+  const lines = buffer.slice(0, headerEnd).split("\r\n");
+  const headers = {};
+  for (const line of lines.slice(1)) {
+    const separator = line.indexOf(":");
+    if (separator > 0) headers[line.slice(0, separator).trim().toLowerCase()] = line.slice(separator + 1).trim();
+  }
+
+  const contentLength = Number.parseInt(headers["content-length"] || "0", 10) || 0;
+  const total = headerEnd + 4 + contentLength;
+  if (buffer.length < total) return null;
+
+  const match = /^RTSP\/1\.\d\s+(\d{3})/.exec(lines[0]);
+  return { status: match ? Number(match[1]) : 0, headers, consumed: total };
+}
+
+function buildAuthorization({ challenge, username, password, method, uri }) {
+  if (typeof challenge !== "string" || !challenge) return null;
+
+  if (/^\s*basic/i.test(challenge)) {
+    return `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+  }
+  if (!/^\s*digest/i.test(challenge)) return null;
+
+  const params = parseChallengeParams(challenge);
+  const realm = params.realm || "";
+  const nonce = params.nonce || "";
+  if (!nonce) return null;
+
+  const md5 = (value) => crypto.createHash("md5").update(value).digest("hex");
+  const ha1 = md5(`${username}:${realm}:${password}`);
+  const ha2 = md5(`${method}:${uri}`);
+
+  const parts = [
+    `username="${username}"`,
+    `realm="${realm}"`,
+    `nonce="${nonce}"`,
+    `uri="${uri}"`,
+  ];
+
+  let response;
+  if (params.qop && /auth/i.test(params.qop)) {
+    const nc = "00000001";
+    const cnonce = crypto.randomBytes(8).toString("hex");
+    response = md5(`${ha1}:${nonce}:${nc}:${cnonce}:auth:${ha2}`);
+    parts.push("qop=auth", `nc=${nc}`, `cnonce="${cnonce}"`);
+  } else {
+    response = md5(`${ha1}:${nonce}:${ha2}`);
+  }
+
+  parts.push(`response="${response}"`);
+  if (params.opaque) parts.push(`opaque="${params.opaque}"`);
+  return `Digest ${parts.join(", ")}`;
+}
+
+function parseChallengeParams(challenge) {
+  const params = {};
+  const pattern = /([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|([^,\s]+))/g;
+  let match;
+  while ((match = pattern.exec(challenge)) !== null) {
+    params[match[1].toLowerCase()] = match[2] !== undefined ? match[2] : match[3];
+  }
+  return params;
+}
+
+function classifyRtspStatus(status) {
+  if (status === 200) return { ok: true, code: "success", message: TEST_RESULTS.success, status };
+  if (status === 401 || status === 403) {
+    return { ok: false, code: "auth-failed", message: TEST_RESULTS.authFailed, status };
+  }
+  if (status === 0) return { ok: false, code: "not-rtsp", message: TEST_RESULTS.notRtsp };
+  // 404 (no such stream path), 405/501 (method refused), 5xx and anything else
+  // all mean the same thing to an operator: this stream isn't usable.
+  return { ok: false, code: "stream-unavailable", message: TEST_RESULTS.streamUnavailable, status };
+}
+
+function classifySocketError(error) {
+  const code = error && error.code;
+  switch (code) {
+    case "ECONNREFUSED":
+      return { ok: false, code: "connection-refused", message: TEST_RESULTS.connectionRefused };
+    case "ETIMEDOUT":
+      return { ok: false, code: "timeout", message: TEST_RESULTS.connectionTimedOut };
+    case "EHOSTUNREACH":
+    case "EHOSTDOWN":
+    case "ENETUNREACH":
+    case "ENETDOWN":
+      return { ok: false, code: "unreachable", message: TEST_RESULTS.unreachable };
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return { ok: false, code: "host-not-found", message: TEST_RESULTS.hostNotFound };
+    case "ECONNRESET":
+    case "EPIPE":
+      return { ok: false, code: "closed", message: TEST_RESULTS.connectionClosed };
+    default:
+      // Never echoes error.message: on some platforms it quotes the address it
+      // was dialling, and it is not a useful string for an operator anyway.
+      return { ok: false, code: "failed", message: TEST_RESULTS.failed };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------
+
+// `getCameraService` is a getter (not a value) for the same reason
+// haHandlers takes `getHaClient`: it keeps this module free of import-time
+// ordering assumptions about when main.js constructs the service.
+function register(ipcMain, { getCameraService }) {
+  ipcMain.handle("get-cameras", () => getCameras(getCameraService()));
+  ipcMain.handle("get-camera-status", () => getCameraStatus(getCameraService()));
+  ipcMain.handle("get-camera-stream-info", (event, id) => getStreamInfo(getCameraService(), id));
+  ipcMain.handle("save-camera", (event, camera) => saveCamera(getCameraService(), camera));
+  ipcMain.handle("delete-camera", (event, id) => deleteCamera(getCameraService(), id));
+  ipcMain.handle("test-camera", (event, camera) => testCamera(getCameraService(), camera));
+  ipcMain.handle("restart-camera-service", () => restartService(getCameraService()));
+}
+
+module.exports = {
+  register,
+  getCameras,
+  getCameraStatus,
+  getStreamInfo,
+  saveCamera,
+  deleteCamera,
+  testCamera,
+  restartService,
+  // Exported for tests and for the web transport's channel table.
+  RENDERER_CAMERA_STATES,
+  TEST_RESULTS,
+  safeMessage,
+};
