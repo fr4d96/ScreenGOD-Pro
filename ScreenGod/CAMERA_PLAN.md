@@ -1,0 +1,1711 @@
+# ScreenGod Camera Integration Plan
+## Foscam + MediaMTX + Electron
+
+## Goal
+
+Integrate Foscam IP cameras directly into the ScreenGod Electron Game Master console.
+
+The first production target is:
+
+Foscam Camera  
+→ RTSP  
+→ MediaMTX  
+→ WebRTC/WHEP  
+→ ScreenGod Electron `<video>` elements
+
+ScreenGod must manage MediaMTX automatically. The operator should not need to manually launch MediaMTX or open a separate camera application.
+
+Camera video must **not** be proxied through ScreenGod's existing `localServer.js`, WebSocket server, or `displayHub.js`.
+
+ScreenGod's existing IPC/WebSocket architecture should only be used for:
+
+- camera configuration
+- camera status
+- start/stop/reload commands
+- settings UI
+- diagnostics
+
+MediaMTX must carry the actual audio/video media.
+
+---
+
+# Development Rules for Claude Code
+
+Work on **one camera phase at a time**.
+
+At the end of every phase:
+
+1. Start ScreenGod and verify that existing functionality still works.
+2. Test the new camera functionality introduced by that phase.
+3. Do not begin the next phase until the current acceptance criteria pass.
+4. Update the Progress Log in this file.
+5. Commit the phase separately.
+6. Summarize:
+   - files added
+   - files changed
+   - tests performed
+   - problems found
+   - remaining limitations
+
+Do not perform unrelated refactoring.
+
+Do not rewrite the existing Phase 1 HTTP/WebSocket infrastructure.
+
+Do not expose MediaMTX to the LAN yet.
+
+Use `127.0.0.1`, not `0.0.0.0`, for the first camera implementation.
+
+Do not put Foscam usernames or passwords in Git.
+
+Do not log complete RTSP URLs containing credentials.
+
+Do not introduce FFmpeg transcoding unless testing proves it is required.
+
+Keep the existing:
+
+`app.disableHardwareAcceleration();`
+
+until the camera performance phase. Do not remove it just to make camera playback faster without testing the reason it was originally added.
+
+---
+
+# Target Architecture
+
+```text
+Foscam Cameras
+      |
+      | RTSP
+      |
+      v
++--------------------+
+|     MediaMTX       |
+|                    |
+| RTSP input         |
+| WebRTC/WHEP output |
+| Control API        |
++--------------------+
+      |
+      | WHEP
+      | 127.0.0.1:8889
+      |
+      v
++-------------------------+
+| ScreenGod Electron UI   |
+|                         |
+| Camera Grid             |
+| Camera Expanded View    |
++-------------------------+
+
+Electron Main Process
+        |
+        +-- cameraService.js
+        |
+        +-- starts MediaMTX
+        +-- stops MediaMTX
+        +-- writes config
+        +-- monitors process
+        +-- queries :9997 API
+```
+
+The existing ScreenGod architecture remains:
+
+```text
+ScreenGod IPC / WebSocket
+        |
+        +-- clues
+        +-- timer
+        +-- media controls
+        +-- Home Assistant
+        +-- camera configuration/status only
+```
+
+Camera streams themselves never enter this path.
+
+---
+
+# Foscam Assumptions
+
+Support the standard Foscam RTSP format:
+
+```text
+rtsp://USERNAME:PASSWORD@CAMERA_IP:PORT/videoSub
+rtsp://USERNAME:PASSWORD@CAMERA_IP:PORT/videoMain
+```
+
+Typical ports:
+
+```text
+88
+554
+```
+
+Do not hardcode either port.
+
+Every camera must have a configurable RTSP port.
+
+Initial strategy:
+
+```text
+videoSub  -> Camera grid
+videoMain -> Expanded camera view
+```
+
+`videoSub` should normally be used for continuous monitoring because several simultaneous high-resolution streams can consume significant CPU and network bandwidth.
+
+`videoMain` should be optional and preferably opened only when the Game Master enlarges a camera.
+
+If a Foscam model has different stream paths, allow the paths to be overridden in configuration.
+
+Do not assume every Foscam model is identical.
+
+---
+
+# PHASE C0 — Baseline and Foscam RTSP Verification
+
+## Objective
+
+Verify the camera outside ScreenGod before writing integration code.
+
+This separates camera/network problems from ScreenGod problems.
+
+## Tasks
+
+Document the test Foscam camera:
+
+```text
+Camera name:
+Model:
+IP address:
+RTSP port:
+Username:
+Substream path:
+Main stream path:
+Video codec:
+Resolution:
+Frame rate:
+```
+
+Test manually using VLC:
+
+```text
+rtsp://USERNAME:PASSWORD@IP:PORT/videoSub
+```
+
+Then test:
+
+```text
+rtsp://USERNAME:PASSWORD@IP:PORT/videoMain
+```
+
+Confirm:
+
+- videoSub works
+- videoMain works
+- authentication works
+- correct RTSP port is known
+- approximate stream resolution is known
+- codec is known
+
+Prefer H.264 for the first implementation.
+
+If the camera is configured for H.265 and Electron playback fails later, first investigate whether Foscam can provide an H.264 stream before introducing transcoding.
+
+## Security
+
+Do not add the tested RTSP URL to:
+
+- README.md
+- Git
+- PLAN.md
+- console logs
+- screenshots
+
+Use placeholders in documentation.
+
+## Acceptance Criteria
+
+Phase C0 passes when the Foscam `videoSub` stream is successfully viewable outside ScreenGod.
+
+## Commit
+
+No code commit required unless documentation is updated.
+
+---
+
+# PHASE C1 — Add MediaMTX Runtime to ScreenGod
+
+## Objective
+
+ScreenGod automatically starts and stops MediaMTX.
+
+No cameras are displayed yet.
+
+## New Structure
+
+Create:
+
+```text
+ScreenGod/
+  camera/
+    cameraService.js
+    mediamtxProcess.js
+    mediamtxConfig.js
+
+  vendor/
+    mediamtx/
+      win-x64/
+        mediamtx.exe
+        VERSION
+        LICENSE
+```
+
+Exact organization can vary slightly if there is a good reason, but camera runtime code must remain isolated from `main.js`.
+
+## MediaMTX Version
+
+Pin one MediaMTX version.
+
+Do not download `latest` dynamically when ScreenGod starts.
+
+Record the version in:
+
+```text
+vendor/mediamtx/win-x64/VERSION
+```
+
+ScreenGod must be able to operate without internet access.
+
+## Binary Resolution
+
+Development:
+
+```text
+__dirname/vendor/mediamtx/win-x64/mediamtx.exe
+```
+
+Packaged application:
+
+```text
+process.resourcesPath/mediamtx/mediamtx.exe
+```
+
+Create one helper that resolves this correctly.
+
+Do not scatter packaged/dev path checks throughout the code.
+
+## MediaMTX Configuration Location
+
+Generated MediaMTX configuration must NOT be written into the application directory.
+
+Use:
+
+```text
+app.getPath("userData")
+```
+
+Example:
+
+```text
+<userData>/mediamtx/mediamtx.yml
+```
+
+Create directories automatically if missing.
+
+## Initial MediaMTX Configuration
+
+Enable only what is required.
+
+At minimum:
+
+```text
+Control API
+WebRTC/WHEP
+RTSP camera pulling
+```
+
+Bind management/WebRTC endpoints to loopback for this phase.
+
+Expected endpoints:
+
+```text
+127.0.0.1:9997   MediaMTX Control API
+127.0.0.1:8889   WebRTC/WHEP
+127.0.0.1:8189   WebRTC ICE UDP
+```
+
+When constructing the actual YAML, use the configuration options belonging to the pinned MediaMTX version.
+
+Do not blindly copy configuration from an unrelated version.
+
+## Process Management
+
+`mediamtxProcess.js` should own:
+
+```text
+start()
+stop()
+restart()
+isRunning()
+getPid()
+```
+
+Use Node `child_process.spawn()`.
+
+Requirements:
+
+- hide console window on Windows
+- capture stdout/stderr
+- identify expected vs unexpected exits
+- prevent duplicate MediaMTX processes
+- do not restart MediaMTX while ScreenGod is shutting down
+- terminate MediaMTX during ScreenGod `before-quit`
+
+Unexpected process exit should be logged.
+
+Automatic restart can be added, but use capped/exponential restart behavior to avoid an infinite crash loop.
+
+## main.js
+
+Keep changes small.
+
+Conceptually:
+
+```javascript
+cameraService = new CameraService(...);
+
+app.whenReady().then(async () => {
+    ...
+    await cameraService.start();
+    ...
+});
+```
+
+On shutdown:
+
+```javascript
+app.on("before-quit", async () => {
+    await cameraService.stop();
+    ...
+});
+```
+
+Do not place MediaMTX process implementation directly inside `main.js`.
+
+## Health Check
+
+Query:
+
+```text
+http://127.0.0.1:9997/v3/paths/list
+```
+
+A successful response proves MediaMTX started and the API is reachable.
+
+## Acceptance Criteria
+
+ScreenGod starts.
+
+MediaMTX starts automatically.
+
+Control API responds.
+
+ScreenGod exits.
+
+MediaMTX process disappears.
+
+Restart ScreenGod and verify there is only one MediaMTX process.
+
+Existing ScreenGod clue/timer/media functionality continues working.
+
+## Suggested Commit
+
+```text
+feat(camera): add managed MediaMTX runtime
+```
+
+---
+
+# PHASE C2 — First Foscam Camera Through MediaMTX
+
+## Objective
+
+Prove the complete transport chain before building the camera UI.
+
+```text
+Foscam
+  -> RTSP
+  -> MediaMTX
+  -> WebRTC/WHEP
+```
+
+## Temporary Test Camera Configuration
+
+Configure one MediaMTX path:
+
+```text
+camera-test-sub
+```
+
+Source:
+
+```text
+rtsp://USERNAME:PASSWORD@IP:PORT/videoSub
+```
+
+Use RTSP-over-TCP initially.
+
+This tends to be more predictable for IP-camera traffic, especially on Wi-Fi networks.
+
+## Required Test
+
+With MediaMTX launched by ScreenGod, verify the stream independently:
+
+```text
+http://127.0.0.1:8889/camera-test-sub
+```
+
+Then verify WHEP is available:
+
+```text
+http://127.0.0.1:8889/camera-test-sub/whep
+```
+
+Do not proceed to ScreenGod UI until MediaMTX itself successfully receives the Foscam camera.
+
+## Status
+
+Use the MediaMTX Control API to verify whether the path is active.
+
+Add basic camera service logging:
+
+```text
+[Camera] MediaMTX started
+[Camera] camera-test-sub online
+[Camera] camera-test-sub offline
+```
+
+Never print:
+
+```text
+rtsp://username:password@...
+```
+
+If URLs must appear in diagnostics, redact credentials:
+
+```text
+rtsp://***:***@192.168.1.50:88/videoSub
+```
+
+## Acceptance Criteria
+
+Foscam `videoSub` is being pulled by MediaMTX.
+
+MediaMTX browser test displays the camera.
+
+WHEP endpoint exists.
+
+Camera credentials do not appear in ScreenGod logs.
+
+## Suggested Commit
+
+```text
+feat(camera): connect first Foscam stream through MediaMTX
+```
+
+---
+
+# PHASE C3 — Persistent Camera Configuration
+
+## Objective
+
+Remove hardcoded camera information and introduce proper camera configuration.
+
+## New Module
+
+Create:
+
+```text
+camera/cameraConfigStore.js
+```
+
+Recommended configuration model:
+
+```json
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "cameras": [
+    {
+      "id": "entrance",
+      "name": "Entrance",
+      "enabled": true,
+      "host": "192.168.1.50",
+      "rtspPort": 88,
+      "username": "camera-user",
+      "encryptedPassword": "...",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "roomId": null
+    }
+  ]
+}
+```
+
+Do not store the complete RTSP URL.
+
+Build it when generating MediaMTX configuration.
+
+## ID Rules
+
+Camera ID must be:
+
+- unique
+- stable
+- URL safe
+- lowercase
+- usable as a MediaMTX path
+
+Example:
+
+```text
+entrance
+puzzle-room
+exit-door
+```
+
+Changing the display name should not change the ID automatically.
+
+## Password Storage
+
+Use Electron `safeStorage` for camera passwords.
+
+Only encrypted data should be persisted.
+
+Use:
+
+```text
+safeStorage.isEncryptionAvailable()
+safeStorage.encryptString()
+safeStorage.decryptString()
+```
+
+Do not expose decrypted passwords to renderer JavaScript.
+
+Decryption should happen only in the Electron main process when generating MediaMTX configuration.
+
+## Generated MediaMTX Paths
+
+For each enabled camera generate:
+
+```text
+cam-<id>-sub
+cam-<id>-main
+```
+
+Example:
+
+```text
+cam-entrance-sub
+cam-entrance-main
+```
+
+Substream:
+
+```text
+source = Foscam videoSub
+```
+
+Main stream:
+
+```text
+source = Foscam videoMain
+```
+
+Recommended behavior:
+
+```text
+sub stream:
+    sourceOnDemand = false
+
+main stream:
+    sourceOnDemand = true
+```
+
+Reason:
+
+The Game Master monitoring grid benefits from always-ready substreams.
+
+The high-resolution main stream should only consume camera/network resources when somebody opens the larger view.
+
+## Hot Reload
+
+When camera configuration changes:
+
+1. validate configuration
+2. generate new MediaMTX YAML
+3. write to temporary file
+4. atomically replace active configuration
+5. allow MediaMTX to hot reload
+
+Do not restart MediaMTX unnecessarily for normal camera add/edit/delete operations.
+
+If hot reload fails, report the failure to ScreenGod.
+
+## Configuration Validation
+
+Reject:
+
+- duplicate camera IDs
+- missing host
+- invalid ports
+- empty names
+- invalid stream paths
+- malformed IP/hostname
+- unsupported transport value
+
+Password may remain unchanged when editing an existing camera.
+
+## Acceptance Criteria
+
+Add two cameras to configuration.
+
+Generated MediaMTX config contains both.
+
+Passwords are not stored plaintext in ScreenGod's camera JSON.
+
+Editing a camera updates MediaMTX.
+
+Disabling a camera removes/disables its paths.
+
+No application restart is required.
+
+## Suggested Commit
+
+```text
+feat(camera): add persistent secure Foscam configuration
+```
+
+---
+
+# PHASE C4 — Camera API for Electron and Browser Transport
+
+## Objective
+
+Expose camera functionality to the renderer without exposing credentials.
+
+## New IPC Module
+
+Create:
+
+```text
+ipc/cameraHandlers.js
+```
+
+Follow the architecture of:
+
+```text
+ipc/clueHandlers.js
+ipc/mediaHandlers.js
+ipc/haHandlers.js
+```
+
+Do not introduce a different IPC pattern.
+
+## Renderer API
+
+Add `cameraAPI` in `preload.js`.
+
+Suggested API:
+
+```javascript
+window.cameraAPI.getCameras()
+window.cameraAPI.getCameraStatus()
+window.cameraAPI.saveCamera(camera)
+window.cameraAPI.deleteCamera(id)
+window.cameraAPI.testCamera(camera)
+window.cameraAPI.getStreamInfo(id)
+window.cameraAPI.restartService()
+```
+
+Do NOT provide:
+
+```javascript
+getCameraPassword()
+getRtspUrlWithCredentials()
+```
+
+`getStreamInfo(id)` should return safe information such as:
+
+```json
+{
+  "id": "entrance",
+  "subWhepUrl": "http://127.0.0.1:8889/cam-entrance-sub/whep",
+  "mainWhepUrl": "http://127.0.0.1:8889/cam-entrance-main/whep"
+}
+```
+
+## Camera Status Model
+
+Recommended:
+
+```json
+{
+  "service": "online",
+  "cameras": [
+    {
+      "id": "entrance",
+      "state": "online",
+      "lastError": null
+    },
+    {
+      "id": "puzzle-room",
+      "state": "offline",
+      "lastError": "RTSP source unavailable"
+    }
+  ]
+}
+```
+
+Renderer-facing states:
+
+```text
+disabled
+connecting
+online
+offline
+error
+```
+
+## Existing Web Transport Compatibility
+
+ScreenGod has already introduced `webShim.js` and `server/localServer.js`.
+
+Add camera invoke operations to the same abstraction where appropriate so the camera configuration architecture is not Electron-IPC-only.
+
+However:
+
+Camera video still goes DIRECTLY:
+
+```text
+Browser/Electron
+     ->
+MediaMTX WHEP
+```
+
+Never:
+
+```text
+Browser
+  ->
+localServer WebSocket
+  ->
+MediaMTX
+```
+
+## Security
+
+When ScreenGod eventually exposes the web UI to LAN/Tailscale, camera administration and MediaMTX exposure will require additional authentication work.
+
+That is explicitly out of scope for this phase.
+
+MediaMTX remains localhost-only.
+
+## Acceptance Criteria
+
+Renderer can list cameras.
+
+Renderer can retrieve safe WHEP URLs.
+
+Renderer can display online/offline status.
+
+No renderer API exposes Foscam credentials.
+
+Existing `webShim.js` remains functional.
+
+## Suggested Commit
+
+```text
+feat(camera): expose camera management API
+```
+
+---
+
+# PHASE C5 — ScreenGod Camera Grid UI
+
+## Objective
+
+Integrate cameras into the existing Game Master console.
+
+Do not redesign the entire ScreenGod UI.
+
+The current left monitor area is approximately:
+
+```text
+550 x 310
+```
+
+Reuse that area.
+
+## UI Design
+
+Add two view selectors above the existing virtual screen:
+
+```text
+[ Display ] [ Cameras ]
+```
+
+Default:
+
+```text
+Display
+```
+
+Display view continues showing the existing:
+
+```html
+<video id="screen-video">
+```
+
+Camera view replaces only the content of the monitor area.
+
+Conceptual HTML:
+
+```text
+virtual-screen-section
+    |
+    +-- monitor-tabs
+    |
+    +-- display-monitor-view
+    |      |
+    |      +-- existing screen-video
+    |
+    +-- camera-monitor-view
+           |
+           +-- camera-grid
+```
+
+Do not disturb the Music / Sound / Video controls below it.
+
+## New Files
+
+Create:
+
+```text
+control_section/cameras.js
+styles/cameras.css
+vendor/mediamtx/reader.js
+```
+
+Use the MediaMTX `reader.js` locally.
+
+Do not use a CDN.
+
+ScreenGod must remain fully functional offline.
+
+## Camera Playback
+
+Use proper `<video>` elements and WHEP.
+
+Do not make iframe playback the final implementation.
+
+Each camera tile should create a `MediaMTXWebRTCReader`.
+
+Conceptually:
+
+```javascript
+new MediaMTXWebRTCReader({
+    url: camera.subWhepUrl,
+
+    onTrack: (event) => {
+        video.srcObject = event.streams[0];
+    },
+
+    onError: (error) => {
+        setCameraState("offline");
+    }
+});
+```
+
+Every reader must be closed when:
+
+- camera tile is destroyed
+- user leaves Cameras view, if the chosen design disconnects inactive views
+- application closes
+- camera configuration changes
+
+Do not leak WebRTC readers.
+
+## Camera Tile
+
+Each tile shows:
+
+```text
++-----------------------+
+|                       |
+|      LIVE VIDEO       |
+|                       |
+| Entrance        ● LIVE|
++-----------------------+
+```
+
+States:
+
+```text
+● Live
+○ Connecting
+● Offline
+! Error
+```
+
+Avoid large overlays that obscure video.
+
+## Audio
+
+All grid cameras must begin muted.
+
+Only one camera may be audible at a time.
+
+Selecting audio for camera B must automatically mute camera A.
+
+If the stream has no audio track, audio controls may be disabled.
+
+Do not implement the Foscam standalone `/audio` RTSP path yet.
+
+## Expanded View
+
+Clicking a tile opens the expanded camera view.
+
+Prefer:
+
+```text
+cam-<id>-main
+```
+
+for expanded view.
+
+If no main stream is configured, reuse the substream.
+
+Expanded view controls:
+
+```text
+Back
+Camera name
+Mute / Unmute
+Connection state
+```
+
+A full OS-level fullscreen feature is optional for this phase.
+
+## Reconnection
+
+Implement a small wrapper around MediaMTX reader creation.
+
+Suggested reconnect schedule:
+
+```text
+1 second
+2 seconds
+5 seconds
+10 seconds
+10 seconds...
+```
+
+When a camera reconnects:
+
+```text
+Offline
+   ->
+Connecting
+   ->
+Live
+```
+
+Closing a tile must cancel pending reconnect timers.
+
+## Acceptance Criteria
+
+Display/Cameras selector works.
+
+Existing virtual screen still works.
+
+One Foscam camera displays inside ScreenGod.
+
+Multiple configured cameras display simultaneously.
+
+Camera tiles correctly show offline cameras.
+
+Clicking a camera opens expanded view.
+
+Returning to grid does not leak readers.
+
+All cameras start muted.
+
+Only one camera can have audio enabled.
+
+## Suggested Commit
+
+```text
+feat(camera): add Game Master camera grid
+```
+
+---
+
+# PHASE C6 — Camera Settings UI
+
+## Objective
+
+Game Masters should not edit JSON or YAML.
+
+## UI
+
+Add a Camera Settings action to the appropriate ScreenGod menu.
+
+Possible screen:
+
+```text
+Cameras
+
+Name          Address          Status
+---------------------------------------------
+Entrance      192.168.1.50     Live
+Puzzle Room   192.168.1.51     Live
+Exit          192.168.1.52     Offline
+
+[ Add Camera ]
+```
+
+Edit form:
+
+```text
+Camera Name
+Camera IP / Hostname
+RTSP Port
+Username
+Password
+
+Substream Path    videoSub
+Main Stream Path  videoMain
+
+Transport         TCP
+
+Enabled           Yes
+
+[Test Connection]
+
+[Cancel] [Save]
+```
+
+## Test Connection
+
+`Test Connection` should run in Electron main process.
+
+It must not reveal credentials to renderer.
+
+Testing should prove that the configured RTSP source can be consumed.
+
+Return:
+
+```text
+Success
+```
+
+or safe errors such as:
+
+```text
+Authentication failed
+Connection refused
+Connection timed out
+Stream unavailable
+MediaMTX unavailable
+```
+
+Do not return the full RTSP URL.
+
+## Password Editing
+
+Existing saved password should display conceptually as:
+
+```text
+••••••••
+```
+
+Leaving the password field unchanged retains the old password.
+
+Never send the decrypted current password into the renderer.
+
+## Save Flow
+
+On save:
+
+```text
+validate
+   ->
+encrypt credentials
+   ->
+save camera config
+   ->
+regenerate MediaMTX config
+   ->
+MediaMTX hot reload
+   ->
+refresh status
+```
+
+## Acceptance Criteria
+
+Camera can be added without editing files.
+
+Camera can be edited.
+
+Camera can be disabled.
+
+Camera can be deleted.
+
+Password remains protected.
+
+Test Connection provides useful feedback.
+
+Changes become active without restarting ScreenGod.
+
+## Suggested Commit
+
+```text
+feat(camera): add camera configuration UI
+```
+
+---
+
+# PHASE C7 — Reliability and Multi-Camera Performance
+
+## Objective
+
+Ensure camera monitoring is reliable enough for an escape-room Game Master console.
+
+## Test Matrix
+
+Test:
+
+```text
+1 camera
+2 cameras
+4 cameras
+```
+
+If the venue will use more than 4, also test the actual expected maximum.
+
+Run each test for at least 30 minutes.
+
+Observe:
+
+```text
+ScreenGod responsiveness
+Electron CPU
+MediaMTX CPU
+RAM
+camera latency
+reconnections
+Foscam stability
+renderer errors
+MediaMTX errors
+```
+
+## Foscam Grid Recommendation
+
+Prefer substreams approximately in this range where the camera supports configuration:
+
+```text
+640x360 / 640x480 / similar
+5-15 FPS
+H.264
+reasonable bitrate
+```
+
+Do not force these values in ScreenGod.
+
+They are camera-side recommendations.
+
+## RTSP Transport
+
+Default Foscam camera source transport:
+
+```text
+TCP
+```
+
+If testing shows UDP performs better in the deployment environment, make transport configurable rather than changing it globally.
+
+## Hardware Acceleration Investigation
+
+The project currently has:
+
+```javascript
+app.disableHardwareAcceleration();
+```
+
+because hardware acceleration previously caused blank/white-window problems on remote or virtualized displays.
+
+Do NOT simply remove this.
+
+Run comparison tests:
+
+### Test A
+
+Current behavior:
+
+```javascript
+app.disableHardwareAcceleration();
+```
+
+Measure multi-camera CPU.
+
+### Test B
+
+Temporarily enable hardware acceleration on a separate test branch.
+
+Verify:
+
+- normal venue PC
+- second display
+- camera video
+- virtual screen
+- previous blank-window issue
+
+Only change the production behavior if testing proves the old issue no longer occurs on supported deployment hardware.
+
+If hardware acceleration improves camera performance but reintroduces rendering failures, keep it disabled and reduce camera substream resolution/frame rate instead.
+
+## Codec Problems
+
+If Foscam streams do not play correctly through WebRTC:
+
+First:
+
+1. identify codec
+2. try H.264 camera configuration
+3. check browser/Electron support
+4. check MediaMTX logs
+
+Only then investigate FFmpeg transcoding.
+
+Transcoding every camera should be considered a fallback because it substantially increases CPU requirements and deployment complexity.
+
+## Failure Recovery
+
+Verify:
+
+### Camera power loss
+
+```text
+Live
+ ->
+Offline
+ ->
+camera restored
+ ->
+Connecting
+ ->
+Live
+```
+
+No ScreenGod restart.
+
+### Network interruption
+
+Same behavior.
+
+### MediaMTX crash
+
+ScreenGod:
+
+```text
+detects process exit
+marks camera service offline
+restarts MediaMTX
+restores streams
+```
+
+Use bounded restart/backoff logic.
+
+### Invalid camera credentials
+
+Only affected camera fails.
+
+Other cameras remain operational.
+
+## Acceptance Criteria
+
+Four simultaneous Foscam substreams run reliably on target venue hardware.
+
+ScreenGod remains responsive.
+
+Camera recovery requires no application restart.
+
+One broken camera does not affect others.
+
+No runaway CPU, reconnect timers, WebRTC readers, or child processes are observed.
+
+## Suggested Commit
+
+```text
+fix(camera): harden camera streaming and recovery
+```
+
+---
+
+# PHASE C8 — Packaging and Offline Deployment
+
+## Objective
+
+Portable ScreenGod package contains everything required to operate cameras.
+
+## electron-builder
+
+Use `extraResources`.
+
+Do not bundle `mediamtx.exe` inside `app.asar`.
+
+Conceptually:
+
+```json
+{
+  "build": {
+    "extraResources": [
+      {
+        "from": "vendor/mediamtx/win-x64/mediamtx.exe",
+        "to": "mediamtx/mediamtx.exe"
+      },
+      {
+        "from": "vendor/mediamtx/win-x64/LICENSE",
+        "to": "mediamtx/LICENSE"
+      }
+    ]
+  }
+}
+```
+
+Adapt to the actual pinned MediaMTX package layout.
+
+## Offline Test
+
+Build:
+
+```text
+Screen Human-vX.X.X-portable.exe
+```
+
+Move it to a clean/offline Windows VM.
+
+Disconnect internet.
+
+Verify:
+
+```text
+ScreenGod starts
+MediaMTX starts
+Foscam camera connects over LAN
+Camera grid works
+Expanded view works
+ScreenGod exits cleanly
+MediaMTX exits
+```
+
+There must be no:
+
+```text
+npm install
+MediaMTX download
+CDN request
+browser download
+external web dependency
+```
+
+at runtime.
+
+## Windows Firewall
+
+Initial MediaMTX services are localhost-only.
+
+There should be no requirement to expose port 8889 or 9997 to the LAN for the local Electron camera feature.
+
+Document any Windows firewall behavior discovered during testing.
+
+## Acceptance Criteria
+
+Portable build works on clean target machine.
+
+Internet connection is not required.
+
+MediaMTX binary is correctly located through `process.resourcesPath`.
+
+No separate installation of MediaMTX is required.
+
+## Suggested Commit
+
+```text
+build(camera): package MediaMTX with ScreenGod
+```
+
+---
+
+# PHASE C9 — Prepare for Existing Multi-Room Roadmap
+
+Do not implement full room support as part of the camera project.
+
+ScreenGod already has a planned room abstraction in the main `PLAN.md`.
+
+Camera code should simply avoid blocking that future work.
+
+## Requirements
+
+Camera configuration already includes:
+
+```json
+"roomId": null
+```
+
+Do not build logic around a permanent assumption that every camera belongs globally to the entire application.
+
+When the main Room abstraction is eventually implemented, camera data can move toward:
+
+```text
+data/
+  rooms/
+    room-1/
+      cameras.json
+
+    room-2/
+      cameras.json
+```
+
+or a shared camera registry with room mappings.
+
+Do not perform that migration during the initial camera implementation.
+
+## Future Architecture
+
+Eventually:
+
+```text
+Room A
+  Camera 1
+  Camera 2
+  Clues
+  Timer
+  Home Assistant links
+
+Room B
+  Camera 3
+  Camera 4
+  Clues
+  Timer
+  Home Assistant links
+```
+
+MediaMTX can remain one shared process.
+
+Camera path names can remain globally unique.
+
+---
+
+# Expected Final File Structure
+
+```text
+ScreenGod/
+│
+├── camera/
+│   ├── cameraService.js
+│   ├── cameraConfigStore.js
+│   ├── mediamtxConfig.js
+│   └── mediamtxProcess.js
+│
+├── ipc/
+│   ├── cameraHandlers.js
+│   ├── clueHandlers.js
+│   ├── haHandlers.js
+│   └── mediaHandlers.js
+│
+├── control_section/
+│   ├── cameras.js
+│   ├── media.js
+│   ├── timer.js
+│   └── virtualscreen.js
+│
+├── styles/
+│   ├── cameras.css
+│   └── ...
+│
+├── vendor/
+│   └── mediamtx/
+│       ├── reader.js
+│       └── win-x64/
+│           ├── mediamtx.exe
+│           ├── VERSION
+│           └── LICENSE
+│
+├── main.js
+├── preload.js
+├── webShim.js
+├── index.html
+├── package.json
+├── PLAN.md
+└── CAMERA_PLAN.md
+```
+
+Exact names may change slightly if Claude finds a strong architectural reason, but responsibilities should remain separated.
+
+---
+
+# Definition of Done
+
+Camera integration is considered production-ready when:
+
+```text
+✓ ScreenGod automatically starts MediaMTX
+
+✓ ScreenGod automatically stops MediaMTX
+
+✓ Foscam RTSP credentials are protected
+
+✓ Foscam videoSub streams display in a camera grid
+
+✓ videoMain can be used for expanded viewing
+
+✓ Multiple Foscam cameras work simultaneously
+
+✓ Offline cameras are clearly identified
+
+✓ Cameras automatically reconnect
+
+✓ MediaMTX crashes are recoverable
+
+✓ One failing camera does not affect other cameras
+
+✓ Existing clues/timer/media/HA functionality still works
+
+✓ Camera streams never pass through ScreenGod WebSocket
+
+✓ MediaMTX Control API is not exposed externally
+
+✓ MediaMTX WebRTC is initially localhost-only
+
+✓ Portable ScreenGod contains MediaMTX
+
+✓ No runtime internet dependency exists
+
+✓ Clean offline Windows deployment works
+```
+
+---
+
+# Claude Code: First Instruction
+
+Start with **Phase C0 and Phase C1 only**.
+
+Before changing any files:
+
+1. Read:
+   - `main.js`
+   - `preload.js`
+   - `package.json`
+   - `server/localServer.js`
+   - `server/displayHub.js`
+   - `webShim.js`
+   - existing `PLAN.md`
+
+2. Confirm how ScreenGod currently starts and shuts down services.
+
+3. Do not modify camera UI yet.
+
+4. Implement only:
+   - MediaMTX binary organization
+   - MediaMTX configuration generation
+   - process start
+   - process stop
+   - health check
+   - packaged/dev binary path resolution
+
+5. Launch ScreenGod and verify existing features still render.
+
+6. Report results and stop before Phase C2.
+
+Do not continue automatically into later camera phases.
+
+---
+
+# Progress Log
+
+Add entries below this line.
+
+Each entry should contain:
+
+```text
+Date:
+Phase:
+Completed:
+Files added:
+Files changed:
+Tests performed:
+Issues:
+Next:
+Commit:
+```
+
+---
+
+## 2026-08-28 — Phase C0 — COMPLETE
+
+```text
+Date:        2026-08-28
+Phase:       C0 — Baseline and Foscam RTSP Verification
+Completed:   Yes
+```
+
+**Verified test camera**
+
+```text
+Camera name:       Foscam_camera
+Model:             MPS4010
+IP address:        192.168.178.44
+HTTP port:         88
+HTTPS port:        443
+RTSP port:         88
+Substream path:    /videoSub
+Main stream path:  /videoMain
+Username:          <redacted — not stored in Git>
+Password:          <redacted — not stored in Git>
+```
+
+**Verified RTSP URL format** (placeholders only)
+
+```text
+rtsp://USERNAME:PASSWORD@192.168.178.44:88/videoSub
+rtsp://USERNAME:PASSWORD@192.168.178.44:88/videoMain
+```
+
+**Environment**
+
+```text
+Development machine: MacBook (Apple Silicon), 192.168.178.168/24
+Production target:   Windows x64
+```
+
+**Tests performed**
+
+- Camera reachable from the development MacBook over LAN.
+- `/videoSub` played successfully in VLC.
+- `/videoMain` played successfully in VLC.
+- RTSP authentication confirmed working.
+- RTSP port confirmed as `88` (not 554 on this model).
+
+**Issues:** None.
+
+**Security:** Real credentials were not written to this file, `PLAN.md`, `README.md`,
+console logs, or Git. Only placeholders appear above.
+
+**Next:** Phase C1 — add managed MediaMTX runtime (`darwin-arm64` for development,
+`win-x64` for packaged production).
+
+**Files added:** `CAMERA_PLAN.md` (this plan, imported into the repo).
+**Files changed:** None.
+**Commit:** `docs(camera): record Phase C0 Foscam RTSP verification`
