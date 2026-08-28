@@ -8,6 +8,7 @@ const {
   screen,
   Menu,
   ipcMain,
+  safeStorage,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -39,14 +40,20 @@ let secondWindow;
 let haClient;
 let localServer;
 
-// Phase C1 (CAMERA_PLAN.md): managed MediaMTX runtime. All MediaMTX detail
-// (binary resolution, config generation, process lifecycle, health checks)
+// Phase C1/C3 (CAMERA_PLAN.md): managed MediaMTX runtime plus the persistent
+// camera configuration. All MediaMTX and camera detail (binary resolution,
+// config generation, process lifecycle, health checks, encrypted credentials)
 // lives under camera/ - main.js only starts and stops the service.
+//
+// `safeStorage` is handed in from here because it is only usable in the main
+// process; camera/cameraConfigStore.js is the single place that touches it, and
+// decrypted passwords never leave the main process.
 const cameraService = new CameraService({
   userDataPath: app.getPath("userData"),
   appRootPath: __dirname,
   resourcesPath: process.resourcesPath,
   packaged: app.isPackaged,
+  safeStorage,
 });
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");

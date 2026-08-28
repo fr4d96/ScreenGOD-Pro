@@ -26,7 +26,11 @@ const ENDPOINTS = {
 };
 
 const CONTROL_API_BASE = `http://${ENDPOINTS.host}:${ENDPOINTS.apiPort}`;
+// Runtime state of the paths (is a camera actually connected right now?).
 const CONTROL_API_PATHS_LIST = `${CONTROL_API_BASE}/v3/paths/list`;
+// What MediaMTX believes it is *configured* with. Phase C3 uses this to prove
+// a hot reload actually landed rather than assuming it did.
+const CONTROL_API_CONFIG_PATHS_LIST = `${CONTROL_API_BASE}/v3/config/paths/list`;
 const WEBRTC_BASE = `http://${ENDPOINTS.host}:${ENDPOINTS.webrtcPort}`;
 
 // MediaMTX pulls RTSP camera sources with its own internal RTSP *client*,
@@ -220,6 +224,7 @@ module.exports = {
   ENDPOINTS,
   CONTROL_API_BASE,
   CONTROL_API_PATHS_LIST,
+  CONTROL_API_CONFIG_PATHS_LIST,
   WEBRTC_BASE,
   getMediaMtxDir,
   getConfigPath,

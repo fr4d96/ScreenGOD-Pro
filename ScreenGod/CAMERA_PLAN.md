@@ -2035,3 +2035,240 @@ offline once it expires (verified below).
 **Next:** Phase C3 — persistent secure camera configuration. NOT started.
 
 **Commit:** `feat(camera): connect first Foscam stream through MediaMTX`
+
+---
+
+## 2026-08-28 — Phase C3 — COMPLETE
+
+```text
+Date:        2026-08-28
+Phase:       C3 — Persistent Camera Configuration
+Completed:   Yes
+```
+
+**Objective met:** the `.env`-based single test camera is gone. Cameras now live in a
+persistent, validated, multi-camera store with OS-encrypted passwords, and adding,
+editing, disabling or deleting a camera takes effect with **no ScreenGod restart and no
+MediaMTX restart**.
+
+**Files added**
+
+```text
+camera/cameraConfigStore.js   the persistent store: records, validation, ID rules,
+                              safeStorage encryption, MediaMTX path generation,
+                              one-time migration from the Phase C2 .env camera
+```
+
+**Files changed**
+
+```text
+camera/cameraService.js       loads cameras from the store instead of testCameraSource;
+                              hot reload with Control-API verification; per-camera
+                              status; watches the store file for external changes;
+                              main-process saveCamera/deleteCamera/setCameraEnabled
+camera/mediamtxConfig.js      added CONTROL_API_CONFIG_PATHS_LIST (/v3/config/paths/list)
+main.js                       passes Electron `safeStorage` into CameraService
+.env.example                  FOSCAM_TEST_* block removed and replaced with a pointer to
+                              the store, plus a note about the one-time migration
+CAMERA_PLAN.md                this entry
+```
+
+**Files deleted**
+
+```text
+camera/testCameraSource.js    the temporary Phase C2 seam, as planned
+```
+
+**Configuration store**
+
+```text
+<userData>/camera/cameras.json      (mode 0600, atomic temp+rename)
+
+macOS:   ~/Library/Application Support/<app>/camera/cameras.json
+Windows: %APPDATA%\<app>\camera\cameras.json
+```
+
+Never in the repository and never in `ScreenGod/data/`. Schema exactly as the plan
+specifies — `schemaVersion`, top-level `enabled`, and per camera `id`, `name`, `enabled`,
+`host`, `rtspPort`, `username`, `encryptedPassword`, `subStreamPath`, `mainStreamPath`,
+`transport`, `roomId`. `roomId` is carried through and never acted on (Phase C9: don't
+block the future room abstraction, don't build it either).
+
+**The assembled RTSP URL is never stored.** It is built only inside
+`buildMediaMtxPaths()`, on its way into the generated YAML. Verified: the store file
+contains no `rtsp://` at all.
+
+**Password storage**
+
+- `safeStorage.encryptString()` on save; only base64 ciphertext is persisted.
+- `safeStorage.decryptString()` is called in exactly ONE place —
+  `CameraConfigStore.buildMediaMtxPaths()`, in the Electron main process, at YAML
+  generation time.
+- There is deliberately no `getCameraPassword()`, no `getRtspUrl()`, and no other
+  accessor that could return plaintext. Phase C4 will expose an IPC API over this
+  store and must have nothing dangerous to expose. `listCameras()` strips even the
+  ciphertext and replaces it with a `hasPassword` boolean.
+- **Encryption unavailable** (`isEncryptionAvailable() === false`): saving a password is
+  refused with a clear error, one loud log line is emitted, and nothing is written.
+  There is no plaintext fallback. The app keeps running.
+- **Decryption failure** is per-camera: that camera generates no MediaMTX paths, is
+  reported in state `error` with an actionable message, and every other camera is
+  configured exactly as normal. Nothing throws.
+- Worth recording for deployment: `safeStorage` is bound to the machine AND the user
+  account (Keychain on macOS, DPAPI on Windows). A `cameras.json` copied to another
+  computer will **not** decrypt — the password must be re-entered there. This matters
+  for the Phase C8 portable Windows build: camera passwords cannot be shipped with it.
+
+**ID rules**
+
+Derived from the display name once, at creation time, then never changed:
+lowercase, `[a-z0-9-]`, accents folded, reserved MediaMTX names rejected, collisions
+resolved with `-2`, `-3`. Renaming a camera does not change its ID (verified live).
+
+**Generated MediaMTX paths**
+
+```text
+cam-<id>-sub    source = subStreamPath   sourceOnDemand: false   rtspTransport: <transport>
+cam-<id>-main   source = mainStreamPath  sourceOnDemand: true    rtspTransport: <transport>
+```
+
+`rtspTransport` is kept (v1.20.1 name; `sourceProtocol` is deprecated — verified in C2,
+not regressed here). A disabled camera generates no paths at all. A camera with no main
+stream path configured gets no `-main` path.
+
+**Hot reload**
+
+`reloadCameras()` → validate → regenerate YAML → write temp file → atomic rename → wait
+for MediaMTX. MediaMTX is NOT restarted for add/edit/delete. The result is **verified,
+not assumed**: ScreenGod polls `GET /v3/config/paths/list` and compares both the path
+names and the **redacted** source of each path against what it just wrote, and reports a
+failure if they do not converge within 8s. Comparing redacted sources means an edit that
+changes only a source (a different stream path, host or port) is still proven to have
+landed. MediaMTX's own `INF reloading configuration (file changed)` line was observed for
+every change.
+
+The camera store file is also watched (the directory is watched, since the store is
+replaced by rename). An edit made anywhere — the future Phase C6 settings UI, or an
+operator editing the JSON — reaches MediaMTX without restarting ScreenGod. Our own saves
+suppress the watcher briefly so a save does not reload twice.
+
+**Validation**
+
+Rejected and unit-tested: duplicate IDs, missing/empty name, missing host, malformed IP
+(`192.168.1.999`), malformed hostname, ports outside 1–65535, invalid stream paths,
+unsupported transport, missing username, blank password on create. Editing may leave the
+password unchanged via the sentinel `KEEP_EXISTING_PASSWORD`
+(`"__SCREENGOD_KEEP_EXISTING_PASSWORD__"`) — a plain string so it survives an IPC/JSON
+round trip, which is what Phase C6's "leave the field untouched" form needs.
+
+**Migration from `.env`**
+
+First run with no store present seeds one camera from `FOSCAM_TEST_*`, encrypting the
+password. Observed:
+
+```text
+[Camera] Migrated the .env test camera into <userData>/camera/cameras.json as
+         "Entrance" (id "entrance"). Its password is now encrypted with the
+         operating-system keystore; the FOSCAM_TEST_* lines in .env can be removed.
+```
+
+Migration only runs when the store file does not exist, so it cannot resurrect a camera
+the operator deleted. Confirmed on the second launch:
+`No camera configuration migrated from .env: camera configuration already exists.`
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, one real
+Foscam at `192.168.178.44:88`)
+
+- 52 store unit tests (ID rules, every validation rejection, encrypt/decrypt round trip,
+  edit-keeps-ID, edit-keeps-password, disabled-generates-no-paths, decryption failure,
+  encryption unavailable, migration idempotence, corrupt-JSON recovery). All pass.
+- 10 hot-reload-verification unit tests against a stub Control API: a reload MediaMTX
+  never applied, and a source change it ignored, are both **detected and reported**, with
+  no credentials in the failure message. Not assumed — explicitly exercised.
+- Migration end to end. Real camera online as `cam-entrance-sub`. Pass.
+- Playback at `http://127.0.0.1:8889/cam-entrance-sub`: `readyState 4`, 1280x720,
+  `currentTime` advancing, 239 pixels changed between samples 1.5s apart, luma 0–255,
+  mean 85 — real moving video, not a black rectangle. Pass.
+- **Two cameras.** A second, deliberately unreachable camera (`192.168.178.99`, id
+  `store-room`) was added — the user has only one physical camera, so this doubles as the
+  broken-camera-isolation test. Generated config contained all four paths.
+  `cam-entrance-sub` stayed online with `bytesReceived` climbing; `cam-store-room-sub`
+  went offline after the grace window with a clear per-camera reason
+  (`[RTSP source] dial tcp 192.168.178.99:88: connect: host is down`). Pass.
+- **Broken-camera isolation, credential form.** `store-room`'s ciphertext was replaced
+  with an undecryptable value (simulating a store copied from another machine).
+  ScreenGod logged
+  `Camera "Store Room" (store-room) is unavailable: The stored password could not be
+  decrypted on this computer...`, generated no paths for it, and left Entrance completely
+  untouched and still streaming. No crash. Pass.
+- **No plaintext passwords.** The stored JSON was inspected without printing any value:
+  `encryptedPassword` is 19 bytes of Chromium `v10` safeStorage ciphertext (42% printable
+  ASCII), the file contains no `rtsp://` and no other password field, and the literal
+  password from `.env` occurs 0 times in it. Pass.
+- **Editing updates MediaMTX with no restart.** `subStreamPath` was changed
+  `videoSub` → `videoMain`; `GET /v3/config/paths/list` showed the new source and the
+  runtime path re-established with a fresh byte counter. A display-name change was also
+  applied and correctly left the ID and both path names alone. Across nine consecutive
+  configuration changes (add, corrupt, restore, rename, source change, revert, disable,
+  re-enable, delete) **the MediaMTX PID stayed 76637 throughout** — hot reload, never a
+  restart. Pass.
+- **Disabling.** Disabling `store-room` removed both its paths from the Control API
+  (config list 4 → 2, runtime list 4 → 2) with the PID unchanged; re-enabling restored
+  them. Pass.
+- **Main stream on demand.** Before any reader: `cam-entrance-main` present in config,
+  `ready: false`, `bytesReceived: 0`, and MediaMTX had never logged a source start for it
+  (0 occurrences). On opening a WHEP reader:
+  `[path cam-entrance-main] [RTSP source] started on demand`, then
+  `stream is available and online`, 2304x1536 video decoding. On closing the reader:
+  `[RTSP source] stopped: not needed by anyone`. Full cycle proven. Pass.
+- **Credential leak check.** `/tmp/screengod.log`: 0 occurrences of the literal username,
+  0 of the literal password, 0 credentialed `scheme://...@` URLs, 34 correctly redacted
+  `***:***@` URLs. Repo (57 tracked/untracked files, excluding `.env`, `node_modules`,
+  `vendor`, `data`): 0 occurrences of the password; every `rtsp://...@` literal is a
+  documentation placeholder or the template expression in the source. The username string
+  appears twice, both times as a coincidental substring of ordinary English prose
+  ("administration", "admin surface") that predates this phase — not a credential. The
+  generated `<userData>/mediamtx/mediamtx.yml` does contain the real URL, which is
+  unavoidable and outside the repository. `git status` confirmed `.env` is not staged.
+  Pass.
+- **Regression.** Control panel (`/index.html`) and guest display (`/secondWindow.html`)
+  both render over `localServer`. Sending a custom clue and adjusting the timer on the
+  control page propagated live to the display page (`60:00` → `62:00`, clue text
+  appeared) via `displayHub`. Pass.
+- **Clean run after deleting `testCameraSource.js`.** Restarted from the store alone with
+  no `.env` camera involvement; `cam-entrance-sub online`, no missing-module errors. Pass.
+- **Shutdown.** Graceful quit (Apple Event): MediaMTX stopped first, SIGTERM, exit
+  classified as expected, `pgrep -fl mediamtx` empty, Electron gone. An earlier `pkill`
+  also left no orphan. Pass.
+
+**Issues**
+
+- None blocking. Nothing had to be worked around.
+
+**Known limitations**
+
+- A display-name change produces no difference in the generated YAML, because the name is
+  not a MediaMTX concept. It is verified through the store and through the ID/path names
+  staying stable, not through the Control API. That is by design, not a gap.
+- Only one physical camera exists, so the "two cameras" criterion was met with one real
+  camera plus one deliberately unreachable one. Two *simultaneously streaming* Foscams
+  have not been exercised; that belongs to Phase C7's performance matrix anyway.
+- No UI, no IPC handlers, no `preload.js` changes — Phase C4/C5/C6, untouched here. The
+  main-process methods `saveCamera()`, `deleteCamera()` and `setCameraEnabled()` exist and
+  are what C4 should wrap; because there is no UI yet, the live tests drove the store file
+  directly (atomic temp+rename, exactly as the store itself writes it) and let the store
+  watcher carry the change through.
+- `safeStorage` was only exercised on macOS/Keychain. Windows DPAPI is untested, as is
+  the `isEncryptionAvailable() === false` path on real hardware (that branch was covered
+  by unit test with an injected stub, not by a machine with no keystore).
+- The Phase C1/C2 shutdown behaviour is unchanged: `haClient.disconnect()` and
+  `localServer.stop()` can hit their 5s deadlines when a browser tab holds a connection
+  open. MediaMTX is stopped first and is never the step that gets cut short.
+- Windows still unexercised overall (no packaged build, no `taskkill` path).
+- The user's `.env` was deliberately left untouched. The `FOSCAM_TEST_*` lines there are
+  now inert — the store exists, so they are never read again — and can be deleted whenever
+  the operator is satisfied with the migration.
+
+**Next:** Phase C4 — camera API for Electron and browser transport. NOT started.
+
+**Commit:** `feat(camera): add persistent secure Foscam configuration`
