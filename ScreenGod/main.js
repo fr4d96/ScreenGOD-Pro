@@ -19,6 +19,7 @@ const clueHandlers = require("./ipc/clueHandlers.js");
 const mediaHandlers = require("./ipc/mediaHandlers.js");
 const haHandlers = require("./ipc/haHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
+const { CameraService } = require("./camera/cameraService.js");
 
 const isDev = !app.isPackaged; // true if running with `electron .`
 
@@ -38,6 +39,16 @@ let secondWindow;
 let haClient;
 let localServer;
 
+// Phase C1 (CAMERA_PLAN.md): managed MediaMTX runtime. All MediaMTX detail
+// (binary resolution, config generation, process lifecycle, health checks)
+// lives under camera/ - main.js only starts and stops the service.
+const cameraService = new CameraService({
+  userDataPath: app.getPath("userData"),
+  appRootPath: __dirname,
+  resourcesPath: process.resourcesPath,
+  packaged: app.isPackaged,
+});
+
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 clueHandlers.register(ipcMain);
@@ -47,7 +58,7 @@ mediaHandlers.register(ipcMain, {
 });
 haHandlers.register(ipcMain, { getHaClient: () => haClient });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Initialize Home Assistant client
   haClient = new HomeAssistantClient({
     host: process.env.HA_HOST,
@@ -288,19 +299,72 @@ app.whenReady().then(() => {
   secondWindow.on("closed", () => {
     secondWindow = null;
   });
+
+  // Started last so a slow/failing MediaMTX never delays the UI coming up.
+  // cameraService.start() never throws - a missing or broken MediaMTX logs
+  // loudly and leaves the rest of ScreenGod fully functional.
+  await cameraService.start();
 });
 
 // ============================================================
 // APP LIFECYCLE
 // ============================================================
 
-app.on("before-quit", async () => {
+// Electron does not await async "before-quit" listeners, so the teardown below
+// used to race the app's exit. That was survivable for the HA socket and the
+// local server, but MediaMTX is a child process: if we don't actually wait for
+// it to die we leave an orphan behind. So the first quit is deferred until
+// teardown resolves, then re-issued.
+let teardownDone = false;
+let teardownPromise = null;
+
+// Now that the quit genuinely waits for teardown, a step that never settles
+// would hang the app instead of merely being cut short. localServer.stop()
+// does exactly that when a browser tab still holds an open HTTP/WS connection
+// (http.Server#close waits for every connection to end), so every step gets a
+// deadline. MediaMTX is stopped first and has its own SIGTERM->SIGKILL
+// escalation, so it is never the step that gets cut off.
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((resolve) =>
+      setTimeout(() => {
+        console.warn(`${label} did not finish within ${ms}ms - continuing with shutdown.`);
+        resolve();
+      }, ms).unref?.()
+    ),
+  ]);
+}
+
+async function runShutdownStep(label, ms, fn) {
+  console.log(`${label}...`);
+  try {
+    await withTimeout(fn(), ms, label);
+  } catch (error) {
+    console.error(`Error during "${label}":`, error);
+  }
+}
+
+async function shutdownServices() {
+  // MediaMTX first: it's the only external process, so it must not be left
+  // behind if a later step misbehaves.
+  await runShutdownStep("Stopping camera service", 10000, () => cameraService.stop());
+
   if (haClient) {
-    console.log("Disconnecting from Home Assistant...");
-    await haClient.disconnect();
+    await runShutdownStep("Disconnecting from Home Assistant", 5000, () => haClient.disconnect());
   }
   if (localServer) {
-    console.log("Stopping local server...");
-    await localServer.stop();
+    await runShutdownStep("Stopping local server", 5000, () => localServer.stop());
+  }
+}
+
+app.on("before-quit", (event) => {
+  if (teardownDone) return; // second pass: let the quit through
+  event.preventDefault();
+  if (!teardownPromise) {
+    teardownPromise = shutdownServices().finally(() => {
+      teardownDone = true;
+      app.quit();
+    });
   }
 });

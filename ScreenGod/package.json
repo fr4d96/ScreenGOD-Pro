@@ -20,7 +20,22 @@
     "files": [
       "**/*",
       "assets/font/**/*",
-      "!data"
+      "!data",
+      "!vendor/mediamtx${/*}"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mediamtx/win-x64/mediamtx.exe",
+        "to": "mediamtx/mediamtx.exe"
+      },
+      {
+        "from": "vendor/mediamtx/win-x64/VERSION",
+        "to": "mediamtx/VERSION"
+      },
+      {
+        "from": "vendor/mediamtx/win-x64/LICENSE",
+        "to": "mediamtx/LICENSE"
+      }
     ],
     "win": {
       "target": "portable",

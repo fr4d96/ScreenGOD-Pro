@@ -1,2 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Vendored MediaMTX executables - never line-ending normalize these.
+# `* text=auto` above relies on git's binary heuristic; being explicit removes
+# any chance of a 50MB executable being corrupted on checkout.
+vendor/mediamtx/darwin-arm64/mediamtx binary
+vendor/mediamtx/win-x64/mediamtx.exe binary

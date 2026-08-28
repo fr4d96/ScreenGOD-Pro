@@ -1709,3 +1709,146 @@ console logs, or Git. Only placeholders appear above.
 **Files added:** `CAMERA_PLAN.md` (this plan, imported into the repo).
 **Files changed:** None.
 **Commit:** `docs(camera): record Phase C0 Foscam RTSP verification`
+
+---
+
+## 2026-08-28 — Phase C1 — COMPLETE
+
+```text
+Date:        2026-08-28
+Phase:       C1 — Add MediaMTX Runtime to ScreenGod
+Completed:   Yes
+```
+
+**MediaMTX version pinned:** `v1.20.1` (recorded in `vendor/mediamtx/<target>/VERSION`).
+
+Downloaded from the official releases, SHA-256 verified against the release
+`checksums.sha256`:
+
+```text
+https://github.com/bluenviron/mediamtx/releases/download/v1.20.1/mediamtx_v1.20.1_darwin_arm64.tar.gz
+https://github.com/bluenviron/mediamtx/releases/download/v1.20.1/mediamtx_v1.20.1_windows_amd64.zip
+```
+
+Two targets are vendored: `darwin-arm64` (this development machine) and
+`win-x64` (production). The YAML that ScreenGod generates was written against
+the reference `mediamtx.yml` shipped inside the v1.20.1 archive, not against
+another version's docs.
+
+**Files added**
+
+```text
+camera/mediamtxBinary.js    the ONE binary-path helper (dev vs packaged)
+camera/mediamtxConfig.js    YAML generation, userData paths, URL redaction
+camera/mediamtxProcess.js   spawn/stop/restart/isRunning/getPid, backoff, pid file
+camera/cameraService.js     orchestration + Control API health check
+vendor/mediamtx/darwin-arm64/{mediamtx, VERSION, LICENSE}
+vendor/mediamtx/win-x64/{mediamtx.exe, VERSION, LICENSE}
+```
+
+**Files changed**
+
+```text
+main.js          construct CameraService, start it, stop it on quit
+package.json     extraResources for the Windows binary; exclude vendor from asar
+.gitattributes   mark the vendored executables as binary
+CAMERA_PLAN.md   this entry
+```
+
+**Design notes**
+
+- Binary resolution lives only in `mediamtxBinary.js`.
+  Dev: `<ScreenGod>/vendor/mediamtx/<darwin-arm64|win-x64>/<binary>`.
+  Packaged: `process.resourcesPath/mediamtx/<binary>` (flat, because
+  electron-builder only copies the one platform being built).
+- Config is generated into `<userData>/mediamtx/mediamtx.yml`, written
+  atomically (temp + rename), never into the app directory.
+- Enabled: Control API `127.0.0.1:9997`, WebRTC/WHEP `127.0.0.1:8889`,
+  ICE UDP `127.0.0.1:8189`, RTSP `127.0.0.1:8554` (TCP only).
+  Disabled: HLS, RTMP, SRT, MoQ, playback, metrics, pprof.
+  `webrtcIPsFromInterfaces: false` + `webrtcAdditionalHosts: ["127.0.0.1"]`,
+  so ICE candidates never advertise this machine's LAN addresses.
+  `paths: {}` — zero cameras in C1.
+- Duplicate prevention has two layers: `start()` is idempotent (and serialises
+  concurrent calls) within a run, and a PID file under userData lets the next
+  run detect and reap a MediaMTX orphaned by an unclean exit. The recorded PID
+  is verified with `ps`/`tasklist` before anything is killed, so a reused PID
+  can't cause an unrelated process to be terminated.
+- Unexpected exits are distinguished from expected ones and restarted with a
+  capped backoff (1s, 2s, 5s, 10s, 30s, then give up). Restarts are blocked
+  once shutdown has begun.
+- A missing/unsupported binary logs loudly and leaves the rest of ScreenGod
+  fully functional — `cameraService.start()` never throws.
+- `redactStreamUrl()` exists now so Phase C2 has no excuse to log a credentialed
+  RTSP URL. No real URL was logged during this phase.
+
+**Tests performed** (all on macOS 15 / Apple Silicon, Electron 34)
+
+- Dev binary resolution → `vendor/mediamtx/darwin-arm64/mediamtx`, v1.20.1. Pass.
+- Packaged `win32-x64` resolution → verified against a simulated
+  `extraResources` layout on disk; resolves to
+  `<resourcesPath>/mediamtx/mediamtx.exe`. Not executed on real Windows.
+- Unsupported platform (`linux-x64`) and missing binary → both report a clear
+  reason and `start()` still resolves. Pass.
+- Generated YAML accepted by MediaMTX v1.20.1; `lsof` confirms listeners on
+  `127.0.0.1` only (8554 TCP, 8889 TCP, 9997 TCP, 8189 UDP) and nothing on
+  `0.0.0.0`. Pass.
+- App start → MediaMTX spawns, one process. Pass.
+- Health check → `curl http://127.0.0.1:9997/v3/paths/list` returns HTTP 200
+  and `{"itemCount":0,"pageCount":0,"items":[]}`. Pass.
+- Normal quit (Apple Event quit) → MediaMTX stopped, exit classified as
+  expected, `pgrep -fl mediamtx` empty. Pass.
+- Start → quit → start again → exactly one MediaMTX. Pass.
+- `cameraService.start()` called twice, and three times concurrently → same
+  PID every time, one process. Pass.
+- Simulated MediaMTX crash (`kill -9` from outside) → logged as unexpected,
+  restarted after 1000ms (attempt 1/5), Control API healthy again, one process.
+  Pass.
+- `kill -9` of Electron → MediaMTX IS orphaned (expected: nothing can run in a
+  SIGKILLed process). Next app start detected the orphan by PID file, killed
+  it, and started exactly one new instance. Pass.
+- Regression: control panel and guest display served by `localServer` both
+  render; sending a clue and adjusting/starting the timer from the control page
+  updated the display page live via `displayHub`. Timer, clue send/clear,
+  Remove Hint, Music/Sound/Video tabs and volume all present and functional.
+
+**Issues found and fixed**
+
+- Making the quit actually wait for teardown (needed so MediaMTX cannot be
+  orphaned) exposed that `localServer.stop()` never settles while a browser tab
+  holds an open HTTP/WS connection — `http.Server#close` waits for every
+  connection to end. Before C1 the async `before-quit` listener was simply not
+  awaited, so this was invisible. Each shutdown step now has a deadline
+  (camera 10s, HA 5s, local server 5s) and the quit always proceeds. MediaMTX
+  is stopped first, so it is never the step that gets cut short.
+  `haClient.disconnect()` was also observed not to settle within 5s while the
+  client was mid-reconnect; the same guard covers it. Neither underlying module
+  was changed — out of scope for C1.
+
+**Known limitations / not verified**
+
+- Windows was not exercised at all: no packaged build, no `taskkill` path, no
+  `windowsHide` behaviour, no firewall observation. `win-x64` is vendored and
+  the resolution logic is verified by simulation only.
+- Home Assistant could not be exercised (no HA instance reachable from this
+  machine; the app logs the expected `ENOTFOUND homeassistant.local` and keeps
+  retrying).
+- A physical second display was not available, so `secondWindow` was verified
+  through the served guest-display page rather than on real hardware.
+- The virtual-screen capture feature cannot run in a browser tab
+  (`getDisplayMedia` is blocked there); that is a pre-existing Phase 1 web
+  transport limitation, unrelated to cameras.
+- A SIGKILLed Electron still leaves MediaMTX running until the next ScreenGod
+  start reaps it. This is inherent, not fixable from inside the killed process.
+- The RTSP *server* listener is left enabled (loopback, TCP only) rather than
+  disabled, so Phase C2's RTSP source pulling cannot be blocked by it. Whether
+  `rtsp: false` would still permit source pulling was not tested; flip
+  `RTSP_SERVER_ENABLED` in `mediamtxConfig.js` if the extra listener is unwanted.
+- Repo size: the two vendored binaries add ~105 MB (darwin-arm64 ~51 MB,
+  win-x64 ~53 MB) committed as normal Git objects. Git LFS was deliberately NOT
+  set up. Worth a decision before this history grows further — e.g. dropping the
+  darwin binary from Git and fetching it locally for development.
+
+**Next:** Phase C2 — first Foscam camera through MediaMTX. NOT started.
+
+**Commit:** `feat(camera): add managed MediaMTX runtime`
