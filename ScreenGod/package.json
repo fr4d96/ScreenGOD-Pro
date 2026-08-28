@@ -21,7 +21,8 @@
       "**/*",
       "assets/font/**/*",
       "!data",
-      "!vendor/mediamtx${/*}"
+      "!vendor/mediamtx${/*}",
+      "vendor/mediamtx/reader.js"
     ],
     "extraResources": [
       {

@@ -36,7 +36,17 @@ const MIME_TYPES = {
 // Only these root-level files and top-level directories are servable -
 // deliberately not a generic static server over the whole app folder
 // (which would also expose node_modules, package.json, .env, etc).
-const STATIC_ROOT_FILES = ["index.html", "secondWindow.html", "haAutomiser.html", "webShim.js"];
+//
+// Phase C5 adds vendor/mediamtx/reader.js as an EXACT path, not as another
+// entry in STATIC_ROOT_DIRS: vendor/mediamtx also holds the MediaMTX binaries,
+// which have no business being downloadable.
+const STATIC_ROOT_FILES = [
+  "index.html",
+  "secondWindow.html",
+  "haAutomiser.html",
+  "webShim.js",
+  "vendor/mediamtx/reader.js",
+];
 const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation"];
 
 function resolveStaticFile(appRootPath, urlPath) {

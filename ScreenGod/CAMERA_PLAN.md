@@ -2524,3 +2524,275 @@ DevTools protocol (`--remote-debugging-port`), so every call went through the ac
 **Next:** Phase C5 — ScreenGod camera grid UI. NOT started.
 
 **Commit:** `feat(camera): expose camera management API`
+
+---
+
+## 2026-08-29 — Phase C5 — COMPLETE
+
+```text
+Date:        2026-08-29
+Phase:       C5 — ScreenGod Camera Grid UI
+Completed:   Yes
+```
+
+**Objective met:** the Game Master console's existing left monitor area now carries a
+`[ Display ] [ Cameras ]` selector. `Display` still shows the untouched
+`<video id="screen-video">`; `Cameras` replaces only that area with a grid of live camera
+tiles playing real WHEP video in real `<video>` elements (no iframe), with per-tile state,
+a single-audible audio rule, an expanded view that pulls `cam-<id>-main` on demand, and
+reconnection with a 1s/2s/5s/10s/10s backoff. Every reader is closed on view switch, tile
+destruction, configuration change and page unload — measured, not assumed.
+
+**Files added**
+
+```text
+control_section/cameras.js    the camera view controller: CameraStream (one WHEP reader
+                              bound to one <video>, with backoff reconnection and
+                              watchdogs), the grid, the expanded view, the audio mutex
+styles/cameras.css            monitor tab strip, monitor views, grid, tile, expanded view
+vendor/mediamtx/reader.js     MediaMTX's own WebRTC/WHEP reader (MediaMTXWebRTCReader),
+                              taken from the pinned v1.20.1 binary. Local file, no CDN.
+```
+
+**Files changed**
+
+```text
+index.html                    monitor-tabs / display-monitor-view / camera-monitor-view
+                              inside the EXISTING .virtual-screen-section; the
+                              <video id="screen-video"> element itself is byte-identical,
+                              only re-parented. Loads cameras.css, reader.js, cameras.js.
+server/localServer.js         serves vendor/mediamtx/reader.js as an EXACT whitelisted
+                              path (not a new STATIC_ROOT_DIR — that would also expose the
+                              MediaMTX binaries)
+package.json                  re-includes vendor/mediamtx/reader.js in the electron-builder
+                              "files" list, which otherwise excludes all of vendor/mediamtx
+CAMERA_PLAN.md                this entry
+```
+
+Nothing under `camera/`, `ipc/cameraHandlers.js` or `preload.js` needed a change: the
+Phase C4 API had everything this UI required.
+
+**Where reader.js came from**
+
+MediaMTX embeds its reader in the binary and serves it from the WebRTC server. It was
+fetched from the running, pinned, vendored binary:
+
+```text
+curl -s -o vendor/mediamtx/reader.js http://127.0.0.1:8889/reader.js
+```
+
+That MediaMTX process is `vendor/mediamtx/darwin-arm64/mediamtx`, which reports `v1.20.1`
+and matches `vendor/mediamtx/darwin-arm64/VERSION`. So the file is not a same-numbered
+download from elsewhere — it is the byte stream the pinned binary itself serves. 676 lines,
+SHA-256 `a802f229b803c33713d4c69c4cc0d480108a5bf384947aeee4aaf04268bf85c1`, ends with
+`window.MediaMTXWebRTCReader = MediaMTXWebRTCReader;`. Unmodified.
+
+**DOM structure**
+
+```text
+.virtual-screen-section              (unchanged 550x310, now a flex column)
+   +-- .monitor-tabs                 [ Display ] [ Cameras ]
+   +-- #display-monitor-view         .monitor-view
+   |      +-- .virtual-screen
+   |             +-- <video id="screen-video">      unchanged
+   +-- #camera-monitor-view          .monitor-view .camera-monitor
+          +-- #camera-grid           .camera-grid   -> .camera-tile*
+          +-- #camera-expanded       Back / name / source / Mute / state + <video>
+```
+
+The tab elements are `.monitor-tab`, deliberately **not** `.tab`: `control_section/media.js`
+binds a document-wide handler to every `.tab` for the Music/Sound/Video rows, and reusing
+that class would have cross-wired the two tab strips. Verified: clicking Music/Sound/Video
+leaves the monitor tabs untouched and vice versa.
+
+Everything below the monitor area is untouched — `.media-section` still measures
+550 x 87.5 at the same position. The monitor area loses 29px to the tab strip
+(310 -> tabs 24 + gap 5 + view 271), which is the unavoidable cost of the selector the
+phase asks for.
+
+One CSS trap worth recording: `.monitor-view.hidden { display: none }` loses to an `#id`
+selector. The camera view's flex-column layout is therefore
+`.monitor-view.camera-monitor`, declared **before** the `.hidden` rule, so `.hidden` wins.
+The first attempt used `#camera-monitor-view` and rendered both views at once.
+
+**Reader lifecycle**
+
+One `MediaMTXWebRTCReader` per `CameraStream`, one `CameraStream` per visible `<video>`.
+Readers are created when a tile is built or the expanded view opens, and closed when:
+
+```text
+the tile is destroyed (configuration change -> full grid rebuild)
+the user leaves the Cameras view          <- this design DISCONNECTS inactive views
+the grid is replaced by the expanded view (and the expanded view by the grid)
+the page unloads (pagehide)
+```
+
+Leaving Cameras for Display tears everything down; nothing streams behind the Display tab.
+Opening a tile closes every grid reader first, so exactly one reader exists in the expanded
+view. `close()` also clears the reconnect timer, the first-frame deadline and the stall
+watchdog, and every reader/timer callback is fenced behind a per-stream generation counter,
+so a callback from a superseded attempt cannot touch a destroyed tile.
+
+`reader.js` has its **own** fixed 2s retry loop. It is deliberately not used: the first
+`onError` closes the reader outright (which clears MediaMTX's internal restart timer) and
+this file re-creates it on its own schedule. One retry mechanism, one live reader.
+
+**Reconnection**
+
+```text
+1s -> 2s -> 5s -> 10s -> 10s ...   reset to 1s on the next successful frame
+```
+
+Two extra guards, because "connected" and "playing" are not the same thing: a 12s
+first-frame deadline (a reader that negotiates but never delivers a frame is failed and
+retried) and a stall watchdog (a `live` stream whose `currentTime` stops advancing for two
+5s checks is failed and retried). The stall watchdog is what detects a camera that dies
+while MediaMTX keeps the WHEP session open.
+
+**Audio**
+
+Every tile's `<video>` is created `muted`, and `hasAudio` comes from
+`stream.getAudioTracks().length` so the control is disabled for a video-only stream.
+A single module-level `audibleId` is the whole mechanism: `setAudible(id)` walks every tile
+**and** the expanded view setting `muted = (thisId !== id)`, so one camera being audible is
+a structural property, not something that has to be remembered at each call site. The
+Foscam `/audio` RTSP path is not implemented (out of scope, as specified).
+
+**Expanded view**
+
+Prefers `mainWhepUrl`; falls back to `subWhepUrl` when the camera has no main stream, and
+says so (`cam-<id>-sub (no main stream)`). Controls: Back, camera name, source path,
+Mute/Unmute, connection state. No OS-level fullscreen this phase (optional).
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, one real
+Foscam at `192.168.178.44:88`). Driven in the served browser page
+(`http://localhost:4173/index.html`, `webShim.js` transport) and in the real Electron
+renderer over the DevTools protocol (`--remote-debugging-port`), so both transports ran the
+same code through their own API implementation.
+
+- **Selector.** Default `Display`, existing virtual screen present and unchanged; `Cameras`
+  swaps only the monitor area. `.media-section` geometry identical before and after. Pass.
+- **The Foscam displays inside ScreenGod.** Beyond a screenshot: `readyState 4`,
+  1280x720, `currentTime` advancing (12.055 -> 13.497 -> 15.055 over 3s), and three canvas
+  samples of the live element differed from each other with `mean` luma ~84.5 and
+  `min 3 / max 254` — a moving picture, not a black rectangle. Pass.
+- **Multiple cameras simultaneously.** A second, deliberately unreachable camera
+  (`192.168.178.99`, id `test-offline`) was added through `cameraAPI.saveCamera()`. Grid
+  went to two columns (268px 268px), `Entrance` stayed `● Live` with `currentTime`
+  advancing while `Test Offline` showed `● Offline` / "RTSP source unavailable". One broken
+  camera did not disturb the working one. Pass.
+- **Expanded view + on-demand main stream.** Before: `cam-entrance-main` `ready: false`,
+  `bytesReceived: 0`, 0 readers. Clicking the tile: expanded view `● Live` at **2304x1536**,
+  source label `cam-entrance-main`, and the Control API showed `ready: true`,
+  **3,282,512 bytes**, 1 reader. After Back: `ready: false`, 0 readers, counter reset to 0.
+  Same result in Electron. Pass.
+- **Substream fallback.** A camera saved with no main stream expanded to
+  `cam-test-offline-sub (no main stream)`, `● Live`, 1280x720. Pass.
+- **No reader leaks — measured.** `RTCPeerConnection` was wrapped in the page to count
+  constructions and `close()` calls, alongside the view's own live-`CameraStream` count and
+  pending-timer count.
+  *View switching, two cameras (one permanently offline, so its reconnect timer was always
+  armed):* baseline before entering = 0 streams / 0 timers / 0 live PCs (220 created, 220
+  closed). **12** Display<->Cameras round trips; after every single one: streams 0,
+  timers 0, live PCs 0, grid children 0. End state 364 created / **364** closed / 0 live.
+  *Expanded view:* **10** enter/leave cycles. Inside the expanded view every time: exactly
+  1 stream, 0 tiles, 1 live PC, `● Live` at 2304 wide. Back to the grid every time: 2
+  streams, 2 tiles, 1 live PC (the offline camera holds none between attempts). After
+  finally leaving for Display: 0 streams, 0 timers, 0 live PCs, 580 created / **580**
+  closed. Pass — created and closed are equal and the live count returns to the 0 baseline.
+- **Reconnect and backoff.** With the second camera made live (see the note below), its
+  RTSP source was pointed at a nonexistent path. The stall watchdog caught it 12s later and
+  the state machine ran `live -> offline -> connecting -> offline -> ...` with the
+  scheduled delays reported by the stream itself and confirmed by wall clock:
+
+```text
+attempt 1  delay 1000ms   observed 13128 -> 14134 ms   (1.006s)
+attempt 2  delay 2000ms   observed 15129 -> 17135 ms   (2.006s)
+attempt 3  delay 5000ms   observed 18126 -> 23134 ms   (5.008s)
+attempt 4  delay 10000ms  observed 24127 -> 34131 ms   (10.004s)
+attempt 5  delay 10000ms  (source restored at 41343ms)
+           -> connecting 45138ms -> live 46125ms, attempt counter reset to 0
+```
+
+- **Closing a tile cancels pending timers.** The camera was broken again and, at the moment
+  it sat `offline` with a 1s reconnect armed, the view was switched to Display. Immediately:
+  0 streams, 0 timers. Then watched for 30s across six samples: streams 0, timers 0, and
+  **0** new `MediaMTXWebRTCReader` constructions (counted with a wrapped constructor). No
+  timer fired against the destroyed tile. Pass.
+- **All cameras start muted / only one audible.** Two live cameras, both with a G.711 audio
+  track. Initial: both `muted: true`, `audibleId: null`. Enable A: A `muted: false`,
+  B `muted: true`. Enable B: **A automatically `muted: true`**, B `muted: false`. Toggle B
+  off: both muted, `audibleId: null`. Pass.
+- **Configuration change closes readers.** Deleting a camera while the grid was open
+  rebuilt the grid from 2 tiles to 1 within one poll, with the removed camera's stream
+  closed and the survivor still `● Live`. Pass.
+- **Both transports.** Served page (`webShim.js`): live tile, `readyState 4`, 1280x720,
+  muted, and `/vendor/mediamtx/reader.js` served `200` while
+  `/vendor/mediamtx/darwin-arm64/mediamtx` correctly returned `404`. Electron renderer:
+  both tiles `● Live` at 1280x720, two-column grid, expanded view on `cam-entrance-main` at
+  2304x1536, and teardown to 0 streams / 0 timers on switching to Display. Pass.
+- **Credential leak check.** `/tmp/screengod.log`: 0 occurrences of the camera username, 0
+  of the camera password, 0 of the throwaway test password; 6 `scheme://user:pass@` shaped
+  strings, **all 6** the redacted `***:***@` form and **0** non-redacted. Repository (66
+  tracked + untracked files, `.env` excluded by `.gitignore`): 0 password hits; every
+  `://...@` literal is a documentation placeholder or a source template. The username
+  appears as a coincidental substring in five files (English prose such as
+  "administration", plus the two MediaMTX binaries) — none of them a new C5 file.
+  `git status` confirmed `.env` unstaged, and `cameras.json` lives under `userData` and is
+  not in the repository at all. Pass.
+- **Regression.** `+1` twice on the control window moved the guest display `60:00 -> 62:00`
+  and a custom clue appeared on the display live; Remove Hint and Reset cleared both.
+  Music/Sound/Video tab switching, the music mute button and the volume slider all still
+  behave, and the two tab strips do not interfere in either direction. Pass.
+- **Shutdown.** Graceful quit with the browser tabs closed: "Stopping camera service" ->
+  `MediaMTX exited as expected (signal SIGTERM)` -> HA disconnect -> local server, with
+  **no** step logging its deadline warning. `pgrep -fl mediamtx` and the Electron process
+  both empty afterwards. Pass.
+
+**Note on the second camera used for the audio and reconnect tests**
+
+Only one physical camera exists. The unreachable `192.168.178.99` camera proves the offline
+tile and the grid layout, but it cannot prove "enabling audio on B mutes A" or a
+`offline -> connecting -> live` recovery, both of which need a *second live stream with
+audio*. Rather than invent a second real camera or put the Foscam credentials anywhere new,
+that test camera was temporarily repointed at MediaMTX's own loopback RTSP listener
+(`127.0.0.1:8554`, stream path `cam-entrance-sub`) with a throwaway password. That is the
+same physical camera arriving over a second, independently negotiated WHEP session — enough
+to exercise the audio mutex and the reconnect path honestly, and it needed no real
+credential. It was deleted afterwards; the store and MediaMTX are back to `entrance` alone.
+
+**Issues**
+
+- The first layout attempt scoped the camera view's `display: flex` to
+  `#camera-monitor-view`, which outranks `.monitor-view.hidden` and left both monitor views
+  stacked in the 550x310 box. Fixed by moving that rule to a class selector ordered before
+  `.hidden`. Recorded because the same trap will catch the next `#id` layout rule added
+  here.
+- MediaMTX answers `POST /<path>/whep` with **404** for a path whose source is not
+  connected. That is exactly how an offline camera is detected, but it also means an
+  offline tile prints a `404` to the browser console on every reconnect attempt. Expected
+  and harmless; there is no quieter WHEP-level signal to use instead.
+- A camera whose RTSP source dies while MediaMTX keeps the WHEP session open takes ~12s to
+  be marked offline (two 5s stall checks). The stall watchdog is what catches it at all —
+  without it the tile would sit on a frozen frame reporting `● Live` indefinitely.
+
+**Known limitations**
+
+- Leaving the Cameras view disconnects every reader, so returning costs a fresh WHEP
+  negotiation (about 1-2s to first frame). That is the deliberate trade: no background
+  bandwidth, no chance of a leaked reader.
+- Grid columns are chosen by camera count (1 / 2x2 / 3x3 / 4-wide) with no manual layout
+  control, and tiles use `object-fit: cover`, so a tile whose aspect ratio differs from its
+  cell is cropped. The expanded view uses `contain` and crops nothing.
+- Only the substream is used in the grid; the main stream is only ever pulled by the
+  expanded view. Multi-camera performance and hardware acceleration are Phase C7.
+- `window.__screengodCameras` is exposed for introspection (stream count, states, pending
+  timers). It is read-only and was what made the leak measurement above possible, but it is
+  a debugging surface, not an API.
+- No camera settings form — adding, editing and deleting a camera still needs
+  `cameraAPI.saveCamera()` from a console. That is Phase C6.
+- Only one physical camera exists (see the note above), and Windows is still unexercised.
+
+**Next:** Phase C6 — Camera Settings UI. NOT started.
+
+**Commit:** `feat(camera): add Game Master camera grid`

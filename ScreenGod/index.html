@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="styles/timer.css" />
     <link rel="stylesheet" href="styles/hint-control.css" />
     <link rel="stylesheet" href="styles/media-control.css" />
+    <link rel="stylesheet" href="styles/cameras.css" />
   </head>
   <body>
     <!-- Everything under the Menu strip -->
@@ -19,14 +20,62 @@
         <!-- Left Section: Virtual Screen -->
         <div class="left-section">
           <div class="virtual-screen-section">
-            <div class="virtual-screen">
-              <video
-                id="screen-video"
-                autoplay
-                muted
-                style="width: 100%; height: 100%; object-fit: cover"
-                playsinline
-              ></video>
+            <!-- Phase C5: monitor area view selector. NOTE the class is
+                 "monitor-tab", not "tab" - control_section/media.js owns every
+                 element with class "tab" for the Music/Sound/Video rows. -->
+            <div class="monitor-tabs">
+              <div class="monitor-tab active" data-monitor="display">
+                Display
+              </div>
+              <div class="monitor-tab" data-monitor="cameras">Cameras</div>
+            </div>
+
+            <div class="monitor-view" id="display-monitor-view">
+              <div class="virtual-screen">
+                <video
+                  id="screen-video"
+                  autoplay
+                  muted
+                  style="width: 100%; height: 100%; object-fit: cover"
+                  playsinline
+                ></video>
+              </div>
+            </div>
+
+            <div
+              class="monitor-view camera-monitor hidden"
+              id="camera-monitor-view"
+            >
+              <!-- Tiles are built by control_section/cameras.js -->
+              <div class="camera-grid" id="camera-grid"></div>
+
+              <div class="camera-expanded hidden" id="camera-expanded">
+                <div class="camera-expanded-bar">
+                  <button class="camera-btn" id="camera-expanded-back">
+                    ‹ Back
+                  </button>
+                  <span class="camera-expanded-name" id="camera-expanded-name"
+                    >Camera</span
+                  >
+                  <span class="camera-state" id="camera-expanded-source"></span>
+                  <button class="camera-btn" id="camera-expanded-mute" disabled>
+                    Unmute
+                  </button>
+                  <span
+                    class="camera-state state-connecting"
+                    id="camera-expanded-state"
+                    >○ Connecting</span
+                  >
+                </div>
+                <div class="camera-expanded-stage">
+                  <video
+                    id="camera-expanded-video"
+                    autoplay
+                    muted
+                    playsinline
+                  ></video>
+                </div>
+              </div>
             </div>
           </div>
           <div class="media-section">
@@ -261,5 +310,9 @@
     <script src="control_section/virtualscreen.js"></script>
     <script src="control_section/timer.js"></script>
     <script src="control_section/media.js"></script>
+    <!-- Phase C5: MediaMTX's own WebRTC/WHEP reader, vendored from the pinned
+         v1.20.1 binary. Local file, never a CDN - ScreenGod must work offline. -->
+    <script src="vendor/mediamtx/reader.js"></script>
+    <script src="control_section/cameras.js"></script>
   </body>
 </html>
