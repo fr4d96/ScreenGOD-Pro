@@ -122,10 +122,15 @@
   border-color: #007bff;
 }
 
+/* `contain`, not `cover` (C5 used cover): at monitoring size a cropped tile
+   loses real field of view, and the four cameras will not all be the same
+   model or aspect ratio once they are pointed at different rooms. The cells
+   are close to 16:9 in the 2x2 layout, so the letterbox bars are a few pixels
+   and nothing is thrown away. */
 .camera-tile video {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   background: #000;
 }
@@ -259,4 +264,125 @@
   object-fit: contain;
   display: block;
   background: #000;
+}
+
+/* ---------------------------------------------------------------------------
+ * Phase C5 follow-up (2026-08-29): full-screen monitoring layout.
+ *
+ * TARGET: one 1920x1080 window that replaces the separate Foscam desktop app.
+ * Four camera tiles have to be big enough to WATCH a room during a game, not
+ * just to prove a camera is alive - the 268x133 tiles the 550x310 monitor box
+ * produced were a status indicator, not a monitor.
+ *
+ * The whole change is gated behind ONE class on <body>, added by
+ * control_section/cameras.js only while the [Cameras] tab is selected:
+ *
+ *     body.monitor-cameras
+ *
+ * With [Display] selected nothing below applies and the console keeps its
+ * existing geometry exactly - the 550x310 monitor box, the media row under it,
+ * the right-hand column and the clue grid are all the layout they were before
+ * this follow-up (measured: 550x310 / 550x88 / 1340x408 / clue 626 at
+ * 1920x1080, identical to the pre-change values). That is deliberate: the
+ * Display view is the guest-facing virtual screen and the rest of the console
+ * is muscle memory, so the expansion is opt-in and reversible with one click.
+ *
+ * While [Cameras] IS selected:
+ *   - the monitor column grows to 56vw (clamped 560px..1180px), so on 1920 the
+ *     cameras get 1075px - about the width the Foscam app occupies today as one
+ *     half of the screen,
+ *   - the monitor area's HEIGHT is derived from that width and the grid shape,
+ *     so the cells land on the camera's own 16:9 and the picture is never
+ *     letterboxed inside an over-tall cell,
+ *   - whatever height the cameras do not need stays with the clue grid, which
+ *     keeps its normal `flex: 1 1 auto` behaviour and stays scrollable,
+ *   - the right-hand column (timer / Start-Stop / clue box / Remove Hint) keeps
+ *     sane sizes and stacks from the top instead of stretching over a much
+ *     taller row.
+ *
+ * Note what is NOT overridden: .control-section and .clue-section keep their
+ * original flex rules. Giving the monitor area a real height is enough to move
+ * the whole layout, so there is one moving part, not four.
+ *
+ * SMALLER WINDOWS: everything is fluid. The stage never exceeds
+ * `100vh - 295px`, which guarantees the clue grid roughly 150px whatever the
+ * window shape, and it never drops below 560px wide. Verified: 1280x800 ->
+ * tiles 350x197; 1024x640 -> 279x140; the 1155x1041 dev window -> 315x177.
+ * Below about 1000x640 the tiles stop being "monitoring" size and become a
+ * preview again - that is the honest floor, not a breakage: nothing overflows,
+ * nothing is clipped and every control stays reachable (main.js sets
+ * minWidth/minHeight 1024x640 on the packaged window for that reason).
+ * ------------------------------------------------------------------------ */
+
+body.monitor-cameras .left-section {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Overrides the 550x310 from media-control.css for as long as the Cameras tab
+   is selected. */
+body.monitor-cameras .virtual-screen-section {
+  --camera-stage-width: clamp(560px, 56vw, 1180px);
+  width: var(--camera-stage-width);
+
+  /* Height is DERIVED from the width, not stretched to fill:
+   *
+   *   (stage width - 10px padding - 6px column gap)
+   *      * --camera-shape            (rows / columns * 9/16, set by cameras.js)
+   *      + 45px                      (tab strip 24 + gap 5 + padding 10 + row gap 6)
+   *
+   * With four cameras that is a 2x2 of exact 16:9 cells: 1075px wide on a 1920
+   * screen gives 529x298 tiles. The second term of the min() is the safety cap
+   * - never take so much height that the clue grid is left with less than
+   * about 150px, whatever the window shape. */
+  height: min(
+    calc((var(--camera-stage-width) - 16px) * var(--camera-shape, 0.5625) + 45px),
+    calc(100vh - 295px)
+  );
+  min-height: 0;
+}
+
+/* The right-hand column must not stretch its controls over a 700px-tall row:
+   the timer keeps a sane size and everything stacks from the top. */
+body.monitor-cameras .right-section {
+  justify-content: flex-start;
+}
+
+body.monitor-cameras .timer-section {
+  flex: 0 0 auto;
+  height: clamp(140px, 22vh, 240px);
+}
+
+/* Bigger stage, bigger tab strip and tile furniture - at 1075px wide the 0.7rem
+   C5 labels read as fine print. */
+body.monitor-cameras .monitor-tab {
+  padding: 6px 0;
+  font-size: 0.95rem;
+}
+
+body.monitor-cameras .camera-grid {
+  gap: 6px;
+}
+
+body.monitor-cameras .camera-tile-bar {
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+}
+
+body.monitor-cameras .camera-state {
+  font-size: 0.85rem;
+}
+
+body.monitor-cameras .camera-audio-btn {
+  font-size: 1rem;
+}
+
+body.monitor-cameras .camera-expanded-bar {
+  font-size: 0.95rem;
+}
+
+body.monitor-cameras .camera-btn {
+  font-size: 0.85rem;
+  padding: 5px 12px;
 }

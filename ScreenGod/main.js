@@ -198,6 +198,14 @@ app.whenReady().then(async () => {
   // Find the first display that is NOT the primary
   const secondDisplay = displays.find((d) => d.id !== primaryDisplay.id);
 
+  // Phase C5 follow-up: the packaged window used to take only the RIGHT HALF of
+  // the primary display (x = screenWidth/2, width = screenWidth/2), because the
+  // Foscam desktop app owned the left half of the venue's 1920x1080 monitor.
+  // ScreenGod now carries the cameras itself, so it takes the whole work area -
+  // a 960px-wide window cannot show four monitoring-size camera tiles. Dev mode
+  // already did this, so both branches now agree and only differ in the minimum
+  // size guard. The window is still a normal, movable, resizable window: an
+  // operator who wants the old side-by-side arrangement can drag it back.
   const mainWindowOptions = isDev
     ? {
         width: screenWidth,
@@ -209,10 +217,14 @@ app.whenReady().then(async () => {
         },
       }
     : {
-        x: Math.floor(screenWidth / 2),
+        x: 0,
         y: 0,
-        width: Math.floor(screenWidth / 2),
+        width: screenWidth,
         height: screenHeight,
+        // Below this the camera grid stops being "monitoring" size (verified at
+        // 1024x640: four tiles at 279x140, nothing clipped, controls reachable).
+        minWidth: 1024,
+        minHeight: 640,
         webPreferences: {
           preload: path.join(__dirname, "preload.js"),
           contextIsolation: true,

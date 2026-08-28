@@ -378,12 +378,22 @@
 
   function applyGridColumns(count) {
     const columns = count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4;
+    const rows = Math.max(1, Math.ceil(count / columns));
     view.els.grid.style.setProperty("--camera-columns", String(columns));
+    // C5 follow-up: the monitor area's HEIGHT is derived from its width and the
+    // shape of the grid, so the cells land on 16:9 and the picture is not
+    // letterboxed inside over-tall cells. The stage needs the shape, and the
+    // stage is an ancestor of the grid, so this one goes on <body>.
+    // See "full-screen monitoring layout" in styles/cameras.css.
+    document.body.style.setProperty(
+      "--camera-shape",
+      String((rows / columns) * (9 / 16))
+    );
   }
 
   function showEmpty(message) {
     view.els.grid.innerHTML = "";
-    view.els.grid.style.setProperty("--camera-columns", "1");
+    applyGridColumns(1);
     const empty = document.createElement("div");
     empty.className = "camera-empty";
     empty.textContent = message;
@@ -565,6 +575,12 @@
   function setView(next) {
     if (view.current === next) return;
     view.current = next;
+
+    // C5 follow-up: the ONE hook the full-screen monitoring layout hangs off.
+    // While Cameras is selected the monitor area expands into a real stage
+    // (see the "full-screen monitoring layout" block in styles/cameras.css);
+    // leaving it puts the console back to its original geometry exactly.
+    document.body.classList.toggle("monitor-cameras", next === "cameras");
 
     view.els.tabs.forEach((tab) => {
       tab.classList.toggle("active", tab.dataset.monitor === next);

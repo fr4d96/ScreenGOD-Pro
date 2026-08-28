@@ -2796,3 +2796,205 @@ credential. It was deleted afterwards; the store and MediaMTX are back to `entra
 **Next:** Phase C6 — Camera Settings UI. NOT started.
 
 **Commit:** `feat(camera): add Game Master camera grid`
+
+---
+
+## 2026-08-29 — Phase C5 FOLLOW-UP — COMPLETE (layout only; C6 NOT started)
+
+```text
+Date:        2026-08-29
+Phase:       C5 follow-up — size the camera grid for full-screen monitoring
+Completed:   Yes
+```
+
+**Why.** C5 reused the existing 550x310 monitor box, as the plan asked. With the operator's
+four real cameras that produced 268x133 tiles: a status indicator, not something you can
+watch a room with. The operator's actual goal is to **replace the Foscam desktop
+application entirely** — today the venue PC runs Foscam's 2x2 grid on the left half of a
+**1920x1080** monitor and ScreenGod on the right half, and they want one window. This
+follow-up only changes layout: no change to the reader lifecycle, the audio rule, the
+reconnect schedule, the camera store, `camera/`, `ipc/`, `preload.js` or `displayHub.js`.
+
+**Files changed**
+
+```text
+styles/cameras.css            new "full-screen monitoring layout" block, gated on
+                              body.monitor-cameras; tile video switched cover -> contain
+control_section/cameras.js    setView() toggles body.monitor-cameras;
+                              applyGridColumns() also publishes --camera-shape
+main.js                       packaged main window: right half of the screen -> whole work
+                              area, plus minWidth/minHeight 1024x640
+CAMERA_PLAN.md                this entry
+```
+
+**Files added:** none.
+
+**The design**
+
+One class on `<body>`, added only while `[ Cameras ]` is selected. With `[ Display ]`
+selected **nothing** applies and the console keeps its exact previous geometry — measured at
+1920x1080 and identical before and after: monitor box `550x310`, media row `550x88`, right
+column `1340x408`, clue grid `626` tall, `#screen-video` `540x271` with its inline style
+untouched. The expansion is opt-in and one click reverses it.
+
+While `[ Cameras ]` is selected:
+
+```text
+width  = clamp(560px, 56vw, 1180px)          1075px on a 1920 screen
+height = min( (width - 16px) * --camera-shape + 45px ,   <- derived from the grid shape
+              100vh - 295px )                            <- floor for the clue grid
+```
+
+`--camera-shape` is `rows / columns * 9/16`, published by `applyGridColumns()`. Deriving the
+height rather than stretching it is the point: the cells land on the camera's own 16:9, so
+the picture is not letterboxed inside an over-tall cell, and the height the cameras do not
+need stays with the clue grid. `.control-section` and `.clue-section` keep their original
+flex rules — giving the monitor area a real height is enough to move the whole layout, so
+there is one moving part rather than four. The right-hand column stacks from the top and the
+timer is clamped to `clamp(140px, 22vh, 240px)` so it is not stretched over a 700px row.
+
+Tile video is now `object-fit: contain` (C5 used `cover`). At monitoring size a cropped tile
+throws away real field of view, and the four cameras will not all be the same model or aspect
+ratio once they point at different rooms. In the 2x2 layout the cells are within a few pixels
+of 16:9, so the letterbox costs almost nothing.
+
+`main.js`: the **packaged** window used to open on the right half of the primary display
+(`x = screenWidth/2, width = screenWidth/2`) precisely because Foscam owned the left half.
+That is now the wrong default — a 960px window cannot show four monitoring-size tiles — so
+the packaged window takes the whole work area, like dev mode already did. It is still a
+normal movable/resizable window; `minWidth/minHeight` are set to the smallest size verified
+usable (1024x640). **This is a visible behaviour change on the venue PC and is worth the
+operator's attention.**
+
+**Measured at 1920x1080** (served page, viewport emulated at exactly 1920x1080)
+
+```text
+monitor stage   1075 x 641          media row   1075 x 88
+camera grid     1065 x 596          right col    815 x 738
+tile cell        530 x 295          clue grid   1900 x 295
+video box        528 x 293   picture 521 x 293   (4 tiles, 2x2)
+```
+
+That is 3.9x the picture area of C5's 268x133 tile, and comparable to what the Foscam app
+gives on half of the same screen. No horizontal or vertical page overflow.
+
+**Behaviour at other window sizes** (all measured, no overflow, all controls reachable)
+
+```text
+1920x1080  tiles 530x295     clue grid 295
+1280x800   tiles 350x197     clue grid 208
+1155x1041  tiles 313x173     clue grid 497   <- the dev machine's Electron window; the
+                                                derived height hands 226px back to clues
+1024x640   tiles 279x140     clue grid 166   <- packaged minimum size
+800x450    tiles 272x54                      <- below the app's practical floor; the grid
+                                                is squat but nothing is clipped, and
+                                                `contain` keeps the picture proportioned
+```
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, the operator's
+four configured cameras, all currently pointed at the one physical Foscam. Driven in the
+served page at `http://localhost:4173/index.html` with the viewport emulated at 1920x1080,
+and in the real Electron renderer over the DevTools protocol.)
+
+- **Four tiles at 1920x1080**, all `● Live`, cells `530x295`, picture `521x293`, four
+  independent WHEP sessions in the MediaMTX log. Pass.
+- **Genuinely live, not a frozen frame.** For each of the four: `readyState 4`, 1280x720,
+  `currentTime` advancing across three samples (e.g. 4.98 -> 8.00 -> 11.04), and three
+  canvas samples 2.5s apart with three different hashes, luma mean ~84.6, min 3 / max 253.
+  Pass.
+- **No reader leaks — measured, `RTCPeerConnection` wrapped to count construct vs close.**
+  Served page: baseline at `Display` 0 streams / 0 timers / 0 live PCs. **12**
+  Display<->Cameras round trips; inside Cameras every time 4 streams / 4 tiles / 4 live PCs,
+  and after every single switch back 0 streams / 0 timers / 0 grid children / 0 live PCs.
+  Then **10** expanded enter/leave cycles across all four cameras: inside, exactly 1 stream /
+  0 tiles / 1 live PC every time; back to the grid, 4 / 4 / 4 every time. End of session:
+  **620 created / 620 closed / 0 live / 0 streams / 0 timers**.
+  Electron renderer, same protocol: 12 round trips -> **192 created / 192 closed / 0 live**;
+  then 10 expanded cycles and the audio tests -> **424 created / 424 closed / 0 live** with
+  0 streams and 0 timers on return to `Display`. Created equals closed on both transports.
+  (Note: each `CameraStream` accounts for four `RTCPeerConnection` constructions — reader.js
+  probes codec support with throwaway connections — and all of them are closed.)
+- **Expanded view still pulls `cam-<id>-main` on demand.** Control API polled every 5s
+  through the cycles: each of `cam-entrance-main`, `cam-camera-2-main`, `cam-camera-3-main`,
+  `cam-camera-4-main` went `ready=False bytes=0` -> `ready=True` with millions of bytes and a
+  reader -> back to `ready=False bytes=0` as the view closed. Expanded video reported
+  **2304x1536** on all ten cycles, source label `cam-<id>-main`, state `● Live`. Pass.
+- **Audio rules with four cameras.** All four start `muted: true`, `audibleId: null`, all
+  four have a G.711 track. Enabling camera 1 leaves the other three muted; enabling camera 3
+  (browser) / camera 4 (Electron) **automatically mutes the previously audible one**;
+  toggling it off returns all four to muted with `audibleId: null`. Pass on both transports.
+- **Existing controls, exercised in camera mode, not just looked at.** Timer `+1` twice
+  `60:00 -> 62:00`, and the guest page at `secondWindow.html` showed `62:00`; a custom clue
+  was sent and appeared on the guest page live; `Clear` emptied the box; `Remove Hint`
+  cleared the guest clue; `Start` / `Stop` behaved (`Stop` put `ESCAPED!` on the guest
+  display); `playPause` ran the clock `60:00 -> 59:57` and `reset` restored it;
+  Music/Sound/Video tabs each showed the right row; the sound and video volume sliders
+  responded; the music mute button toggled. The monitor tab strip was **unchanged** by every
+  media-tab click and the camera view stayed selected — the `.monitor-tab` / `.tab`
+  separation still holds. All four cameras stayed `live` throughout. Pass on both transports.
+  (`Start` leaves the clock at `60:00` because `startGame()` waits for `video-ended`, and no
+  intro video is configured on this machine — pre-existing, unrelated to this change.)
+- **Display view.** Geometry byte-identical to before on both transports; `#screen-video`
+  present, `540x271`, inline style untouched. Screenshots taken of both views at 1920x1080.
+- **Performance, four simultaneous 720p substreams** (steady state, Cameras view, software
+  decode — `app.disableHardwareAcceleration()` is still in place, C7 investigates it):
+
+```text
+Electron renderer   ~21%  of one core        (0.1% on the Display tab)
+Electron GPU proc   ~12%                     (0%   on the Display tab)
+Electron main        ~0.3%
+MediaMTX             ~3.5%                   (~3% even on the Display tab: the four
+                                              substreams are sourceOnDemand: false, so
+                                              MediaMTX keeps pulling them)
+```
+
+  About 37% of a single core in total, roughly 4-5% of this 8-core machine; system idle
+  stayed at 87%. Nothing alarming, but this is an M-series Mac and the venue PC is Windows
+  x64 — four-up on that machine is still a C7 question, and hardware acceleration is the
+  obvious lever if it is tight.
+- **Both transports.** Served page (`webShim.js`) and the real Electron renderer both ran
+  the full battery above.
+- **Credential check.** `/tmp/screengod.log`: **0** occurrences of the `.env` username, **0**
+  of the password, **0** of the store username; **0** credentialed `scheme://user:pass@` URLs
+  and **8** correctly redacted `***:***@` ones. Repository (61 tracked + untracked files,
+  `.env` excluded and confirmed gitignored): **0** password hits; the username appears as a
+  coincidental substring in three pre-existing files only (`CAMERA_PLAN.md`, `PLAN.md`,
+  `server/localServer.js` — all the English words "administration" / "admin surface"), and in
+  **none** of the files this follow-up touched. Every `://...@` literal in the repo is a
+  documentation placeholder, a source template, or already redacted.
+- **Shutdown.** Graceful quit: MediaMTX stopped first, `pgrep -fl mediamtx` empty afterwards
+  and no ScreenGod Electron process left.
+
+**Issues**
+
+- The first version stretched the monitor area to fill the available height instead of
+  deriving it. On the 1920x1080 target that was fine (655px tall, 530x302 cells), but on the
+  dev machine's taller, narrower Electron window (1155x1041 CSS px) it produced 315x288 cells
+  holding a 315x177 picture — 38% of each tile was letterbox. Deriving the height from the
+  width and the grid shape fixed it (400px stage, 313x173 cells, 307x173 picture) and gave
+  the clue grid 226px back. Recorded because "fill the available space" is the intuitive
+  choice here and it is the wrong one for fixed-aspect video.
+
+**Known limitations**
+
+- The four cameras are all pointed at the same physical Foscam (the operator's test fixture),
+  so "four different rooms" is proven for four independent WHEP sessions and four independent
+  MediaMTX paths, but every tile shows the same scene.
+- Grid columns are still count-derived (1 / 2x2 / 3x3 / 4-wide) with no manual layout choice,
+  and `--camera-shape` assumes 16:9 sources for the height derivation. A 4:3 camera still
+  displays correctly (`contain`), it just letterboxes inside its cell.
+- Below roughly 1000x640 the tiles stop being monitoring-size. Nothing breaks and no control
+  becomes unreachable, but the grid is a preview again at that size.
+- `Display` is still the default tab on startup. An operator replacing the Foscam app will
+  probably want `Cameras` to be the default (and possibly remembered) — deliberately not
+  changed here, since it is behaviour rather than layout.
+- The screenshots at exactly 1920x1080 were taken in the served page with an emulated
+  viewport; the Electron window on this machine is 1155x1041 CSS px and cannot be made
+  1920x1080 here, so the Electron side was verified by measuring the renderer instead.
+- The packaged-window change (right half -> whole work area) has not been exercised on a real
+  packaged build or on Windows. Windows remains unexercised generally.
+- Phase C6 (the camera settings form) was **not** started.
+
+**Next:** Phase C6 — Camera Settings UI. NOT started.
+
+**Commit:** `feat(camera): size camera grid for full-screen monitoring`
