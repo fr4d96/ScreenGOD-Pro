@@ -45,6 +45,22 @@ const SOURCE_CONNECT_GRACE_MS = 15000;
 // that it actually did, rather than an assumption that it did.
 const HOT_RELOAD_TIMEOUT_MS = 8000;
 const HOT_RELOAD_INTERVAL_MS = 200;
+// The second, forced attempt gets a shorter budget so a genuinely wedged
+// MediaMTX still answers the operator inside ~15s rather than 16s+.
+const HOT_RELOAD_RETRY_TIMEOUT_MS = 5000;
+
+// MediaMTX's config-file watcher IGNORES a change that arrives less than one
+// second after the change before it - it drops the event rather than deferring
+// it, so nothing later re-applies the file and the running config stays behind
+// the config on disk indefinitely. Reproduced against the vendored v1.20.1
+// binary (Phase C7): two writes 200ms apart applied only the first; the same
+// two writes 1.3s apart both applied. Phase C6 saw this as "two saves inside
+// one reload window leave MediaMTX behind".
+//
+// So consecutive config writes are spaced at least this far apart. Reloads are
+// already serialised, so the cost is a sub-second delay on the second of two
+// rapid saves - never a dropped one.
+const MIN_CONFIG_WRITE_INTERVAL_MS = 1100;
 
 // Debounce for the camera-store file watcher, and how long our own writes
 // suppress it (so a save we performed doesn't trigger a second reload).
@@ -95,6 +111,9 @@ class CameraService {
     // Serialises reloads so two rapid config changes can't interleave two
     // config writes and two verifications.
     this.reloadChain = Promise.resolve();
+    // When the config file was last written, so the next write can be spaced
+    // clear of MediaMTX's one-second watcher window.
+    this.lastConfigWriteAt = 0;
 
     this.storeWatcher = null;
     this.storeWatchTimer = null;
@@ -153,6 +172,7 @@ class CameraService {
     try {
       mediamtxConfig.ensureMediaMtxDir(this.userDataPath);
       this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
+      this.lastConfigWriteAt = Date.now();
       console.log(`${LOG_PREFIX} MediaMTX config written to ${this.configPath}`);
     } catch (error) {
       console.error(`${LOG_PREFIX} Could not write MediaMTX config:`, error.message);
@@ -219,6 +239,7 @@ class CameraService {
     this._loadCameras();
     try {
       this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
+      this.lastConfigWriteAt = Date.now();
     } catch (error) {
       console.error(`${LOG_PREFIX} Could not rewrite MediaMTX config before restart:`, error.message);
     }
@@ -351,9 +372,7 @@ class CameraService {
     this._loadCameras();
 
     try {
-      // Atomic: temp file + rename, so MediaMTX can never observe a
-      // half-written config.
-      this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
+      await this._writeConfigSpaced();
     } catch (error) {
       const message = `Could not write MediaMTX config: ${error.message}`;
       console.error(`${LOG_PREFIX} ${message}`);
@@ -377,7 +396,26 @@ class CameraService {
       };
     }
 
-    const verification = await this._waitForConfigApplied();
+    let verification = await this._waitForConfigApplied();
+
+    if (!verification.ok && this.isRunning()) {
+      // Belt and braces for the watcher window above, and for any other reason
+      // MediaMTX might not have seen the change: rewrite the identical config
+      // (spaced clear of the last write) so a FRESH event is delivered, and
+      // verify once more before reporting a failure. Phase C6 could only tell
+      // the operator to "save again"; this does it for them.
+      console.warn(
+        `${LOG_PREFIX} MediaMTX has not applied the new configuration ` +
+          `(${verification.error}) - rewriting it to force a fresh reload.`
+      );
+      try {
+        await this._writeConfigSpaced();
+        verification = await this._waitForConfigApplied(HOT_RELOAD_RETRY_TIMEOUT_MS);
+      } catch (error) {
+        verification = { ok: false, error: `could not rewrite the config: ${error.message}` };
+      }
+    }
+
     const pidAfter = this.process ? this.process.getPid() : null;
 
     // Restart the monitor last, so the grace window covers cameras that were
@@ -401,6 +439,20 @@ class CameraService {
     );
 
     return { ok: true, hotReloaded: true, restarted, pidBefore, pidAfter, error: null };
+  }
+
+  // Writes the MediaMTX config atomically (temp file + rename, so MediaMTX can
+  // never observe a half-written file), never less than
+  // MIN_CONFIG_WRITE_INTERVAL_MS after the previous write - see that constant
+  // for why a closer write would simply be ignored.
+  async _writeConfigSpaced() {
+    const sinceLast = Date.now() - this.lastConfigWriteAt;
+    if (this.lastConfigWriteAt && sinceLast < MIN_CONFIG_WRITE_INTERVAL_MS) {
+      await delay(MIN_CONFIG_WRITE_INTERVAL_MS - sinceLast);
+    }
+    this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
+    this.lastConfigWriteAt = Date.now();
+    return this.configPath;
   }
 
   // Polls the Control API until the paths MediaMTX is configured with match the

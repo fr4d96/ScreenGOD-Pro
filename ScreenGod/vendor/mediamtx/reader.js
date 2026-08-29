@@ -57,11 +57,46 @@ class MediaMTXWebRTCReader {
 
     if (this.#pc !== null) {
       this.#pc.close();
+      this.#pc = null;
     }
 
     if (this.#restartTimeout !== null) {
       clearTimeout(this.#restartTimeout);
+      this.#restartTimeout = null;
     }
+
+    // ScreenGod local patch (CAMERA_PLAN.md Phase C7).
+    //
+    // Upstream close() closes the RTCPeerConnection but never deletes the WHEP
+    // session resource on the server, while the internal error/restart path
+    // (#handleError) does. MediaMTX therefore keeps the session in state
+    // "read" and goes on packetising and sending the stream to a peer that no
+    // longer exists: every reconnect leaves one more reader behind. Observed
+    // on 2026-08-29 as 12 live sessions for 4 cameras, each still sending
+    // ~88 KiB/s, 17 minutes after the last of them was created.
+    //
+    // Deleting the session here is exactly what #handleError already does.
+    // Fire and forget: the reader is going away either way, and a failed
+    // DELETE (MediaMTX already gone, session already collected) must not throw
+    // out of close().
+    if (this.#sessionUrl !== null) {
+      const sessionUrl = this.#sessionUrl;
+      this.#sessionUrl = null;
+      try {
+        // keepalive: the most important close() of all is the one during
+        // pagehide, and a plain fetch() is cancelled when the page goes away -
+        // observed leaving 4 sessions behind on a closed tab.
+        const deleted = fetch(sessionUrl, { method: "DELETE", keepalive: true });
+        if (deleted !== undefined && typeof deleted.catch === "function") {
+          deleted.catch(() => {});
+        }
+      } catch (err) {
+        /* nothing left to do - the reader is closed regardless */
+      }
+    }
+
+    this.#offerData = null;
+    this.#queuedCandidates = [];
   }
 
   static #supportsNonAdvertisedCodec(codec, fmtp) {

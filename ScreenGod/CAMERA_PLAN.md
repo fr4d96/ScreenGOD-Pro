@@ -3344,3 +3344,231 @@ main-process Node inspector.)
 **Next:** Phase C7 — camera performance and hardware acceleration. NOT started.
 
 **Commit:** `feat(camera): add camera configuration UI`
+
+## 2026-08-30 — Phase C7 — PARTIALLY COMPLETE (4-camera case only; 2- and 1-camera soaks NOT run)
+
+```text
+Date:        2026-08-30
+Phase:       C7 — Reliability and Multi-Camera Performance
+Completed:   Partially — the 4-camera case passed; the venue hardware, the
+             2- and 1-camera soaks, and the hardware-acceleration decision
+             are all still open. See "Not run" and "Known limitations".
+```
+
+**Objective partly met:** two real defects were found and fixed — the Phase C6 double-save
+bug, now root-caused rather than worked around, and a previously unknown WebRTC session
+leak that was accumulating a reader per reconnect. Four cameras then ran for 30m37s with
+four readers, four sessions, four ready paths and eight Electron processes, unchanged in
+every sample. What C7 does **not** have is the venue PC, the 2- and 1-camera runs, or a
+verdict on hardware acceleration.
+
+**Files added**
+
+```text
+scripts/check-vendor.js             fails the build if the reader.js local patch is
+                                    missing (wired in as npm "prebuild")
+```
+
+**Files changed**
+
+```text
+camera/cameraService.js             MIN_CONFIG_WRITE_INTERVAL_MS, lastConfigWriteAt,
+                                    _writeConfigSpaced(), and a forced identical rewrite
+                                    plus a second verification pass
+                                    (HOT_RELOAD_RETRY_TIMEOUT_MS) when the first fails
+vendor/mediamtx/reader.js           local patch: close() now deletes the WHEP session on
+                                    the server, with keepalive, and nulls #pc,
+                                    #restartTimeout, #offerData, #queuedCandidates
+package.json                        "check:vendor" and "prebuild" scripts
+CAMERA_PLAN.md                      this entry
+```
+
+**Root cause of the C6 double-save bug**
+
+MediaMTX's config-file watcher **drops** a change arriving less than one second after the
+change before it. It does not defer it: nothing later re-applies the file, so the running
+config stays behind the config on disk indefinitely. Reproduced against the vendored
+v1.20.1 binary in an isolated harness with its own config and API on 127.0.0.1:9998 —
+two writes 200ms apart applied only the first; the same two writes 1.3s apart both
+applied. That is exactly the C6 symptom, "two saves inside one reload window leave
+MediaMTX behind".
+
+```text
+consecutive config writes are now spaced >= 1100ms   (the reload chain already
+                                                      serialises them, so the cost is a
+                                                      sub-second delay on the second of
+                                                      two rapid saves, never a dropped one)
+verification still fails                          ->  rewrite the identical config to
+                                                      force a fresh watcher event, then
+                                                      verify again for up to 5000ms
+worst case before the operator is told             ~14.1s (8000 + 1100 + 5000)
+```
+
+C6 could only tell the operator "Save again to re-apply it". This does it for them, and
+still reports rather than swallows a genuine failure.
+
+**A second, previously unknown bug: leaked WebRTC sessions**
+
+Upstream's `close()` closes the RTCPeerConnection but never deletes the WHEP session on
+the server, while the internal error path `#handleError` does. MediaMTX therefore keeps
+the session in state `read` and goes on packetising and sending to a peer that no longer
+exists. `control_section/cameras.js` deliberately closes the reader on first error and
+runs its own reconnect instead of reader.js's internal 2s retry, so **every ScreenGod
+reconnect went through the leaking path**.
+
+```text
+before   12 live sessions for 4 cameras, each still sending ~88 KiB/s,
+         17 minutes after the last of them was created — constant in all 24
+         samples of pre-fix-baseline.csv, never decaying
+after    4 sessions for 4 cameras; an excursion to 8 cleared itself back to 4
+         within 45s (verify.csv 19:53:55-19:54:25), and soak4 held 4 readers /
+         4 sessions in 114 of 114 samples across 28m21s
+```
+
+A plain `fetch()` is cancelled when the page goes away, which had been leaving 4 sessions
+behind on a closed tab, so the DELETE is issued with `keepalive: true`.
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, the
+operator's four configured cameras, all pointed at the one physical Foscam at
+`192.168.178.44:88`. Sampled every 15s into CSV: Electron RSS per process class and
+cumulative CPU, MediaMTX RSS and CPU, and the Control API's paths, readers and WebRTC
+sessions.)
+
+- **4-camera soak, 30m37s** (20:17:08-20:47:45, 123 samples, no gaps). One MediaMTX pid,
+  one Electron main pid, `e_nproc` 8, Control API answered in 123/123 samples. Over the
+  28m21s before the harness began reconfiguring: readers 4, sessions 4, ready paths 4/8
+  in **every** sample. The 4 unready paths are the on-demand `-main` paths, as designed.
+  Pass.
+- **Memory shape.** Electron RSS 1186.5 -> 1197.4 MB, decelerating: +13.0 MB in the first
+  5 minutes, +6.0 in the next 5, +1.3, then +0.7. 52 of 113 consecutive deltas are zero or
+  negative; the median is +0.1 MB. The GPU process is flat (324.3 -> 324.9 MB, last-15-min
+  slope 0.000 MB/min); the renderer grows only during warm-up; what still creeps is the
+  main process, and 2.9 MB of that arrives in one discrete step at 25.1 minutes. MediaMTX
+  RSS 61.1 -> 67.7 MB with 6.1 MB of it in the first 6 minutes and a last-15-min slope of
+  +0.8 MB/hour. Warm-up then plateau — no leak signature. Pass, with the caveat under
+  "Known limitations".
+- **CPU stability.** Electron 31.9% of one core in the first half and 32.3% in the second;
+  MediaMTX 4.5% in both, never outside 4.1-4.7% per sample. RTSP ingest steady at
+  340 KiB/s. No runaway. Pass.
+- **Failure recovery** (19:56:36-19:58:37, every mutation through the real save path,
+  WS -> localServer -> cameraHandlers -> cameraService).
+
+```text
+camera unreachable   RTSP port 88 -> 8888   -> that camera offline
+                                               ("RTSP source unavailable") within 30s,
+                                               the other four still online
+camera restored      port 8888 -> 88        -> online within 8s, sessions back to 5
+                                               within 25s
+bad credentials      one camera             -> only that camera offline; the other four
+                                               online throughout
+cleanup              delete the test camera -> the original four, all online
+```
+
+  No ScreenGod restart at any point. Pass.
+- **Hardware acceleration, Test A vs Test B**, normalised for run length (the runs differ,
+  492s vs 523s, so raw CPU-second totals are not comparable).
+
+```text
+                    Test A (disabled)   Test B (enabled)
+Electron CPU              31.0%              15.6%      of one core, whole run
+Electron CPU              31.1%              16.7%      last 5 minutes
+MediaMTX CPU               4.1%               5.3%
+combined, last 5 min      35.3%              22.3%
+Electron RSS mean        764.2 MB           717.7 MB
+GPU helper RSS mean      163.7 MB            72.9 MB
+readers / sessions        4 / 4              4 / 4      throughout both runs
+```
+
+  Acceleration roughly halves Electron CPU and cuts GPU-process RSS by 91 MB. Both the
+  console and the second window rendered with acceleration on, at 20:07 and again at
+  20:16 (flat-colour detector: 923/934 and 207 unique colours, 0-1% near-white). **The
+  verdict is nonetheless INCONCLUSIVE and production behaviour is UNCHANGED** — see
+  "Issues". `main.js:37` still reads `app.disableHardwareAcceleration();` and the Test B
+  branch has been deleted.
+- **Post-fix session and reader counts.** Baseline 12 sessions / 12 readers for 4 cameras,
+  constant across all 24 samples; after the fix, 4 / 4, with bounded excursions that clear
+  themselves. Pass.
+
+**Not run**
+
+- **The 2-camera and 1-camera soaks.** `soakrun.sh` started both, but the host left the
+  camera network partway through the 2-camera run — `/tmp/screengod.log` records
+  `dial tcp 192.168.178.44:88: i/o timeout` and the sampler shows 33-minute gaps from host
+  sleep — leaving 3m31s of usable 2-camera data and none at all for 1 camera. The app then
+  shut down cleanly (`camera service stopped`, `MediaMTX exited as expected (signal
+  SIGTERM)`, `local server stopped`); **there was no crash**. They are deliberately NOT
+  being repeated on this Mac: the operator judged the scaling runs low-value here, since
+  the number that matters is the venue PC's, and 4 cameras — the deployment case — is the
+  one already covered. **The test matrix is therefore incomplete and C7 is recorded as
+  PARTIALLY COMPLETE.**
+
+**Issues**
+
+- **Hardware acceleration is INCONCLUSIVE, not "safe to enable".** The CPU saving is real
+  and large, but the reason `disableHardwareAcceleration()` exists is GPU compositor
+  crashes on **remote-desktop and virtualized displays**, and these tests ran on a local
+  native Apple Silicon display. That configuration cannot reproduce the failure condition,
+  so "no blank window here" is a null result from a test that could not have failed. The
+  plan's rule is explicit — change production behaviour only if testing proves the old
+  issue no longer occurs on supported deployment hardware — so the call stays disabled and
+  Test B must be repeated on the venue PC under its real display path.
+- **The double-save fix has no preserved end-to-end verification.** The root cause was
+  reproduced in isolation and the fix has been reviewed line by line, and five successive
+  mutations during the recovery run all returned `reload ok: true`, which shows the 1100ms
+  spacing does not break normal reloads. But no artefact records a post-fix run of the
+  simultaneous edit+delete reproducer against the app, and the paired 200ms-vs-1.3s
+  transcript survives only as the note in the `MIN_CONFIG_WRITE_INTERVAL_MS` comment.
+  Re-run `race.js` in the next session that has the camera network and keep the output.
+- **The session-leak fix has one uncovered case.** If `close()` runs while the WHEP POST is
+  still in flight, `#sendOffer`'s `.then` assigns `#sessionUrl` afterwards with no state
+  guard, `#setAnswer` throws "closed", and `#handleError` does nothing because the state is
+  no longer "running" — so that session leaks. The window is one loopback round trip, but
+  it is exactly the shape that leaks on a fast expand/collapse of a tile. Fix: delete and
+  null the session in that `.then` when the state is no longer "running". Deliberately NOT
+  applied, because it cannot be tested without the camera network.
+- **The reader.js patch is in third-party code and the next MediaMTX bump will silently
+  revert it.** `#sessionUrl` is a class-private field, so this cannot be fixed by
+  subclassing, wrapping, or deleting the session from `control_section/cameras.js`; the
+  alternatives (sniffing `window.fetch` for the WHEP `Location` header, or reaping stale
+  sessions through the Control API) are more fragile than the patch and fail just as
+  silently. The bug is upstream's — `close()` and `#handleError` disagree about session
+  teardown, and WHEP has the client DELETE the resource — and should be reported to
+  `bluenviron/mediamtx` along with the `keepalive`/pagehide point. `scripts/check-vendor.js`
+  now guards the patch: it greps `reader.js` for the `ScreenGod local patch` marker and for
+  `keepalive` and exits non-zero, and npm's `prebuild` hook runs it before
+  `electron-builder`, so a build cannot ship an unpatched reader. Still outstanding, for
+  C8: commit the pristine `reader.upstream.js` and a `.patch` file beside it so the next
+  bump is a three-way diff rather than a guess.
+
+**Known limitations**
+
+- **30 minutes cannot rule out slow memory growth over a shift.** Session count, reader
+  count, ready paths, process count, MediaMTX RSS and both CPU figures are flat with zero
+  drift, which is what a leak of the kind this phase fixed would show. What remains is a
+  small Electron RSS slope: +7.1 MB over the last 13.4 minutes, of which 4.3 MB is two
+  adjacent discrete steps — so roughly 12 MB/hour excluding them and 32 MB/hour including
+  them. If that is the tail of a plateau, an 8-hour shift ends where it is now; if it is
+  linear, it ends 100-260 MB higher. Thirty minutes of a decelerating curve cannot separate
+  those, and `ps` RSS is anyway blind to heap churn under the existing high-water mark. A
+  multi-hour run on the venue PC is the only thing that settles it.
+- **Nothing here was measured on the venue hardware.** Two of the five acceptance criteria
+  are qualified by "on target venue hardware"; both are open. Windows and a packaged build
+  remain unexercised.
+- **MediaMTX crash recovery was not exercised in this phase.** The pid changes visible in
+  the samples are config-driven restarts, not a kill test. The detect / mark offline /
+  restart / bounded-backoff path is Phase C3 behaviour and was not re-verified here.
+- **RTSP transport was not compared.** TCP sustained 340-347 KiB/s with 4/4 paths ready
+  throughout, so the plan's UDP investigation was never triggered.
+- **All four cameras still point at the same physical Foscam**, so "four rooms" remains
+  four independent sessions of one scene, and network-interruption testing was stood in for
+  by changing the RTSP port rather than by physically breaking the link.
+- **The web transport still has no authentication** (PLAN.md Phase 4). Unchanged by this
+  phase; still required before `localServer` is exposed to LAN or Tailscale.
+
+**Next:** Phase C8 — Packaging and Offline Deployment. NOT started. Carry into it: the
+pristine `reader.upstream.js` plus `.patch` file beside the vendored reader, the
+multi-hour 4-camera soak on the venue PC, Test B repeated under the real display path, a
+re-run of `race.js` with its output kept, and the uncovered in-flight-close case in
+`reader.js`.
+
+**Commit:** `fix(camera): harden camera streaming and recovery`
