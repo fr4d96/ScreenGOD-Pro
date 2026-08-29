@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="styles/hint-control.css" />
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
+    <link rel="stylesheet" href="styles/camera-settings.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
@@ -67,6 +68,18 @@
                   >○ Connecting</span
                 >
               </div>
+
+              <!-- Phase C6: the only route a browser tab has to the settings
+                   screen (Electron also has Cameras -> Camera Settings). Right
+                   aligned, so it sits clear of both tenants of this row. -->
+              <button
+                class="camera-btn is-small camera-settings-open"
+                id="camera-settings-open"
+                type="button"
+                title="Add, edit or remove cameras"
+              >
+                Cameras…
+              </button>
             </div>
 
             <!-- 3x3: corners are the diagonals, centre recentres. Which camera
@@ -360,6 +373,154 @@
         </div>
       </div>
     </div>
+    <!-- ====================================================================
+         Camera settings (Phase C6). A modal rather than a second window on
+         purpose: window.cameraAPI is the same over Electron IPC and the WS
+         transport, so the served browser page gets this screen too.
+         Behaviour lives in control_section/cameraSettings.js.
+         ==================================================================== -->
+    <div class="camera-settings-overlay hidden" id="camera-settings">
+      <div class="camera-settings-panel">
+        <div class="camera-settings-head">
+          <h2 id="camera-settings-title">Cameras</h2>
+          <button
+            class="camera-settings-close"
+            id="camera-settings-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- LIST: Name / Address / Status, one row per camera. -->
+        <div class="camera-settings-body" id="camera-settings-list-view">
+          <table class="camera-settings-table" id="camera-settings-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Address</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <!-- Rows are built by control_section/cameraSettings.js -->
+            <tbody id="camera-settings-rows"></tbody>
+          </table>
+          <p class="camera-settings-empty hidden" id="camera-settings-empty">
+            No cameras configured yet. Use Add Camera to set one up.
+          </p>
+        </div>
+
+        <!-- EDIT FORM. Shown instead of the list, never beside it. -->
+        <div
+          class="camera-settings-body camera-settings-form hidden"
+          id="camera-settings-form-view"
+        >
+          <label for="camera-field-name">Camera Name</label>
+          <input type="text" id="camera-field-name" autocomplete="off" />
+
+          <label for="camera-field-host">Camera IP / Hostname</label>
+          <input
+            type="text"
+            id="camera-field-host"
+            placeholder="192.168.1.50"
+            autocomplete="off"
+          />
+
+          <label for="camera-field-rtsp-port">RTSP Port</label>
+          <input type="number" id="camera-field-rtsp-port" min="1" max="65535" />
+
+          <label for="camera-field-http-port">HTTP Port</label>
+          <input type="number" id="camera-field-http-port" min="1" max="65535" />
+          <p class="camera-settings-hint">
+            Optional. Only needed for pan/tilt when the camera answers its web
+            API on a different port from RTSP.
+          </p>
+
+          <label for="camera-field-username">Username</label>
+          <input type="text" id="camera-field-username" autocomplete="off" />
+
+          <label for="camera-field-password">Password</label>
+          <input
+            type="password"
+            id="camera-field-password"
+            autocomplete="new-password"
+          />
+          <p class="camera-settings-hint hidden" id="camera-field-password-hint">
+            A password is already saved for this camera. Leave this field
+            untouched to keep it.
+          </p>
+
+          <label for="camera-field-sub">Substream Path</label>
+          <input type="text" id="camera-field-sub" autocomplete="off" />
+
+          <label for="camera-field-main">Main Stream Path</label>
+          <input type="text" id="camera-field-main" autocomplete="off" />
+          <p class="camera-settings-hint">
+            Leave empty if this camera has no separate main stream.
+          </p>
+
+          <label for="camera-field-transport">Transport</label>
+          <select id="camera-field-transport">
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+            <option value="multicast">Multicast</option>
+            <option value="automatic">Automatic</option>
+          </select>
+
+          <label for="camera-field-enabled">Enabled</label>
+          <div class="camera-settings-checkbox">
+            <input type="checkbox" id="camera-field-enabled" checked />
+            <span>Stream this camera</span>
+          </div>
+        </div>
+
+        <div class="camera-settings-foot">
+          <span
+            class="camera-settings-message"
+            id="camera-settings-message"
+          ></span>
+
+          <div class="camera-settings-actions" id="camera-settings-list-actions">
+            <button
+              class="camera-btn is-primary"
+              id="camera-settings-add"
+              type="button"
+            >
+              Add Camera
+            </button>
+          </div>
+
+          <div
+            class="camera-settings-actions hidden"
+            id="camera-settings-form-actions"
+          >
+            <button
+              class="camera-btn is-danger"
+              id="camera-settings-delete"
+              type="button"
+            >
+              Delete
+            </button>
+            <button class="camera-btn" id="camera-settings-test" type="button">
+              Test Connection
+            </button>
+            <button class="camera-btn" id="camera-settings-cancel" type="button">
+              Cancel
+            </button>
+            <button
+              class="camera-btn is-primary"
+              id="camera-settings-save"
+              type="button"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Context Menu -->
     <div class="clue-context-menu hidden">
       <div class="context-item edit">Edit</div>
@@ -379,6 +540,9 @@
          v1.20.1 binary. Local file, never a CDN - ScreenGod must work offline. -->
     <script src="vendor/mediamtx/reader.js"></script>
     <script src="control_section/cameras.js"></script>
+    <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
+         it works over Electron IPC and the WS transport alike. -->
+    <script src="control_section/cameraSettings.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

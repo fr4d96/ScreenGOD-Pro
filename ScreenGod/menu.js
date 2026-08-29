@@ -232,6 +232,27 @@ const createMenu = (mainWindow, secondWindow) => {
       ],
     },
     {
+      // Phase C6 (CAMERA_PLAN.md): the way into the camera settings screen.
+      //
+      // The screen itself lives in the control panel's renderer (index.html +
+      // control_section/cameraSettings.js), not in a window of its own like
+      // the Home Assistant linker, because it has to work over the WS
+      // transport too - a BrowserWindow would have been Electron-only. So this
+      // item just asks the renderer to open it, over the generic
+      // electronAPI.onFromMain channel both transports already expose.
+      label: "Cameras",
+      submenu: [
+        {
+          label: "Camera Settings",
+          accelerator: "Ctrl+Shift+C",
+          click() {
+            mainWindow.webContents.send("open-camera-settings");
+            mainWindow.focus();
+          },
+        },
+      ],
+    },
+    {
       label: "Language",
       submenu: [
         {

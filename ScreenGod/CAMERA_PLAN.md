@@ -3135,3 +3135,212 @@ back to `display: flex`. Identical to the pre-change values.
 **Next:** Phase C6 — Camera Settings UI. NOT started.
 
 **Commit:** `feat(camera): full-height camera column and right-aligned clue section`
+
+## 2026-08-29 — Phase C6 — COMPLETE
+
+```text
+Date:        2026-08-29
+Phase:       C6 — Camera Settings UI
+Completed:   Yes
+```
+
+**Objective met:** a Game Master can add, edit, disable and delete a camera from inside
+ScreenGod — no JSON, no YAML, no restart. The password of a saved camera is shown as
+`••••••••` and cannot be read back by anything in the renderer, and Test Connection runs
+in the main process and answers with a fixed, credential-free string.
+
+**Files added**
+
+```text
+control_section/cameraSettings.js   the settings screen: the Name/Address/Status list,
+                                    the edit form, Test Connection, save/delete, and the
+                                    4s status poll while it is open
+styles/camera-settings.css          overlay, panel, list table and form
+```
+
+**Files changed**
+
+```text
+index.html                          the modal markup, the new <link>/<script>, and a
+                                    compact "Cameras…" button in the camera control
+                                    strip's header row
+menu.js                             a Cameras -> Camera Settings item (Ctrl+Shift+C)
+CAMERA_PLAN.md                      this entry
+```
+
+Nothing under `camera/`, `ipc/cameraHandlers.js`, `preload.js`, `webShim.js` or
+`server/localServer.js` needed a change. Phase C4 built this API for exactly this form:
+`saveCamera`, `deleteCamera` and `testCamera` already accept a plaintext password going
+IN and return nothing that could carry one back. `window.cameraAPI` still enumerates the
+same eight functions it did before this phase.
+
+**A modal, not a second window**
+
+The Home Assistant linker opens its own `BrowserWindow`. This does not, deliberately: a
+BrowserWindow would have been Electron-only, and CAMERA_PLAN.md Phase C4 established that
+the camera API must work over the WS transport too. Living inside `index.html` means the
+served browser page gets the same screen from the same code, and there is no second
+preload, no second HTML file to serve and no duplicated API.
+
+It is reachable two ways:
+
+```text
+Electron   Cameras -> Camera Settings (Ctrl+Shift+C)
+           -> mainWindow.webContents.send("open-camera-settings")
+Both       the "Cameras…" button in the camera control strip
+```
+
+The menu route needed **no new API surface**: `electronAPI.onFromMain(channel, cb)` is
+the generic renderer listener both `preload.js` and `webShim.js` already expose.
+
+**Password editing**
+
+```text
+saved password       -> the field shows ••••••••   (a UI token; never sent anywhere)
+field left untouched -> the `password` key is OMITTED from the saved record
+new password typed   -> the plaintext travels renderer -> main, once, and is encrypted
+```
+
+Omitting the key is what `CameraConfigStore.updateCamera()` reads as "keep the stored
+ciphertext", so the renderer never has to know the `KEEP_EXISTING_PASSWORD` sentinel and
+that string does not appear in any renderer file. Focus clears the mask, blur puts it
+back if nothing was typed, and closing the screen empties the field.
+
+Verified by hashing the stored ciphertext: a rename with the password untouched left it
+**byte-identical** (`80d3d142…` before and after), and typing a new one changed it.
+
+**Save flow**
+
+```text
+validate (in the form, for immediate feedback — the store validates again in main)
+   -> cameraAPI.saveCamera()
+        -> encrypt -> write cameras.json -> regenerate mediamtx.yml -> hot reload
+   -> refresh the list and the status
+```
+
+Only the first step is renderer-side; everything after it is one main-process call, which
+is what keeps the plaintext out of every stage after encryption. The result line reports
+what MediaMTX actually did — `Cameras reloaded - no restart needed.` is Phase C3's
+Control-API-verified answer, not an assumption.
+
+**Test Connection**
+
+Straight to `cameraHandlers.testCamera()`, which speaks RTSP to the camera itself in the
+main process. Observed against the real Foscam and against deliberately broken targets:
+
+```text
+Success                  real camera, stored password (field untouched)
+Authentication failed    wrong password typed, and the throwaway-password test camera
+Stream unavailable       real camera, nonexistent stream path
+Connection timed out     192.168.178.99
+Connection refused       127.0.0.1:9
+"192.168.1.999" is not a valid IP address or hostname.   (main's own validation)
+```
+
+`MediaMTX unavailable` is listed in the plan but is still not produced, for the reason C4
+recorded: the test bypasses MediaMTX entirely so it cannot disturb a stream someone is
+watching.
+
+**One field beyond the plan's list: HTTP Port**
+
+Optional, and marked so. The store has carried `httpPort` since the pan/tilt work and it
+is what PTZ dials on cameras that separate RTSP and CGI ports. Without the field it would
+be JSON-only, which contradicts "a camera can be added without editing files".
+
+**Tests performed** (macOS 15 / Apple Silicon, Electron 34, MediaMTX v1.20.1, the
+operator's four configured cameras, all pointed at the one physical Foscam at
+`192.168.178.44:88` — port checked with `nc` before trusting it. Driven in the served page
+at `http://localhost:4173/index.html` (`webShim.js`) and in the real Electron renderer
+over the DevTools protocol; the menu item was fired through its own click handler over the
+main-process Node inspector.)
+
+- **The list.** Four cameras with Name / Address (`192.168.178.44:88`) / Status, all
+  `● Live`, repainting every 4s from `getCameraStatus()`. Pass.
+- **Add, both transports.** `C6 Test` (browser) and `C6 Electron` (Electron), each with a
+  throwaway password. Both appeared in the store encrypted, both hot-reloaded into
+  MediaMTX, and the wall rebuilt itself to five tiles with the new one correctly
+  `● Offline` (its throwaway password gets a 401 from the real camera). The camera saved
+  with an empty Main Stream Path generated `cam-c6-test-sub` and **no** `-main` path; the
+  one that kept `videoMain` generated both. Pass.
+- **Edit.** Rename with the password untouched: ID unchanged, ciphertext unchanged, and
+  Test Connection from that same untouched form returned `Authentication failed` — proof
+  that main reached the STORED password without it ever entering the renderer. Pass.
+- **Disable / re-enable / delete.** Disable removed both paths from the Control API,
+  re-enable restored them, delete removed the camera from the store and the wall. Both
+  transports. Pass.
+- **No restart, at any point.** The MediaMTX PID stayed 48705 across the whole browser-side
+  lifecycle and 51324 across the Electron-side one. Every change was a hot reload. Pass.
+- **Validation.** An empty Add form reports all four missing-field errors at once and
+  outlines the offending inputs. Pass.
+- **Credential exposure, from the real renderer.** `window.cameraAPI` enumerated with
+  `for..in` and `getOwnPropertyNames`: the same eight functions as before this phase,
+  nothing added. The serialised results of `getCameras`, `getCameraStatus`,
+  `getStreamInfo` and an echo attempt (`saveCamera({id:'entrance'})`) contain **0**
+  `password`/`encryptedPassword` keys, **0** `rtsp://` strings and **0** `scheme://…@`
+  URLs. With an edit form open, the only credential-shaped value in the DOM is the eight
+  bullets. Pass.
+- **Credential leak check.** `/tmp/screengod.log`: **0** occurrences of the real username,
+  **0** of the real password, **0** of the four throwaway passwords used in these tests;
+  35 `scheme://…@` URLs, **all 35** the redacted `***:***@` form. Repository (66 tracked +
+  untracked files, `.env` excluded and confirmed gitignored): **0** password hits; the
+  username appears only as a coincidental substring in four pre-existing files
+  (`CAMERA_PLAN.md`, `PLAN.md`, `camera/foscamPtz.js`, `server/localServer.js`) and in
+  **none** of the files this phase touched. `cameras.json` still contains no `rtsp://` and
+  is still mode 0600. Pass.
+- **No leaked pollers.** `setInterval`/`clearInterval` wrapped and counted across six
+  open/close cycles: **6 created / 6 cleared**, the wall still 4 tiles / 4 streams, and
+  the password field empty afterwards. Pass.
+- **The console is unchanged.** At 1920x1080 with the settings screen closed: control strip
+  still `150px`, header row still `22px`, PTZ pad still `84px` unsquashed, no document
+  overflow. The `Cameras…` button is `79x21`. The modal fits at 1155x1041 (582px tall) and
+  at 1024x640, the packaged minimum, where the panel is 563px, the form body scrolls
+  inside itself and the buttons stay on screen. Pass.
+- **Regression.** `+1` twice moved the guest display `60:00 -> 62:00`, a custom clue
+  appeared on `secondWindow.html` live, Remove Hint and Reset cleared both, and the
+  Music/Sound/Video tabs still switch rows. All four cameras stayed `readyState 4` at
+  1280x720 throughout. Pass.
+- **Shutdown.** Graceful quit: camera service stopped first, `MediaMTX exited as expected
+  (signal SIGTERM)`, `pgrep -fl mediamtx` empty afterwards, no Electron process left. The
+  HA and local-server 5s deadline warnings are the pre-existing Phase C1/C2 behaviour with
+  a browser tab still connected. Pass.
+
+**Issues**
+
+- **Two saves inside one MediaMTX reload window can leave MediaMTX behind.** Observed once:
+  a password change was saved and a disable was saved immediately after, both landing in
+  the same second. The store and the generated `mediamtx.yml` were correct, but MediaMTX
+  never logged `reloading configuration (file changed)` for the second write and kept
+  `cam-c6-test-sub` alive (still retrying, still 401) until a later save rewrote the file.
+  ScreenGod **reported** it — `Saved, but MediaMTX did not reload: MediaMTX still has
+  removed path(s): cam-c6-test-sub (gave up after 8000ms)` — rather than claiming success.
+  Repeated with the two saves spaced apart: both hot-reloaded correctly, paths removed,
+  PID unchanged. This is Phase C3's reload/verification meeting UI-speed edits (Phase C4
+  saw the same shape from a scripted batch), not something C6 introduced — but a form makes
+  it far easier to hit, so the failure message now ends with "Save again to re-apply it."
+  A proper fix belongs with the store's reload, not with this screen.
+
+**Known limitations**
+
+- The list has no per-row enable/disable toggle; `Enabled` lives in the edit form, which is
+  where the plan puts it. Two clicks instead of one.
+- `Test Connection` still tests the **substream** only, and still never returns
+  `MediaMTX unavailable` — both inherited from Phase C4 and unchanged here.
+- The encryption-unavailable and undecryptable-password paths surface through the same
+  message area as any other store error, but were not exercised on real hardware in this
+  phase (Phase C3 covered them by unit test).
+- The Electron menu item was verified by firing the menu item's **own click handler** from
+  the main process, not by a physical click on the native menu bar. The application menu
+  itself reads `Cameras [Camera Settings (Ctrl+Shift+C)]`.
+- Screen capture is blocked in the Browser pane, so the screenshots are of the served page;
+  the Electron side was verified by measuring the renderer over CDP, as in Phase C5.
+- All four cameras still point at the same physical Foscam, so "four different rooms" is
+  still four independent sessions of one scene.
+- **The web transport still has no authentication** (PLAN.md Phase 4). This phase does not
+  widen any binding — everything stays on 127.0.0.1 — but it does put camera administration
+  behind a button instead of behind a console command, which makes the missing auth easier
+  to reach. It must land before `localServer` is exposed to LAN or Tailscale.
+- Windows and a packaged build remain unexercised.
+
+**Next:** Phase C7 — camera performance and hardware acceleration. NOT started.
+
+**Commit:** `feat(camera): add camera configuration UI`

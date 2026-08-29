@@ -1,0 +1,273 @@
+/* Phase C6 (CAMERA_PLAN.md): the camera settings screen.
+ *
+ * A modal over the console rather than a second window, for one reason: the
+ * settings UI has to work over BOTH transports (Electron IPC and the Phase 1
+ * HTTP/WS server). A BrowserWindow, like the Home Assistant linker uses, would
+ * have been Electron-only. Living inside index.html means the served page gets
+ * exactly the same screen with exactly the same code.
+ *
+ * Every hideable element declares its own `.hidden` rule rather than relying on
+ * the shared `.hidden { display: none }` in popup.css / media-control.css: this
+ * file is linked after those, so a bare `display: flex` here would otherwise
+ * outrank them (the same trap Phase C5 recorded for #camera-monitor-view).
+ */
+
+.camera-settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.camera-settings-overlay.hidden {
+  display: none;
+}
+
+.camera-settings-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 92vw);
+  max-height: 88vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* --- head ---------------------------------------------------------------- */
+
+.camera-settings-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+}
+
+.camera-settings-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+}
+
+.camera-settings-close {
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  color: #bbb;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 3px;
+}
+
+.camera-settings-close:hover {
+  background: #444;
+  color: white;
+}
+
+/* --- body (the list and the form share this scroll box) ------------------ */
+
+.camera-settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.camera-settings-body.hidden {
+  display: none;
+}
+
+/* --- list ---------------------------------------------------------------- */
+
+.camera-settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.camera-settings-table th {
+  text-align: left;
+  padding: 4px 8px 8px;
+  color: #aaa;
+  font-size: 0.75rem;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid #444;
+}
+
+.camera-settings-table td {
+  padding: 8px;
+  border-bottom: 1px solid #383838;
+  vertical-align: middle;
+}
+
+.camera-settings-table tbody tr:hover td {
+  background: #333;
+}
+
+.camera-settings-name {
+  font-weight: bold;
+}
+
+.camera-settings-address {
+  color: #bbb;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Right-hand action cell: Edit / Delete, or the inline delete confirmation. */
+.camera-settings-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.camera-settings-empty {
+  margin: 0;
+  padding: 24px 8px;
+  color: #999;
+  text-align: center;
+}
+
+.camera-settings-empty.hidden {
+  display: none;
+}
+
+/* --- form ---------------------------------------------------------------- */
+
+/* Label column sized to the longest label ("Main Stream Path"), value column
+   takes the rest. One column list, because the fields are read top to bottom
+   in the order an operator fills them in. */
+.camera-settings-form {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.camera-settings-form label {
+  font-size: 0.85rem;
+  color: #ddd;
+}
+
+.camera-settings-form input[type="text"],
+.camera-settings-form input[type="password"],
+.camera-settings-form input[type="number"],
+.camera-settings-form select {
+  width: 100%;
+  padding: 6px 8px;
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.9rem;
+}
+
+.camera-settings-form input:focus,
+.camera-settings-form select:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+.camera-settings-form input.error {
+  border-color: #e06c6c;
+}
+
+.camera-settings-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.camera-settings-checkbox input {
+  width: 16px;
+  height: 16px;
+}
+
+/* A note that belongs to the field above it, in the value column. */
+.camera-settings-hint {
+  grid-column: 2;
+  margin: -2px 0 4px;
+  color: #999;
+  font-size: 0.75rem;
+}
+
+/* --- foot ---------------------------------------------------------------- */
+
+.camera-settings-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid #444;
+}
+
+/* Takes the leftover width so the buttons stay hard against the right edge,
+   and never grows the panel: a long validation message wraps to two lines
+   inside its own box instead. */
+.camera-settings-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #bbb;
+  max-height: 3.2em;
+  overflow-y: auto;
+}
+
+.camera-settings-message.is-error {
+  color: #ff9f43;
+}
+
+.camera-settings-message.is-success {
+  color: #4ce04c;
+}
+
+.camera-settings-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.camera-settings-actions.hidden {
+  display: none;
+}
+
+/* Reuses .camera-btn from cameras.css for the ordinary buttons; these two are
+   the only ones that need to stand out from (or warn about) the rest. */
+.camera-btn.is-primary {
+  background: #007bff;
+}
+
+.camera-btn.is-primary:hover {
+  background: #0056b3;
+}
+
+.camera-btn.is-danger:hover {
+  background: #b3352f;
+}
+
+/* Compact variant for the row actions and the header button on the camera
+   panel, where full-size buttons would push the camera wall up. */
+.camera-btn.is-small {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+}
+
+/* The "Cameras..." button in the camera panel's control strip. Right-aligned
+   in the header row it shares with the section title / expanded camera bar. */
+.camera-settings-open {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
