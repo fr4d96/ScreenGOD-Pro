@@ -318,19 +318,20 @@
  * feed. The clue grid stays last because it is the only thing that should
  * absorb leftover height.
  *
- * COLUMN WIDTH: `--console-width` is `clamp(360px, 42.5vw, 815px)`. At 1920 that
- * lands on exactly the 815px the right column already had, so the timer keeps
- * the size the operator is used to and - because they are now literally the same
- * grid column - the clue section is guaranteed to match it, at every window size,
- * by construction rather than by arithmetic.
+ * COLUMN WIDTH: `--console-width` is `clamp(360px, 31.25vw, 700px)`, landing on
+ * 600px at 1920. Because the timer and the clue section are now literally the
+ * same grid column, the clue section is guaranteed to match the timer's width at
+ * every window size, by construction rather than by arithmetic.
  *
- * LETTERBOX, HONESTLY: the tiles now fill the full height (530x505 at 1920x1080
- * instead of 530x295), but the sub-streams are 1280x720 and the column is only
- * 1075px wide, so each PICTURE is still ~528x297 and the extra height shows as
- * black bars. `contain` is kept deliberately: `cover` would fill those bars by
- * cropping ~40% of the width off every camera, which is field of view an escape
- * room operator cannot afford to lose. The two real levers, if the bars ever
- * bother the operator, are a narrower console column or a 3-up/4-up grid.
+ * LETTERBOX, HONESTLY: a 2x2 grid of 16:9 pictures wants a 16:9 area, but the
+ * camera column is roughly square, so some black is unavoidable while a console
+ * sits beside it - filling 1060px of height would need a column ~1886px wide,
+ * i.e. the whole screen. The console was narrowed from 815px to 600px to buy the
+ * cameras back 215px: pictures go ~528x297 -> ~640x360, about +45% picture area,
+ * and fill goes 59% -> ~71%. `contain` is kept deliberately: `cover` would fill
+ * the remaining bars by cropping ~40% off every camera, which is field of view an
+ * escape room operator cannot afford to lose. The remaining lever, if the bars
+ * ever bother the operator, is moving the console below a full-width grid.
  *
  * SMALLER WINDOWS: every row is content-sized except the clue grid, which takes
  * what is left; the camera column takes whatever the console column does not.
@@ -339,7 +340,7 @@
  * ------------------------------------------------------------------------ */
 
 body.monitor-cameras .app-section {
-  --console-width: clamp(360px, 42.5vw, 815px);
+  --console-width: clamp(360px, 31.25vw, 700px);
 
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--console-width);
