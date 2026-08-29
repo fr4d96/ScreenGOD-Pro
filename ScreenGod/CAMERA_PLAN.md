@@ -3572,3 +3572,101 @@ re-run of `race.js` with its output kept, and the uncovered in-flight-close case
 `reader.js`.
 
 **Commit:** `fix(camera): harden camera streaming and recovery`
+
+## 2026-08-30 — Phase C7 FOLLOW-UP — vendor patch made maintainable (C8 NOT started)
+
+```text
+Date:        2026-08-30
+Phase:       C7 follow-up — reader.js patch provenance, and the in-flight-close case
+Completed:   Yes (the code changes; the new hunk is UNTESTED — see below)
+```
+
+**Why.** The C7 entry above closed with two outstanding items against
+`vendor/mediamtx/reader.js`: commit the pristine upstream file and a `.patch` beside it so
+the next MediaMTX bump is a three-way diff rather than a guess, and the uncovered
+in-flight-close case. Both are done now. Neither needs the camera network, which is why
+they were pulled forward while C8 waits for the venue PC.
+
+**Files added**
+
+```text
+vendor/mediamtx/reader.upstream.js  the pristine upstream v1.20.1 file, 676 lines,
+                                    recovered verbatim from commit 398f1b6
+vendor/mediamtx/PATCHES.md          what the patch fixes, why it cannot live in
+                                    ScreenGod's own code, and the upgrade procedure
+vendor/mediamtx/patches/0001-whep-delete-session-on-close.patch
+                                    the diff between the two, 81 lines
+vendor/mediamtx/patches/UPSTREAM-REPORT.md
+                                    drafted bug report for bluenviron/mediamtx, NOT yet
+                                    filed
+```
+
+**Files changed**
+
+```text
+vendor/mediamtx/reader.js           a second patch hunk in #sendOffer, for the
+                                    in-flight-close case — UNTESTED
+CAMERA_PLAN.md                      this entry
+```
+
+**The second hunk**
+
+C7 found, but deliberately did not fix, this case: if `close()` runs while the WHEP `POST`
+is still in flight, `#sessionUrl` is null at close time so `close()`'s DELETE has nothing
+to delete, and `#sendOffer`'s `.then` then assigns `#sessionUrl` anyway with no state
+guard. `#setAnswer` throws `"closed"`, `#handleError` does nothing because the state is no
+longer `"running"`, and that session leaks exactly as the `close()` case did. The window is
+one loopback round trip, but it is the shape a fast expand/collapse of a tile produces.
+
+The guard deletes and nulls the session when the state is no longer `"running"` at the
+moment the POST resolves. It is written in the same fire-and-forget shape as the existing
+`close()` patch, so a failed DELETE cannot throw out of the promise chain.
+
+**It is UNTESTED.** It was written away from the camera network and is marked as such in
+the code, in `PATCHES.md`, and here. Verify it in the next session that has real cameras:
+expand and collapse a tile rapidly and confirm the WebRTC session count returns to the
+camera count.
+
+**Tests performed**
+
+- **The patch round-trips.** Stripped `reader.js` back to the pristine upstream file,
+  ran `git apply --check` (clean), applied the patch, and diffed the result against the
+  patched file: **byte-identical**. So the committed `.patch` genuinely reconstructs the
+  working file from the committed upstream file — the property the whole arrangement
+  depends on. Pass.
+- **`reader.js` still parses** (`new Function(source)`) after the second hunk. Pass.
+- **`npm run check:vendor` still passes** on the patched file. Pass.
+- **The new files do not ship.** `package.json`'s `files` excludes
+  `vendor/mediamtx${/*}` and then re-includes only `vendor/mediamtx/reader.js`, so
+  `reader.upstream.js`, `PATCHES.md` and `patches/` stay out of the packaged app —
+  provenance for the repository, not payload for the venue PC. Confirmed by reading the
+  build config. Pass.
+
+**Issues**
+
+- **The new hunk has never been executed.** Nothing here was run against a camera; the
+  checks above are structural (does it parse, does the patch reconstruct, does the guard
+  still fire). Treat the in-flight-close case as unfixed until it is verified.
+- **The upstream report is drafted but not filed.** `patches/UPSTREAM-REPORT.md` is ready
+  to post at <https://github.com/bluenviron/mediamtx/issues>; the issue URL still needs to
+  be pasted back into `PATCHES.md` once it exists.
+
+**Known limitations**
+
+- Everything in the C7 entry above still stands: no venue hardware, no 2- or 1-camera
+  soak, hardware acceleration still INCONCLUSIVE and still disabled, and the double-save
+  fix still without preserved end-to-end verification.
+- GitHub warns on push that both MediaMTX binaries exceed its recommended 50 MB
+  (`darwin-arm64/mediamtx` 51.37 MB, `win-x64/mediamtx.exe` 53.25 MB). Warnings only, the
+  push succeeds. Git LFS would change how the venue machine clones the repo, so it is a
+  C8 decision rather than a quick fix.
+
+**Next:** Phase C8 — Packaging and Offline Deployment. NOT started, and it cannot start
+from this Mac: building the Windows portable `.exe` needs Wine, which is not installed
+here, and the acceptance criteria are all statements about a clean Windows machine. The
+packaged-path logic C8 verifies already exists — `camera/mediamtxBinary.js` resolves
+`<process.resourcesPath>/mediamtx/<binaryName>` and maps `win32-x64` to
+`win-x64/mediamtx.exe` — and `package.json` already copies `mediamtx.exe`, `VERSION` and
+`LICENSE` through `extraResources`. C8 is verification on the venue PC, not construction.
+
+**Commit:** `build(camera): make the vendored reader patch survivable`

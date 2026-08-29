@@ -609,6 +609,29 @@ class MediaMTXWebRTCReader {
         this.#conf.url,
       ).toString();
 
+      // ScreenGod local patch (CAMERA_PLAN.md Phase C7). UNTESTED - written
+      // away from the camera network; verify before trusting it.
+      //
+      // close() can run while this POST is still in flight. #sessionUrl is
+      // null at that moment, so close()'s DELETE has nothing to delete, and
+      // the assignment above then lands anyway. #setAnswer throws "closed" on
+      // the next link in the chain and #handleError does nothing, because the
+      // state is no longer "running" - so the session we just created leaks,
+      // exactly like the close() case did. The window is one loopback round
+      // trip, but it is the shape a fast expand/collapse of a tile produces.
+      if (this.#state !== "running") {
+        const sessionUrl = this.#sessionUrl;
+        this.#sessionUrl = null;
+        try {
+          const deleted = fetch(sessionUrl, { method: "DELETE", keepalive: true });
+          if (deleted !== undefined && typeof deleted.catch === "function") {
+            deleted.catch(() => {});
+          }
+        } catch (err) {
+          /* nothing left to do - the reader is closed regardless */
+        }
+      }
+
       return res.text();
     });
   }
