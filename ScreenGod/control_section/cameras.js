@@ -376,19 +376,12 @@
     tile.audioBtn.title = audible ? "Mute" : "Unmute";
   }
 
+  // The grid fills whatever box the layout gives it (see "full-screen
+  // monitoring layout" in styles/cameras.css), so the only thing the shape
+  // decides here is how many columns the tiles wrap into.
   function applyGridColumns(count) {
     const columns = count <= 1 ? 1 : count <= 4 ? 2 : count <= 9 ? 3 : 4;
-    const rows = Math.max(1, Math.ceil(count / columns));
     view.els.grid.style.setProperty("--camera-columns", String(columns));
-    // C5 follow-up: the monitor area's HEIGHT is derived from its width and the
-    // shape of the grid, so the cells land on 16:9 and the picture is not
-    // letterboxed inside over-tall cells. The stage needs the shape, and the
-    // stage is an ancestor of the grid, so this one goes on <body>.
-    // See "full-screen monitoring layout" in styles/cameras.css.
-    document.body.style.setProperty(
-      "--camera-shape",
-      String((rows / columns) * (9 / 16))
-    );
   }
 
   function showEmpty(message) {

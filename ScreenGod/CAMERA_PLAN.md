@@ -2998,3 +2998,140 @@ MediaMTX             ~3.5%                   (~3% even on the Display tab: the f
 **Next:** Phase C6 — Camera Settings UI. NOT started.
 
 **Commit:** `feat(camera): size camera grid for full-screen monitoring`
+
+## 2026-08-29 — Phase C5 FOLLOW-UP 2 — COMPLETE (layout only; C6 NOT started)
+
+```text
+Date:        2026-08-29
+Phase:       C5 follow-up 2 — full-height camera column, right-aligned clue section
+Completed:   Yes
+```
+
+**Why.** The operator looked at follow-up 1 on the 1920x1080 venue PC and asked for two
+things: *"The 4 cameras should fill up the whole left side, make the hint section below
+align to the right same width as the timer part."* Layout only again — no change to the
+reader lifecycle, the audio rule, the reconnect schedule, the camera store, `camera/`,
+`ipc/`, `preload.js`, `displayHub.js` or the HA client.
+
+**Files changed**
+
+```text
+styles/cameras.css            "full-screen monitoring layout" block rewritten: the camera
+                              view now makes .app-section a two-column grid and turns
+                              .control-section / .left-section / .right-section into
+                              display:contents so their children can be placed directly
+control_section/cameras.js    applyGridColumns() no longer publishes --camera-shape (the
+                              grid, not a calc(), sizes the stage now)
+CAMERA_PLAN.md                this entry
+```
+
+**Files added:** none. **index.html is unchanged** — nothing moved in the DOM, so there is
+nothing for `setView()` to undo and the Display view cannot drift.
+
+**Approach.** Still one hook: `body.monitor-cameras`. While it is on, `.app-section`
+becomes `grid-template-columns: minmax(0,1fr) var(--console-width)` with seven rows; the
+three pure wrappers become `display: contents`; the camera section is placed at
+`grid-column 1 / grid-row 1 / -1` (the whole left side) and timer, Start/Stop, media,
+clue box, Remove Hint, separator and clue grid stack down column 2. `--console-width` is
+`clamp(360px, 42.5vw, 815px)`, which is exactly the 815px the right column already had at
+1920, so the timer keeps its familiar size and the clue section matches it **by
+construction** — same grid column — at every window size.
+
+**Where the media controls went.** Right column, directly under Start/Stop. The left side
+is cameras only now, so they had to move; this keeps the column in run-the-game order
+(timer -> Start/Stop -> audio/video cues) and leaves the hint controls contiguous with the
+clue tiles they feed, with the clue grid last as the only row that absorbs leftover height.
+
+**Measured at 1920x1080 (Cameras selected)**
+
+```text
+.virtual-screen-section  x=10    y=10   w=1075  h=1060      <- whole left side
+.camera-grid             x=15    y=50   w=1065  h=1016
+.timer-section           x=1095  y=10   w=815   h=238
+.btns-start-stop         x=1095  y=258  w=815   h=42
+.media-section           x=1095  y=310  w=815   h=88
+.custom-hint             x=1095  y=407  w=815   h=130
+.remove-hint             x=1095  y=547  w=815   h=57
+.separator-line          x=1095  y=614  w=815   h=7
+.clue-section            x=1095  y=631  w=815   h=439       <- x and w match the timer
+tiles                    530x505 each, picture 530x298
+```
+
+Display view at the same size, after the change: `.virtual-screen-section` 550x310,
+`#screen-video` 540x271 with its inline style untouched, `.media-section` 550x88 back on
+the left, `.right-section` 1340x408, `.clue-section` full width 1900x626, `.app-section`
+back to `display: flex`. Identical to the pre-change values.
+
+**Verification**
+
+- **Four tiles genuinely live.** `readyState` 4 on all four, `currentTime` advanced ~3.34s
+  over a 2.5s wall-clock window, and a 48x27 canvas sample hashed differently before/after
+  on every tile.
+- **Controls exercised.** Clue sent from the control page appeared on
+  `secondWindow.html` live; `+1 +1 -1` and Play/Pause moved the timer to 61:00 and it
+  counted down in sync on both windows; Remove Hint cleared the guest display; Music /
+  Sound / Video tabs all switch rows (and do **not** disturb the monitor tabs — the
+  `.monitor-tab` / `.tab` separation still holds); the volume slider dragged 50 -> 21;
+  seven clue sections created in the 815px column scrolled (scrollHeight 1077 vs
+  clientHeight 439), minimise/restore, the `+` clue popup, delete + confirm all worked,
+  and every one was deleted again afterwards.
+- **No reader leaks.** `RTCPeerConnection` wrapped and counted. Each `CameraStream` costs
+  four constructions (reader.js probes codecs) and keeps one. 11 Display<->Cameras
+  switches: 176 created / 176 closed / 0 open / 0 active streams back on Display. Then 6
+  expand/collapse cycles plus 3 more instrumented ones: session total **388 created / 388
+  closed / 0 open**, and the per-step trace returns to `open=4` on the grid, `open=1`
+  expanded, `open=0` on Display every single time.
+- **Expanded view.** Still pulls `cam-<id>-main` on demand: Control API showed
+  `cam-entrance-main` ready=false / 0 bytes / 0 readers before, ready=true / 4,243,885
+  bytes / 1 reader during (with all four sub paths at 0 readers), and back to ready=false /
+  0 bytes / 0 readers after. Main stream is 2304x1536, so the taller stage genuinely helps
+  here: 1063x984 box, 1063x709 picture.
+- **Audio.** All four start muted; enabling camera-3 muted the rest, switching to camera-2
+  moved it, clicking again returned all four to muted.
+- **Both transports.** Served page and the real Electron renderer (driven over CDP)
+  produced identical geometry at 1155x1041 and both showed four live tiles.
+- **Smaller windows.** 1155x1041 -> console 491px, tiles 309x485, clue 491x414;
+  1024x640 (main.js's enforced minimum) -> console 435px, tiles 271x285, clue 435x136.
+  No document overflow at any of the three sizes and every control stayed reachable.
+- **Shutdown.** Graceful quit: camera service stopped first, `MediaMTX exited as expected
+  (signal SIGTERM)`, `pgrep -fl mediamtx` empty afterwards, no Electron process left.
+- **Credential check.** Both run logs: **0** occurrences of the camera username, **0** of
+  the password, **0** non-redacted `scheme://user:pass@` URLs and **8** correctly redacted
+  `***:***@` ones. Repository (67 tracked + untracked files, `.env` excluded and confirmed
+  gitignored): **0** password hits anywhere; the username appears only as a coincidental
+  substring in files that already had it (`CAMERA_PLAN.md`, `PLAN.md`,
+  `server/localServer.js` — the English word "admin..." — and the two MediaMTX binaries),
+  and in **neither** file this change touched.
+
+**Issues**
+
+- The full-height column does **not** make the picture bigger, only the tile. The sub
+  streams are 1280x720 and the column is 1075px wide, so each picture stays ~530x298 and
+  the extra height shows as letterbox: 59% picture / 41% black per tile at 1920x1080, and
+  a worse 36% / 64% on the dev machine's tall 1155x1041 window. This is the exact trade
+  follow-up 1 avoided by deriving the stage height, and it is being re-accepted
+  deliberately because the operator asked for the full left side. `contain` was kept:
+  `cover` would fill the bars by cropping ~40% of the width off every camera, which is
+  field of view an escape room cannot lose. If the bars ever bother the operator, the real
+  lever is the console width — dropping `--console-width` to ~600px would give the cameras
+  1290px and a 640x360 picture per tile (+45% area), at the cost of a narrower timer.
+
+**Known limitations**
+
+- All four cameras still point at the same physical Foscam (the operator's test fixture),
+  so all four tiles show the same scene.
+- The 1920x1080 measurements and screenshots come from the served page with an emulated
+  viewport; the Electron window on this machine is 1155x1041 CSS px and cannot be made
+  1920x1080 here, so the Electron side was verified by measuring the renderer over CDP.
+- A real mouse-wheel scroll gesture over the clue column could not be driven in the
+  Browser pane (the gesture timed out while the pane was hidden); scrolling was verified
+  programmatically instead, plus `scrollHeight` vs `clientHeight`.
+- Screen capture is blocked in the Browser pane, so the Display view's `#screen-video` is
+  black in the served-page screenshot. Its geometry and inline style were measured and are
+  unchanged.
+- Windows and a packaged build remain unexercised.
+- Phase C6 (the camera settings form) was **not** started.
+
+**Next:** Phase C6 — Camera Settings UI. NOT started.
+
+**Commit:** `feat(camera): full-height camera column and right-aligned clue section`
