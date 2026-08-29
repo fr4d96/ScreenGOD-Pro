@@ -1,0 +1,135 @@
+/* Game history: the right half of the strip under the camera wall.
+ *
+ * A live log of what the Game Master did this game - time given or taken, hints
+ * shown and cleared, start and stop. Written by control_section/history.js.
+ *
+ * Sized to the steering half beside it rather than to its own content: the
+ * camera wall above is the thing that should get spare height, so the list
+ * scrolls inside a fixed box instead of growing and pushing the cameras up.
+ */
+
+.game-history {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 8px;
+  background: #222;
+  border-radius: 3px;
+}
+
+.game-history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-history-title {
+  flex: 1;
+  min-width: 0;
+  color: #aaa;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.game-history-clear {
+  flex: 0 0 auto;
+  background: #3a3a3a;
+  border: none;
+  border-radius: 3px;
+  color: #ccc;
+  font-family: Arial, sans-serif;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.game-history-clear:hover {
+  background: #0056b3;
+  color: white;
+}
+
+.game-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.history-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+  border-bottom: 1px solid #2c2c2c;
+  white-space: nowrap;
+}
+
+/* The game clock at the moment the thing happened. Tabular figures so the
+   column stays straight as the digits change. */
+.history-clock {
+  flex: 0 0 auto;
+  width: 52px;
+  color: #888;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-label {
+  flex: 0 0 auto;
+  color: #ddd;
+}
+
+/* The only part allowed to shrink - a long hint ellipsises instead of pushing
+   the clock and label out of the panel. Full text is on the title attribute. */
+.history-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #8a8a8a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Colour carries the category so the log can be read at a glance mid-game. */
+.history-time-add .history-label {
+  color: #4ce04c;
+}
+
+.history-time-sub .history-label {
+  color: #ff9f43;
+}
+
+.history-hint .history-label {
+  color: #2f9bff;
+}
+
+.history-hint-off .history-label {
+  color: #888;
+}
+
+.history-game .history-label {
+  color: white;
+  font-weight: bold;
+}
+
+.game-history-list::-webkit-scrollbar {
+  width: 10px;
+}
+
+.game-history-list::-webkit-scrollbar-track {
+  background: #1e1e1e;
+}
+
+.game-history-list::-webkit-scrollbar-thumb {
+  background-color: #555;
+  border-radius: 5px;
+  border: 2px solid #1e1e1e;
+}
+
+.game-history-list::-webkit-scrollbar-thumb:hover {
+  background-color: #888;
+}

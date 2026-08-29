@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="styles/hint-control.css" />
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
+    <link rel="stylesheet" href="styles/history.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -36,21 +37,88 @@
           </div>
         </div>
 
-        <!-- Camera controls: pinned to the very bottom of the left panel. -->
+        <!-- Camera controls: pinned to the very bottom of the left panel.
+             Row 1 is the status line, row 2 the pan/tilt pad. -->
+        <!-- Bottom of the left panel, split in two: camera steering on the
+             left, a running log of the game on the right. -->
         <div class="camera-controls" id="camera-controls">
-          <button class="camera-btn hidden" id="camera-expanded-back">
-            ‹ Back
-          </button>
-          <span class="camera-expanded-name" id="camera-expanded-name"
-            >All Cameras</span
-          >
-          <span class="camera-state" id="camera-expanded-source"></span>
-          <button class="camera-btn" id="camera-expanded-mute" disabled>
-            Unmute
-          </button>
-          <span class="camera-state state-connecting" id="camera-expanded-state"
-            >○ Connecting</span
-          >
+          <div class="camera-steer">
+            <!-- One header row with two tenants: the section title on the wall,
+                 the expanded camera's own controls when a camera is expanded.
+                 Sharing the row is what keeps the strip short. -->
+            <div class="camera-steer-head">
+              <span class="camera-steer-title" id="camera-steer-title"
+                >Camera Directions</span
+              >
+              <div class="camera-expanded-bar hidden" id="camera-expanded-bar">
+                <button class="camera-btn" id="camera-expanded-back">
+                  ‹ Back
+                </button>
+                <span class="camera-expanded-name" id="camera-expanded-name"
+                  >Camera</span
+                >
+                <span class="camera-state" id="camera-expanded-source"></span>
+                <button class="camera-btn" id="camera-expanded-mute" disabled>
+                  Unmute
+                </button>
+                <span
+                  class="camera-state state-connecting"
+                  id="camera-expanded-state"
+                  >○ Connecting</span
+                >
+              </div>
+            </div>
+
+            <!-- 3x3: corners are the diagonals, centre recentres. Which camera
+                 it drives is whichever tile is selected. -->
+            <div class="ptz-pad" id="ptz-pad">
+              <button class="ptz-btn" data-ptz="top-left" title="Up and left">
+                ↖
+              </button>
+              <button class="ptz-btn" data-ptz="up" title="Up">↑</button>
+              <button class="ptz-btn" data-ptz="top-right" title="Up and right">
+                ↗
+              </button>
+              <button class="ptz-btn" data-ptz="left" title="Left">←</button>
+              <button
+                class="ptz-btn ptz-centre"
+                data-ptz="reset"
+                data-ptz-tap="1"
+                title="Recentre the camera"
+              >
+                ⟳
+              </button>
+              <button class="ptz-btn" data-ptz="right" title="Right">→</button>
+              <button
+                class="ptz-btn"
+                data-ptz="bottom-left"
+                title="Down and left"
+              >
+                ↙
+              </button>
+              <button class="ptz-btn" data-ptz="down" title="Down">↓</button>
+              <button
+                class="ptz-btn"
+                data-ptz="bottom-right"
+                title="Down and right"
+              >
+                ↘
+              </button>
+            </div>
+
+            <span class="ptz-message" id="ptz-message"></span>
+          </div>
+
+          <div class="game-history" id="game-history">
+            <div class="game-history-head">
+              <span class="game-history-title">Game history</span>
+              <button class="game-history-clear" id="game-history-clear">
+                Clear
+              </button>
+            </div>
+            <!-- Entries are prepended by control_section/history.js -->
+            <ol class="game-history-list" id="game-history-list"></ol>
+          </div>
         </div>
       </div>
 
@@ -311,5 +379,9 @@
          v1.20.1 binary. Local file, never a CDN - ScreenGod must work offline. -->
     <script src="vendor/mediamtx/reader.js"></script>
     <script src="control_section/cameras.js"></script>
+    <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
+         elements they do, and listeners fire in registration order, so this
+         one sees the DOM those handlers have already updated. -->
+    <script src="control_section/history.js"></script>
   </body>
 </html>

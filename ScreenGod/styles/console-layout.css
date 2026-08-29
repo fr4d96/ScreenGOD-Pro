@@ -70,9 +70,22 @@
   grid-row: 1;
 }
 
+/* A DEFINITE height, not auto.
+ *
+ * The strip holds a game history that grows all game long. Left to size itself
+ * it would push the camera wall up a row at a time - by a dozen entries the
+ * cameras had lost 200px. Fixing the height instead makes the history scroll
+ * inside its own half and leaves the wall exactly where it was.
+ *
+ * The floor is set by the steering half: one header row (~22px, shared by the
+ * section title and the expanded camera's controls), the 3x3 pad (84px) and
+ * 12px of padding. The PTZ message is positioned out of flow, so it costs
+ * nothing here. Below ~118px the pad starts to squash.
+ */
 .camera-controls {
   grid-column: 1;
   grid-row: 2;
+  height: clamp(118px, 14vh, 150px);
 }
 
 /* ---------------------------------------------------------------------------

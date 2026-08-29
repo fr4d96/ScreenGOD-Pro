@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const net = require("net");
 
 const mediamtxConfig = require("../camera/mediamtxConfig.js");
+const foscamPtz = require("../camera/foscamPtz.js");
 const cameraConfigStore = require("../camera/cameraConfigStore.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
@@ -649,6 +650,52 @@ function classifySocketError(error) {
 // `getCameraService` is a getter (not a value) for the same reason
 // haHandlers takes `getHaClient`: it keeps this module free of import-time
 // ordering assumptions about when main.js constructs the service.
+// Phase C10: pan / tilt / cruise.
+//
+// The renderer sends a camera id and one of foscamPtz.PTZ_ACTIONS - never a
+// host, never a CGI command and never a credential. This function is the only
+// place the two halves meet: it resolves the camera, decrypts its password
+// through the store's single decryption point (passwordFromStore, the same one
+// testCamera uses) and hands both to the transport. Nothing it returns carries
+// a password, a ciphertext or a credentialed URL, which is the rule preload.js
+// documents for the whole camera bridge.
+async function ptzCommand(cameraService, id, action) {
+  if (!foscamPtz.isKnownAction(action)) {
+    return { ok: false, error: "Unknown camera control command." };
+  }
+
+  const store = cameraService && cameraService.configStore;
+  if (!store) return { ok: false, error: "The camera service is not running." };
+
+  let camera;
+  try {
+    camera = store.getCamera(asStringId(id));
+  } catch (error) {
+    return { ok: false, error: safeMessage(error.message, "Could not read the camera.") };
+  }
+  if (!camera) return { ok: false, error: "That camera no longer exists." };
+  if (!camera.enabled) return { ok: false, error: "That camera is disabled." };
+
+  const secret = passwordFromStore(store, camera.id);
+  if (!secret.ok) return { ok: false, error: safeMessage(secret.message, TEST_RESULTS.noPassword) };
+
+  const result = await foscamPtz.sendPtzCommand({
+    host: camera.host,
+    // Single-port Foscams answer CGI on the RTSP port; httpPort overrides that
+    // for anything that separates them.
+    port: camera.httpPort || camera.rtspPort || foscamPtz.DEFAULT_HTTP_PORT,
+    username: camera.username,
+    password: secret.password,
+    action,
+  });
+
+  return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
+}
+
+function asStringId(value) {
+  return typeof value === "string" ? value : String(value == null ? "" : value);
+}
+
 function register(ipcMain, { getCameraService }) {
   ipcMain.handle("get-cameras", () => getCameras(getCameraService()));
   ipcMain.handle("get-camera-status", () => getCameraStatus(getCameraService()));
@@ -657,6 +704,7 @@ function register(ipcMain, { getCameraService }) {
   ipcMain.handle("delete-camera", (event, id) => deleteCamera(getCameraService(), id));
   ipcMain.handle("test-camera", (event, camera) => testCamera(getCameraService(), camera));
   ipcMain.handle("restart-camera-service", () => restartService(getCameraService()));
+  ipcMain.handle("camera-ptz", (event, id, action) => ptzCommand(getCameraService(), id, action));
 }
 
 module.exports = {
@@ -668,6 +716,7 @@ module.exports = {
   deleteCamera,
   testCamera,
   restartService,
+  ptzCommand,
   // Exported for tests and for the web transport's channel table.
   RENDERER_CAMERA_STATES,
   TEST_RESULTS,

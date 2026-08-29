@@ -45,6 +45,19 @@
   // How often the Cameras view re-asks the main process for camera status.
   const STATUS_POLL_INTERVAL_MS = 4000;
 
+  // Pan/tilt. A Foscam ptzMove* runs the motor until ptzStopRun arrives, so a
+  // lost mouseup (pointer leaves the window, the app loses focus, a dropped
+  // request) would otherwise leave a camera panning forever. Every press is
+  // paired with a stop AND fenced by this deadline.
+  const PTZ_MAX_MOVE_MS = 4000;
+  // How long a PTZ error stays on screen before the strip goes quiet again.
+  const PTZ_MESSAGE_MS = 6000;
+
+  // Scroll-to-zoom. Digital, in the renderer - see attachZoom().
+  const ZOOM_MIN = 1;
+  const ZOOM_MAX = 6;
+  const ZOOM_STEP = 1.25;
+
   const STATE_LABELS = {
     live: "● Live",
     connecting: "○ Connecting",
@@ -257,6 +270,69 @@
   }
 
   // -------------------------------------------------------------------------
+  // Digital zoom (mouse wheel over a picture)
+  // -------------------------------------------------------------------------
+  //
+  // Deliberately a RENDERER-SIDE zoom: it scales the decoded picture with a CSS
+  // transform and never touches the camera. That means it works on every camera
+  // regardless of whether the hardware has an optical zoom, it is instant
+  // (no HTTP round trip per wheel tick), it cannot be seen by anyone else
+  // watching the same stream, and it costs the camera nothing.
+  //
+  // The trade is real and worth stating: this magnifies the substream's own
+  // pixels, so past ~2x it gets soft. Expanding a tile switches to the main
+  // stream, which is the sharp way to look closely.
+  //
+  // Zoom follows the pointer by moving transform-origin to wherever the cursor
+  // is before scaling, so the thing under the cursor stays under the cursor.
+  function attachZoom(container, video, onChange) {
+    const state = { zoom: 1, detach: null };
+
+    const apply = () => {
+      if (state.zoom <= ZOOM_MIN + 0.001) {
+        state.zoom = ZOOM_MIN;
+        video.style.transform = "";
+        video.style.transformOrigin = "";
+      } else {
+        video.style.transform = `scale(${state.zoom})`;
+      }
+      if (typeof onChange === "function") onChange(state.zoom);
+    };
+
+    const onWheel = (event) => {
+      // The camera panel never scrolls, so the wheel is ours to take.
+      event.preventDefault();
+
+      const rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      // Anchor on the cursor BEFORE changing scale.
+      if (state.zoom === ZOOM_MIN) {
+        const originX = ((event.clientX - rect.left) / rect.width) * 100;
+        const originY = ((event.clientY - rect.top) / rect.height) * 100;
+        video.style.transformOrigin = `${originX.toFixed(2)}% ${originY.toFixed(2)}%`;
+      }
+
+      const next = event.deltaY < 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
+      state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+      apply();
+    };
+
+    container.addEventListener("wheel", onWheel, { passive: false });
+
+    state.reset = () => {
+      state.zoom = ZOOM_MIN;
+      apply();
+    };
+    state.detach = () => {
+      container.removeEventListener("wheel", onWheel);
+      state.reset();
+    };
+
+    return state;
+  }
+
+  // -------------------------------------------------------------------------
   // View controller
   // -------------------------------------------------------------------------
 
@@ -270,6 +346,12 @@
     signature: "",
     rebuildToken: 0,
     els: null,
+    ptz: {
+      target: null, // camera id the pad drives
+      moving: false,
+      safetyTimer: null,
+      messageTimer: null,
+    },
   };
 
   function labelFor(state) {
@@ -284,8 +366,16 @@
 
   // --- grid ---------------------------------------------------------------
 
+  function renderTileZoom(tile, level) {
+    if (!tile.zoomEl) return;
+    const zoomed = level > 1.001;
+    tile.zoomEl.classList.toggle("hidden", !zoomed);
+    tile.zoomEl.textContent = zoomed ? `${level.toFixed(1)}x` : "";
+  }
+
   function destroyTiles() {
     view.tiles.forEach((tile) => {
+      if (tile.zoom) tile.zoom.detach();
       tile.stream.close();
       if (tile.root.parentNode) tile.root.parentNode.removeChild(tile.root);
     });
@@ -328,6 +418,20 @@
 
     root.appendChild(bar);
 
+    // Top-right corner, deliberately OUTSIDE the bottom bar: expanding is the
+    // only thing on a tile that replaces the whole wall, so it gets its own
+    // affordance rather than hiding behind a click on the picture.
+    const fullscreenBtn = document.createElement("button");
+    fullscreenBtn.className = "camera-fullscreen-btn";
+    fullscreenBtn.type = "button";
+    fullscreenBtn.title = "Show this camera full screen";
+    fullscreenBtn.textContent = "⛶";
+    root.appendChild(fullscreenBtn);
+
+    const zoomEl = document.createElement("span");
+    zoomEl.className = "camera-zoom hidden";
+    bar.appendChild(zoomEl);
+
     const tile = {
       id: camera.id,
       camera,
@@ -335,6 +439,9 @@
       video,
       stateEl,
       audioBtn,
+      fullscreenBtn,
+      zoomEl,
+      zoom: null,
       stream: null,
       apiState: camera.enabled ? null : "disabled",
     };
@@ -353,7 +460,18 @@
       setAudible(view.audibleId === camera.id ? null : camera.id);
     });
 
-    root.addEventListener("click", () => openExpanded(camera.id));
+    tile.zoom = attachZoom(root, video, (level) => renderTileZoom(tile, level));
+
+    // Clicking the picture SELECTS the camera - it does not expand it. The
+    // selection is the same thing the pan/tilt pad drives, so "click the camera
+    // you want to move, then move it" is one gesture instead of two.
+    root.addEventListener("click", () => selectCamera(camera.id));
+
+    fullscreenBtn.addEventListener("click", (event) => {
+      // Without this the click also lands on the tile and re-selects it.
+      event.stopPropagation();
+      openExpanded(camera.id);
+    });
 
     if (enabled) {
       tile.stream.start();
@@ -375,7 +493,6 @@
     tile.audioBtn.textContent = audible ? "🔊" : "🔇";
     tile.audioBtn.title = audible ? "Mute" : "Unmute";
 
-    renderControlsSummary();
   }
 
   // The grid fills whatever box the layout gives it (see "full-screen
@@ -393,25 +510,6 @@
     empty.className = "camera-empty";
     empty.textContent = message;
     view.els.grid.appendChild(empty);
-    renderControlsSummary();
-  }
-
-  // With the wall showing there is no single camera for the bottom control
-  // strip to describe, so it reports the state of the wall as a whole. The
-  // strip is shared with the expanded view, which overwrites all of this.
-  function renderControlsSummary() {
-    if (view.expanded || !view.els) return;
-    const tiles = Array.from(view.tiles.values());
-    const live = tiles.filter((tile) => (tile.apiState || tile.stream.state) === "live").length;
-    const state = !tiles.length ? "offline" : live === tiles.length ? "live" : live > 0 ? "connecting" : "offline";
-
-    view.els.expandedName.textContent = "All Cameras";
-    view.els.expandedSource.textContent = "";
-    view.els.expandedMute.disabled = true;
-    view.els.expandedMute.textContent = "Unmute";
-    view.els.expandedState.className = `camera-state state-${state}`;
-    view.els.expandedState.title = "";
-    view.els.expandedState.textContent = tiles.length ? `${live}/${tiles.length} live` : "No cameras";
   }
 
   // --- audio (only one camera audible at a time) ---------------------------
@@ -442,7 +540,8 @@
     destroyTiles();
     view.els.grid.classList.add("hidden");
     view.els.expanded.classList.remove("hidden");
-    view.els.expandedBack.classList.remove("hidden");
+    view.els.expandedBar.classList.remove("hidden");
+    view.els.steerTitle.classList.add("hidden");
 
     // Prefer cam-<id>-main; fall back to the substream when no main stream is
     // configured for this camera.
@@ -459,8 +558,11 @@
       onState: () => renderExpandedState(),
     });
 
-    view.expanded = { id, camera, stream };
+    const zoom = attachZoom(view.els.expandedStage, view.els.expandedVideo, () => {});
+
+    view.expanded = { id, camera, stream, zoom };
     view.audibleId = null;
+    setPtzTarget(id);
     stream.start();
     renderExpandedState();
   }
@@ -468,12 +570,13 @@
   function closeExpanded() {
     if (!view.expanded) return;
     view.expanded.stream.close();
+    if (view.expanded.zoom) view.expanded.zoom.detach();
     view.expanded = null;
     view.audibleId = null;
     view.els.expanded.classList.add("hidden");
-    view.els.expandedBack.classList.add("hidden");
+    view.els.expandedBar.classList.add("hidden");
+    view.els.steerTitle.classList.remove("hidden");
     view.els.grid.classList.remove("hidden");
-    renderControlsSummary();
   }
 
   function renderExpandedState() {
@@ -483,6 +586,124 @@
     const audible = view.audibleId === view.expanded.id;
     view.els.expandedMute.disabled = !stream.hasAudio || stream.state !== "live";
     view.els.expandedMute.textContent = audible ? "Mute" : "Unmute";
+  }
+
+  // --- pan / tilt ----------------------------------------------------------
+  //
+  // The renderer knows a camera id and an action key. It does NOT know the
+  // camera's address, it does not know the CGI command that key maps to and it
+  // can never see the password - main resolves all three (ipc/cameraHandlers.js
+  // -> camera/foscamPtz.js).
+
+  function ptzMessage(text, isError) {
+    if (!view.els || !view.els.ptzMessage) return;
+    window.clearTimeout(view.ptz.messageTimer);
+    view.els.ptzMessage.textContent = text || "";
+    view.els.ptzMessage.classList.toggle("is-error", !!isError);
+    if (text) {
+      view.ptz.messageTimer = window.setTimeout(() => {
+        view.els.ptzMessage.textContent = "";
+        view.els.ptzMessage.classList.remove("is-error");
+      }, PTZ_MESSAGE_MS);
+    }
+  }
+
+  async function sendPtz(action) {
+    const id = view.ptz.target;
+    if (!id) {
+      ptzMessage("No camera selected.", true);
+      return false;
+    }
+    let result;
+    try {
+      result = await window.cameraAPI.ptz(id, action);
+    } catch (error) {
+      ptzMessage(`Camera control failed: ${error.message}`, true);
+      return false;
+    }
+    if (!result || !result.ok) {
+      ptzMessage((result && result.error) || "The camera refused the command.", true);
+      return false;
+    }
+    return true;
+  }
+
+  function clearPtzSafetyTimer() {
+    if (view.ptz.safetyTimer === null) return;
+    window.clearTimeout(view.ptz.safetyTimer);
+    view.ptz.safetyTimer = null;
+  }
+
+  // Press: start moving and arm the deadline. Every exit path goes through
+  // stopPtzMove(), including the deadline itself.
+  function startPtzMove(action) {
+    if (view.ptz.moving) return;
+    view.ptz.moving = true;
+    ptzMessage("");
+    sendPtz(action).then((ok) => {
+      if (!ok) stopPtzMove();
+    });
+    clearPtzSafetyTimer();
+    view.ptz.safetyTimer = window.setTimeout(() => {
+      view.ptz.safetyTimer = null;
+      stopPtzMove();
+    }, PTZ_MAX_MOVE_MS);
+  }
+
+  function stopPtzMove() {
+    clearPtzSafetyTimer();
+    if (!view.ptz.moving) return;
+    view.ptz.moving = false;
+    sendPtz("stop");
+  }
+
+  // The selected camera and the camera the pad drives are ONE thing, reachable
+  // three ways: clicking a tile, the Move dropdown, or expanding a camera.
+  // Whichever route is taken, everything else follows from here.
+  function setPtzTarget(id) {
+    if (view.ptz.target !== id) {
+      // Never leave the previous camera moving because the operator switched
+      // which one the pad points at.
+      stopPtzMove();
+      view.ptz.target = id;
+    }
+    renderTileSelection();
+  }
+
+  // Clicking a tile. Kept separate from setPtzTarget so the intent reads at the
+  // call site, and so a click on the already-selected camera is a no-op rather
+  // than something that would interrupt a pan the operator just started.
+  function selectCamera(id) {
+    if (view.ptz.target === id) return;
+    setPtzTarget(id);
+  }
+
+  function renderTileSelection() {
+    if (!view.tiles) return;
+    view.tiles.forEach((tile) => {
+      tile.root.classList.toggle("is-selected", tile.id === view.ptz.target);
+    });
+  }
+
+  // The pad drives one camera at a time: the selected tile. Called on every
+  // rebuild so a camera that was deleted or disabled cannot stay the target.
+  function renderPtzTargets(cameras) {
+    if (!view.els) return;
+    const usable = cameras.filter((camera) => camera.enabled);
+
+    const stillThere = usable.some((camera) => camera.id === view.ptz.target);
+    if (!stillThere) {
+      stopPtzMove();
+      view.ptz.target = usable.length ? usable[0].id : null;
+    }
+    setPtzEnabled(usable.length > 0);
+  }
+
+  function setPtzEnabled(enabled) {
+    if (!view.els || !view.els.ptzButtons) return;
+    view.els.ptzButtons.forEach((button) => {
+      button.disabled = !enabled;
+    });
   }
 
   // --- refresh / rebuild ---------------------------------------------------
@@ -537,6 +758,8 @@
     closeExpanded();
     destroyTiles();
 
+    renderPtzTargets(cameras);
+
     if (!cameras.length) {
       showEmpty("No cameras configured.");
       return;
@@ -563,6 +786,10 @@
       view.els.grid.appendChild(tile.root);
       renderTileState(tile);
     });
+
+    // renderPtzTargets() ran before these tiles existed, so paint the selection
+    // now that there is something to paint it on.
+    renderTileSelection();
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -583,6 +810,7 @@
       view.statusTimer = null;
     }
     view.rebuildToken += 1;
+    stopPtzMove();
     closeExpanded();
     destroyTiles();
     view.signature = "";
@@ -608,6 +836,11 @@
       expandedState: document.getElementById("camera-expanded-state"),
       expandedMute: document.getElementById("camera-expanded-mute"),
       expandedBack: document.getElementById("camera-expanded-back"),
+      expandedBar: document.getElementById("camera-expanded-bar"),
+      steerTitle: document.getElementById("camera-steer-title"),
+      expandedStage: cameraView.querySelector(".camera-expanded-stage"),
+      ptzButtons: Array.from(document.querySelectorAll("#ptz-pad .ptz-btn")),
+      ptzMessage: document.getElementById("ptz-message"),
     };
 
     view.els.expandedBack.addEventListener("click", () => {
@@ -620,6 +853,32 @@
       if (!view.expanded) return;
       setAudible(view.audibleId === view.expanded.id ? null : view.expanded.id);
     });
+
+    // --- pan/tilt pad ---
+    //
+    // Press-and-hold on the eight directions; the centre is a single tap.
+    // pointerup is bound on the WINDOW, not the button, so releasing the mouse
+    // anywhere - off the button, off the window - still sends the stop.
+    view.els.ptzButtons.forEach((button) => {
+      const action = button.dataset.ptz;
+      if (button.dataset.ptzTap === "1") {
+        button.addEventListener("click", () => {
+          ptzMessage("");
+          sendPtz(action);
+        });
+        return;
+      }
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        startPtzMove(action);
+      });
+    });
+
+    window.addEventListener("pointerup", stopPtzMove);
+    window.addEventListener("pointercancel", stopPtzMove);
+    window.addEventListener("blur", stopPtzMove);
+
+    setPtzEnabled(false);
 
     if (!window.cameraAPI) {
       showEmpty("Camera support is not available.");
@@ -659,7 +918,6 @@
     };
 
     // The wall is the left panel now, so it comes up with the page.
-    renderControlsSummary();
     startCameras();
   }
 

@@ -139,5 +139,6 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     testCamera: (camera) => invoke("test-camera", camera),
     getStreamInfo: (id) => invoke("get-camera-stream-info", id),
     restartService: () => invoke("restart-camera-service"),
+    ptz: (id, action) => invoke("camera-ptz", id, action),
   };
 })();

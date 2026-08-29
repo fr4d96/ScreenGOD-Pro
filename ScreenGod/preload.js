@@ -103,4 +103,7 @@ contextBridge.exposeInMainWorld("cameraAPI", {
   testCamera: (camera) => ipcRenderer.invoke("test-camera", camera),
   getStreamInfo: (id) => ipcRenderer.invoke("get-camera-stream-info", id),
   restartService: () => ipcRenderer.invoke("restart-camera-service"),
+  // Phase C10: pan/tilt/cruise. Sends a camera id and a whitelisted action key
+  // only - the host, the CGI command and the password all stay in main.
+  ptz: (id, action) => ipcRenderer.invoke("camera-ptz", id, action),
 });

@@ -192,6 +192,7 @@ function buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService 
     "delete-camera": async (id) => cameraHandlers.deleteCamera(cameraService(), id),
     "test-camera": async (camera) => cameraHandlers.testCamera(cameraService(), camera),
     "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
+    "camera-ptz": async (id, action) => cameraHandlers.ptzCommand(cameraService(), id, action),
 
     "dialog:openImage": async () => {
       console.warn(

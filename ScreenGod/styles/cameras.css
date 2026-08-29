@@ -59,6 +59,48 @@
   border-color: #007bff;
 }
 
+/* The camera the pan/tilt pad is pointed at. It has to read across the room at
+   a glance, so it is a full inset ring plus a glow rather than a 1px border -
+   hover already uses a plain blue border and the two must not be confusable. */
+.camera-tile.is-selected {
+  border-color: #2f9bff;
+  box-shadow: inset 0 0 0 2px #2f9bff, 0 0 8px rgba(47, 155, 255, 0.55);
+}
+
+/* Corner affordance for "make this one full screen". Sits above the picture but
+   out of the way of the bottom bar; dim until pointed at so four of them do not
+   compete with the cameras themselves. */
+.camera-fullscreen-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  border: none;
+  border-radius: 3px;
+  color: white;
+  font-size: 0.85rem;
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.camera-tile:hover .camera-fullscreen-btn {
+  opacity: 1;
+}
+
+.camera-fullscreen-btn:hover {
+  background: #007bff;
+  opacity: 1;
+}
+
 /* `contain`, not `cover` (C5 used cover): at monitoring size a cropped tile
    loses real field of view, and the four cameras will not all be the same
    model or aspect ratio once they are pointed at different rooms. The cells
@@ -138,34 +180,114 @@
   cursor: default;
 }
 
+/* Digital zoom badge - only visible while a tile is actually zoomed. */
+.camera-zoom {
+  flex: 0 0 auto;
+  color: #7fd1ff;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.camera-zoom.hidden {
+  display: none;
+}
+
 /* --- Camera controls (bottom strip of the left panel) -------------------- */
 
 /* Compact and fixed-height: every pixel it takes comes off the camera wall.
    Holds the same controls the expanded view's own bar used to - Back, camera
    name, source path, audio and live state - and stays on screen for the wall
    too, where it reports the "n of m live" summary. */
+/* Two equal halves that line up with the camera columns above: the steering
+   half sits under camera 3, the history under camera 4.
+   
+   That alignment is why the gap is 6px and the strip itself has no padding or
+   background - 6px is the camera grid's own column gap, so the two dividers are
+   the same line continued. Each half carries its own panel background instead,
+   which is also what makes them read as two sections rather than one bar. */
 .camera-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  background: #222;
-  border-radius: 3px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  padding: 0;
+  background: none;
   color: white;
   font-family: Arial, sans-serif;
   font-size: 0.95rem;
 }
 
-.camera-controls .camera-expanded-name {
-  flex: 1;
+/* position: relative so the PTZ message can be taken out of flow - see
+   .ptz-message. Header on top, pad filling the rest and centred in it. */
+.camera-steer {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px;
   min-width: 0;
+  min-height: 0;
+  padding: 6px 8px;
+  background: #222;
+  border-radius: 3px;
+}
+
+/* One row, two tenants: the title on the wall, the expanded camera's controls
+   when a camera is expanded. They are mutually exclusive, so the row costs the
+   height of one of them rather than both. */
+.camera-steer-head {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  min-width: 0;
+}
+
+.camera-steer-title {
+  color: #aaa;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.camera-steer-head .camera-expanded-bar {
+  flex: 1 1 auto;
+}
+
+/* Only on screen while a camera is expanded - on the wall the steering half is
+   the pad and nothing else. */
+.camera-expanded-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.camera-expanded-bar.hidden {
+  display: none;
+}
+
+/* Shrink priority in a half-width bar. The camera's NAME is the one thing an
+   operator needs here, so it keeps a floor; the MediaMTX path name is the least
+   important and is the first thing allowed to ellipsise away. Without this the
+   name collapsed to "C..." while the path stayed at full width. */
+.camera-controls .camera-expanded-name {
+  flex: 1 1 auto;
+  min-width: 62px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.camera-controls .camera-btn.hidden {
-  display: none;
+.camera-expanded-bar #camera-expanded-source {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #888;
+}
+
+.camera-expanded-bar .camera-btn {
+  flex: 0 0 auto;
+  padding: 4px 8px;
 }
 
 .camera-btn {
@@ -187,6 +309,82 @@
   opacity: 0.4;
   cursor: default;
   background: #444;
+}
+
+/* --- Pan / tilt ---------------------------------------------------------- */
+
+/* Laid out like the camera's own client: a 3x3 pad with the diagonals on the
+   corners. Which camera it drives is whichever tile is selected, so there is no
+   picker here - the wall itself is the picker.
+   
+   WIDE KEYS, NOT SQUARE ONES. The panel has 364px of width and barely 90px of
+   height to spend, and three rows of keys is what sets the height of the whole
+   strip - which sits on top of the camera wall. 46x26 keys have slightly MORE
+   clickable area than the 34x34 they replaced while costing 24px less height,
+   so the pad reads as big and the cameras keep the difference. */
+.ptz-pad {
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  grid-template-columns: repeat(3, 46px);
+  grid-template-rows: repeat(3, 26px);
+  gap: 3px;
+}
+
+.ptz-btn {
+  background: #3a3a3a;
+  border: none;
+  border-radius: 4px;
+  color: white;
+  font-size: 1.05rem;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  /* A held direction button must not start a text selection or a drag. */
+  touch-action: none;
+}
+
+.ptz-btn:hover:not(:disabled) {
+  background: #0056b3;
+}
+
+.ptz-btn:active:not(:disabled) {
+  background: #007bff;
+}
+
+.ptz-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.ptz-centre {
+  background: #4a4a4a;
+}
+
+/* Out of flow along the bottom edge. A camera error is rare and short-lived,
+   and the strip now has a fixed height - if this were a flex row it would have
+   to be budgeted for permanently, costing the cameras 16px they only need for
+   six seconds after a failed command. */
+.ptz-message {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #999;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.ptz-message.is-error {
+  color: #ff9f43;
 }
 
 /* --- Expanded view ------------------------------------------------------- */

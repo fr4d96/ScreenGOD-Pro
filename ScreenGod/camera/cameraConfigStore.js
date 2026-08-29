@@ -166,6 +166,20 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
     typeof rtspPortRaw === "number" ? rtspPortRaw : Number.parseInt(asString(rtspPortRaw), 10);
   if (!isValidPort(rtspPort)) errors.push("RTSP port must be a whole number between 1 and 65535.");
 
+  // Optional: the port the camera's own HTTP/CGI API answers on, used for
+  // pan/tilt (camera/foscamPtz.js). Left unset it falls back to rtspPort, which
+  // is correct on the single-port Foscam models where both share port 88.
+  const httpPortRaw = record.httpPort;
+  let httpPort = null;
+  if (httpPortRaw !== undefined && httpPortRaw !== null && asString(httpPortRaw) !== "") {
+    httpPort =
+      typeof httpPortRaw === "number" ? httpPortRaw : Number.parseInt(asString(httpPortRaw), 10);
+    if (!isValidPort(httpPort)) {
+      errors.push("HTTP port must be a whole number between 1 and 65535.");
+      httpPort = null;
+    }
+  }
+
   const username = asString(record.username);
   if (!username) errors.push("Camera username is required.");
   else if (/[\s\u0000-\u001f]/.test(username))
@@ -216,6 +230,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
       enabled: record.enabled === undefined ? true : !!record.enabled,
       host,
       rtspPort,
+      httpPort,
       username,
       encryptedPassword: null, // filled in by the store
       subStreamPath,
@@ -675,6 +690,8 @@ function normalizeStoredConfig(parsed) {
     seen.add(id);
 
     const port = typeof raw.rtspPort === "number" ? raw.rtspPort : Number.parseInt(asString(raw.rtspPort), 10);
+    const httpPortRaw =
+      typeof raw.httpPort === "number" ? raw.httpPort : Number.parseInt(asString(raw.httpPort), 10);
 
     config.cameras.push({
       id,
@@ -682,6 +699,7 @@ function normalizeStoredConfig(parsed) {
       enabled: raw.enabled === undefined ? true : !!raw.enabled,
       host: asString(raw.host),
       rtspPort: Number.isInteger(port) ? port : null,
+      httpPort: Number.isInteger(httpPortRaw) ? httpPortRaw : null,
       username: asString(raw.username),
       encryptedPassword: typeof raw.encryptedPassword === "string" ? raw.encryptedPassword : null,
       subStreamPath: normalizeStreamPath(raw.subStreamPath) || DEFAULT_SUB_STREAM_PATH,
