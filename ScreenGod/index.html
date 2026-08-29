@@ -11,26 +11,58 @@
     <link rel="stylesheet" href="styles/hint-control.css" />
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
+    <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
+         geometry and has to win over the fixed sizes the older per-widget
+         stylesheets above still declare (.virtual-screen-section 550x310,
+         .timer-section height:100%). -->
+    <link rel="stylesheet" href="styles/console-layout.css" />
   </head>
   <body>
-    <!-- Everything under the Menu strip -->
+    <!-- Everything under the Menu strip.
+         LEFT panel  (~60%) = the 2x2 camera wall + its control strip.
+         RIGHT panel (~40%) = player display / media / timer / clues. -->
     <div class="app-section">
-      <!-- Top Section: Media control -->
-      <div class="control-section">
-        <!-- Left Section: Virtual Screen -->
-        <div class="left-section">
-          <div class="virtual-screen-section">
-            <!-- Phase C5: monitor area view selector. NOTE the class is
-                 "monitor-tab", not "tab" - control_section/media.js owns every
-                 element with class "tab" for the Music/Sound/Video rows. -->
-            <div class="monitor-tabs">
-              <div class="monitor-tab active" data-monitor="display">
-                Display
-              </div>
-              <div class="monitor-tab" data-monitor="cameras">Cameras</div>
-            </div>
+      <!-- ==================================================================
+           LEFT: cameras. Always on - there is no Display/Cameras tab any more.
+           =================================================================== -->
+      <div class="camera-panel" id="camera-monitor-view">
+        <!-- Tiles are built by control_section/cameras.js -->
+        <div class="camera-grid" id="camera-grid"></div>
 
-            <div class="monitor-view" id="display-monitor-view">
+        <!-- Same grid cell as the wall: shown instead of it, never beside it. -->
+        <div class="camera-expanded hidden" id="camera-expanded">
+          <div class="camera-expanded-stage">
+            <video id="camera-expanded-video" autoplay muted playsinline></video>
+          </div>
+        </div>
+
+        <!-- Camera controls: pinned to the very bottom of the left panel. -->
+        <div class="camera-controls" id="camera-controls">
+          <button class="camera-btn hidden" id="camera-expanded-back">
+            ‹ Back
+          </button>
+          <span class="camera-expanded-name" id="camera-expanded-name"
+            >All Cameras</span
+          >
+          <span class="camera-state" id="camera-expanded-source"></span>
+          <button class="camera-btn" id="camera-expanded-mute" disabled>
+            Unmute
+          </button>
+          <span class="camera-state state-connecting" id="camera-expanded-state"
+            >○ Connecting</span
+          >
+        </div>
+      </div>
+
+      <!-- ==================================================================
+           RIGHT: the console. Top area is two independent columns, the hint /
+           section area underneath uses the full width of this panel.
+           =================================================================== -->
+      <div class="console-panel">
+        <div class="console-top">
+          <!-- Column A (~64%): player display with the media strip under it. -->
+          <div class="display-column">
+            <div class="virtual-screen-section">
               <div class="virtual-screen">
                 <video
                   id="screen-video"
@@ -42,213 +74,178 @@
               </div>
             </div>
 
-            <div
-              class="monitor-view camera-monitor hidden"
-              id="camera-monitor-view"
-            >
-              <!-- Tiles are built by control_section/cameras.js -->
-              <div class="camera-grid" id="camera-grid"></div>
+            <div class="media-section">
+              <div class="tabs">
+                <div class="tab" data-tab="music">Music</div>
+                <div class="tab active" data-tab="sound">Sound</div>
+                <div class="tab" data-tab="video">Video</div>
+              </div>
 
-              <div class="camera-expanded hidden" id="camera-expanded">
-                <div class="camera-expanded-bar">
-                  <button class="camera-btn" id="camera-expanded-back">
-                    ‹ Back
-                  </button>
-                  <span class="camera-expanded-name" id="camera-expanded-name"
-                    >Camera</span
-                  >
-                  <span class="camera-state" id="camera-expanded-source"></span>
-                  <button class="camera-btn" id="camera-expanded-mute" disabled>
-                    Unmute
-                  </button>
-                  <span
-                    class="camera-state state-connecting"
-                    id="camera-expanded-state"
-                    >○ Connecting</span
-                  >
+              <div class="media-row hidden" id="media-row-music">
+                <div class="volume-control">
+                  <label for="volume-slider-music">Volume</label>
+                  <input
+                    type="range"
+                    class="volume-slider"
+                    id="volume-slider-music"
+                    min="0"
+                    max="100"
+                    value="50"
+                  />
                 </div>
-                <div class="camera-expanded-stage">
-                  <video
-                    id="camera-expanded-video"
-                    autoplay
-                    muted
-                    playsinline
-                  ></video>
+
+                <div class="media-buttons">
+                  <button
+                    id="mute-btn-music"
+                    class="media-btn mute-btn"
+                    title="Mute/Unmute"
+                  >
+                    🔇
+                  </button>
+                  <button
+                    id="play-btn-music"
+                    class="media-btn play-btn"
+                    title="Play/Pause"
+                  >
+                    ▶️
+                  </button>
+                  <button
+                    id="reset-btn-music"
+                    class="media-btn reset-btn"
+                    title="Reset"
+                  >
+                    ⏹️
+                  </button>
+                </div>
+
+                <div class="file-label">
+                  <span id="file-label-music">No file selected</span>
+                </div>
+              </div>
+
+              <div class="media-row" id="media-row-sound">
+                <div class="volume-control">
+                  <label for="volume-slider-sound">Volume</label>
+                  <input
+                    type="range"
+                    class="volume-slider"
+                    id="volume-slider-sound"
+                    min="0"
+                    max="100"
+                    value="50"
+                  />
+                </div>
+
+                <div class="media-buttons">
+                  <button
+                    id="play-btn-sound"
+                    class="media-btn ping-btn"
+                    title="Ping"
+                  >
+                    📢
+                  </button>
+                </div>
+
+                <div class="file-label">
+                  <span id="file-label-sound">No file selected</span>
+                </div>
+              </div>
+
+              <div class="media-row hidden" id="media-row-video">
+                <div class="volume-control">
+                  <label for="volume-slider-video">Volume</label>
+                  <input
+                    type="range"
+                    class="volume-slider"
+                    id="volume-slider-video"
+                    min="0"
+                    max="100"
+                    value="50"
+                  />
+                </div>
+
+                <div class="media-buttons">
+                  <button
+                    id="mute-btn-video"
+                    class="media-btn mute-btn"
+                    title="Mute/Unmute"
+                  >
+                    🔇
+                  </button>
+                  <button
+                    id="play-btn-video"
+                    class="media-btn play-btn"
+                    title="Play/Pause"
+                  >
+                    ▶️
+                  </button>
+                  <button
+                    id="reset-btn-video"
+                    class="media-btn reset-btn"
+                    title="Reset"
+                  >
+                    ⏹️
+                  </button>
+                </div>
+
+                <div class="file-label">
+                  <span id="file-label-video">No file selected</span>
                 </div>
               </div>
             </div>
           </div>
-          <div class="media-section">
-            <div class="tabs">
-              <div class="tab" data-tab="music">Music</div>
-              <div class="tab active" data-tab="sound">Sound</div>
-              <div class="tab" data-tab="video">Video</div>
-            </div>
 
-            <div class="media-row hidden" id="media-row-music">
-              <div class="volume-control">
-                <label for="volume-slider-music">Volume</label>
-                <input
-                  type="range"
-                  class="volume-slider"
-                  id="volume-slider-music"
-                  min="0"
-                  max="100"
-                  value="50"
-                />
-              </div>
+          <!-- Column B (~36%): timer, Start/Stop, custom clue, Remove Hint. -->
+          <div class="command-column">
+            <div class="timer-section" id="timer-section">
+              <!-- timer will also be used on second screen -->
+              <div class="timer-display" id="timer">60:00</div>
 
-              <div class="media-buttons">
-                <button
-                  id="mute-btn-music"
-                  class="media-btn mute-btn"
-                  title="Mute/Unmute"
-                >
-                  🔇
-                </button>
-                <button
-                  id="play-btn-music"
-                  class="media-btn play-btn"
-                  title="Play/Pause"
-                >
-                  ▶️
-                </button>
-                <button
-                  id="reset-btn-music"
-                  class="media-btn reset-btn"
-                  title="Reset"
-                >
-                  ⏹️
-                </button>
-              </div>
-
-              <div class="file-label">
-                <span id="file-label-music">No file selected</span>
+              <div class="timer-buttons">
+                <button id="add">+1</button>
+                <button id="subtract">-1</button>
+                <button id="playPause" title="Play/Pause">▶️</button>
+                <button id="reset" title="Reset">🔄</button>
               </div>
             </div>
-
-            <div class="media-row" id="media-row-sound">
-              <div class="volume-control">
-                <label for="volume-slider-sound">Volume</label>
-                <input
-                  type="range"
-                  class="volume-slider"
-                  id="volume-slider-sound"
-                  min="0"
-                  max="100"
-                  value="50"
-                />
-              </div>
-
-              <div class="media-buttons">
-                <button
-                  id="play-btn-sound"
-                  class="media-btn ping-btn"
-                  title="Ping"
-                >
-                  📢
-                </button>
-              </div>
-
-              <div class="file-label">
-                <span id="file-label-sound">No file selected</span>
+            <div class="btns-start-stop" id="btns-start-stop-id">
+              <button class="btn-start" title="Play video and timer">
+                Start
+              </button>
+              <!-- Write "ESCAPED!" on the screen-->
+              <button class="btn-stop" title="End game">Stop</button>
+            </div>
+            <!-- Hint control section -->
+            <!-- Text input for custom hint -->
+            <div class="custom-hint" id="custom-hint-id">
+              <textarea
+                class="clueText"
+                id="custom-clue-input"
+                placeholder="Enter custom clue..."
+              ></textarea>
+              <div class="button-stack">
+                <button class="send-hint">Send</button>
+                <button class="clear-hint">Clear</button>
               </div>
             </div>
-
-            <div class="media-row hidden" id="media-row-video">
-              <div class="volume-control">
-                <label for="volume-slider-video">Volume</label>
-                <input
-                  type="range"
-                  class="volume-slider"
-                  id="volume-slider-video"
-                  min="0"
-                  max="100"
-                  value="50"
-                />
-              </div>
-
-              <div class="media-buttons">
-                <button
-                  id="mute-btn-video"
-                  class="media-btn mute-btn"
-                  title="Mute/Unmute"
-                >
-                  🔇
-                </button>
-                <button
-                  id="play-btn-video"
-                  class="media-btn play-btn"
-                  title="Play/Pause"
-                >
-                  ▶️
-                </button>
-                <button
-                  id="reset-btn-video"
-                  class="media-btn reset-btn"
-                  title="Reset"
-                >
-                  ⏹️
-                </button>
-              </div>
-
-              <div class="file-label">
-                <span id="file-label-video">No file selected</span>
-              </div>
+            <!-- Remove hint button -->
+            <div class="remove-hint">
+              <button class="remove-hint-btn" id="remove-hint-btn-id">
+                Remove Hint
+              </button>
             </div>
           </div>
         </div>
 
-        <div class="right-section">
-          <div class="timer-section" id="timer-section">
-            <!-- timer will also be used on second screen -->
-            <div class="timer-display" id="timer">60:00</div>
-
-            <div class="timer-buttons">
-              <button id="add">+1</button>
-              <button id="subtract">-1</button>
-              <button id="playPause" title="Play/Pause">▶️</button>
-              <button id="reset" title="Reset">🔄</button>
-            </div>
-          </div>
-          <div class="btns-start-stop" id="btns-start-stop-id">
-            <button class="btn-start" title="Play video and timer">
-              Start
-            </button>
-            <!-- Write "ESCAPED!" on the screen-->
-            <button class="btn-stop" title="End game">Stop</button>
-          </div>
-          <!-- Hint control section -->
-          <!-- Text input for custom hint -->
-          <div class="custom-hint" id="custom-hint-id">
-            <textarea
-              class="clueText"
-              id="custom-clue-input"
-              placeholder="Enter custom clue..."
-            ></textarea>
-            <div class="button-stack">
-              <button class="send-hint">Send</button>
-              <button class="clear-hint">Clear</button>
-            </div>
-          </div>
-          <!-- Remove hint button -->
-          <div class="remove-hint">
-            <button class="remove-hint-btn" id="remove-hint-btn-id">
-              Remove Hint
-            </button>
-          </div>
+        <div class="separator-line"></div>
+        <!-- Bottom Section: Grid of Clues (Could do different sections per room that can be maximised or minimized) -->
+        <div class="clue-section" id="clue-section-id">
+          <!-- Here are rendered the containers and clues-->
+          <!-- Button to create a new clue container -->
+          <button class="btn-new-clue-container">New Section</button>
         </div>
+      </div>
 
-        <!-- Right Section: Media Control (play, pause, volume) -->
-        <!-- Video, timer, text, background music, sounds -->
-      </div>
-      <div class="separator-line"></div>
-      <!-- Bottom Section: Grid of Clues (Could do different sections per room that can be maximised or minimized) -->
-      <div class="clue-section" id="clue-section-id">
-        <!-- Here are rendered the containers and clues-->
-        <!-- Button to create a new clue container -->
-        <button class="btn-new-clue-container">New Section</button>
-      </div>
       <!-- New Clue Popup -->
       <div class="popup-container hidden">
         <div class="popup-content">

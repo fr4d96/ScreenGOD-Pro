@@ -1,8 +1,9 @@
 // Phase C5 (CAMERA_PLAN.md): the Game Master camera grid.
 //
-// Lives inside the existing left monitor area. The [Display] tab keeps showing
-// the untouched <video id="screen-video">; the [Cameras] tab swaps in a grid of
-// live camera tiles, and clicking a tile opens an expanded view.
+// Owns the left panel of the console. The 2x2 wall of live camera tiles is
+// permanently on screen - the Display/Cameras tab strip was removed in the
+// 2026-08-29 redesign, and the player display now lives in the right panel
+// instead of sharing this box. Clicking a tile still opens an expanded view.
 //
 // TRANSPORT
 //   Configuration comes from window.cameraAPI, which is identical whether it
@@ -18,10 +19,8 @@
 //   Every MediaMTXWebRTCReader is owned by exactly one CameraStream, and a
 //   CameraStream is closed when:
 //     * its tile is destroyed (grid rebuild after a configuration change),
-//     * the user leaves the Cameras view (this design DISCONNECTS inactive
-//       views - nothing streams while [Display] is selected),
 //     * the grid is replaced by the expanded view, and vice versa,
-//     * the page goes away (pagehide).
+//     * the page goes away (pagehide) - see stopCameras().
 //   close() also cancels any pending reconnect timer, and every reader/timer
 //   callback is fenced behind a generation counter, so a callback belonging to
 //   a superseded attempt can never touch a destroyed tile.
@@ -262,7 +261,8 @@
   // -------------------------------------------------------------------------
 
   const view = {
-    current: "display",
+    // No view switching any more: the wall is up for the life of the page.
+    current: "cameras",
     tiles: new Map(), // id -> tile
     expanded: null,
     audibleId: null,
@@ -374,6 +374,8 @@
     tile.audioBtn.disabled = !tile.stream.hasAudio || tile.stream.state !== "live";
     tile.audioBtn.textContent = audible ? "🔊" : "🔇";
     tile.audioBtn.title = audible ? "Mute" : "Unmute";
+
+    renderControlsSummary();
   }
 
   // The grid fills whatever box the layout gives it (see "full-screen
@@ -391,6 +393,25 @@
     empty.className = "camera-empty";
     empty.textContent = message;
     view.els.grid.appendChild(empty);
+    renderControlsSummary();
+  }
+
+  // With the wall showing there is no single camera for the bottom control
+  // strip to describe, so it reports the state of the wall as a whole. The
+  // strip is shared with the expanded view, which overwrites all of this.
+  function renderControlsSummary() {
+    if (view.expanded || !view.els) return;
+    const tiles = Array.from(view.tiles.values());
+    const live = tiles.filter((tile) => (tile.apiState || tile.stream.state) === "live").length;
+    const state = !tiles.length ? "offline" : live === tiles.length ? "live" : live > 0 ? "connecting" : "offline";
+
+    view.els.expandedName.textContent = "All Cameras";
+    view.els.expandedSource.textContent = "";
+    view.els.expandedMute.disabled = true;
+    view.els.expandedMute.textContent = "Unmute";
+    view.els.expandedState.className = `camera-state state-${state}`;
+    view.els.expandedState.title = "";
+    view.els.expandedState.textContent = tiles.length ? `${live}/${tiles.length} live` : "No cameras";
   }
 
   // --- audio (only one camera audible at a time) ---------------------------
@@ -421,6 +442,7 @@
     destroyTiles();
     view.els.grid.classList.add("hidden");
     view.els.expanded.classList.remove("hidden");
+    view.els.expandedBack.classList.remove("hidden");
 
     // Prefer cam-<id>-main; fall back to the substream when no main stream is
     // configured for this camera.
@@ -449,7 +471,9 @@
     view.expanded = null;
     view.audibleId = null;
     view.els.expanded.classList.add("hidden");
+    view.els.expandedBack.classList.add("hidden");
     view.els.grid.classList.remove("hidden");
+    renderControlsSummary();
   }
 
   function renderExpandedState() {
@@ -541,7 +565,7 @@
     });
   }
 
-  // --- view switching ------------------------------------------------------
+  // --- lifecycle -----------------------------------------------------------
 
   function startCameras() {
     view.signature = "";
@@ -551,8 +575,8 @@
     }
   }
 
-  // Leaving the Cameras view disconnects everything. Nothing streams while the
-  // Display tab is selected.
+  // Tears every reader down. The only caller left is pagehide - with the tab
+  // strip gone there is no way to leave the camera view while the page lives.
   function stopCameras() {
     if (view.statusTimer !== null) {
       window.clearInterval(view.statusTimer);
@@ -565,26 +589,6 @@
     view.audibleId = null;
   }
 
-  function setView(next) {
-    if (view.current === next) return;
-    view.current = next;
-
-    // C5 follow-up: the ONE hook the full-screen monitoring layout hangs off.
-    // While Cameras is selected the monitor area expands into a real stage
-    // (see the "full-screen monitoring layout" block in styles/cameras.css);
-    // leaving it puts the console back to its original geometry exactly.
-    document.body.classList.toggle("monitor-cameras", next === "cameras");
-
-    view.els.tabs.forEach((tab) => {
-      tab.classList.toggle("active", tab.dataset.monitor === next);
-    });
-    view.els.displayView.classList.toggle("hidden", next !== "display");
-    view.els.cameraView.classList.toggle("hidden", next !== "cameras");
-
-    if (next === "cameras") startCameras();
-    else stopCameras();
-  }
-
   // -------------------------------------------------------------------------
   // Boot
   // -------------------------------------------------------------------------
@@ -595,8 +599,6 @@
     if (!grid || !cameraView) return; // page without the camera monitor
 
     view.els = {
-      tabs: Array.from(document.querySelectorAll(".monitor-tab")),
-      displayView: document.getElementById("display-monitor-view"),
       cameraView,
       grid,
       expanded: document.getElementById("camera-expanded"),
@@ -607,10 +609,6 @@
       expandedMute: document.getElementById("camera-expanded-mute"),
       expandedBack: document.getElementById("camera-expanded-back"),
     };
-
-    view.els.tabs.forEach((tab) => {
-      tab.addEventListener("click", () => setView(tab.dataset.monitor));
-    });
 
     view.els.expandedBack.addEventListener("click", () => {
       closeExpanded();
@@ -624,8 +622,7 @@
     });
 
     if (!window.cameraAPI) {
-      const tab = view.els.tabs.find((entry) => entry.dataset.monitor === "cameras");
-      if (tab) tab.style.display = "none";
+      showEmpty("Camera support is not available.");
       console.warn("[cameras] window.cameraAPI is not available - camera view disabled.");
       return;
     }
@@ -660,6 +657,10 @@
             stream.stallTimer !== null
         ).length,
     };
+
+    // The wall is the left panel now, so it comes up with the page.
+    renderControlsSummary();
+    startCameras();
   }
 
   if (document.readyState === "loading") {

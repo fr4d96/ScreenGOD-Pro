@@ -1,0 +1,202 @@
+/* Game Master console layout (2026-08-29 redesign).
+ *
+ * Replaces the old "one monitor box that toggles between Display and Cameras"
+ * arrangement. Both are now permanently on screen, side by side:
+ *
+ *   +--------------------------------+-----------------------------------+
+ *   |  CAM 1        |  CAM 2         | player display  |  timer          |
+ *   |---------------+----------------|                 |  Start / Stop   |
+ *   |  CAM 3        |  CAM 4         |                 |  custom clue    |
+ *   |---------------+----------------|-----------------|  Remove Hint    |
+ *   |  camera controls (very bottom) | Music/Sound/Vid |                 |
+ *   |                                +-----------------------------------+
+ *   |                                | hint / section area (full width)  |
+ *   +--------------------------------+-----------------------------------+
+ *
+ * This file is linked LAST so it beats the fixed sizes the older per-widget
+ * stylesheets still declare for elements this layout now stretches:
+ *   media-control.css  .virtual-screen-section { width: 550px; height: 310px }
+ *   timer.css          .timer-section          { height: 100% }
+ * Those files are left alone so the widgets keep their own look; only the
+ * geometry is taken over here.
+ *
+ * EVERY row in both panels is content-sized except the two that should absorb
+ * leftover height - the camera wall on the left and the clue grid on the right.
+ * That is what keeps the cameras hard against their control strip at any window
+ * size, with no dead space under camera 3/4.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Top level: two panels, ~55 / ~45
+ *
+ * 55/45 rather than the 60/40 this redesign shipped with (operator call,
+ * 2026-08-29): the console column was the tighter of the two in practice, and
+ * the camera wall gives up ~68px at a 1364px window without the tiles becoming
+ * hard to watch. Note the trade - the cells get narrower but not shorter, so
+ * the letterbox bars on a 16:9 picture grow by roughly 19px per edge. That is
+ * accepted here; `contain` still keeps every camera's full field of view.
+ * ------------------------------------------------------------------------ */
+
+/* .app-section keeps its gap/padding from global.css and only swaps the flex
+   column for two columns. The popups inside it are position: fixed, so they
+   are out of flow and never become grid items. */
+.app-section {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* ---------------------------------------------------------------------------
+ * LEFT PANEL - cameras
+ * ------------------------------------------------------------------------ */
+
+/* minmax(0, 1fr) auto: the wall takes everything, the control strip is exactly
+   as tall as its content and sits on the very bottom edge. No padding around
+   the wall - the gap between tiles is the only divider. */
+.camera-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The wall and the expanded single-camera view share one cell: one of them is
+   always .hidden, so whichever is showing gets the whole area. */
+.camera-grid,
+.camera-expanded {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.camera-controls {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+/* ---------------------------------------------------------------------------
+ * RIGHT PANEL - console
+ * ------------------------------------------------------------------------ */
+
+.console-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Two INDEPENDENT columns. Both stretch to the same height, which is what makes
+   the media strip and Remove Hint end on the same bottom edge even though they
+   start at different heights. */
+.console-top {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 64fr) minmax(0, 36fr);
+  gap: 10px;
+  /* A definite height here is what lets the clue section below take the rest.
+     Sized so the player display always stays clearly taller than the timer. */
+  height: clamp(300px, 40vh, 480px);
+}
+
+/* --- Column A: player display + media ------------------------------------ */
+
+.display-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Overrides the 550x310 in media-control.css: the column decides the size now.
+   The display is the flexible row, so it is always taller than the timer. */
+.display-column .virtual-screen-section {
+  flex: 1 1 auto;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.display-column .virtual-screen {
+  width: 100%;
+  height: 100%;
+}
+
+/* Directly under the player display, same width as it, never the full panel. */
+.display-column .media-section {
+  flex: 0 0 auto;
+}
+
+/* --- Column B: timer, Start/Stop, clue, Remove Hint ---------------------- */
+
+.command-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* timer.css says height: 100%, which in a flex column would eat the whole
+   column. Give it a real, bounded height instead - the player display beside it
+   has to stay the bigger element. */
+.command-column .timer-section {
+  flex: 0 0 auto;
+  height: clamp(110px, 15vh, 180px);
+}
+
+.command-column .btns-start-stop {
+  flex: 0 0 auto;
+}
+
+/* The clue box is the only flexible row in this column, so Remove Hint is
+   pushed onto the bottom edge - level with the media strip beside it. */
+.command-column .custom-hint {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.command-column .remove-hint {
+  flex: 0 0 auto;
+}
+
+/* Remove Hint keeps its own look but must not overflow a narrow column. */
+.command-column .remove-hint-btn {
+  font-size: clamp(1rem, 1.6vw, 2em);
+}
+
+/* --- Hint / section area -------------------------------------------------- */
+
+.console-panel .separator-line {
+  flex: 0 0 7px;
+}
+
+/* Full width of the right panel, still the scrolling container it always was. */
+.console-panel .clue-section {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Narrow windows
+ *
+ * The console is designed for the 1920x1080 game-master screen, but main.js
+ * lets the window go down to 1024x640, where even 55/45 squeezes the clue
+ * textarea badly. Below 1280 the panels go even and the console's own columns
+ * shift toward the clue side, because a slightly smaller camera tile is still
+ * readable whereas a 70px textarea is not. Above 1280 the proportions above
+ * apply unchanged.
+ * ------------------------------------------------------------------------ */
+
+@media (max-width: 1279px) {
+  .app-section {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .console-top {
+    grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
+  }
+}

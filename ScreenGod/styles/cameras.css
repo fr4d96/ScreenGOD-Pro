@@ -1,92 +1,29 @@
 /* Phase C5 (CAMERA_PLAN.md): the Game Master camera grid.
  *
- * Everything here is scoped to the new monitor-tabs / monitor-view structure
- * added inside the EXISTING .virtual-screen-section (550 x 310). The section's
- * own size, the .media-section below it and the right-hand column are
- * deliberately untouched - this phase reuses the monitor area, it does not
- * redesign the console.
+ * The tiles, the states and the expanded single-camera view. WHERE this all
+ * sits - the left 60% of the console, wall on top, control strip pinned to the
+ * bottom - is styles/console-layout.css; this file only styles the pieces.
+ *
+ * 2026-08-29 redesign: the Display/Cameras tab strip is gone. Cameras are
+ * permanently on screen next to the player display, so the tab styles and the
+ * body.monitor-cameras layout that used to gate the expanded geometry were
+ * removed, and the larger tile furniture they carried is now unconditional.
  */
-
-/* ---------------------------------------------------------------------------
- * Monitor area: tab strip + one visible view
- * ------------------------------------------------------------------------ */
-
-/* .virtual-screen-section keeps its 550x310 / 5px padding from
-   media-control.css; it only becomes a flex column so the tab strip sits above
-   a view that fills whatever is left. */
-.virtual-screen-section {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.monitor-tabs {
-  display: flex;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-/* Deliberately NOT ".tab" - control_section/media.js binds a document-wide
-   click handler to every .tab element for the Music/Sound/Video rows. */
-.monitor-tab {
-  flex: 1;
-  padding: 4px 0;
-  font-size: 0.85rem;
-  font-family: Arial, sans-serif;
-  text-align: center;
-  color: white;
-  cursor: pointer;
-  background: #444;
-  border-radius: 4px;
-  user-select: none;
-  transition: background-color 0.2s;
-}
-
-.monitor-tab:hover {
-  background: #0056b3;
-}
-
-.monitor-tab.active {
-  background: #007bff;
-}
-
-.monitor-view {
-  flex: 1 1 auto;
-  min-height: 0;
-  position: relative;
-  overflow: hidden;
-}
-
-.monitor-view.camera-monitor {
-  display: flex;
-  flex-direction: column;
-}
-
-/* Must stay AFTER .monitor-view.camera-monitor: same specificity, later wins.
-   (An #id selector here would beat .hidden and leave both views on screen.) */
-.monitor-view.hidden {
-  display: none;
-}
-
-/* The existing #screen-video is width/height 100% inline; giving its wrapper a
-   real height is what lets that resolve inside the (now slightly shorter)
-   monitor area instead of falling back to the video's intrinsic size. */
-#display-monitor-view .virtual-screen {
-  width: 100%;
-  height: 100%;
-}
 
 /* ---------------------------------------------------------------------------
  * Camera grid
  * ------------------------------------------------------------------------ */
 
+/* Fills whatever box console-layout.css gives it. --camera-columns is set by
+   control_section/cameras.js (2 for the usual four cameras), and 1fr auto-rows
+   keep every cell exactly the same size. A 6px gap is the only divider. */
 .camera-grid {
-  flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(var(--camera-columns, 1), 1fr);
   grid-auto-rows: 1fr;
-  gap: 4px;
+  gap: 6px;
 }
 
 .camera-grid.hidden,
@@ -143,12 +80,12 @@
   bottom: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 5px;
+  gap: 8px;
+  padding: 4px 8px;
   background: rgba(0, 0, 0, 0.55);
   color: white;
   font-family: Arial, sans-serif;
-  font-size: 0.7rem;
+  font-size: 0.85rem;
   line-height: 1.4;
 }
 
@@ -162,7 +99,7 @@
 .camera-state {
   flex: 0 0 auto;
   white-space: nowrap;
-  font-size: 0.7rem;
+  font-size: 0.85rem;
 }
 
 .camera-state.state-live {
@@ -190,7 +127,7 @@
   background: none;
   border: none;
   color: white;
-  font-size: 0.75rem;
+  font-size: 1rem;
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
@@ -201,31 +138,34 @@
   cursor: default;
 }
 
-/* --- Expanded view ------------------------------------------------------- */
+/* --- Camera controls (bottom strip of the left panel) -------------------- */
 
-.camera-expanded {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.camera-expanded-bar {
-  flex: 0 0 auto;
+/* Compact and fixed-height: every pixel it takes comes off the camera wall.
+   Holds the same controls the expanded view's own bar used to - Back, camera
+   name, source path, audio and live state - and stays on screen for the wall
+   too, where it reports the "n of m live" summary. */
+.camera-controls {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 5px 8px;
+  background: #222;
+  border-radius: 3px;
   color: white;
   font-family: Arial, sans-serif;
-  font-size: 0.8rem;
+  font-size: 0.95rem;
 }
 
-.camera-expanded-bar .camera-expanded-name {
+.camera-controls .camera-expanded-name {
   flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.camera-controls .camera-btn.hidden {
+  display: none;
 }
 
 .camera-btn {
@@ -234,8 +174,8 @@
   border-radius: 4px;
   color: white;
   font-family: Arial, sans-serif;
-  font-size: 0.75rem;
-  padding: 4px 8px;
+  font-size: 0.85rem;
+  padding: 5px 12px;
   cursor: pointer;
 }
 
@@ -247,6 +187,17 @@
   opacity: 0.4;
   cursor: default;
   background: #444;
+}
+
+/* --- Expanded view ------------------------------------------------------- */
+
+/* Shares the wall's grid cell (see console-layout.css); its controls live in
+   the strip below, so it is nothing but a stage. */
+.camera-expanded {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .camera-expanded-stage {
@@ -264,185 +215,4 @@
   object-fit: contain;
   display: block;
   background: #000;
-}
-
-/* ---------------------------------------------------------------------------
- * Phase C5 follow-up (2026-08-29): full-screen monitoring layout.
- *
- * TARGET: one 1920x1080 window that replaces the separate Foscam desktop app.
- * Four camera tiles have to be big enough to WATCH a room during a game, not
- * just to prove a camera is alive - the 268x133 tiles the 550x310 monitor box
- * produced were a status indicator, not a monitor.
- *
- * The whole change is gated behind ONE class on <body>, added by
- * control_section/cameras.js only while the [Cameras] tab is selected:
- *
- *     body.monitor-cameras
- *
- * With [Display] selected nothing below applies and the console keeps its
- * existing geometry exactly - the 550x310 monitor box, the media row under it,
- * the right-hand column and the FULL-WIDTH clue grid are all the layout they
- * were before this follow-up. That is deliberate: the Display view is the
- * guest-facing virtual screen and the rest of the console is muscle memory, so
- * the expansion is opt-in and reversible with one click.
- *
- * REVISION 2 (2026-08-29, operator feedback after looking at revision 1):
- *   "The 4 cameras should fill up the whole left side, make the hint section
- *    below align to the right same width as the timer part."
- *
- * So the console splits into two real columns for as long as [Cameras] is
- * selected:
- *
- *   +-------------------------------+---------------------+
- *   |                               | timer               |
- *   |                               | Start / Stop        |
- *   |         C A M E R A S         | Music/Sound/Video   |
- *   |    (full height, nothing      | clue box + Send/Clr |
- *   |     else on the left)         | Remove Hint         |
- *   |                               | ------------------- |
- *   |                               | clue tile sections  |
- *   +-------------------------------+---------------------+
- *
- * HOW, without moving a single element in index.html: .app-section becomes a
- * two-column grid and the three pure wrappers (.control-section, .left-section,
- * .right-section) become `display: contents`, so their children are placed
- * directly. The Display view needs those wrappers exactly as they are, and
- * `display: contents` is how the same DOM yields two different layouts. The
- * media strip is the only element that changes column, and it does so purely by
- * grid placement - no DOM surgery, nothing for setView() to undo.
- *
- * WHERE THE MEDIA CONTROLS WENT: right column, directly under Start/Stop.
- * The left side is cameras only now, so they had to move somewhere, and this
- * keeps the column in run-the-game order (timer -> Start/Stop -> audio/video
- * cues) while leaving the hint controls contiguous with the clue tiles they
- * feed. The clue grid stays last because it is the only thing that should
- * absorb leftover height.
- *
- * COLUMN WIDTH: `--console-width` is `clamp(360px, 31.25vw, 700px)`, landing on
- * 600px at 1920. Because the timer and the clue section are now literally the
- * same grid column, the clue section is guaranteed to match the timer's width at
- * every window size, by construction rather than by arithmetic.
- *
- * LETTERBOX, HONESTLY: a 2x2 grid of 16:9 pictures wants a 16:9 area, but the
- * camera column is roughly square, so some black is unavoidable while a console
- * sits beside it - filling 1060px of height would need a column ~1886px wide,
- * i.e. the whole screen. The console was narrowed from 815px to 600px to buy the
- * cameras back 215px: pictures go ~528x297 -> ~640x360, about +45% picture area,
- * and fill goes 59% -> ~71%. `contain` is kept deliberately: `cover` would fill
- * the remaining bars by cropping ~40% off every camera, which is field of view an
- * escape room operator cannot afford to lose. The remaining lever, if the bars
- * ever bother the operator, is moving the console below a full-width grid.
- *
- * SMALLER WINDOWS: every row is content-sized except the clue grid, which takes
- * what is left; the camera column takes whatever the console column does not.
- * Verified at 1920x1080, 1155x1041 (the dev Electron window) and 1024x640
- * (main.js's enforced minimum) - nothing overflows or is clipped at any of them.
- * ------------------------------------------------------------------------ */
-
-body.monitor-cameras .app-section {
-  --console-width: clamp(360px, 31.25vw, 700px);
-
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--console-width);
-  /* timer / Start-Stop / media / clue box / Remove Hint / separator / clues */
-  grid-template-rows: auto auto auto auto auto 7px minmax(0, 1fr);
-  /* gap: 10px is inherited from the flex layout in global.css and is what keeps
-     the column gutter identical to the old .control-section gap. */
-}
-
-/* Pure wrappers: the Display view still needs them, the camera view needs their
-   children placed individually. */
-body.monitor-cameras .control-section,
-body.monitor-cameras .left-section,
-body.monitor-cameras .right-section {
-  display: contents;
-}
-
-/* The whole left side, top to bottom. Overrides the 550x310 from
-   media-control.css for as long as the Cameras tab is selected; the grid, not a
-   calc(), decides the size now. */
-body.monitor-cameras .virtual-screen-section {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  width: auto;
-  height: auto;
-  min-width: 0;
-  min-height: 0;
-}
-
-body.monitor-cameras .timer-section {
-  grid-column: 2;
-  grid-row: 1;
-  height: clamp(140px, 22vh, 240px);
-}
-
-body.monitor-cameras .btns-start-stop {
-  grid-column: 2;
-  grid-row: 2;
-}
-
-body.monitor-cameras .media-section {
-  grid-column: 2;
-  grid-row: 3;
-}
-
-/* .custom-hint is `flex: 1` in the Display layout, which in a grid row would
-   collapse the textarea to its intrinsic two rows. Give it a real height - and
-   a modest one, because every pixel it takes here comes off the clue grid. */
-body.monitor-cameras .custom-hint {
-  grid-column: 2;
-  grid-row: 4;
-  height: clamp(90px, 12vh, 160px);
-}
-
-body.monitor-cameras .remove-hint {
-  grid-column: 2;
-  grid-row: 5;
-}
-
-body.monitor-cameras .separator-line {
-  grid-column: 2;
-  grid-row: 6;
-}
-
-/* Right column, same width as the timer, taking every pixel the rows above did
-   not - and still the scrolling container it always was. */
-body.monitor-cameras .clue-section {
-  grid-column: 2;
-  grid-row: 7;
-  min-height: 0;
-}
-
-/* Bigger stage, bigger tab strip and tile furniture - at 1075px wide the 0.7rem
-   C5 labels read as fine print. */
-body.monitor-cameras .monitor-tab {
-  padding: 6px 0;
-  font-size: 0.95rem;
-}
-
-body.monitor-cameras .camera-grid {
-  gap: 6px;
-}
-
-body.monitor-cameras .camera-tile-bar {
-  gap: 8px;
-  padding: 4px 8px;
-  font-size: 0.85rem;
-}
-
-body.monitor-cameras .camera-state {
-  font-size: 0.85rem;
-}
-
-body.monitor-cameras .camera-audio-btn {
-  font-size: 1rem;
-}
-
-body.monitor-cameras .camera-expanded-bar {
-  font-size: 0.95rem;
-}
-
-body.monitor-cameras .camera-btn {
-  font-size: 0.85rem;
-  padding: 5px 12px;
 }
