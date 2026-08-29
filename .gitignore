@@ -1,0 +1,23 @@
+# Repo-root ignores.
+#
+# ScreenGod/.gitignore already covers the app subtree (node_modules, .env,
+# data/, dist/, logs). This file covers the repo root, which that one cannot
+# reach - a .gitignore only applies to its own directory and below, which is
+# why a .DS_Store sitting next to README.md was still showing up in
+# `git status` while ScreenGod/.DS_Store was ignored.
+
+# macOS Finder metadata. Written into every folder you open in Finder, records
+# icon positions and view settings, and is meaningless to anyone else.
+.DS_Store
+
+# Dependencies. Rebuilt from package.json + package-lock.json by `npm install`,
+# and the native binaries inside (Electron, sharp) are built for one platform,
+# so a committed copy would be wrong for anyone on a different OS.
+node_modules/
+
+# Logs
+logs
+*.log
+
+# Editor junk
+*.swp
