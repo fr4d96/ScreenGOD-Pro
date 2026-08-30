@@ -28,6 +28,57 @@ function updateConfig(type, relativePath) {
   saveConfig(config);
 }
 
+// --- Official game duration (LEADERBOARD_PLAN.md, "The authoritative clock") -
+//
+// 60 minutes is currently hardcoded in five places (timer.js:1, timer.js:83,
+// clues.js:492-493, index.html:283, secondWindow.html:11). Stage 2 replaces
+// those with this config value; Stage 1 only introduces the reader/writer so
+// the key exists and defaults cleanly.
+//
+// It is read PER SESSION and stored on the session record, so changing the
+// room length later never retroactively changes a past game's overtime.
+
+const DEFAULT_OFFICIAL_DURATION_SECONDS = 3600;
+
+/**
+ * Official game length in seconds, defaulting to 3600 when the key is absent
+ * or unusable. Never throws — a broken config must not stop a game starting.
+ * @returns {number}
+ */
+function getOfficialDurationSeconds() {
+  const config = loadConfig();
+  const value = Number(config.officialDurationSeconds);
+  if (Number.isFinite(value) && value > 0) return Math.round(value);
+  return DEFAULT_OFFICIAL_DURATION_SECONDS;
+}
+
+/**
+ * Persist a new official game length.
+ * @param {number} seconds must be a positive number.
+ */
+function setOfficialDurationSeconds(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`Invalid officialDurationSeconds: ${seconds}`);
+  }
+  updateConfig("officialDurationSeconds", Math.round(value));
+}
+
+/**
+ * Write the default into config.json if the key is missing, leaving every
+ * other key untouched. Makes the setting discoverable to an operator editing
+ * the file by hand, since there is no UI for it yet.
+ * @returns {number} the effective value.
+ */
+function ensureConfigDefaults() {
+  const config = loadConfig();
+  const value = Number(config.officialDurationSeconds);
+  if (Number.isFinite(value) && value > 0) return Math.round(value);
+  config.officialDurationSeconds = DEFAULT_OFFICIAL_DURATION_SECONDS;
+  saveConfig(config);
+  return DEFAULT_OFFICIAL_DURATION_SECONDS;
+}
+
 // Convert stored relative path to absolute path for fs operations
 function getAbsolutePath(relativeOrAbsolutePath) {
   if (!relativeOrAbsolutePath) return null;
@@ -152,4 +203,8 @@ module.exports = {
   loadConfig,
   saveDateTimes,
   loadTranslationFile,
+  DEFAULT_OFFICIAL_DURATION_SECONDS,
+  getOfficialDurationSeconds,
+  setOfficialDurationSeconds,
+  ensureConfigDefaults,
 };

@@ -13,7 +13,7 @@ const {
 const path = require("path");
 const fs = require("fs");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
-const { loadConfig } = require("./fileManager.js");
+const { loadConfig, ensureConfigDefaults } = require("./fileManager.js");
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const clueHandlers = require("./ipc/clueHandlers.js");
@@ -22,6 +22,7 @@ const haHandlers = require("./ipc/haHandlers.js");
 const cameraHandlers = require("./ipc/cameraHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
 const { CameraService } = require("./camera/cameraService.js");
+const sessionStore = require("./storage/sessionStore.js");
 
 const isDev = !app.isPackaged; // true if running with `electron .`
 
@@ -177,6 +178,24 @@ app.whenReady().then(async () => {
     .catch((error) => {
       console.error("Failed to connect to Home Assistant:", error);
     });
+
+  // Stage 1 (LEADERBOARD_PLAN.md): create data/sessions.json,
+  // data/hint-events.json, data/staff.json and data/backups/ if they are
+  // missing, and add officialDurationSeconds to config.json if absent.
+  //
+  // This is the ONLY thing Stage 1 wires into the running app - the storage
+  // modules are otherwise dormant infrastructure that nothing calls yet.
+  // Failing to create them must never stop the app booting: a game that can't
+  // be recorded is still a game that has to run.
+  try {
+    const created = await sessionStore.init();
+    if (created.created.length > 0) {
+      console.log("[sessions] Created:", created.created.join(", "));
+    }
+    ensureConfigDefaults();
+  } catch (error) {
+    console.error("[sessions] Failed to initialize session storage:", error);
+  }
 
   // Phase 1: local HTTP+WS server (see PLAN.md) - additive, runs alongside
   // the Electron windows below, not instead of them.
