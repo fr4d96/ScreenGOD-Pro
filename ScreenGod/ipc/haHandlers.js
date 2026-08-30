@@ -1,3 +1,6 @@
+// Shared Home Assistant logic used by the WebSocket router.
+//
+// PLAN.md Phase 3: the Electron IPC handlers that used to live here are gone.
 const roomRegistry = require("../server/roomRegistry.js");
 
 // Resolves the configured Home Assistant links file inside a room's folder.
@@ -63,40 +66,6 @@ function getPossibleStates(entityState) {
   }
 
   return states;
-}
-
-// Registers Home Assistant integration IPC handlers.
-// `getHaClient` is a getter (not a value) because the client is created
-// asynchronously in app.whenReady(), after this module is registered.
-function register(ipcMain, { getHaClient }) {
-  ipcMain.handle("load-ha-links", () => {
-    const room = roomRegistry.getActiveRoom();
-    console.log(`[room:${room.id}] Loading HA links from:`, room.haLinksPath);
-    return room.loadHaLinks();
-  });
-
-  ipcMain.handle("save-ha-links", (event, links) => {
-    try {
-      const room = roomRegistry.getActiveRoom();
-      console.log(`[room:${room.id}] Saving HA links to:`, room.haLinksPath);
-
-      room.saveHaLinks(links);
-      setupHAEventListeners(links, getHaClient(), room);
-      return { success: true };
-    } catch (error) {
-      console.error("Error saving HA links:", error);
-      return { success: false, error: error.message };
-    }
-  });
-
-  ipcMain.handle("get-ha-links-file", () => {
-    return roomRegistry.getActiveRoom().loadConfig().haLinksFile || "ha-links.json";
-  });
-
-  ipcMain.handle("get-ha-entities", () => getHaEntities(getHaClient()));
-
-  // Get all areas from Home Assistant
-  ipcMain.handle("get-ha-areas", () => getHaAreas(getHaClient()));
 }
 
 // Extracted (taking haClient as a param rather than closing over a getter)
@@ -183,7 +152,6 @@ async function getHaAreas(haClient) {
 }
 
 module.exports = {
-  register,
   getHALinksPath,
   setupHAEventListeners,
   getPossibleStates,

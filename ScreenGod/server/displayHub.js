@@ -1,31 +1,22 @@
-const path = require("path");
-const roomRegistry = require("./roomRegistry.js");
-
-// Single place that knows how to reach every connected "control" or
-// "display" client, regardless of whether it's an Electron BrowserWindow
-// (talking over IPC) or a plain browser tab (talking over WebSocket). Both
-// ipc/mediaHandlers.js and server/localServer.js send through here instead
-// of touching a window or a socket directly, so an event sent by either
-// transport reaches every client on the other transport too.
+// Single place that knows how to reach every connected client of a room.
 //
-// PLAN.md Phase 2: every send is now scoped to a Room. The client sets live
-// on the Room itself (room.controlClients / room.displayClients) rather than
-// in module-level globals, and the Electron windows - which still belong to
-// exactly one room until Phase 3 - only receive events for the ACTIVE room.
-// Without that check, a clue sent to a background room would appear on the
-// on-site display of whichever room the operator machine is showing.
+// PLAN.md Phase 3: the Electron windows are now ordinary WebSocket clients
+// (loadURL + webShim.js), so this no longer special-cases them. Everything
+// that used to exist purely to bridge Electron IPC to WS - the window getters,
+// the "is this the active room?" gate, and the dual-payload media send - is
+// gone. Routing is now just "which room is this client in".
 
-let getElectronMainWindow = () => null;
-let getElectronSecondWindow = () => null;
-
-// Called once from main.js after the Electron windows are created.
-function configureElectronWindows({ getMainWindow, getSecondWindow }) {
-  getElectronMainWindow = getMainWindow;
-  getElectronSecondWindow = getSecondWindow;
+// A client on the SERVER PC itself, i.e. one of the Electron windows. Used for
+// the few things that must play out of the venue's own machine rather than a
+// remote operator's laptop - see toLocalControl().
+function isLocal(ws) {
+  return ws.isLocalClient === true;
 }
 
 // Called by localServer.js when a WS client identifies its role and room.
-function registerWsClient(ws, role, room) {
+function registerWsClient(ws, role, room, { local = false } = {}) {
+  ws.isLocalClient = local;
+
   const set =
     role === "display"
       ? room.displayClients
@@ -47,76 +38,64 @@ function sendEvent(ws, channel, data) {
   }
 }
 
-function isActive(room) {
-  return room && room.id === roomRegistry.getActiveRoom()?.id;
-}
-
-function resolve(room) {
-  return room || roomRegistry.getActiveRoom();
-}
-
-// Send an event to every display client of `room` (plus Electron's
-// secondWindow when that room is the active one).
+// Every display client of `room`, plus any control-panel previews mirroring it.
 function toDisplay(channel, data, room) {
-  const target = resolve(room);
-  if (!target) return;
-
-  if (isActive(target)) {
-    getElectronSecondWindow()?.webContents.send(channel, data);
-  }
-  target.displayClients.forEach((ws) => sendEvent(ws, channel, data));
-  // Previews mirror the guest display exactly, so they get the same events.
-  target.previewClients.forEach((ws) => sendEvent(ws, channel, data));
+  if (!room) return;
+  room.displayClients.forEach((ws) => sendEvent(ws, channel, data));
+  room.previewClients.forEach((ws) => sendEvent(ws, channel, data));
 }
 
-// Send an event to every control client of `room` (plus Electron's
-// mainWindow when that room is the active one).
+// Every control client of `room`.
 function toControl(channel, data, room) {
-  const target = resolve(room);
-  if (!target) return;
-
-  if (isActive(target)) {
-    getElectronMainWindow()?.webContents.send(channel, data);
-  }
-  target.controlClients.forEach((ws) => sendEvent(ws, channel, data));
+  if (!room) return;
+  room.controlClients.forEach((ws) => sendEvent(ws, channel, data));
 }
 
-// Media selection events (wallpaper/video) need a different payload per
-// transport: Electron windows expect an absolute filesystem path, WS clients
-// need a "/media/<roomId>/..." URL served by localServer.js. `relativePath`
-// is the path as stored in the room's config.json (relative to the room
-// folder).
-function sendMediaToDisplay(channel, relativePath, room) {
-  const target = resolve(room);
-  if (!target) return;
-
-  const normalized = relativePath.replace(/\\/g, "/");
-
-  if (isActive(target)) {
-    getElectronSecondWindow()?.webContents.send(
-      channel,
-      path.join(target.folderPath, relativePath)
-    );
-  }
-
-  const webUrl = `/media/${target.id}/${normalized}`;
-  target.displayClients.forEach((ws) => sendEvent(ws, channel, webUrl));
-  target.previewClients.forEach((ws) => sendEvent(ws, channel, webUrl));
-}
-
-// Send an event to EVERY client of `room` - control and display alike.
-// Used for the room clock, which both sides render (server/roomTimer.js).
+// Every client of `room`, control and display alike. Used for the room clock,
+// which both sides render (server/roomTimer.js).
 function toRoom(channel, data, room) {
   toDisplay(channel, data, room);
   toControl(channel, data, room);
 }
 
+// Control clients running ON THE SERVER PC only.
+//
+// Ambient music and sound effects play through whichever machine's control
+// panel is open, and that machine is wired to the venue's speakers. Sending
+// them to every control client would make a remote operator's laptop start
+// playing the room's audio - flagged as a deliberate gap since Phase 1 and
+// still not the right behaviour. Phase 4/5 has to decide where room audio
+// actually belongs (most likely the in-room display client); until then this
+// keeps the existing behaviour exactly.
+function toLocalControl(channel, data, room) {
+  if (!room) return;
+  room.controlClients.forEach((ws) => {
+    if (isLocal(ws)) sendEvent(ws, channel, data);
+  });
+}
+
+// Media selection events carry a URL the client can load. `relativePath` is the
+// path as stored in the room's config.json (relative to the room folder).
+function sendMediaToDisplay(channel, relativePath, room) {
+  if (!room) return;
+  const normalized = String(relativePath).replace(/\\/g, "/");
+  toDisplay(channel, `/media/${room.id}/${normalized}`, room);
+}
+
+// Same, but for control clients (e.g. the file-name label next to a picker).
+function sendMediaToLocalControl(channel, relativePath, room) {
+  if (!room) return;
+  const normalized = String(relativePath).replace(/\\/g, "/");
+  toLocalControl(channel, `/media/${room.id}/${normalized}`, room);
+}
+
 module.exports = {
-  toRoom,
-  configureElectronWindows,
   registerWsClient,
   toDisplay,
   toControl,
+  toRoom,
+  toLocalControl,
   sendMediaToDisplay,
+  sendMediaToLocalControl,
   sendEventToClient: sendEvent,
 };

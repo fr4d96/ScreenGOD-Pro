@@ -142,8 +142,15 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 ## Phase 3 — Full cutover to the web server
 
-- [ ] Electron's own windows switch from `loadFile()`+IPC to `loadURL('http://localhost:PORT/...')`+`webShim.js`, same as any other client.
-- [ ] `preload.js`/`ipcMain` retired in favor of the WS router exclusively.
+- [x] **Electron's own windows load from the local server** — `loadURL('http://localhost:PORT/index.html?room=<id>&local=1')` and `.../secondWindow.html?...`, plus the Home Assistant Linker window. Same URLs, same `webShim.js`, same WebSocket protocol as a LAN display or a remote browser. `startLocalServer()` now returns a `ready` promise and the windows are not pointed at anything until it resolves, since they depend on it for their pages.
+- [x] **`preload.js` deleted; no `ipcMain` anywhere.** The `register()` functions in `ipc/clueHandlers.js`, `ipc/mediaHandlers.js` and `ipc/haHandlers.js` are gone; those files now hold only the shared logic the WS router calls (`getContainers`, `resolveMediaConfig`, the HA helpers). `menu.js`'s eight direct `webContents.send()` calls go through `displayHub` instead.
+- [x] **`displayHub` lost all its Electron special-casing** — the window getters, the "is this the active room?" gate, and the dual-payload media send existed only to bridge IPC to WS. Routing is now just "which room is this client in".
+- [x] **New `local=1` client flag.** Ambient music/sound must play from the machine wired to the venue's speakers, not a remote operator's laptop — a gap flagged since Phase 1. Once Electron's window became "just another control client" that distinction was no longer expressible, so clients on the server PC now declare `local=1` and `displayHub.toLocalControl()` targets only them. This preserves the existing behaviour exactly; Phase 4/5 still has to decide where room audio really belongs (most likely the in-room display client).
+- Dead code removed on the way: `homeAssistantClient`'s `ha-event`/`ha-trigger` renderer sends (nothing listened to them), the `get-server-origin` IPC channel (pages are served over HTTP now, so `location.origin` works), and `virtualscreen.js`'s `file://` branch.
+
+**Verified:** the app starts with all three Electron surfaces connecting as WebSocket clients — `role: control, room: pirate-ship, local`, `role: display, ..., local`, and the control panel's `role: preview`. The window title reads "Screen Human - Pirate Ship - pirate-clues", and both windows render correctly with the "← Rooms" bar now visible in Electron too. **Driving the room from a plain browser tab updated both Electron windows live** (timer 60:00 → 50:51, clue text on the guest display and in the control panel's preview), which is the whole point of the phase: Electron has no privileged path any more.
+
+**Not end-to-end tested:** `toLocalControl` routing (music/sound/save-clues-request) is only triggered by native menu actions, which cannot be driven from here. The `local` flag is confirmed in the connection log; the routing itself is verified by construction only.
 
 ## Phase 4 — LAN display rollout
 
@@ -325,3 +332,14 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - Reserved names get their own error text on purpose - "Con" reporting the same "does not produce a usable room id" as "!!!" tells the operator nothing about why a perfectly sensible room name was refused.
 - The friendly `"good"` -> `good.json` behaviour is preserved by appending the extension *before* validating, not after.
 - ENAMETOOLONG can no longer occur: the name is rejected by validation before it ever reaches the filesystem, so that path is now unreachable rather than merely handled.
+
+### 2026-08-30 — Claude Code session (Phase 3)
+**Done:** Full cutover to the web server. Electron's windows (and the HA Linker) now load their pages from the local HTTP server with `?room=<id>&local=1` and talk over the same WebSocket as every other client; `preload.js` is deleted and there is no `ipcMain` left in the app. See the ticked Phase 3 section above for the detail and what was verified.
+**Next:** Phase 4 — LAN display rollout. Read BREAK-TEST-FINDINGS.md first: control-role authentication and the upload endpoint's dependency on it are the blockers.
+**Notes:**
+- **The `local=1` flag is the one genuinely new concept**, and it exists because Phase 3 destroyed the old way of saying "only the machine in the venue". Ambient audio plays through whichever control panel is open; before this, "Electron only" meant that implicitly. Do not delete the flag without deciding where room audio belongs - that decision is still owed from Phase 1.
+- `startLocalServer()` returns `{ ready, origin, ... }` now. The windows MUST wait on `ready`: they load their pages from that server, so creating them first would race the `listen()`.
+- The `ipc/` folder no longer contains IPC. Its three files are shared logic for the WS router (`getContainers`, `resolveMediaConfig`, HA helpers) and the name is now misleading - worth folding into `server/` or a `lib/` in a later tidy, but not worth the churn mid-phase.
+- `displayHub` got substantially simpler rather than more complex, which is the sign the phase was worth doing: the window getters, the active-room gate and the dual-payload media send all existed purely to bridge two transports.
+- Electron's DevTools logs an "unsafe-eval" CSP warning on these pages now that they are served over HTTP. It comes from the DevTools frontend, is dev-only, and does not appear in a packaged build.
+- **Everything is still bound to `127.0.0.1` with no authentication.** Phase 3 changed the transport, not the exposure.

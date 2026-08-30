@@ -24,6 +24,11 @@ SAVING CHANGES
 
 const roomRegistry = require("./server/roomRegistry.js");
 
+// PLAN.md Phase 3: the Electron windows are ordinary WebSocket clients now, so
+// menu actions reach them through displayHub like any other client instead of
+// via mainWindow.webContents.send().
+const activeRoom = () => roomRegistry.getActiveRoom();
+
 // PLAN.md Phase 2: every menu action operates on the ACTIVE room's folder.
 // Resolved per call (never cached) so switching rooms takes effect
 // immediately - a cached folder would silently write one room's imported
@@ -31,6 +36,10 @@ const roomRegistry = require("./server/roomRegistry.js");
 const getDataFolderPath = () => roomRegistry.getActiveRoom().folderPath;
 
 let haLinkerWindow = null;
+
+// Set by createMenu() - the local server's origin, so menu-opened windows load
+// their pages the same way the main windows do (PLAN.md Phase 3).
+let serverOrigin = null;
 
 function createHALinkerWindow() {
   // Don't create multiple windows
@@ -47,7 +56,8 @@ function createHALinkerWindow() {
     maximizable: false,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      // No preload - webShim.js sets the APIs up over the WebSocket, same as
+      // every other client.
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -55,7 +65,11 @@ function createHALinkerWindow() {
     backgroundColor: "#667eea",
   });
 
-  haLinkerWindow.loadFile("haAutomiser.html");
+  // HA links are per-room, so the linker has to say which room it is editing.
+  const room = activeRoom();
+  haLinkerWindow.loadURL(
+    `${serverOrigin}/haAutomiser.html?room=${encodeURIComponent(room.id)}&local=1`
+  );
 
   // Clean up reference when window is closed
   haLinkerWindow.on("closed", () => {
@@ -64,7 +78,8 @@ function createHALinkerWindow() {
 }
 
 // Add a media dropdown : wallpaper, music, sound and video button
-const createMenu = (mainWindow, secondWindow) => {
+const createMenu = (mainWindow, secondWindow, origin) => {
+  serverOrigin = origin;
   const menuTemplate = [
     {
       label: "New File",
@@ -92,13 +107,10 @@ const createMenu = (mainWindow, secondWindow) => {
                 fileManager.updateConfig("lastOpenedFile", relativePath);
 
                 mainWindow.setTitle(
-                  `Screen Human - ${path.parse(relativePath).name}`
+                  `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
                 );
 
-                mainWindow.webContents.send(
-                  "load-file-after-reload",
-                  relativePath
-                );
+                displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
               } catch (err) {
                 console.error("Failed to create blank file:", err);
               }
@@ -124,10 +136,10 @@ const createMenu = (mainWindow, secondWindow) => {
             fileManager.updateConfig("lastOpenedFile", relativePath);
 
             mainWindow.setTitle(
-              `Screen Human - ${path.parse(relativePath).name}`
+              `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
             );
 
-            mainWindow.webContents.send("load-file-after-reload", relativePath);
+            displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
           }
         } catch (err) {
           console.error("Failed to open file:", err);
@@ -138,7 +150,9 @@ const createMenu = (mainWindow, secondWindow) => {
       label: "Save",
       accelerator: "Ctrl+S", // ✅ Add keyboard shortcut
       click() {
-        mainWindow.webContents.send("save-clues-request"); // ✅ Send request to renderer
+        // Only the local control panel holds unsaved clue edits worth saving
+        // from this menu; a remote operator saves from their own page.
+        displayHub.toLocalControl("save-clues-request", null, activeRoom());
         // Reset label back to "Save" after 1 second
       },
     },
@@ -165,10 +179,7 @@ const createMenu = (mainWindow, secondWindow) => {
                 roomRegistry.getActiveRoom()
               );
 
-              console.log(
-                "Wallpaper updated to:",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              console.log("Wallpaper updated to:", relativePath);
             }
           },
         },
@@ -182,10 +193,9 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("music", relativePath);
-              mainWindow.webContents.send(
-                "music-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              // Ambient audio plays out of the machine wired to the venue's
+              // speakers - the server PC - not a remote operator's laptop.
+              displayHub.sendMediaToLocalControl("music-selected", relativePath, activeRoom());
               console.log("Music set to:", relativePath);
             }
           },
@@ -200,10 +210,7 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("sound", relativePath);
-              mainWindow.webContents.send(
-                "sound-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              displayHub.sendMediaToLocalControl("sound-selected", relativePath, activeRoom());
               console.log("Sound set to:", relativePath);
             }
           },
@@ -218,11 +225,8 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("video", relativePath);
-              // Control panel just updates a file-name label - Electron only.
-              mainWindow.webContents.send(
-                "video-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              // Control panel just updates a file-name label.
+              displayHub.sendMediaToLocalControl("video-selected", relativePath, activeRoom());
               // Guest display actually plays the video - needs every client.
               displayHub.sendMediaToDisplay(
                 "video-selected",
@@ -253,10 +257,7 @@ const createMenu = (mainWindow, secondWindow) => {
               fileManager.loadTranslationFile(relativePath);
 
             if (translationData) {
-              mainWindow.webContents.send(
-                "translation-loaded",
-                translationData
-              );
+              displayHub.toControl("translation-loaded", translationData, activeRoom());
             }
           },
         },
@@ -264,7 +265,7 @@ const createMenu = (mainWindow, secondWindow) => {
           label: "Remove translation",
           click() {
             const translationData = null;
-            mainWindow.webContents.send("translation-loaded", translationData);
+            displayHub.toControl("translation-loaded", translationData, activeRoom());
           },
         },
       ],

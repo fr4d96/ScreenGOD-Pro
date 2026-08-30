@@ -627,8 +627,15 @@ function startLocalServer({ port, appRootPath, getHaClient }) {
       return;
     }
 
-    displayHub.registerWsClient(ws, role, room);
-    console.log(`[localServer] WS client connected (role: ${role}, room: ${room.id})`);
+    // Clients on the server PC itself (the Electron windows) declare local=1,
+    // so venue audio can stay targeted at that machine - see
+    // displayHub.toLocalControl().
+    const local = url.searchParams.get("local") === "1";
+
+    displayHub.registerWsClient(ws, role, room, { local });
+    console.log(
+      `[localServer] WS client connected (role: ${role}, room: ${room.id}${local ? ", local" : ""})`
+    );
 
     // Hand the newcomer the room's real state straight away, so a page opened
     // mid-game shows the running clock and the clue already on the display
@@ -686,13 +693,22 @@ function startLocalServer({ port, appRootPath, getHaClient }) {
     });
   });
 
-  // Bind explicitly to loopback only - Phase 2 still has no authentication,
-  // so this must not be reachable from the LAN yet (see PLAN.md Phase 4).
-  httpServer.listen(port, "127.0.0.1", () => {
-    console.log(`[localServer] Listening on http://localhost:${port}`);
+  // Bind explicitly to loopback only - still no authentication, so this must
+  // not be reachable from the LAN yet (see PLAN.md Phase 4).
+  //
+  // PLAN.md Phase 3: the Electron windows now load their pages FROM this
+  // server, so they must not be created until it is actually listening.
+  const ready = new Promise((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(port, "127.0.0.1", () => {
+      console.log(`[localServer] Listening on http://localhost:${port}`);
+      resolve();
+    });
   });
 
   return {
+    ready,
+    origin: `http://localhost:${port}`,
     httpServer,
     wss,
     stop: () =>

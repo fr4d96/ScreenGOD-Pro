@@ -30,6 +30,8 @@ class HomeAssistantClient extends EventEmitter {
     return this.authenticated;
   }
 
+  // Retained for compatibility; nothing consumes it since PLAN.md Phase 3
+  // removed the dead 'ha-event'/'ha-trigger' renderer sends.
   setMainWindow(window) {
     this.mainWindow = window;
   }
@@ -132,9 +134,6 @@ class HomeAssistantClient extends EventEmitter {
     this.emit('event', event);
 
     // Send event to renderer process
-    if (this.mainWindow && this.mainWindow.webContents) {
-      this.mainWindow.webContents.send('ha-event', event);
-    }
 
     // Trigger action if it matches certain criteria
     if (event.event_type === 'call_service' || 
@@ -145,9 +144,6 @@ class HomeAssistantClient extends EventEmitter {
 
   triggerAction(event) {
     console.log('Triggering action from event:', event);
-    if (this.mainWindow && this.mainWindow.webContents) {
-      this.mainWindow.webContents.send('ha-trigger', event);
-    }
   }
 
   send(message) {

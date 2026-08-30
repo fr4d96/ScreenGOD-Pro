@@ -1,19 +1,19 @@
 // Loaded as the FIRST <script> in index.html and secondWindow.html.
 //
-// Always defines window.mediaUrl(). Additionally, only when there's no
-// Electron preload present (i.e. this page was opened in a plain browser
-// tab rather than inside an Electron BrowserWindow), rebuilds
-// window.clueAPI / window.electronAPI / window.mediaAPI backed by a
-// WebSocket to server/localServer.js instead of Electron's ipcRenderer, so
-// every other renderer script (clues.js, media.js, timer.js, secondWindow.js,
-// popup.js) works completely unchanged regardless of which transport is
-// actually in use.
+// Defines window.mediaUrl(), then builds window.clueAPI / window.electronAPI /
+// window.mediaAPI on top of a WebSocket to server/localServer.js, so every
+// other renderer script (clues.js, media.js, timer.js, secondWindow.js,
+// popup.js) works unchanged.
 //
-// See PLAN.md ("Phase 1") for the WS envelope shape and channel inventory.
+// PLAN.md Phase 3: this is now the ONLY transport. preload.js is gone and
+// Electron's own windows load these pages over HTTP like any other client, so
+// the API objects below are what every renderer gets, everywhere.
+//
+// See PLAN.md for the WS envelope shape and channel inventory.
 
-// Builds a URL for a data-folder-relative path. `dataFolderBase` is
-// whatever getDataFolderPath()/mediaAPI resolved to: an absolute
-// filesystem path in Electron, or the string "/media" under this shim.
+// Builds a URL for a room-folder-relative path. `dataFolderBase` is whatever
+// getDataFolderPath() resolved to - now always "/media/<roomId>". The file://
+// branch is a leftover from the Electron-IPC era and no longer reachable.
 window.mediaUrl = function (dataFolderBase, relativePath) {
   if (!relativePath) return "";
   const normalizedRel = String(relativePath).replace(/\\/g, "/");
@@ -25,7 +25,8 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
 (function () {
   if (window.clueAPI) {
-    // Running inside Electron with preload.js already active - nothing to do.
+    // Nothing should define these before us now that preload.js is retired.
+    // Kept as a cheap guard against double-loading this script.
     return;
   }
 
@@ -43,9 +44,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   const roomId = new URLSearchParams(location.search).get("room");
   const roomParam = roomId ? `&room=${encodeURIComponent(roomId)}` : "";
 
+  // The Electron windows load with local=1: they run on the server PC, which is
+  // the machine wired to the venue's speakers.
+  const isLocalClient = new URLSearchParams(location.search).get("local") === "1";
+  const localParam = isLocalClient ? "&local=1" : "";
+
   window.currentRoomId = roomId || null;
 
-  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}`);
+  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
 
   let nextId = 0;
   const pending = new Map();

@@ -5,16 +5,12 @@ const {
   BrowserWindow,
   screen,
   Menu,
-  ipcMain,
   powerMonitor,
 } = require("electron");
 const path = require("path");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
-const clueHandlers = require("./ipc/clueHandlers.js");
-const mediaHandlers = require("./ipc/mediaHandlers.js");
-const haHandlers = require("./ipc/haHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
@@ -54,12 +50,25 @@ let localServer;
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
-clueHandlers.register(ipcMain);
-mediaHandlers.register(ipcMain, {
-  getMainWindow: () => mainWindow,
-  getSecondWindow: () => secondWindow,
-});
-haHandlers.register(ipcMain, { getHaClient: () => haClient });
+// No preload: the windows load their pages over HTTP now, so webShim.js sets up
+// window.clueAPI/electronAPI/mediaAPI over the WebSocket exactly as it does for
+// any browser client.
+const WEB_PREFERENCES = {
+  contextIsolation: true,
+  nodeIntegration: false,
+};
+
+// Points both windows at the active room's pages on the local server.
+// Re-navigating (rather than reloading) is what makes an active-room switch
+// take effect: the room is in the URL now.
+function loadRoomIntoWindows() {
+  const room = roomRegistry.getActiveRoom();
+  const query = `?room=${encodeURIComponent(room.id)}&local=1`;
+
+  mainWindow?.loadURL(`${localServer.origin}/index.html${query}`);
+  secondWindow?.loadURL(`${localServer.origin}/secondWindow.html${query}`);
+  applyWindowTitle();
+}
 
 // The window title names the active room, so it has to be rebuilt whenever
 // that changes - not just at startup.
@@ -194,12 +203,9 @@ app.whenReady().then(() => {
       console.error("Failed to connect to Home Assistant:", error);
     });
 
-  // The renderer loads its pages from disk (file://), so it cannot derive the
-  // local server's address itself - the display preview iframe needs it.
-  ipcMain.handle("get-server-origin", () => `http://localhost:${LOCAL_SERVER_PORT}`);
-
-  // Phase 1: local HTTP+WS server (see PLAN.md) - additive, runs alongside
-  // the Electron windows below, not instead of them.
+  // PLAN.md Phase 3: the local HTTP+WS server is no longer "additive" - it now
+  // serves the Electron windows their pages too, so nothing below may load
+  // until it is actually listening.
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
     appRootPath: __dirname,
@@ -220,26 +226,17 @@ app.whenReady().then(() => {
     ? {
         width: screenWidth,
         height: screenHeight,
-        webPreferences: {
-          preload: path.join(__dirname, "preload.js"), // Add preload script
-          contextIsolation: true, // Keeps it secure
-          nodeIntegration: false, // Allows using Node.js in the renderer
-        },
+        webPreferences: WEB_PREFERENCES,
       }
     : {
         x: Math.floor(screenWidth / 2),
         y: 0,
         width: Math.floor(screenWidth / 2),
         height: screenHeight,
-        webPreferences: {
-          preload: path.join(__dirname, "preload.js"),
-          contextIsolation: true,
-          nodeIntegration: false,
-        },
+        webPreferences: WEB_PREFERENCES,
       };
 
   mainWindow = new BrowserWindow(mainWindowOptions);
-  haClient.setMainWindow(mainWindow);
 
   // Makes sure the room and file name are in the window title
   applyWindowTitle();
@@ -256,10 +253,7 @@ app.whenReady().then(() => {
         fullscreen: true,
         alwaysOnTop: true,
         skipTaskbar: true,
-        webPreferences: {
-          //backgroundThrottling: false,
-          preload: path.join(__dirname, "preload.js"),
-        },
+        webPreferences: WEB_PREFERENCES,
       }
     : {
         width: 800,
@@ -267,35 +261,28 @@ app.whenReady().then(() => {
         frame: true,
         // alwaysOnTop: true,
         skipTaskbar: false,
-        webPreferences: {
-          //backgroundThrottling: false,
-          preload: path.join(__dirname, "preload.js"),
-        },
+        webPreferences: WEB_PREFERENCES,
       };
 
   secondWindow = new BrowserWindow(secondWindowOptions);
 
-  mainWindow.loadFile(path.join(__dirname, "index.html")); // Correct path
-  secondWindow.loadFile("secondWindow.html");
+  // PLAN.md Phase 3: these are now ordinary clients of the local server, exactly
+  // like a LAN display PC or a remote operator's browser - same URLs, same
+  // webShim.js, same WebSocket protocol. `local=1` marks them as running on the
+  // server PC (see displayHub.toLocalControl).
+  //
+  // The did-finish-load state push that used to live here is gone: every WS
+  // client is handed the room's live clock and clue on connect, and these
+  // windows are now WS clients.
+  localServer.ready
+    .then(() => {
+      loadRoomIntoWindows();
+    })
+    .catch((error) => {
+      console.error("Local server failed to start - windows cannot load:", error);
+    });
 
-  // The room owns the clock and the clue state, so push the current values
-  // once each window's renderer is ready. WS clients get this on connect
-  // (server/localServer.js); the Electron windows have no such moment, and
-  // without it a reloaded window would sit at a blank 60:00 while the room
-  // is actually mid-game.
-  mainWindow.webContents.on("did-finish-load", () => {
-    const room = roomRegistry.getActiveRoom();
-    mainWindow.webContents.send("update-timer", room.timerPayload());
-    mainWindow.webContents.send("clue-state", room.gameState);
-  });
-
-  secondWindow.webContents.on("did-finish-load", () => {
-    const room = roomRegistry.getActiveRoom();
-    secondWindow.webContents.send("update-timer", room.timerPayload());
-    secondWindow.webContents.send("display-clue", room.gameState.clue);
-  });
-
-  const menu = createMenu(mainWindow, secondWindow);
+  const menu = createMenu(mainWindow, secondWindow, localServer.origin);
   Menu.setApplicationMenu(menu); // Set the custom menu
 
   if (isDev) {
@@ -306,18 +293,12 @@ app.whenReady().then(() => {
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
   lifecycleLogger.watchWindow(secondWindow, "secondWindow");
 
-  // Switching the active room has to actually re-point this machine's windows.
-  // displayHub starts routing the new room's events immediately, but the
-  // renderers still hold the OLD room's clue list, media config and timer -
-  // and if the new room is idle, nothing would ever arrive to correct them, so
-  // the window would sit on the old room indefinitely. Reloading re-runs every
-  // load-time fetch against the new active room, and the did-finish-load hook
-  // above then pushes it the room's live clock and clue.
+  // Switching the active room re-points this machine's windows. In Phase 2 this
+  // was a reload, because the room was implicit; now the room is in the URL, so
+  // it is a straight re-navigation to the new room's pages.
   roomRegistry.onActiveRoomChange((room) => {
-    console.log(`[rooms] Active room is now "${room.id}" - reloading local windows`);
-    applyWindowTitle();
-    mainWindow?.webContents.reload();
-    secondWindow?.webContents.reload();
+    console.log(`[rooms] Active room is now "${room.id}" - re-pointing local windows`);
+    loadRoomIntoWindows();
   });
 
   mainWindow.on("closed", () => {

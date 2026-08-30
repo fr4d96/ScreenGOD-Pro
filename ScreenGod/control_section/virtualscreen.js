@@ -20,17 +20,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   const iframe = document.getElementById("display-preview");
   if (!wrap || !iframe) return;
 
-  // Inside Electron this page is loaded from disk (file://), so a relative
-  // URL would not reach the local server - ask the main process for its origin.
-  let origin = location.origin;
-  if (location.protocol === "file:") {
-    try {
-      origin = await window.electronAPI.getServerOrigin();
-    } catch (err) {
-      console.error("Could not resolve the local server origin:", err);
-      return;
-    }
-  }
+  // PLAN.md Phase 3: every client - including Electron's own windows - loads
+  // these pages from the local server, so the origin is simply where this page
+  // came from. (This used to need an IPC round-trip because Electron loaded
+  // index.html from disk over file://.)
+  const origin = location.origin;
 
   // `preview=1` makes the embedded page connect as a preview client: it
   // receives everything a display does, stays silent, and is not counted as a

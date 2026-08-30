@@ -1,7 +1,10 @@
 // Shows a "back to Rooms" bar on the control page, plus which room this page
-// is driving. Deliberately inert inside Electron: there the page is loaded
-// from disk (file://), so "/rooms.html" would not resolve, and the native
-// menu bar already provides navigation.
+// is driving.
+//
+// PLAN.md Phase 3: every client now loads over HTTP, including Electron's own
+// windows, so this shows there too - which is what you want, since the room a
+// window is driving is no longer implicit. The protocol guard stays as a cheap
+// safety net for anything still opened from disk.
 (function () {
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
 
