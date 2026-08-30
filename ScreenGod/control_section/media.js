@@ -1,5 +1,10 @@
-let audioMusic = new Audio();
-let audioSound = new Audio();
+// Room audio (music + sound effects) plays on the DISPLAY client - the machine
+// in the room, wired to the TV and speakers. This panel only sends commands,
+// exactly as it already did for video. It holds no Audio objects: playing here
+// would put the room's audio wherever the operator happens to be sitting.
+function audioCommand(track, action, value) {
+  window.electronAPI.sendToSecondWindow("audio-control", { track, action, value });
+}
 
 // === Elements: Sliders ===
 const musicSlider = document.getElementById("volume-slider-music");
@@ -36,40 +41,37 @@ document.querySelectorAll(".tab").forEach((tab) => {
 
 // === Music Controls ===
 document.getElementById("play-btn-music").addEventListener("click", () => {
-  if (audioMusic.paused) {
-    audioMusic.play();
-    playBtnMusic.textContent = "⏸️"; // Pause icon
-  } else {
-    audioMusic.pause();
-    playBtnMusic.textContent = "▶️"; // Play icon
-  }
+  audioCommand("music", "toggle-play");
 });
 
 document.getElementById("mute-btn-music").addEventListener("click", () => {
-  audioMusic.muted = !audioMusic.muted;
-  muteBtnMusic.textContent = audioMusic.muted ? "🔈" : "🔇";
+  audioCommand("music", "toggle-mute");
 });
 
 document.getElementById("reset-btn-music").addEventListener("click", () => {
-  audioMusic.currentTime = 0;
-  audioMusic.pause();
-  playBtnMusic.textContent = "▶️"; // playing, show pause icon
+  audioCommand("music", "reset");
 });
 
 musicSlider.addEventListener("input", (e) => {
-  const volume = e.target.value;
-  audioMusic.volume = volume / 100;
+  audioCommand("music", "set-volume", parseInt(e.target.value, 10) / 100);
 });
 
 // === Sound Controls ===
 document.getElementById("play-btn-sound").addEventListener("click", () => {
-  audioSound.currentTime = 0; // Always restart sound effects
-  audioSound.play();
+  audioCommand("sound", "play"); // sound effects always restart
 });
 
 soundSlider.addEventListener("input", (e) => {
-  const volume = e.target.value;
-  audioSound.volume = volume / 100;
+  audioCommand("sound", "set-volume", parseInt(e.target.value, 10) / 100);
+});
+
+// The display reports what the audio is actually doing, so these buttons show
+// the room's real state instead of this panel's guess - which matters as soon
+// as a second operator is watching the same room.
+window.electronAPI.onFromMain("audio-state", ({ track, playing, muted } = {}) => {
+  if (track !== "music") return;
+  playBtnMusic.textContent = playing ? "⏸️" : "▶️";
+  muteBtnMusic.textContent = muted ? "🔈" : "🔇";
 });
 
 // === Video Controls ===
@@ -103,25 +105,14 @@ videoSlider.addEventListener("input", (e) => {
 async function loadMedia() {
   const mediaConfig = await window.mediaAPI.getMediaConfig();
 
+  // Labels only - the display loads and plays the actual audio.
   if (mediaConfig.music) {
-    audioMusic.src = mediaConfig.music;
-    audioMusic.loop = true; // Loop music continuously
     document.getElementById("file-label-music").textContent = getFileName(
       mediaConfig.music
     );
-
-    // Try to play music and set icon accordingly
-    try {
-      await audioMusic.play(); // Start playing immediately (async)
-      playBtnMusic.textContent = "⏸️"; // playing, show pause icon
-    } catch (err) {
-      // Autoplay might be blocked, so show play icon
-      playBtnMusic.textContent = "▶️";
-    }
   }
 
   if (mediaConfig.sound) {
-    audioSound.src = mediaConfig.sound;
     document.getElementById("file-label-sound").textContent = getFileName(
       mediaConfig.sound
     );
@@ -142,11 +133,8 @@ async function loadVolumeLevels(mediaConfig) {
   const soundVolume = mediaConfig.volume_sound;
   const videoVolume = mediaConfig.volume_video;
 
-  // Set audio/video volumes (values between 0 and 1)
-  audioMusic.volume = musicVolume / 100;
-  audioSound.volume = soundVolume / 100;
+  // Sliders only - volumes are applied on the display client.
 
-  // Set sliders to match
   musicSlider.value = musicVolume;
   soundSlider.value = soundVolume;
   videoSlider.value = videoVolume;
@@ -158,15 +146,15 @@ function getFileName(fullPath) {
 }
 
 // === Watch for media selection updates ===
+// Labels only. The same events reach the display client, which loads and plays
+// the file - see control_section/secondWindow.js.
 window.mediaAPI.onMusicSelected((fullPath) => {
-  audioMusic.src = fullPath;
   document.getElementById("file-label-music").textContent =
     getFileName(fullPath);
   playBtnMusic.textContent = "▶️";
 });
 
 window.mediaAPI.onSoundSelected((fullPath) => {
-  audioSound.src = fullPath;
   document.getElementById("file-label-sound").textContent =
     getFileName(fullPath);
 });

@@ -82,7 +82,15 @@ function sendMediaToDisplay(channel, relativePath, room) {
   toDisplay(channel, `/media/${room.id}/${normalized}`, room);
 }
 
-// Same, but for control clients (e.g. the file-name label next to a picker).
+// Media selection for every control client - used for the file-name labels
+// beside the pickers, which every operator should see.
+function sendMediaToControl(channel, relativePath, room) {
+  if (!room) return;
+  const normalized = String(relativePath).replace(/\\/g, "/");
+  toControl(channel, `/media/${room.id}/${normalized}`, room);
+}
+
+// Same, but restricted to the server PC (e.g. a label only it can act on).
 function sendMediaToLocalControl(channel, relativePath, room) {
   if (!room) return;
   const normalized = String(relativePath).replace(/\\/g, "/");
@@ -91,6 +99,7 @@ function sendMediaToLocalControl(channel, relativePath, room) {
 
 module.exports = {
   registerWsClient,
+  sendMediaToControl,
   toDisplay,
   toControl,
   toRoom,

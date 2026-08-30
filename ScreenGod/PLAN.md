@@ -381,3 +381,15 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - **Everything is still plain HTTP.** Fine on a private wired LAN; the reason Phase 5 must be a tailnet and not a port forward.
 - One shared passphrase covers display and control alike. If the venue ever wants display PCs to be less trusted than operators, per-role tokens are the next step - the plumbing (roles are already declared at connect time) is in place.
 - Testing note: bind `0.0.0.0` and hit the machine's own LAN address (`ipconfig getifaddr en0`) - `remoteAddress` is then genuinely non-loopback, so the auth path is really exercised. Testing via `localhost` silently takes the trusted path and proves nothing.
+
+### 2026-08-30 — Claude Code session (room audio moved to the display client)
+**Done:** Resolved the audio question that had been open since Phase 1 and deliberately preserved through Phase 3. **Flo's decision: room audio belongs to the display client** - the machine in the room wired to the TV and speakers (a Raspberry Pi in the venue setup), not the operator's control panel.
+
+Ambient music and sound effects now play on the display, following the pattern **video already used**: the control panel sends `audio-control` (`toggle-play`/`play`/`pause`/`reset`/`toggle-mute`/`set-volume`) and holds no `Audio` objects at all. `control_section/secondWindow.js` owns the playback, loads the room's audio from its media config, and echoes `audio-state` back so the control panel's play/mute buttons show the room's real state instead of guessing - which matters as soon as two operators watch the same room. `menu.js` now routes `music-selected`/`sound-selected` to the display for playback and to control clients only for the file-name label.
+
+**Verified:** moving the control panel's volume slider set the display's `audioMusic.volume` to 0.25; mute toggles alternate correctly (🔈/🔇) and match the display's real state; music loops; the control panel has no `Audio` objects left.
+
+**Notes:**
+- **A real bug found by verifying rather than assuming:** the control panel's embedded preview is also a display page, so it received `audio-control` too - it un-muted itself on a mute toggle and echoed `audio-state {muted:false}`, overwriting the real room's state on every control panel. A preview is a mirror: it now never reports state, and is re-muted after every command whatever the command said. Anything added to the display page from here on must ask "what does the preview copy of this do?".
+- `displayHub.sendMediaToLocalControl`/`toLocalControl` still exist but are now used only for `save-clues-request` (the native Save menu item, which lives on the server PC). The `local=1` flag introduced in Phase 3 is no longer carrying the audio decision - it is worth keeping, but its original justification is gone.
+- Autoplay: the display starts audio only on an explicit command, so browser autoplay policy is not in the way. On a kiosk Pi, launch Chromium with `--autoplay-policy=no-user-gesture-required` anyway, because the intro **video** does autoplay.

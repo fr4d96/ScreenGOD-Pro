@@ -193,9 +193,11 @@ const createMenu = (mainWindow, secondWindow, origin) => {
             );
             if (relativePath) {
               fileManager.updateConfig("music", relativePath);
-              // Ambient audio plays out of the machine wired to the venue's
-              // speakers - the server PC - not a remote operator's laptop.
-              displayHub.sendMediaToLocalControl("music-selected", relativePath, activeRoom());
+              // Room audio plays from the DISPLAY client - the machine in the
+              // room, wired to the TV/speakers (a Pi, in the venue setup).
+              // Control panels get the same event only to update their label.
+              displayHub.sendMediaToDisplay("music-selected", relativePath, activeRoom());
+              displayHub.sendMediaToControl("music-selected", relativePath, activeRoom());
               console.log("Music set to:", relativePath);
             }
           },
@@ -210,7 +212,8 @@ const createMenu = (mainWindow, secondWindow, origin) => {
             );
             if (relativePath) {
               fileManager.updateConfig("sound", relativePath);
-              displayHub.sendMediaToLocalControl("sound-selected", relativePath, activeRoom());
+              displayHub.sendMediaToDisplay("sound-selected", relativePath, activeRoom());
+              displayHub.sendMediaToControl("sound-selected", relativePath, activeRoom());
               console.log("Sound set to:", relativePath);
             }
           },
@@ -226,7 +229,7 @@ const createMenu = (mainWindow, secondWindow, origin) => {
             if (relativePath) {
               fileManager.updateConfig("video", relativePath);
               // Control panel just updates a file-name label.
-              displayHub.sendMediaToLocalControl("video-selected", relativePath, activeRoom());
+              displayHub.sendMediaToControl("video-selected", relativePath, activeRoom());
               // Guest display actually plays the video - needs every client.
               displayHub.sendMediaToDisplay(
                 "video-selected",
