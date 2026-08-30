@@ -15,6 +15,7 @@ const { startLocalServer } = require("./server/localServer.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
+const auth = require("./server/auth.js");
 
 // Diagnostics for the recurring unattended self-close. Started before
 // app.whenReady() so process-level events are covered from the very start.
@@ -38,6 +39,18 @@ const isDev = !app.isPackaged; // true if running with `electron .`
 const LOCAL_SERVER_PORT = process.env.LOCAL_SERVER_PORT
   ? parseInt(process.env.LOCAL_SERVER_PORT)
   : 4173;
+
+// PLAN.md Phase 4: where the server listens. Defaults to loopback; set
+// LOCAL_SERVER_HOST=0.0.0.0 to serve the LAN, which requires ACCESS_TOKEN -
+// server/auth.js refuses the unauthenticated combination outright.
+const LOCAL_SERVER_HOST = process.env.LOCAL_SERVER_HOST || "127.0.0.1";
+
+auth.configure({
+  accessToken: process.env.ACCESS_TOKEN,
+  // Requests from the server PC itself are trusted by default, so the Electron
+  // windows need no token. Set this to require it even there.
+  requireAuthOnLoopback: process.env.REQUIRE_AUTH_ON_LOOPBACK === "true",
+});
 
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
@@ -208,6 +221,7 @@ app.whenReady().then(() => {
   // until it is actually listening.
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
+    host: LOCAL_SERVER_HOST,
     appRootPath: __dirname,
     getHaClient: () => haClient,
   });

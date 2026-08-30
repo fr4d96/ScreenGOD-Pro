@@ -154,11 +154,37 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 ## Phase 4 — LAN display rollout
 
-> **Both P1 blockers from [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) are fixed** (path containment now realpath-based; timer commands validated). The remaining P2/P3 items there are still open, and this phase still requires the control-role authentication below before it ships.
+> All [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) defects are fixed, and the upload endpoint's blocker is closed by the authentication below.
 
-- [ ] Additional on-site PCs (browser/kiosk) point at `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`, replacing second-monitor cabling.
-- [ ] Server binds the LAN interface (not just localhost).
-- [ ] Add basic control-role authentication (shared token/passphrase minimum) — required before this phase ships, not optional. **This now also gates `POST /upload/<roomId>`**: unauthenticated on the LAN, that is a remote file-write on the venue's server PC. See [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md).
+**Built auth first, then the LAN bind, so the two can never exist apart.**
+
+- [x] **Shared-passphrase authentication** (`server/auth.js`), gating pages, the WebSocket **and** `POST /upload/<roomId>`. `ACCESS_TOKEN` in `.env`. A sign-in page (`login.html`) sets a long-lived `HttpOnly` cookie; the cookie carries a hash of the passphrase, not the passphrase, and is derived deterministically so a kiosk display stays signed in across a server restart.
+- [x] **The dangerous combination is impossible, not merely discouraged.** `auth.assertSafeToBind()` refuses to listen on any non-loopback host without a token, with an error that says how to fix it. Binding the LAN unauthenticated would expose room control *and* a remote file-write.
+- [x] **Server binds the LAN interface** — `LOCAL_SERVER_HOST` (default `127.0.0.1`; set `0.0.0.0` to serve the LAN).
+- [x] **Requests from the server PC are trusted by default**, so the Electron windows need no passphrase and Phase 3 behaviour is unchanged. `REQUIRE_AUTH_ON_LOOPBACK=true` turns that off.
+- [x] **Kiosk-friendly sign-in for display PCs** — a display has no keyboard, so `?token=<passphrase>` on any URL authenticates it once, sets the cookie, then **redirects to strip the token from the address** so it stops travelling in links and logs.
+- [x] **On-site PCs point at their room's display URL** — the Rooms page now shows each room's `Display PC URL` with a Copy button, built from `location.origin` so opening the admin page from the LAN yields the LAN address rather than `localhost`.
+
+**Verified end to end** (bound to `0.0.0.0`, tested from this machine's real LAN address so requests were genuinely non-loopback):
+
+| | Result |
+|---|---|
+| LAN bind with no token | **Refused to start**, nothing listening, actionable error |
+| `GET /rooms.html` from LAN, no cookie | 302 → `/login.html?next=%2Frooms.html` |
+| `POST /upload/...` from LAN, no cookie | **401** — the blocker that gated this phase |
+| `/login.html` unauthenticated | 200 (must stay reachable) |
+| Wrong passphrase | back to login with an error, `next` preserved |
+| Correct passphrase | cookie set, redirected to the intended page |
+| `next=//evil.com` | ignored, falls back to `/rooms.html` (no open redirect) |
+| Kiosk `?token=` | 302 with cookie, token stripped from the URL; follow-up 200 |
+| WS from LAN: no cookie / wrong token | **closed 4401**, clients redirect to sign-in |
+| WS from LAN: cookie / valid `?token=` | allowed |
+| WS from loopback | allowed (trusted) |
+
+**Deliberate limitations, recorded rather than hidden:**
+- **One shared passphrase for everything** — the plan's stated minimum. There is no per-role or per-user credential: anyone who can open a display can also open a control page. Per-role tokens are the obvious next step if the venue ever wants display PCs to be less trusted than operators.
+- **Plain HTTP.** The passphrase and cookie cross the LAN in clear text. Acceptable on a private wired network; **not** acceptable over the internet, which is exactly why Phase 5 is a tailnet rather than port-forwarding.
+- **Trusting loopback** means anyone with a session on the server PC has full control without the passphrase. That is the venue's own machine, and it is what keeps the Electron windows working untouched.
 
 ## Phase 5 — Tailscale remote access
 
@@ -343,3 +369,15 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - `displayHub` got substantially simpler rather than more complex, which is the sign the phase was worth doing: the window getters, the active-room gate and the dual-payload media send all existed purely to bridge two transports.
 - Electron's DevTools logs an "unsafe-eval" CSP warning on these pages now that they are served over HTTP. It comes from the DevTools frontend, is dev-only, and does not appear in a packaged build.
 - **Everything is still bound to `127.0.0.1` with no authentication.** Phase 3 changed the transport, not the exposure.
+
+### 2026-08-30 — Claude Code session (Phase 4)
+**Done:** Phase 4 — shared-passphrase authentication, the LAN bind, and kiosk display URLs. Built **auth first, then the bind**, so the two never existed apart. See the ticked Phase 4 section above for the full verification table.
+**Next:** Phase 5 — Tailscale remote access. The two verifications it names (pulling the server's internet does not affect on-site operation; a remote control session cannot disturb an in-room display) are the point of the whole architecture, so do them properly rather than assuming.
+**Notes:**
+- **`auth.assertSafeToBind()` is the most important thing in this phase.** It makes "LAN-exposed with no password" a state the app cannot enter, rather than a mistake to avoid. Any future host/binding option must keep going through it.
+- The session cookie holds a **hash** of the passphrase, derived deterministically. Deliberate: a random server-side session id would be cleared on restart, and a kiosk display in a locked room must not need re-authenticating when the venue PC reboots. The trade-off is that the cookie is as good as the passphrase - which is already true of any shared-secret scheme.
+- **`?token=` redirects to strip itself** once the cookie is set. Without that, the passphrase would live forever in the kiosk's address bar, browser history and any screenshot of it.
+- Trusting loopback is what keeps the Electron windows working with no token plumbing. It also means anyone with a session on the server PC has full control - acceptable for a machine the venue physically controls, and switchable via `REQUIRE_AUTH_ON_LOOPBACK`.
+- **Everything is still plain HTTP.** Fine on a private wired LAN; the reason Phase 5 must be a tailnet and not a port forward.
+- One shared passphrase covers display and control alike. If the venue ever wants display PCs to be less trusted than operators, per-role tokens are the next step - the plumbing (roles are already declared at connect time) is in place.
+- Testing note: bind `0.0.0.0` and hit the machine's own LAN address (`ipconfig getifaddr en0`) - `remoteAddress` is then genuinely non-loopback, so the auth path is really exercised. Testing via `localhost` silently takes the trusted path and proves nothing.

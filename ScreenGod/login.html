@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Screen Human - Sign in</title>
+    <style>
+      :root {
+        --bg: #121111;
+        --panel: #1e1e1e;
+        --panel-2: #262626;
+        --border: #3a3a3a;
+        --text: #f2f2f2;
+        --muted: #9a9a9a;
+        --accent: #3b82f6;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Arial, Helvetica, sans-serif;
+        padding: 24px;
+      }
+      form {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 28px;
+        width: 100%;
+        max-width: 380px;
+      }
+      h1 { margin: 0 0 6px; font-size: 20px; }
+      p.sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+      label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+      input {
+        width: 100%;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 10px 12px;
+        border-radius: 4px;
+        font-size: 15px;
+      }
+      button {
+        width: 100%;
+        margin-top: 16px;
+        background: var(--accent);
+        border: 1px solid var(--accent);
+        color: #fff;
+        padding: 10px 14px;
+        border-radius: 4px;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      button:hover { filter: brightness(1.1); }
+      .error {
+        background: #2a1c1a;
+        border: 1px solid #7a3b34;
+        color: #ffb3a8;
+        padding: 9px 12px;
+        border-radius: 4px;
+        font-size: 13px;
+        margin-bottom: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <form method="POST" action="/login">
+      <h1>Screen Human</h1>
+      <p class="sub">
+        This server controls live escape rooms. Enter the access passphrase to
+        continue.
+      </p>
+
+      <div class="error" id="error" hidden>
+        That passphrase was not accepted.
+      </div>
+
+      <label for="token">Access passphrase</label>
+      <input type="password" id="token" name="token" autocomplete="current-password" autofocus />
+      <input type="hidden" id="next" name="next" value="/rooms.html" />
+
+      <button type="submit">Sign in</button>
+    </form>
+
+    <script>
+      // Carry the originally requested page through the sign-in, so an
+      // operator who opened a room's control page lands back on it.
+      const params = new URLSearchParams(location.search);
+      const next = params.get("next");
+      if (next && next.startsWith("/") && !next.startsWith("//")) {
+        document.getElementById("next").value = next;
+      }
+      if (params.get("error")) document.getElementById("error").hidden = false;
+    </script>
+  </body>
+</html>

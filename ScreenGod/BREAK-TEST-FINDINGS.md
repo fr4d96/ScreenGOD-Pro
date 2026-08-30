@@ -232,9 +232,9 @@ finished.
 
 ---
 
-## New: upload endpoint is a Phase 4 blocker
+## New: upload endpoint is a Phase 4 blocker  ✅ RESOLVED
 
-- [ ] Gated behind authentication before the LAN bind
+- [x] Gated behind authentication before the LAN bind (Phase 4, `server/auth.js`)
 
 `POST /upload/<roomId>` was added so media can be added from the admin page and
 the clue-image picker (a native file dialog cannot work for a remote operator —
@@ -244,6 +244,12 @@ While the server is bound to `127.0.0.1` this is harmless. **The moment Phase 4
 binds the LAN without authentication, it is an unauthenticated remote
 file-write on the venue's server PC** — strictly worse than the read bugs fixed
 above. It must ship behind the control-role auth that Phase 4 already requires.
+
+**Resolved in Phase 4.** The endpoint is behind the shared-passphrase gate, and
+`auth.assertSafeToBind()` makes the bad combination impossible: the server
+refuses to listen on any non-loopback host unless a token is configured.
+Verified from a real LAN address — `POST /upload/...` without a cookie returns
+**401**.
 
 Controls already in place (verified):
 

@@ -80,7 +80,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     }
   });
 
-  ws.addEventListener("close", () => {
+  ws.addEventListener("close", (event) => {
+    // 4401 is the server saying "authenticate first" (PLAN.md Phase 4). Send
+    // the operator to the login page rather than leaving a dead page that
+    // silently ignores every click.
+    if (event.code === 4401) {
+      const next = encodeURIComponent(location.pathname + location.search);
+      location.replace(`/login.html?next=${next}`);
+      return;
+    }
     console.warn("[webShim] WebSocket connection closed.");
   });
 

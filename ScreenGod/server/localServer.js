@@ -10,6 +10,7 @@ const haHandlers = require("../ipc/haHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const roomTimer = require("./roomTimer.js");
+const auth = require("./auth.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -50,6 +51,7 @@ const STATIC_ROOT_FILES = [
   "secondWindow.html",
   "haAutomiser.html",
   "rooms.html",
+  "login.html",
   "webShim.js",
 ];
 const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation"];
@@ -325,8 +327,69 @@ function serveFile(res, absolutePath) {
   });
 }
 
+function redirect(res, location, extraHeaders = {}) {
+  res.writeHead(302, { Location: location, ...extraHeaders });
+  res.end();
+}
+
+// POST /login with `token=<passphrase>` (form-encoded). On success the browser
+// gets the session cookie and is sent on to where it was headed.
+function handleLogin(req, res) {
+  let body = "";
+  let tooBig = false;
+
+  req.on("data", (chunk) => {
+    body += chunk;
+    if (body.length > 4096) {
+      tooBig = true;
+      req.destroy();
+    }
+  });
+
+  req.on("end", () => {
+    if (tooBig) return;
+
+    const form = new URLSearchParams(body);
+    const supplied = form.get("token");
+    // Only same-origin paths - never redirect to somewhere a caller supplied.
+    const next = form.get("next");
+    const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/rooms.html";
+
+    if (!auth.verifyToken(supplied)) {
+      return redirect(res, `/login.html?error=1&next=${encodeURIComponent(target)}`);
+    }
+
+    redirect(res, target, { "Set-Cookie": auth.sessionCookieHeader() });
+  });
+}
+
 function handleHttpRequest(req, res, { appRootPath }) {
   const urlPath = req.url || "/";
+  const url = new URL(urlPath, "http://localhost");
+
+  if (req.method === "POST" && url.pathname === "/login") return handleLogin(req, res);
+
+  // The login page itself must stay reachable while unauthenticated.
+  const isLoginAsset = url.pathname === "/login.html";
+
+  if (!isLoginAsset && !auth.isAuthorised(req, url)) {
+    // Uploads and other POSTs get a machine-readable refusal; a browser
+    // navigating gets the login page.
+    if (req.method === "POST") {
+      return sendJson(res, 401, { success: false, error: "Not authorised" });
+    }
+    return redirect(res, `/login.html?next=${encodeURIComponent(urlPath)}`);
+  }
+
+  // Authenticated via ?token= (a kiosk display URL): hand over a cookie and
+  // strip the token from the address so it stops travelling in links and logs.
+  if (auth.shouldIssueCookie(req, url)) {
+    url.searchParams.delete("token");
+    const query = url.searchParams.toString();
+    return redirect(res, `${url.pathname}${query ? `?${query}` : ""}`, {
+      "Set-Cookie": auth.sessionCookieHeader(),
+    });
+  }
 
   if (req.method === "POST") {
     if (urlPath.startsWith("/upload/")) return handleUpload(req, res, urlPath);
@@ -599,7 +662,7 @@ function buildEventHandlers() {
   };
 }
 
-function startLocalServer({ port, appRootPath, getHaClient }) {
+function startLocalServer({ port, host = "127.0.0.1", appRootPath, getHaClient }) {
   const invokeHandlers = buildInvokeHandlers({ getHaClient });
   const eventHandlers = buildEventHandlers();
 
@@ -611,6 +674,14 @@ function startLocalServer({ port, appRootPath, getHaClient }) {
 
   wss.on("connection", (ws, req) => {
     const url = new URL(req.url, "http://localhost");
+
+    // Same gate as HTTP. 4401 is a private close code the client recognises as
+    // "authenticate and try again" (see webShim.js).
+    if (!auth.isAuthorised(req, url)) {
+      console.warn("[localServer] Rejecting unauthorised WS client");
+      ws.close(4401, "Not authorised");
+      return;
+    }
     const requestedRole = url.searchParams.get("role");
     const role =
       requestedRole === "display"
@@ -693,21 +764,30 @@ function startLocalServer({ port, appRootPath, getHaClient }) {
     });
   });
 
-  // Bind explicitly to loopback only - still no authentication, so this must
-  // not be reachable from the LAN yet (see PLAN.md Phase 4).
+  // PLAN.md Phase 4: the host is configurable now, but binding beyond loopback
+  // without an access token is refused outright - that combination would put
+  // room control and a file-write endpoint on the network. See server/auth.js.
   //
-  // PLAN.md Phase 3: the Electron windows now load their pages FROM this
-  // server, so they must not be created until it is actually listening.
+  // PLAN.md Phase 3: the Electron windows load their pages FROM this server, so
+  // they must not be created until it is actually listening.
   const ready = new Promise((resolve, reject) => {
+    try {
+      auth.assertSafeToBind(host);
+    } catch (error) {
+      return reject(error);
+    }
+
     httpServer.once("error", reject);
-    httpServer.listen(port, "127.0.0.1", () => {
-      console.log(`[localServer] Listening on http://localhost:${port}`);
+    httpServer.listen(port, host, () => {
+      console.log(`[localServer] Listening on http://${host}:${port} - ${auth.describe(host)}`);
       resolve();
     });
   });
 
   return {
     ready,
+    // Always loopback: this is what the Electron windows load from, and they
+    // run on this machine. Binding 0.0.0.0 does not change that.
     origin: `http://localhost:${port}`,
     httpServer,
     wss,
