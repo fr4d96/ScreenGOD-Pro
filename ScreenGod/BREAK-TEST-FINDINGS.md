@@ -3,8 +3,9 @@
 Adversarial testing of the Phase 2 multi-room build (commit `9ed05a8`), driven
 directly against the WebSocket/HTTP server rather than through the UI.
 
-**Both P1 items are fixed** (2026-08-27, commit below); P2 and P3 remain open.
-Tick items off as they are done, and keep the
+**All P1, P2 and P3 items are fixed** (2026-08-27). What remains open is the
+upload endpoint's dependency on Phase 4 authentication, and the two deferred
+items, both recorded below. Tick items off as they are done, and keep the
 "What held up" section — it records what has already been proven so it does not
 get re-tested from scratch.
 
@@ -101,9 +102,9 @@ so the room can never hold a non-finite `totalSeconds`.
 
 ---
 
-## P2 — Filesystem errors leak absolute paths and break the response contract
+## P2 — Filesystem errors leak absolute paths and break the response contract  ✅ FIXED
 
-- [ ] Fixed
+- [x] Fixed — `safeFailure()` in `server/localServer.js`
 
 `create-clue-file` in `server/localServer.js` calls `fs.writeFileSync` with no
 try/catch and without ensuring the room folder exists.
@@ -119,36 +120,58 @@ Every other failure in that module returns `{success: false, error}`; these
 throw, so the reply is `ok: false` with a **filesystem path** in the message. A
 client checking `result.success` gets `undefined`.
 
-**Fix:** `target.ensureFolder()` before writing; wrap in try/catch; return
-`{success: false, error: "<short message>"}` without the path. Audit the other
-handlers for the same pattern.
+**Fixed by** `safeFailure(room, action, error)`: logs the full error
+server-side and returns `{success: false, error: "<action> failed (<errno>)"}`
+to the client. The errno is diagnostic without disclosing anything. Applied to
+`create-clue-file`, `assign-clue-file`, `create-room` (filesystem errors only —
+validation messages are written for the operator and stay verbatim) and
+`save-ha-links`. `create-clue-file` also calls `ensureFolder()` first.
+
+**Verified after the fix** against a deliberately read-only room folder: the
+client received `Creating the clue file failed (EACCES)` while the server log
+kept the full `EACCES: permission denied, open '/Users/.../locked.json'`. The
+ENAMETOOLONG case can no longer occur at all — the name is rejected by
+validation before it reaches the filesystem.
 
 ---
 
-## P3 — `create-clue-file ".."` creates a hidden file
+## P3 — `create-clue-file ".."` creates a hidden file  ✅ FIXED
 
-- [ ] Fixed
+- [x] Fixed — `sanitiseClueFileName()` in `server/localServer.js`
 
 The name check only rejects `/` and `\`. `".."` becomes `"...json"` — a valid
 filename that is **invisible to plain `ls`** (leading dot) — and is then
 assigned as the room's clue file.
 
-**Fix:** reject names that are `.`/`..`, start with a dot, or are not a plain
-`<name>.json`.
+**Fixed by** routing clue file names through the same `safeRoomFileName()`
+helper the upload endpoint uses, restricted to `.json`. `.` / `..` / hidden
+names / path-bearing names / reserved stems / overlong names are all refused.
+`assign-clue-file` now uses it too (it previously only checked for separators),
+and confirms the file exists via `containedRealPath()`.
+
+The friendly behaviour is kept: `"good"` still becomes `good.json`, because the
+extension is appended *before* validation.
+
+**Verified:** `..`, `.`, `.hidden`, `../escape`, `a/b`, `con` and a 300-char
+name are all rejected; `good` creates `good.json`.
 
 ---
 
-## P3 — Windows-reserved names are accepted as room ids
+## P3 — Windows-reserved names are accepted as room ids  ✅ FIXED
 
-- [ ] Fixed
+- [x] Fixed — `WINDOWS_RESERVED_NAME` in `server/room.js`
 
 `create-room "con"` produced `data/rooms/con/`. On Windows — which the venue
 runs — `CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9` and `LPT1`–`LPT9` are reserved
 device names and cannot be used as file or folder names.
 
-**Fix:** reject those ids (case-insensitively, with or without an extension) in
-`isValidRoomId()` in `server/room.js`, and apply the same check to clue file
-names.
+**Fixed by** a `WINDOWS_RESERVED_NAME` check in `isValidRoomId()`, with a
+distinct error from `createRoom()` — otherwise "Con" reports the same unhelpful
+"does not produce a usable room id" as "!!!" and nobody knows why a sensible
+name was refused. The same check applies to uploaded and clue file stems.
+
+**Verified:** `con`, `NUL`, `com1`, `Lpt9` are refused with *"is a reserved name
+on Windows - pick another"*; `Console` is correctly still allowed.
 
 ---
 

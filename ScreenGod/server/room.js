@@ -13,6 +13,11 @@ const path = require("path");
 
 const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 
+// Reserved device names on Windows - a folder called CON, NUL, COM1 etc simply
+// cannot be created there. The venue runs Windows, so a room named "Con" would
+// have worked on the dev Mac and failed on the machine that matters.
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 // A game is one hour, matching control_section/timer.js's `60 * 60` start
 // value. Used as the reference length for the admin page's progress bar -
 // a room that runs past this is in overtime and the bar overflows.
@@ -21,7 +26,10 @@ const ROOM_DURATION_SECONDS = 60 * 60;
 // Room ids become path segments (data/rooms/<id>/ and /media/<id>/...), so
 // they must never be able to escape the rooms folder.
 function isValidRoomId(id) {
-  return typeof id === "string" && id.length > 0 && id.length <= 64 && ROOM_ID_PATTERN.test(id);
+  if (typeof id !== "string" || id.length === 0 || id.length > 64) return false;
+  if (!ROOM_ID_PATTERN.test(id)) return false;
+  if (WINDOWS_RESERVED_NAME.test(id)) return false;
+  return true;
 }
 
 // Turns a human-typed room name ("Pirate Ship!") into a safe id ("pirate-ship").
@@ -289,4 +297,10 @@ class Room {
   }
 }
 
-module.exports = { Room, isValidRoomId, slugifyRoomId, ROOM_DURATION_SECONDS };
+module.exports = {
+  Room,
+  isValidRoomId,
+  slugifyRoomId,
+  ROOM_DURATION_SECONDS,
+  WINDOWS_RESERVED_NAME,
+};

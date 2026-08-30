@@ -158,10 +158,19 @@ function sendJson(res, statusCode, body) {
   res.end(payload);
 }
 
+// Never hand a raw fs error to a client: the message carries the absolute path
+// of the server's data folder, and these handlers are reachable from the LAN
+// once Phase 4 lands. The full error goes to the server log; the client gets
+// the errno, which is diagnostic without disclosing anything.
+function safeFailure(room, action, error) {
+  console.error(`[room:${room ? room.id : "?"}] ${action} failed:`, error);
+  return { success: false, error: `${action} failed (${error.code || "unexpected error"})` };
+}
+
 // Returns a safe bare filename, or null. Never returns anything with a
 // directory part - the result is always joined onto the room folder and then
 // re-checked with containedRealPath().
-function sanitiseUploadName(raw, room) {
+function safeRoomFileName(raw, room, allowedExtensions) {
   if (typeof raw !== "string") return null;
 
   const trimmed = raw.trim();
@@ -177,7 +186,7 @@ function sanitiseUploadName(raw, room) {
   if (/[\/\\\0]/.test(name)) return null;
 
   const ext = path.extname(name).toLowerCase();
-  if (!UPLOADABLE_EXTENSIONS.has(ext)) return null;
+  if (!allowedExtensions.has(ext)) return null;
 
   const stem = path.basename(name, path.extname(name));
   if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
@@ -189,6 +198,14 @@ function sanitiseUploadName(raw, room) {
 
   return name;
 }
+
+const sanitiseUploadName = (raw, room) => safeRoomFileName(raw, room, UPLOADABLE_EXTENSIONS);
+
+// Clue files are the same rules, restricted to .json. This is what stopped
+// `create-clue-file("..")` from producing a hidden file literally named
+// "...json" and assigning it as the room's clue file.
+const CLUE_FILE_EXTENSIONS = new Set([".json"]);
+const sanitiseClueFileName = (raw, room) => safeRoomFileName(raw, room, CLUE_FILE_EXTENSIONS);
 
 // "clue.png" -> "clue-2.png" -> "clue-3.png" ... used by the clue-image picker,
 // where an operator adding a second photo of the same name should not have to
@@ -366,8 +383,7 @@ function buildInvokeHandlers({ getHaClient }) {
         haHandlers.setupHAEventListeners(links, getHaClient(), room);
         return { success: true };
       } catch (error) {
-        console.error(`[room:${room.id}] Error saving HA links:`, error);
-        return { success: false, error: error.message };
+        return safeFailure(room, "Saving the Home Assistant links", error);
       }
     },
 
@@ -459,6 +475,9 @@ function buildInvokeHandlers({ getHaClient }) {
         const created = roomRegistry.createRoom(name);
         return { success: true, room: created.toJSON() };
       } catch (error) {
+        // Validation errors are written for the operator and are safe to show;
+        // anything with an errno came from the filesystem and is not.
+        if (error.code) return safeFailure(null, "Creating the room", error);
         return { success: false, error: error.message };
       }
     },
@@ -491,15 +510,18 @@ function buildInvokeHandlers({ getHaClient }) {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
 
-      // Must be a plain file name inside the room folder - never a path.
-      if (!fileName || fileName.includes("/") || fileName.includes("\\")) {
-        return { success: false, error: "Invalid clue file name" };
-      }
-      if (!fs.existsSync(path.join(target.folderPath, fileName))) {
-        return { success: false, error: `No such file in room folder: ${fileName}` };
+      const safe = sanitiseClueFileName(fileName, target);
+      if (!safe) return { success: false, error: "Invalid clue file name" };
+
+      if (!containedRealPath(target.folderPath, path.join(target.folderPath, safe))) {
+        return { success: false, error: `No such file in room folder: ${safe}` };
       }
 
-      target.updateConfig("lastOpenedFile", fileName);
+      try {
+        target.updateConfig("lastOpenedFile", safe);
+      } catch (error) {
+        return safeFailure(target, "Assigning the clue file", error);
+      }
       return { success: true, room: target.toJSON() };
     },
 
@@ -507,18 +529,29 @@ function buildInvokeHandlers({ getHaClient }) {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
 
-      if (!fileName || fileName.includes("/") || fileName.includes("\\")) {
-        return { success: false, error: "Invalid clue file name" };
-      }
+      // Append .json before validating, so "clues" stays a friendly input while
+      // ".." / "../x" / hidden names are still refused outright.
+      const withExtension =
+        typeof fileName === "string" && !fileName.toLowerCase().endsWith(".json")
+          ? `${fileName}.json`
+          : fileName;
 
-      const safeName = fileName.toLowerCase().endsWith(".json") ? fileName : `${fileName}.json`;
+      const safeName = sanitiseClueFileName(withExtension, target);
+      if (!safeName) return { success: false, error: "Invalid clue file name" };
+
       const fullPath = path.join(target.folderPath, safeName);
       if (fs.existsSync(fullPath)) {
         return { success: false, error: `${safeName} already exists` };
       }
 
-      fs.writeFileSync(fullPath, "[]", "utf8");
-      target.updateConfig("lastOpenedFile", safeName);
+      try {
+        target.ensureFolder();
+        fs.writeFileSync(fullPath, "[]", "utf8");
+        target.updateConfig("lastOpenedFile", safeName);
+      } catch (error) {
+        return safeFailure(target, "Creating the clue file", error);
+      }
+
       return { success: true, fileName: safeName, room: target.toJSON() };
     },
   };

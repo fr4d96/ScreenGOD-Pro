@@ -24,7 +24,7 @@ Phase 0/1 are additive and behavior-preserving — the app keeps working exactly
 
 ## Related documents
 
-- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). The two **P1** items (symlink escape in `/media/`, unvalidated `timer-command`) are **fixed**; one P2 and two P3 items remain open. Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
+- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). **All P1/P2/P3 items are fixed.** What remains is the upload endpoint's dependency on Phase 4 authentication, plus two deferred items (free-text room names, and clue text rendered with `innerHTML`). Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
 
 ## How to use this file
 
@@ -315,3 +315,13 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 - `delete-media` refuses to remove a file the room is using as its clue file, wallpaper, music, sound or video - that class of mistake is not recoverable from this UI.
 - Duplicate handling differs by entry point on purpose: the admin page asks before replacing; the clue picker auto-renames (`clue-photo-2.png`), because an operator adding a second photo should not be stopped to rename it.
 - **I reintroduced `alert()` in `webShim.js` and had to remove it** - the same mistake this file already warns about. Served pages now use `window.showRoomToast()`.
+
+### 2026-08-27 — Claude Code session (remaining findings fixed)
+**Done:** Closed the last P2 and both P3 items from BREAK-TEST-FINDINGS.md, which is now clear of open defects. (1) `safeFailure()` logs filesystem errors server-side and returns only `"<action> failed (<errno>)"` to the client, so no absolute paths escape and the `{success:false}` contract holds - applied to `create-clue-file`, `assign-clue-file`, `create-room` and `save-ha-links`. (2) Clue file names now go through the same `safeRoomFileName()` helper the upload endpoint uses, restricted to `.json`, killing the hidden `...json` case; `assign-clue-file` uses it too and confirms existence via `containedRealPath()`. (3) `isValidRoomId()` rejects Windows reserved device names with a distinct, explanatory error.
+**Next:** Phase 3.
+**Notes:**
+- **The upload work paid for these fixes.** `safeRoomFileName()` was written for uploads; the clue-file and room-id rules are the same rules, so the P3s collapsed into reusing it rather than writing three separate validators. Worth remembering: when the same kind of check appears twice, the second one is usually a refactor, not new code.
+- **`create-room` deliberately does NOT sanitise all errors.** Validation messages ("is a reserved name on Windows") are written for the operator and must reach them verbatim; only errors carrying an `errno` are filtered. Filtering everything would have made the reserved-name fix useless.
+- Reserved names get their own error text on purpose - "Con" reporting the same "does not produce a usable room id" as "!!!" tells the operator nothing about why a perfectly sensible room name was refused.
+- The friendly `"good"` -> `good.json` behaviour is preserved by appending the extension *before* validating, not after.
+- ENAMETOOLONG can no longer occur: the name is rejected by validation before it ever reaches the filesystem, so that path is now unreachable rather than merely handled.

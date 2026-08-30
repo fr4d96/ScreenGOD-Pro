@@ -1,6 +1,11 @@
 const fs = require("fs");
 const path = require("path");
-const { Room, isValidRoomId, slugifyRoomId } = require("./room.js");
+const {
+  Room,
+  isValidRoomId,
+  slugifyRoomId,
+  WINDOWS_RESERVED_NAME,
+} = require("./room.js");
 
 // PLAN.md Phase 2: owns the set of rooms and the data/rooms/<id>/ layout.
 //
@@ -242,6 +247,11 @@ function createRoom(name) {
 
   const id = slugifyRoomId(name);
   if (!isValidRoomId(id)) {
+    // Distinguish the reserved-name case, or "Con" reports the same unhelpful
+    // message as "!!!" and nobody knows why a sensible name was refused.
+    if (WINDOWS_RESERVED_NAME.test(id)) {
+      throw new Error(`"${name}" is a reserved name on Windows - pick another`);
+    }
     throw new Error(`"${name}" does not produce a usable room id`);
   }
   if (rooms.has(id)) {
