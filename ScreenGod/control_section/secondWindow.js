@@ -6,8 +6,22 @@ const secondVideo = document.getElementById("second-video");
 
 let endTextTimeout; // To track and cancel previous timeout
 
+// Stage 2 (LEADERBOARD_PLAN.md): the resting clock is the officialDuration
+// from config.json, not a hardcoded 60:00. The HTML ships 60:00 as an
+// optimistic default; this corrects it a few milliseconds later if the room is
+// configured to something else. Painted here rather than waiting for the
+// control panel's first `update-timer`, so a display window that starts (or
+// reloads) on its own still shows the right number instead of a stale 60:00.
+let hasReceivedTimerUpdate = false;
+window.gameSession.onDurationReady((seconds) => {
+  if (hasReceivedTimerUpdate) return;
+  document.getElementById("timer").textContent =
+    window.gameSession.formatDuration(seconds);
+});
+
 window.electronAPI.onFromMain("update-timer", ({ timeString, isRed }) => {
   const timer = document.getElementById("timer");
+  hasReceivedTimerUpdate = true;
   timer.textContent = timeString;
 
   if (isRed) {

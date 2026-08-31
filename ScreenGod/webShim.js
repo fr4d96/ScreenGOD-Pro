@@ -113,6 +113,21 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onDoToggleContainer: (callback) => on("do-toggle-container", callback),
   };
 
+  // Stage 2: the session / authoritative-clock channels, over WS. Mirrors
+  // preload.js exactly - see the three-place rule in LEADERBOARD_PLAN.md.
+  // Without this a browser control tab would run a game that never gets
+  // recorded, with no error anywhere.
+  window.sessionAPI = {
+    notifyGameStarted: () => send("game-started"),
+    notifyGameStopped: () => send("game-stopped"),
+    notifyTimerStarted: () => send("timer-started"),
+    notifyTimerResumed: () => send("timer-resumed"),
+    notifyTimerPaused: () => send("timer-paused"),
+    notifyTimerAdjusted: (deltaSeconds) => send("timer-adjusted", { deltaSeconds }),
+    getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
+    getActiveSession: () => invoke("get-active-session"),
+  };
+
   window.mediaAPI = {
     getMediaConfig: () => invoke("load-config"),
     onWallpaperSelected: (callback) => on("wallpaper-selected", callback),

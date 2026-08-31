@@ -9,6 +9,7 @@ const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
+const sessionHandlers = require("../ipc/sessionHandlers.js");
 const displayHub = require("./displayHub.js");
 
 // Phase 1: proves the HTTP+WebSocket transport works, running ALONGSIDE the
@@ -194,6 +195,11 @@ function buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService 
     "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
     "camera-ptz": async (id, action) => cameraHandlers.ptzCommand(cameraService(), id, action),
 
+    // Stage 2 session channels. Spread from ipc/sessionHandlers.js rather than
+    // reimplemented, so the WS transport and the Electron IPC transport cannot
+    // drift apart (the three-place rule, LEADERBOARD_PLAN.md).
+    ...sessionHandlers.invokeHandlers,
+
     "dialog:openImage": async () => {
       console.warn(
         "dialog:openImage was requested over the web transport - native file " +
@@ -217,6 +223,11 @@ function buildEventHandlers() {
     "to-second-window": ({ channel, data }) => displayHub.toDisplay(channel, data),
     "to-main-window": ({ channel, data }) => displayHub.toControl(channel, data),
     "send-clue": (clueObject) => displayHub.toDisplay("display-clue", clueObject),
+    // Stage 2: the six authoritative-clock notifications, shared verbatim with
+    // the Electron IPC path. `ctx` is unused by these - they are all
+    // fire-and-forget.
+    ...sessionHandlers.eventHandlers,
+
     "save-volumes": (volumes) => {
       const { volume_music, volume_sound, volume_video } = volumes;
       updateConfig("volume_music", volume_music);

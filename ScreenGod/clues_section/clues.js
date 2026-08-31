@@ -488,9 +488,17 @@ function formatTimePlayed(timerText) {
   const [minutes, seconds] = timeStr.replace("-", "").split(":").map(Number);
   const secondsLeft = minutes * 60 + seconds;
 
+  // The official duration, no longer hardcoded (LEADERBOARD_PLAN.md Stage 2).
+  // NOTE: this function is knowingly buggy - a `+1` press makes it report a
+  // negative time - and is deliberately NOT being fixed here. It feeds only
+  // the legacy data/history.txt line, which §30 says to keep writing during
+  // the transition. The leaderboard's completionSeconds is computed from real
+  // timestamps in the main process and never goes anywhere near this.
+  const officialDuration = window.gameSession.getOfficialDurationSeconds() ?? 60 * 60;
+
   let secondsPlayed = isNegative
-    ? 60 * 60 + secondsLeft
-    : 60 * 60 - secondsLeft;
+    ? officialDuration + secondsLeft
+    : officialDuration - secondsLeft;
 
   const playedMinutes = Math.floor(secondsPlayed / 60);
   const playedSeconds = secondsPlayed % 60;
@@ -514,6 +522,15 @@ function formatDate(d) {
 }
 
 function startGame() {
+  // Stage 2: tell the main process a game has been set up. This is
+  // `sessionCreatedAt`, NOT the start of the official clock - the countdown
+  // only begins when the intro video ends (timer.js:5-13). Sent first, before
+  // resetTimer() below, so the pause resetTimer() performs lands on the new
+  // session (where it is ignored, the countdown not having started) rather
+  // than on the previous one. Duplicate presses are guarded in the main
+  // process, not here: a second control client can press Start too.
+  window.gameSession.notifyGameStarted();
+
   startTimerAfterVideo = true;
   startTime = new Date();
   // ❌ Cancel 2-minute timeout if it was still running from stopGame
@@ -537,6 +554,13 @@ function startGame() {
 }
 
 function stopGame() {
+  // Stage 2: finalize the session FIRST, before the toggleTimer() below pauses
+  // the clock. That pause is the game ending, not an official pause; sending
+  // this first means the main process has already closed the session by the
+  // time the pause notification arrives, so it is dropped instead of being
+  // counted as paused time.
+  window.gameSession.notifyGameStopped();
+
   finishTime = new Date();
   // Stop video just in case
   window.electronAPI.sendToSecondWindow("video-control", { action: "reset" });

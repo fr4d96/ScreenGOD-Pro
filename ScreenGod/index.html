@@ -280,6 +280,10 @@
           <div class="command-column">
             <div class="timer-section" id="timer-section">
               <!-- timer will also be used on second screen -->
+              <!-- 60:00 is the optimistic default, matching config.json's own default.
+                   control_section/timer.js corrects it a few milliseconds later
+                   if the configured officialDurationSeconds differs
+                   (LEADERBOARD_PLAN.md Stage 2). -->
               <div class="timer-display" id="timer">60:00</div>
 
               <div class="timer-buttons">
@@ -529,6 +533,9 @@
     <!-- Tooltip div to display content -->
     <div id="tooltip" class="tooltip hidden"></div>
     <script src="webShim.js"></script>
+    <!-- Before timer.js on purpose: timer.js asks it for the official game
+         duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->
+    <script src="control_section/gameSession.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>

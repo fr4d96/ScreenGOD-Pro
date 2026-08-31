@@ -20,6 +20,7 @@ const clueHandlers = require("./ipc/clueHandlers.js");
 const mediaHandlers = require("./ipc/mediaHandlers.js");
 const haHandlers = require("./ipc/haHandlers.js");
 const cameraHandlers = require("./ipc/cameraHandlers.js");
+const sessionHandlers = require("./ipc/sessionHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
 const { CameraService } = require("./camera/cameraService.js");
 const sessionStore = require("./storage/sessionStore.js");
@@ -70,6 +71,10 @@ haHandlers.register(ipcMain, { getHaClient: () => haClient });
 // only - camera video goes from the renderer straight to MediaMTX over WHEP and
 // never through IPC, localServer or the WebSocket.
 cameraHandlers.register(ipcMain, { getCameraService: () => cameraService });
+// Stage 2 (LEADERBOARD_PLAN.md): the live game session and the authoritative
+// clock. The same handler bodies are spread into server/localServer.js's WS
+// router, so a browser control tab records games identically.
+sessionHandlers.register(ipcMain);
 
 app.whenReady().then(async () => {
   // Initialize Home Assistant client

@@ -55,6 +55,28 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
 });
 
+// ==================== SESSION / AUTHORITATIVE CLOCK (Stage 2) ============
+//
+// LEADERBOARD_PLAN.md, "The authoritative clock". Every one of these has a
+// twin in webShim.js and a route in server/localServer.js - the three-place
+// rule. A channel that exists here only works in Electron and silently does
+// nothing in a browser control tab.
+//
+// The notifications are fire-and-forget: recording a game must never be able
+// to stall the game. Only the two reads are invokes.
+contextBridge.exposeInMainWorld("sessionAPI", {
+  notifyGameStarted: () => ipcRenderer.send("game-started"),
+  notifyGameStopped: () => ipcRenderer.send("game-stopped"),
+  notifyTimerStarted: () => ipcRenderer.send("timer-started"),
+  notifyTimerResumed: () => ipcRenderer.send("timer-resumed"),
+  notifyTimerPaused: () => ipcRenderer.send("timer-paused"),
+  notifyTimerAdjusted: (deltaSeconds) =>
+    ipcRenderer.send("timer-adjusted", { deltaSeconds }),
+  getOfficialDurationSeconds: () =>
+    ipcRenderer.invoke("get-official-duration-seconds"),
+  getActiveSession: () => ipcRenderer.invoke("get-active-session"),
+});
+
 contextBridge.exposeInMainWorld("mediaAPI", {
   // Get full resolved media paths from main process config
   getMediaConfig: () => ipcRenderer.invoke("load-config"),

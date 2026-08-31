@@ -1,0 +1,153 @@
+// control_section/gameSession.js
+//
+// Stage 2 (LEADERBOARD_PLAN.md): the renderer half of the authoritative clock.
+// Thin by design - it holds no game state and does no arithmetic. Every moment
+// it hears about is stamped in the MAIN process, because a renderer's clock can
+// be throttled by a backgrounded window and a second control client would have
+// a clock of its own.
+//
+// Loaded by a plain <script> tag in index.html, BEFORE control_section/timer.js
+// (timer.js calls into `window.gameSession` while initializing).
+//
+// It does two jobs:
+//
+//   1. Forwards the four timer moments plus Start and Stop to the main process.
+//      Nothing here decides whether a press is a first start or a resume, or
+//      whether a Start is a duplicate - the main process owns those judgements
+//      (see analytics/gameSessionService.js). This file only reports what the
+//      GM did.
+//
+//   2. Fetches `officialDurationSeconds` once and caches it, replacing the
+//      hardcoded 60 minutes in timer.js, clues.js and the two HTML files. The
+//      fetch is asynchronous over both transports, so the value starts as
+//      `null` and callers must cope. Both clocks cope by showing 60:00 - the
+//      number they have always shown, and config.json's own default - then
+//      correcting themselves via `onDurationReady` if the configured duration
+//      turns out to differ.
+
+(function () {
+  "use strict";
+
+  const FALLBACK_DURATION_SECONDS = 3600;
+
+  let officialDurationSeconds = null;
+  const listeners = [];
+
+  // `sessionAPI` is defined by preload.js in Electron and rebuilt by
+  // webShim.js in a browser tab. If it is somehow missing, the app must still
+  // run a game - it just won't be recorded.
+  function api() {
+    return window.sessionAPI || null;
+  }
+
+  function notify(method, ...args) {
+    const bridge = api();
+    if (!bridge || typeof bridge[method] !== "function") return;
+    try {
+      bridge[method](...args);
+    } catch (error) {
+      console.error(`[gameSession] ${method} failed:`, error);
+    }
+  }
+
+  const readyPromise = (async () => {
+    const bridge = api();
+    if (!bridge || typeof bridge.getOfficialDurationSeconds !== "function") {
+      console.warn(
+        "[gameSession] No session bridge available - falling back to 60 minutes."
+      );
+      officialDurationSeconds = FALLBACK_DURATION_SECONDS;
+    } else {
+      try {
+        const value = Number(await bridge.getOfficialDurationSeconds());
+        officialDurationSeconds =
+          Number.isFinite(value) && value > 0
+            ? Math.round(value)
+            : FALLBACK_DURATION_SECONDS;
+      } catch (error) {
+        console.error(
+          "[gameSession] Could not read the official duration, using 60 minutes:",
+          error
+        );
+        officialDurationSeconds = FALLBACK_DURATION_SECONDS;
+      }
+    }
+
+    listeners.splice(0).forEach((callback) => {
+      try {
+        callback(officialDurationSeconds);
+      } catch (error) {
+        console.error("[gameSession] duration listener failed:", error);
+      }
+    });
+
+    return officialDurationSeconds;
+  })();
+
+  window.gameSession = {
+    /**
+     * The official game length in seconds, or `null` while the value is still
+     * in flight. Callers that cannot handle null should use `whenReady()`.
+     * @returns {number|null}
+     */
+    getOfficialDurationSeconds: () => officialDurationSeconds,
+
+    /** @returns {Promise<number>} resolves once the duration is known. */
+    whenReady: () => readyPromise,
+
+    /**
+     * Run `callback(seconds)` as soon as the duration is known - immediately if
+     * it already is. Used by pages that need to paint an initial clock.
+     */
+    onDurationReady(callback) {
+      if (officialDurationSeconds !== null) callback(officialDurationSeconds);
+      else listeners.push(callback);
+    },
+
+    /** `MM:SS` for a whole number of seconds - the timer's display format. */
+    formatDuration(seconds) {
+      const total = Math.max(0, Math.round(Number(seconds) || 0));
+      const minutes = Math.floor(total / 60);
+      return `${String(minutes).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+    },
+
+    // --- the six notifications ---------------------------------------------
+    //
+    // All fire-and-forget. A recording failure must never be able to stall or
+    // break the game the GM is running.
+
+    /** Start pressed. The countdown has NOT begun yet (the intro video runs first). */
+    notifyGameStarted: () => notify("notifyGameStarted"),
+
+    /**
+     * Stop pressed. Sent BEFORE stopGame() pauses the timer, so the pause that
+     * ends the game is never mistaken for an official pause.
+     */
+    notifyGameStopped: () => notify("notifyGameStopped"),
+
+    /**
+     * The countdown is now running. `alreadyStarted` is this client's belief
+     * about whether this is a resume rather than the first start; it only
+     * selects the channel name. The main process decides the truth.
+     */
+    notifyTimerRunning(alreadyStarted) {
+      notify(alreadyStarted ? "notifyTimerResumed" : "notifyTimerStarted");
+    },
+
+    /** The countdown was paused. */
+    notifyTimerPaused: () => notify("notifyTimerPaused"),
+
+    /** `+1` / `-1`. Recorded as a display adjustment, never applied to elapsed. */
+    notifyTimerAdjusted: (deltaSeconds) =>
+      notify("notifyTimerAdjusted", deltaSeconds),
+
+    /** Diagnostics: the main process's view of the live session. */
+    getActiveSession() {
+      const bridge = api();
+      if (!bridge || typeof bridge.getActiveSession !== "function") {
+        return Promise.resolve(null);
+      }
+      return bridge.getActiveSession();
+    },
+  };
+})();
