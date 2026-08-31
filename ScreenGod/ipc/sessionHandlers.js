@@ -19,6 +19,7 @@
 // already uses. `register()` adapts.
 
 const gameSessionService = require("../analytics/gameSessionService.js");
+const staffService = require("../analytics/staffService.js");
 
 // Fire-and-forget notifications (ipcRenderer.send / WS "event").
 //
@@ -27,9 +28,15 @@ const gameSessionService = require("../analytics/gameSessionService.js");
 // into a log line rather than surfacing it to the renderer.
 const eventHandlers = {
   // Start pressed. NOT when the countdown begins - see gameSessionService.
-  "game-started": () => {
+  //
+  // Stage 3 gives this channel a payload: the Start Game dialog's Team Name,
+  // Team Size and Game Master. It stays fire-and-forget, and the payload stays
+  // optional - the service normalizes whatever arrives (control_section/
+  // gameDetails.js) and falls back to the Stage 2 placeholders when a caller
+  // sends nothing, so no client is broken by the addition.
+  "game-started": (data) => {
     gameSessionService
-      .startGame()
+      .startGame(data)
       .then((outcome) => {
         if (outcome.duplicate) {
           console.log("[session] Duplicate Start ignored - a game is already set up.");
@@ -84,6 +91,22 @@ const invokeHandlers = {
   // Diagnostics, and how a second control client discovers that a game is
   // already under way. Read-only.
   "get-active-session": async () => gameSessionService.getActiveSession(),
+
+  // ---- staff manager (Stage 3) -------------------------------------------
+  //
+  // These are invokes, not events, because the modal has to show the result:
+  // "added", "that name is already on the list", or a failure. They read
+  // through analytics/staffService.js, which reads through Stage 1's
+  // sessionStore - there is no second staff store anywhere.
+  //
+  // Nothing here is cached. Two control clients (a browser tab and the Electron
+  // console) can both be open, and a staff member added in one has to be
+  // visible in the other the next time its dialog opens, so every call goes to
+  // the file.
+  "get-staff": async () => staffService.listStaff(),
+  "get-active-staff": async () => staffService.listActiveStaff(),
+  "add-staff": async (payload) => staffService.addStaff(payload),
+  "set-staff-active": async (payload) => staffService.setStaffActive(payload),
 };
 
 /**

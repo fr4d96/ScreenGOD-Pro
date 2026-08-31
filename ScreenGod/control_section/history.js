@@ -125,14 +125,22 @@
     }
 
     // --- start / stop ------------------------------------------------------
+    //
+    // Stop is still a delegated click, because pressing it IS stopping the
+    // game. Start no longer is: since Stage 3 the button opens the Start Game
+    // dialog, and a cancelled dialog must not clear the panel for a game that
+    // never happened. clues.js's startGame() announces itself instead, at the
+    // point it has actually started a game.
+    document.addEventListener("screengod:game-started", () => {
+      // A new game starts from a blank sheet.
+      clear();
+      record("game", "Game started");
+    });
+
     const startStop = document.getElementById("btns-start-stop-id");
     if (startStop) {
       startStop.addEventListener("click", (event) => {
-        if (event.target.classList.contains("btn-start")) {
-          // A new game starts from a blank sheet.
-          clear();
-          record("game", "Game started");
-        } else if (event.target.classList.contains("btn-stop")) {
+        if (event.target.classList.contains("btn-stop")) {
           record("game", "Game stopped");
         }
       });

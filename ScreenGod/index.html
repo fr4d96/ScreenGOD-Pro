@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
     <link rel="stylesheet" href="styles/history.css" />
+    <link rel="stylesheet" href="styles/game-setup.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -525,6 +526,148 @@
       </div>
     </div>
 
+    <!-- ====================================================================
+         Start Game dialog + staff manager (Stage 3, LEADERBOARD_PLAN.md).
+         Modals in this page rather than BrowserWindows, for the same reason
+         the camera settings screen is one: window.sessionAPI is identical over
+         Electron IPC and the WS transport, so the served browser console gets
+         both screens from the same code.
+         Behaviour lives in control_section/gameSetup.js.
+         ==================================================================== -->
+    <div class="game-setup-overlay hidden" id="start-game-dialog">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <h2>Start Game</h2>
+          <button
+            class="game-setup-close"
+            id="start-game-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body game-setup-form">
+          <!-- Shown when get-active-session reports a game already under way.
+               Stage 2 aborts that game on a new Start, which is correct but
+               should never be a surprise. -->
+          <p class="game-setup-notice hidden" id="start-game-active-notice"></p>
+
+          <!-- Fresh install: staff.json is seeded empty, so the dropdown has
+               nothing in it. Point the GM at the staff manager rather than let
+               them hit a validation dead end. -->
+          <div class="game-setup-notice is-info hidden" id="start-game-no-staff">
+            No staff have been added yet, and a game needs a Game Master.
+            <div class="game-setup-notice-actions">
+              <button
+                class="camera-btn is-small is-primary"
+                id="start-game-add-staff"
+                type="button"
+              >
+                Add Staff
+              </button>
+            </div>
+          </div>
+
+          <label for="start-game-team-name">Team Name</label>
+          <input
+            type="text"
+            id="start-game-team-name"
+            autocomplete="off"
+            maxlength="80"
+          />
+
+          <label for="start-game-team-size">Team Size</label>
+          <input type="number" id="start-game-team-size" min="1" max="99" />
+          <p class="game-setup-hint">Optional.</p>
+
+          <label for="start-game-staff">Game Master</label>
+          <!-- Options are built by control_section/gameSetup.js from the
+               ACTIVE staff, re-read every time this dialog opens. -->
+          <select id="start-game-staff"></select>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="start-game-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="start-game-manage-staff" type="button">
+              Manage Staff
+            </button>
+            <button class="camera-btn" id="start-game-cancel" type="button">
+              Cancel
+            </button>
+            <button
+              class="camera-btn is-primary"
+              id="start-game-confirm"
+              type="button"
+            >
+              Start Game
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="game-setup-overlay hidden" id="staff-manager">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <h2>Staff</h2>
+          <button
+            class="game-setup-close"
+            id="staff-manager-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body">
+          <table class="game-setup-table" id="staff-manager-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <!-- Rows are built by control_section/gameSetup.js -->
+            <tbody id="staff-manager-rows"></tbody>
+          </table>
+          <p class="game-setup-empty hidden" id="staff-manager-empty">
+            No staff yet. Add the first Game Master below.
+          </p>
+
+          <div class="game-setup-add-row">
+            <input
+              type="text"
+              id="staff-manager-name"
+              placeholder="Staff name"
+              autocomplete="off"
+              maxlength="60"
+            />
+            <button
+              class="camera-btn is-primary"
+              id="staff-manager-add"
+              type="button"
+            >
+              Add
+            </button>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="staff-manager-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="staff-manager-done" type="button">
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Context Menu -->
     <div class="clue-context-menu hidden">
       <div class="context-item edit">Edit</div>
@@ -536,6 +679,10 @@
     <!-- Before timer.js on purpose: timer.js asks it for the official game
          duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->
     <script src="control_section/gameSession.js"></script>
+    <!-- Stage 3: the shared Start-Game validation rules. Also require()d by
+         analytics/gameSessionService.js in the main process, so the dialog and
+         the record it produces can never disagree about what is valid. -->
+    <script src="control_section/gameDetails.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>
@@ -550,6 +697,9 @@
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
+    <!-- Stage 3: the Start Game dialog and the staff manager. Loaded AFTER
+         clues.js, which is what lets it call the startGame() defined there. -->
+    <script src="control_section/gameSetup.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

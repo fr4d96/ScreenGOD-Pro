@@ -65,10 +65,19 @@
 
 const DEFAULT_OFFICIAL_DURATION_SECONDS = 3600;
 
-// Placeholders until Stage 3 adds the staff manager and the Start Game dialog.
-const PLACEHOLDER_TEAM_NAME = "Unnamed Team";
-const PLACEHOLDER_STAFF_ID = null;
-const PLACEHOLDER_STAFF_NAME = "Unknown";
+// Stage 3 replaced the team/staff placeholders with the Start Game dialog, but
+// the fallbacks stay: `game-started` is a fire-and-forget notification over two
+// transports, so a Start that carries no details (an older client, or a caller
+// that has not been through the dialog) must still record a usable game rather
+// than an empty string. The two constants live in control_section/gameDetails.js
+// alongside the rules that decide when they are used.
+const gameDetails = require("../control_section/gameDetails.js");
+const PLACEHOLDER_TEAM_NAME = gameDetails.PLACEHOLDER_TEAM_NAME;
+const PLACEHOLDER_STAFF_NAME = gameDetails.PLACEHOLDER_STAFF_NAME;
+
+// Room stays fixed until Stage 8: multi-room depends on PLAN.md Phase 2, which
+// is outside this feature. The fields are populated so nothing has to change
+// shape when it lands.
 const PLACEHOLDER_ROOM_ID = "default";
 const PLACEHOLDER_ROOM_NAME = "Default Room";
 
@@ -271,11 +280,13 @@ function buildRecord(session, { result, endedAt, abortReason, leaderboardEligibl
     roomName: PLACEHOLDER_ROOM_NAME,
     gameId: null,
 
-    // Stage 3 replaces these with the Start Game dialog and the staff manager.
-    teamName: PLACEHOLDER_TEAM_NAME,
-    teamSize: null,
-    staffId: PLACEHOLDER_STAFF_ID,
-    staffName: PLACEHOLDER_STAFF_NAME,
+    // Stage 3: captured by the Start Game dialog and carried on the live
+    // session from the moment Start was pressed, so a mid-game staff edit
+    // cannot rewrite who actually ran this game.
+    teamName: session.teamName,
+    teamSize: session.teamSize,
+    staffId: session.staffId,
+    staffName: session.staffName,
 
     gameDate: formatGameDate(session.sessionCreatedAt),
     sessionCreatedAt: isoOrNull(session.sessionCreatedAt),
@@ -316,10 +327,16 @@ function buildRecord(session, { result, endedAt, abortReason, leaderboardEligibl
  *     with sessions abandoned by a crash or a quit, not by an ordinary
  *     restart.)
  *
+ * @param {{teamName?: string, teamSize?: (number|string|null),
+ *          staffId?: string|null, staffName?: string}} [details] the Start Game
+ *   dialog's values. Normalized here, not trusted: see control_section/
+ *   gameDetails.js. Absent or partial details fall back to the placeholders,
+ *   which is exactly the Stage 2 behaviour.
  * @returns {Promise<{session: object, duplicate: boolean, supersededSessionId: (string|null)}>}
  */
-async function startGame() {
+async function startGame(details) {
   const startedAt = nowFn();
+  const normalized = gameDetails.normalize(details);
   let superseded = null;
 
   if (live) {
@@ -342,6 +359,10 @@ async function startGame() {
   const session = {
     sessionId: null,
     sessionCreatedAt: startedAt,
+    teamName: normalized.teamName,
+    teamSize: normalized.teamSize,
+    staffId: normalized.staffId,
+    staffName: normalized.staffName,
     timerStartedAt: null,
     pauseSegments: [],
     displayAdjustmentSeconds: 0,
@@ -508,6 +529,10 @@ function getActiveSession() {
 
   return {
     sessionId: live.sessionId,
+    teamName: live.teamName,
+    teamSize: live.teamSize,
+    staffId: live.staffId,
+    staffName: live.staffName,
     sessionCreatedAt: isoOrNull(live.sessionCreatedAt),
     timerStartedAt: isoOrNull(live.timerStartedAt),
     running: live.timerStartedAt !== null && !openPause(live),
@@ -560,6 +585,8 @@ module.exports = {
   DEFAULT_OFFICIAL_DURATION_SECONDS,
   PLACEHOLDER_TEAM_NAME,
   PLACEHOLDER_STAFF_NAME,
+  normalizeGameDetails: gameDetails.normalize,
+  validateGameDetails: gameDetails.validate,
   PLACEHOLDER_ROOM_ID,
   PLACEHOLDER_ROOM_NAME,
 

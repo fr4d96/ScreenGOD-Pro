@@ -50,6 +50,22 @@
     }
   }
 
+  // Request/response half of `notify()`. A missing bridge resolves to
+  // `fallback` rather than throwing, so a page without the session API still
+  // renders (it just has nothing to show).
+  function read(method, fallback = null, ...args) {
+    const bridge = api();
+    if (!bridge || typeof bridge[method] !== "function") {
+      return Promise.resolve(fallback);
+    }
+    try {
+      return Promise.resolve(bridge[method](...args));
+    } catch (error) {
+      console.error(`[gameSession] ${method} failed:`, error);
+      return Promise.resolve(fallback);
+    }
+  }
+
   const readyPromise = (async () => {
     const bridge = api();
     if (!bridge || typeof bridge.getOfficialDurationSeconds !== "function") {
@@ -116,8 +132,18 @@
     // All fire-and-forget. A recording failure must never be able to stall or
     // break the game the GM is running.
 
-    /** Start pressed. The countdown has NOT begun yet (the intro video runs first). */
-    notifyGameStarted: () => notify("notifyGameStarted"),
+    /**
+     * Start pressed. The countdown has NOT begun yet (the intro video runs
+     * first).
+     *
+     * Stage 3: `details` is the Start Game dialog's `{ teamName, teamSize,
+     * staffId, staffName }`. It rides on this same notification rather than a
+     * separate call on purpose - clues.js's startGame() must keep sending this
+     * as its FIRST statement (so the reset that follows lands on the new
+     * session, not the previous one), and threading the values through a second
+     * channel would have put a write after that reset.
+     */
+    notifyGameStarted: (details) => notify("notifyGameStarted", details),
 
     /**
      * Stop pressed. Sent BEFORE stopGame() pauses the timer, so the pause that
@@ -143,11 +169,32 @@
 
     /** Diagnostics: the main process's view of the live session. */
     getActiveSession() {
-      const bridge = api();
-      if (!bridge || typeof bridge.getActiveSession !== "function") {
-        return Promise.resolve(null);
-      }
-      return bridge.getActiveSession();
+      return read("getActiveSession");
     },
+
+    // --- staff (Stage 3) ----------------------------------------------------
+    //
+    // Deliberately pass-through with NO cache. Two control clients can be open
+    // at once, so the staff list this client holds is stale the moment another
+    // one adds someone; every dialog open re-reads it.
+
+    /** @returns {Promise<object[]>} every staff member, active or not. */
+    getStaff: () => read("getStaff", []),
+
+    /** @returns {Promise<object[]>} only staff eligible for the dropdown. */
+    getActiveStaff: () => read("getActiveStaff", []),
+
+    /** @returns {Promise<{ok: boolean, staff?: object, error?: string}>} */
+    addStaff: (staffName) =>
+      read("addStaff", { ok: false, error: "No session bridge available." }, staffName),
+
+    /** @returns {Promise<{ok: boolean, staff?: object, error?: string}>} */
+    setStaffActive: (staffId, active) =>
+      read(
+        "setStaffActive",
+        { ok: false, error: "No session bridge available." },
+        staffId,
+        active
+      ),
   };
 })();

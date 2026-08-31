@@ -147,7 +147,17 @@ startAndStop.addEventListener("click", (event) => {
   const target = event.target;
 
   if (target.classList.contains("btn-start")) {
-    startGame();
+    // Stage 3: Start now opens the Start Game dialog, which calls startGame()
+    // back with the Team Name / Team Size / Game Master it collected. Cancel
+    // simply never makes that call, so nothing at all happens - no session, no
+    // timer reset, no intro video. If the dialog is somehow absent (a page that
+    // does not include control_section/gameSetup.js) the old direct path still
+    // works, unattributed.
+    if (window.startGameDialog) {
+      window.startGameDialog.open();
+    } else {
+      startGame();
+    }
   } else if (target.classList.contains("btn-stop")) {
     stopGame();
   }
@@ -521,7 +531,15 @@ function formatDate(d) {
   return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 }
 
-function startGame() {
+/**
+ * Everything a Start does, unchanged since Stage 2 apart from the values it
+ * now carries. Called by the Start Game dialog on confirm (and directly only
+ * as a fallback when that dialog is not on the page).
+ *
+ * @param {{teamName?: string, teamSize?: (number|null),
+ *          staffId?: string|null, staffName?: string}} [details]
+ */
+function startGame(details) {
   // Stage 2: tell the main process a game has been set up. This is
   // `sessionCreatedAt`, NOT the start of the official clock - the countdown
   // only begins when the intro video ends (timer.js:5-13). Sent first, before
@@ -529,7 +547,10 @@ function startGame() {
   // session (where it is ignored, the countdown not having started) rather
   // than on the previous one. Duplicate presses are guarded in the main
   // process, not here: a second control client can press Start too.
-  window.gameSession.notifyGameStarted();
+  //
+  // Stage 3 threads the dialog's values through this SAME first statement
+  // rather than a second call, so the ordering property above is untouched.
+  window.gameSession.notifyGameStarted(details);
 
   startTimerAfterVideo = true;
   startTime = new Date();
@@ -551,6 +572,13 @@ function startGame() {
   });
   // Scroll back to top of clues section
   clueSection.scrollTo({ top: 0, behavior: "smooth" }); // or just: clueSection.scrollTop = 0;
+
+  // Stage 3: the in-console history panel used to hang off the Start BUTTON's
+  // click. Now that the click only opens a dialog, a cancelled Start would have
+  // wiped the panel for a game that never began, so the panel listens for this
+  // instead - fired once the game has actually started, which is the moment it
+  // always meant.
+  document.dispatchEvent(new CustomEvent("screengod:game-started"));
 }
 
 function stopGame() {

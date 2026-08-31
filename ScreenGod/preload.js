@@ -65,7 +65,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
 // The notifications are fire-and-forget: recording a game must never be able
 // to stall the game. Only the two reads are invokes.
 contextBridge.exposeInMainWorld("sessionAPI", {
-  notifyGameStarted: () => ipcRenderer.send("game-started"),
+  // Stage 3: `details` carries the Start Game dialog's Team Name, Team Size and
+  // Game Master. Optional - a Start without them still records a game.
+  notifyGameStarted: (details) => ipcRenderer.send("game-started", details),
   notifyGameStopped: () => ipcRenderer.send("game-stopped"),
   notifyTimerStarted: () => ipcRenderer.send("timer-started"),
   notifyTimerResumed: () => ipcRenderer.send("timer-resumed"),
@@ -75,6 +77,14 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   getOfficialDurationSeconds: () =>
     ipcRenderer.invoke("get-official-duration-seconds"),
   getActiveSession: () => ipcRenderer.invoke("get-active-session"),
+
+  // Stage 3 staff manager. Mirrored in webShim.js and routed by
+  // server/localServer.js via ipc/sessionHandlers.js's exported maps.
+  getStaff: () => ipcRenderer.invoke("get-staff"),
+  getActiveStaff: () => ipcRenderer.invoke("get-active-staff"),
+  addStaff: (staffName) => ipcRenderer.invoke("add-staff", { staffName }),
+  setStaffActive: (staffId, active) =>
+    ipcRenderer.invoke("set-staff-active", { staffId, active }),
 });
 
 contextBridge.exposeInMainWorld("mediaAPI", {

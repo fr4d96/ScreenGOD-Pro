@@ -118,7 +118,9 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   // Without this a browser control tab would run a game that never gets
   // recorded, with no error anywhere.
   window.sessionAPI = {
-    notifyGameStarted: () => send("game-started"),
+    // Stage 3: the Start Game dialog's values ride along on the same
+    // fire-and-forget notification.
+    notifyGameStarted: (details) => send("game-started", details),
     notifyGameStopped: () => send("game-stopped"),
     notifyTimerStarted: () => send("timer-started"),
     notifyTimerResumed: () => send("timer-resumed"),
@@ -126,6 +128,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     notifyTimerAdjusted: (deltaSeconds) => send("timer-adjusted", { deltaSeconds }),
     getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
     getActiveSession: () => invoke("get-active-session"),
+
+    // Stage 3 staff manager - the browser half of the three-place rule. Without
+    // these four a served control tab would open the Start dialog to an empty
+    // Game Master dropdown and no way to fill it.
+    getStaff: () => invoke("get-staff"),
+    getActiveStaff: () => invoke("get-active-staff"),
+    addStaff: (staffName) => invoke("add-staff", { staffName }),
+    setStaffActive: (staffId, active) =>
+      invoke("set-staff-active", { staffId, active }),
   };
 
   window.mediaAPI = {
