@@ -665,6 +665,22 @@ function stopGame() {
   // counted as paused time.
   window.gameSession.notifyGameStopped();
 
+  // Disarm the intro-video latch before the reset below.
+  //
+  // `startTimerAfterVideo` means "the next `video-ended` should start the
+  // countdown". It is armed by startGame() and normally cleared by timer.js
+  // when the intro finishes. If the intro never finished - a room with no
+  // video configured leaves secondVideo.play() pending forever, so the catch
+  // that reports `video-ended` never runs - the latch was still armed here,
+  // and the `video-control: reset` below would abort that pending play(),
+  // firing `video-ended` milliseconds later and RESTARTING the clock that
+  // stopGame() had just paused, in front of the guests.
+  //
+  // The game is over either way, so no `video-ended` arriving from this point
+  // on should ever start a countdown. Cheap and correct regardless of why one
+  // shows up late.
+  startTimerAfterVideo = false;
+
   finishTime = new Date();
   // Stop video just in case
   window.electronAPI.sendToSecondWindow("video-control", { action: "reset" });
