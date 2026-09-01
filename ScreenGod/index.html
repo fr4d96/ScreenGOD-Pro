@@ -30,7 +30,40 @@
       <!-- ==================================================================
            LEFT: cameras. Always on - there is no Display/Cameras tab any more.
            =================================================================== -->
+      <!-- Shown only while the wall is collapsed: a thin spine on the far left
+           that is the only way back. Outside .camera-panel on purpose - it has
+           to survive the panel being hidden. -->
+      <button
+        class="camera-rail hidden"
+        id="camera-rail"
+        type="button"
+        title="Show the camera wall"
+        aria-expanded="false"
+        aria-controls="camera-monitor-view"
+      >
+        <span class="camera-rail-chevron">›</span>
+        <span class="camera-rail-label">Cameras</span>
+      </button>
+
       <div class="camera-panel" id="camera-monitor-view">
+        <!-- Header bar across the top of the panel: the section's own name and
+             the control that hides it. Mirrors the collapsed rail, which
+             carries the same word, so the two states read as one control. -->
+        <div class="camera-panel-head">
+          <span class="camera-panel-title">Cameras</span>
+          <button
+            class="camera-collapse"
+            id="camera-collapse"
+            type="button"
+            title="Hide the camera panel"
+            aria-expanded="true"
+            aria-controls="camera-monitor-view"
+          >
+            <span class="camera-collapse-chevron">‹</span>
+            Hide Cameras
+          </button>
+        </div>
+
         <!-- Tiles are built by control_section/cameras.js -->
         <div class="camera-grid" id="camera-grid"></div>
 
@@ -974,6 +1007,7 @@
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
+    <script src="control_section/cameraCollapse.js"></script>
     <!-- Stage 3: the Start Game dialog and the staff manager. Loaded AFTER
          clues.js, which is what lets it call the startGame() defined there. -->
     <script src="control_section/gameSetup.js"></script>
