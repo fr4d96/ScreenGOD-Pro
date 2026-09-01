@@ -21,6 +21,13 @@
 const gameSessionService = require("../analytics/gameSessionService.js");
 const staffService = require("../analytics/staffService.js");
 
+// Stage 6: the Leaderboard + Analytics modal. `sessionStore` is safe to require
+// at the top of this file - it resolves path.js (and therefore Electron)
+// lazily - and `analyticsService` is pure by design, so neither drags an
+// Electron runtime into the node:test suite.
+const sessionStore = require("../storage/sessionStore.js");
+const analyticsService = require("../analytics/analyticsService.js");
+
 // Fire-and-forget notifications (ipcRenderer.send / WS "event").
 //
 // All of these are best-effort by design: a failure to record must never
@@ -150,6 +157,49 @@ const invokeHandlers = {
    * this runs while the console is booting and must never stop it.
    */
   "get-orphan-sessions": async () => gameSessionService.listOrphanSessions(),
+
+  // ---- leaderboard + analytics (Stage 6) ---------------------------------
+
+  /**
+   * Everything the two tabs of the leaderboard modal render, for one set of
+   * room / period / staff filters.
+   *
+   * READ-ONLY, TOP TO BOTTOM. This handler opens no session, touches no clock
+   * and sends nothing to the player screen. A GM will open this modal in the
+   * middle of a game; the worst it can do is read two JSON files.
+   *
+   * NOT CACHED, deliberately - the same rule the Stage 3 staff channels follow.
+   * A second control client (a browser tab beside the Electron console) may
+   * have finished a game since this one last looked, so every open re-reads the
+   * journal rather than serving a snapshot that is already wrong.
+   *
+   * Returns `{ok: false, error, code}` instead of throwing, so a corrupt
+   * journal (sessionStore refuses to reset a file it cannot parse, and raises
+   * `JOURNAL_CORRUPT`) reaches the modal as a message a GM can act on rather
+   * than as a rejected invoke that renders a blank panel.
+   *
+   * @param {{roomId?: string, staffId?: string, period?: string}} [filters]
+   */
+  "get-analytics-report": async (filters) => {
+    try {
+      const [sessions, hintEvents] = await Promise.all([
+        sessionStore.readSessions(),
+        sessionStore.readHintEvents(),
+      ]);
+      return {
+        ok: true,
+        report: analyticsService.buildReport(sessions, hintEvents, filters),
+      };
+    } catch (error) {
+      console.error("[session] get-analytics-report failed:", error);
+      return {
+        ok: false,
+        error: error.message,
+        code: error.code || "REPORT_FAILED",
+        filePath: error.filePath || null,
+      };
+    }
+  },
 
   // ---- staff manager (Stage 3) -------------------------------------------
   //

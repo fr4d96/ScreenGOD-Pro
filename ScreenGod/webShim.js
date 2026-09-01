@@ -142,6 +142,13 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     finalizeSession: (finish) => invoke("finalize-session", finish),
     getOrphanSessions: () => invoke("get-orphan-sessions"),
 
+    // Stage 6: the browser half of the leaderboard read. Without it a served
+    // control tab would open the modal to a permanently empty table with no
+    // error anywhere - the exact silent divergence the three-place rule exists
+    // to prevent, and the reason the plan calls for cross-transport checks on
+    // this stage specifically.
+    getAnalyticsReport: (filters) => invoke("get-analytics-report", filters),
+
     // Stage 3 staff manager - the browser half of the three-place rule. Without
     // these four a served control tab would open the Start dialog to an empty
     // Game Master dropdown and no way to fill it.

@@ -218,6 +218,29 @@
     getOrphanSessions: () =>
       read("getOrphanSessions", { ok: false, sessions: [] }),
 
+    // --- leaderboard + analytics (Stage 6) ----------------------------------
+
+    /**
+     * Everything the leaderboard modal shows, for one set of room / period /
+     * staff filters. One invoke rather than one per metric: the two tabs must
+     * describe the SAME set of games, and two round trips could straddle a
+     * game being finalized by another control client.
+     *
+     * Read-only and uncached - see ipc/sessionHandlers.js. Resolves
+     * `{ok: false, error}` rather than rejecting, so a corrupt journal reaches
+     * the modal as a message instead of an unhandled rejection.
+     *
+     * @param {{roomId?: string, staffId?: string, period?: string}} [filters]
+     * @returns {Promise<{ok: boolean, report?: object, error?: string,
+     *                    code?: string}>}
+     */
+    getAnalyticsReport: (filters) =>
+      read(
+        "getAnalyticsReport",
+        { ok: false, error: "No session bridge available." },
+        filters
+      ),
+
     // --- staff (Stage 3) ----------------------------------------------------
     //
     // Deliberately pass-through with NO cache. Two control clients can be open

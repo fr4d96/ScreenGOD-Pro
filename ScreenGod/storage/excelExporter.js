@@ -29,6 +29,12 @@ const ExcelJS = require("exceljs");
 
 const sessionStore = require("./sessionStore.js");
 
+// Stage 6: the ranking is no longer derived here. analytics/analyticsService.js
+// is the ONE implementation of "who is on the leaderboard", shared with the
+// in-console modal, so the workbook and the screen cannot disagree about who
+// won. It is pure (no fs, no Electron), so requiring it costs nothing.
+const analyticsService = require("../analytics/analyticsService.js");
+
 const WORKBOOK_FILE_NAME = "ScreenGOD_Data.xlsx";
 
 // The message the original plan's §23.2 specifies for a locked workbook.
@@ -206,30 +212,49 @@ function addTableSheet(workbook, sheetName, columns, records, ctx) {
 }
 
 /**
- * Stage 1 placeholder ranking: eligible ESCAPED sessions, completion seconds
- * ascending, no hint penalty (§14). Stage 6 replaces this with
- * analytics/analyticsService.js, which also owns filtering by room / period /
- * staff. Kept deliberately dumb and local so there is nothing to un-build.
+ * The §21 Leaderboard sheet's rows.
+ *
+ * STAGE 6 REPLACED THE DERIVATION THAT USED TO LIVE HERE. Stage 1 filtered
+ * inline with `result === "ESCAPED" && leaderboardEligible !== false`; the
+ * ranking now comes from analytics/analyticsService.js, which the modal calls
+ * too. One implementation, so a team cannot be first on screen and absent from
+ * the workbook. This function is now only the row-shaping half: service
+ * objects in, §21 cells out, in §21's column order.
+ *
+ * Two behaviours changed in the swap, both deliberately:
+ *
+ *   1. ELIGIBILITY IS NOW STRICT (`=== true`, not `!== false`). A record with
+ *      the flag missing entirely - a hand-edited journal, or one written before
+ *      Stage 5 existed - no longer ranks. A permanent ranking should require
+ *      the flag to be present and true, not merely not-false.
+ *   2. TIES ARE BROKEN DETERMINISTICALLY (fewer hints, then earlier date, then
+ *      team name) instead of relying on `Array.prototype.sort` stability over
+ *      journal order, so re-exporting an unchanged journal cannot reshuffle
+ *      two teams that finished on the same second.
+ *
+ * `!s.aborted` from the Stage 1 filter is gone as redundant, not as a relaxation:
+ * `aborted` is derived from `result` in gameResults.normalize(), so an ESCAPED
+ * record cannot carry it.
+ *
+ * The sheet is unfiltered - every game ever played, All Time, all rooms, all
+ * staff. Filtering is the modal's job; a spreadsheet has its own filters.
  */
 function buildLeaderboardRows(sessions, hintEventsBySession) {
-  return sessions
-    .filter(
-      (s) => s.result === "ESCAPED" && s.leaderboardEligible !== false && !s.aborted
-    )
-    .slice()
-    .sort((a, b) => (a.completionSeconds || 0) - (b.completionSeconds || 0))
-    .map((s, index) => [
-      index + 1,
-      s.teamName || "",
-      s.roomName || s.roomId || "",
-      formatClock(s.completionSeconds),
-      typeof s.hintCount === "number"
-        ? s.hintCount
-        : (hintEventsBySession.get(s.sessionId) || []).length,
-      formatClock(s.overtimeSeconds),
-      s.staffName || "",
-      toDateOnly(s.gameDate || s.timerStartedAt || s.sessionCreatedAt),
-    ]);
+  const ranked = analyticsService.buildLeaderboard(
+    sessions.filter(analyticsService.isFinished),
+    hintEventsBySession
+  );
+
+  return ranked.map((row) => [
+    row.rank,
+    row.teamName,
+    row.roomName,
+    formatClock(row.completionSeconds),
+    row.hints,
+    formatClock(row.overtimeSeconds),
+    row.staffName,
+    toDateOnly(row.gameDate),
+  ]);
 }
 
 // ---------------------------------------------------------------------------

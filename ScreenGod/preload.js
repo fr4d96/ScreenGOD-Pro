@@ -91,6 +91,12 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   finalizeSession: (finish) => ipcRenderer.invoke("finalize-session", finish),
   getOrphanSessions: () => ipcRenderer.invoke("get-orphan-sessions"),
 
+  // Stage 6: the Leaderboard + Analytics modal's single read. Mirrored in
+  // webShim.js and routed by ipc/sessionHandlers.js, whose `invokeHandlers` map
+  // server/localServer.js already spreads - the three-place rule.
+  getAnalyticsReport: (filters) =>
+    ipcRenderer.invoke("get-analytics-report", filters),
+
   // Stage 3 staff manager. Mirrored in webShim.js and routed by
   // server/localServer.js via ipc/sessionHandlers.js's exported maps.
   getStaff: () => ipcRenderer.invoke("get-staff"),
