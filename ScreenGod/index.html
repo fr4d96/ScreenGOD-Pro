@@ -899,6 +899,19 @@
             >
               Refresh
             </button>
+            <!-- Stage 7: the manual export. The workbook is also regenerated
+                 automatically when a game is finished; this is for the GM who
+                 wants it now (or who has just closed Excel after a locked
+                 export failed). It writes only data/ScreenGOD_Data.xlsx - it
+                 changes no game record, so it is safe to press mid-game. -->
+            <button
+              class="camera-btn is-small is-primary"
+              id="leaderboard-export"
+              type="button"
+              title="Regenerate data/ScreenGOD_Data.xlsx from the journal"
+            >
+              ⬇ Export
+            </button>
           </div>
         </div>
 
@@ -969,6 +982,36 @@
       </div>
     </div>
 
+    <!-- =====================================================================
+         Stage 7 (LEADERBOARD_PLAN.md): the stale-workbook warning strip.
+
+         Appears ONLY when an export has failed. It is the second half of the
+         plan's promise that a locked workbook is a recoverable export failure
+         rather than data loss - the first half being that nothing is lost,
+         which is structural. A silently stale spreadsheet would be worse than
+         a loud failure, because it looks correct.
+
+         Deliberately NOT a modal and deliberately not focus-stealing: it can
+         appear a second after a game is finished, while the GM is still with
+         the team, and the failure is not urgent. Nothing in here can touch a
+         running game - the only action is "try the export again".
+         ====================================================================== -->
+    <div class="workbook-status hidden" id="workbook-status" role="status">
+      <span class="workbook-status-icon" aria-hidden="true">⚠</span>
+      <span class="workbook-status-text" id="workbook-status-text"></span>
+      <button class="camera-btn is-small" id="workbook-status-retry" type="button">
+        Retry Export
+      </button>
+      <button
+        class="workbook-status-dismiss"
+        id="workbook-status-dismiss"
+        type="button"
+        title="Dismiss"
+      >
+        ✕
+      </button>
+    </div>
+
     <!-- Context Menu -->
     <div class="clue-context-menu hidden">
       <div class="context-item edit">Edit</div>
@@ -1014,6 +1057,12 @@
     <!-- Stage 5: the Finish Game dialog and the unfinished-game prompt. After
          clues.js for the same reason gameSetup.js is - it calls the
          applyGameFinish() defined there. -->
+    <!-- Stage 7: the stale-workbook strip, and the single definition of what
+         an export outcome MEANS. Loaded before gameFinish.js and
+         leaderboard.js, which both call window.workbookStatus - gameFinish.js
+         to report the export that rode back on a finalize, leaderboard.js to
+         drive the Export button and echo the same state inside the modal. -->
+    <script src="control_section/workbookStatus.js"></script>
     <script src="control_section/gameFinish.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this

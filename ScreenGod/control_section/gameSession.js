@@ -241,6 +241,33 @@
         filters
       ),
 
+    // --- the workbook (Stage 7) ---------------------------------------------
+
+    /**
+     * Regenerate `data/ScreenGOD_Data.xlsx` from the journal.
+     *
+     * Resolves rather than rejecting, always. A locked workbook comes back as
+     * `{ok: false, code: "WORKBOOK_LOCKED", dataSafe: true}` carrying the
+     * plan's §23.2 message - a recoverable export failure, never data loss,
+     * because the journal already holds every game. Retrying is calling this
+     * again; the workbook is rebuilt whole each time, so there is no partial
+     * state and no difference between the first attempt and the fifth.
+     *
+     * @returns {Promise<{ok: boolean, workbookPath?: string,
+     *                    backupPath?: string|null, sessionCount?: number,
+     *                    code?: string, error?: string, dataSafe?: boolean}>}
+     */
+    exportWorkbook: () =>
+      read("exportWorkbook", {
+        ok: false,
+        code: "NO_BRIDGE",
+        error: "No session bridge available.",
+        dataSafe: true,
+      }),
+
+    /** Where the workbook lives. Read-only; attempts no write. */
+    getWorkbookInfo: () => read("getWorkbookInfo", { ok: false }),
+
     // --- staff (Stage 3) ----------------------------------------------------
     //
     // Deliberately pass-through with NO cache. Two control clients can be open

@@ -149,6 +149,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // this stage specifically.
     getAnalyticsReport: (filters) => invoke("get-analytics-report", filters),
 
+    // Stage 7: the browser half of the workbook export. Without it a served
+    // control tab would show an Export button that did nothing - and, worse,
+    // a game finished from that tab would get no export attempt and no
+    // stale-workbook warning either, which is precisely the silent divergence
+    // the three-place rule exists to prevent.
+    exportWorkbook: () => invoke("export-workbook"),
+    getWorkbookInfo: () => invoke("get-workbook-info"),
+
     // Stage 3 staff manager - the browser half of the three-place rule. Without
     // these four a served control tab would open the Start dialog to an empty
     // Game Master dropdown and no way to fill it.

@@ -323,3 +323,79 @@
 .leaderboard-table-scroll::-webkit-scrollbar-thumb:hover {
   background-color: #888;
 }
+
+/* =========================================================================
+ * Stage 7 (LEADERBOARD_PLAN.md): the stale-workbook warning strip.
+ *
+ * Shown ONLY when an export has failed. It is the visible half of the plan's
+ * promise that a locked workbook is a recoverable export failure and never
+ * data loss: the invisible half (nothing is lost) is structural, and this is
+ * how the GM finds out that the spreadsheet has fallen behind.
+ *
+ * Fixed to the top of the console rather than inserted into the layout, so it
+ * cannot reflow the clue grid or the timer the moment it appears - which may
+ * well be a second after a game ends, with the GM's hand already moving. It is
+ * amber, not red: nothing is broken and no game is at risk.
+ *
+ * `pointer-events` stays default so the two buttons work, but the strip is
+ * narrow and centred, well clear of Start / Stop / Reset.
+ * ========================================================================= */
+
+.workbook-status {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  max-width: min(900px, calc(100vw - 40px));
+  padding: 9px 12px;
+
+  background: #3a2f16;
+  border: 1px solid #b8860b;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+
+  color: #f0dfae;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+/* Own `.hidden` rule - see the note at the top of this file about specificity
+   against the shared `.hidden { display: none }`. */
+.workbook-status.hidden {
+  display: none;
+}
+
+.workbook-status-icon {
+  flex: 0 0 auto;
+  color: #ffc74d;
+  font-size: 1.05rem;
+}
+
+.workbook-status-text {
+  flex: 1 1 auto;
+}
+
+.workbook-status .camera-btn {
+  flex: 0 0 auto;
+}
+
+.workbook-status-dismiss {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: #c8b688;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.workbook-status-dismiss:hover {
+  color: #fff;
+}

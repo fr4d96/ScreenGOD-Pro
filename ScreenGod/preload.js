@@ -97,6 +97,15 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   getAnalyticsReport: (filters) =>
     ipcRenderer.invoke("get-analytics-report", filters),
 
+  // Stage 7: regenerate ScreenGOD_Data.xlsx on demand - the leaderboard
+  // modal's Export button, and the retry after a failed finalize-triggered
+  // export. Mirrored in webShim.js and routed by ipc/sessionHandlers.js, whose
+  // `invokeHandlers` map server/localServer.js already spreads - the
+  // three-place rule. Never rejects: a locked workbook resolves as
+  // `{ok: false, code: "WORKBOOK_LOCKED"}`.
+  exportWorkbook: () => ipcRenderer.invoke("export-workbook"),
+  getWorkbookInfo: () => ipcRenderer.invoke("get-workbook-info"),
+
   // Stage 3 staff manager. Mirrored in webShim.js and routed by
   // server/localServer.js via ipc/sessionHandlers.js's exported maps.
   getStaff: () => ipcRenderer.invoke("get-staff"),

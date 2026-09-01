@@ -583,6 +583,23 @@
       hintCountFor(s, hintsBySession)
     );
 
+    // STAGE 7. The workbook's §22 sheet has a row called "No-Hint Escapes",
+    // and the nearest thing this function returned was `noHintGames`, which
+    // counts escapes AND failures. Filling that row from `noHintGames` would
+    // have put a wrong number under a right label, and computing it inside
+    // storage/excelExporter.js would have put a second implementation of
+    // "which games count" outside this file. So it is computed here, once,
+    // beside its sibling.
+    //
+    // Population: EVERY escape, eligible or not. Eligibility is a judgement
+    // about whether a run was fair; "they got out without asking for help" is
+    // a fact about the hint journal either way. (Contrast `overtimeGameCount`
+    // just below, which stays over ranked escapes because an orphan-recovered
+    // record carries overtimeSeconds 0 from a completion time nobody trusts.)
+    const noHintEscapes = escaped.filter(
+      (s) => hintCountFor(s, hintsBySession) === 0
+    ).length;
+
     const overtimeGames = ranked.filter(
       (s) => numberOr(s.overtimeSeconds, 0) > 0
     );
@@ -621,6 +638,11 @@
         hintPopulation.length
       ),
       hintPopulationCount: hintPopulation.length,
+
+      // Escapes with zero hints. See the note above for why its population is
+      // every escape rather than the ranked ones.
+      noHintEscapes,
+      escapedGameCount: escaped.length,
 
       overtimeGameCount: overtimeGames.length,
       overtimeRate: rate(overtimeGames.length, ranked.length),

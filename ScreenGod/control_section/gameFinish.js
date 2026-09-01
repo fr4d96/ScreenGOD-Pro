@@ -337,6 +337,25 @@
       return;
     }
 
+    // STAGE 7. The result is saved. The workbook regeneration that rode back
+    // on this reply is a SEPARATE, LESSER thing, and it is reported separately.
+    //
+    // Note what does NOT happen here: the dialog is not held open, no message
+    // is changed to an error, and nothing about the save is walked back. The
+    // game is recorded in the journal, which is authoritative; if Excel had the
+    // workbook open, all that is wrong is a derived file. Telling the GM "the
+    // result could not be saved" because a spreadsheet was locked would be a
+    // lie, and one that invites them to re-enter a result that is already
+    // stored.
+    //
+    // So the failure goes to the stale-workbook strip instead, which appears
+    // beside the closing dialog rather than in place of it, and which offers
+    // the one useful action: try the export again. Success is silent - nobody
+    // asked for an export, so nobody needs to be told it worked.
+    if (outcome.export && window.workbookStatus) {
+      window.workbookStatus.record(outcome.export);
+    }
+
     finishOnScreen(raw);
     close();
     advanceQueue();

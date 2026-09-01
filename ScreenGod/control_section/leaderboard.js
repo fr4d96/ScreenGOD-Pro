@@ -11,12 +11,18 @@
 //   implementation of "who is on the leaderboard", so the screen and the
 //   spreadsheet cannot disagree.
 //
-//   It is READ-ONLY, top to bottom. There is no write path out of this file at
-//   all — no session channel, no timer call, no send to the player screen. A GM
-//   will open this in the middle of a game to settle an argument about a
-//   record, and opening, filtering and closing it must be indistinguishable
-//   from not having opened it. The one control that touches anything is
-//   Refresh, and it re-reads.
+//   It is READ-ONLY where it matters. There is no session channel here, no
+//   timer call and no send to the player screen. A GM will open this in the
+//   middle of a game to settle an argument about a record, and opening,
+//   filtering and closing it must be indistinguishable from not having opened
+//   it.
+//
+//   STAGE 7 ADDED EXACTLY ONE WRITE, and it is worth being precise about what
+//   it is: the Export button regenerates `data/ScreenGOD_Data.xlsx`, a DERIVED
+//   file rebuilt whole from the journal. It creates no record, changes no
+//   record, and cannot affect a game in progress. Pressing it mid-game is safe
+//   in a way that pressing anything in the command column is not — which is
+//   why it lives here rather than beside Start and Stop.
 //
 // NO CACHING, THE SAME RULE THE STAFF DROPDOWN FOLLOWS (Stage 3)
 //
@@ -432,9 +438,53 @@
   function setBusy(busy) {
     state.busy = busy;
     const els = state.els;
-    [els.room, els.period, els.staff, els.refresh].forEach((control) => {
-      if (control) control.disabled = busy;
-    });
+    [els.room, els.period, els.staff, els.refresh, els.export].forEach(
+      (control) => {
+        if (control) control.disabled = busy;
+      }
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // The workbook (Stage 7)
+  // -------------------------------------------------------------------------
+  //
+  // THE ONE PLACE IN THIS FILE THAT WRITES ANYTHING - and it writes exactly one
+  // file, `data/ScreenGOD_Data.xlsx`, which is derived and disposable. It
+  // touches no game record, no timer and no player screen, so the read-only
+  // promise at the top of this file still holds for everything that matters.
+  //
+  // The export is deliberately in the MODAL rather than beside Start/Stop, for
+  // the same reason the 🏆 button itself is: this is the read-the-numbers
+  // surface, and the command column is where a misfired click ends a live game.
+  //
+  // The GM asked for this one, so the answer comes back HERE, success as well
+  // as failure - unlike the automatic export on finalize, which is silent when
+  // it works. A failure additionally raises the console-wide strip, so closing
+  // this modal does not close the warning.
+
+  async function exportWorkbook() {
+    if (state.busy || !window.workbookStatus) return;
+
+    setBusy(true);
+    setMessage(state.els.message, "Writing the workbook…");
+
+    const outcome = await window.workbookStatus.exportNow();
+
+    setBusy(false);
+    if (!outcome) return;
+
+    // One wording for both surfaces: workbookStatus.describe() is the single
+    // definition of what an outcome means.
+    const text = window.workbookStatus.describe(outcome);
+    if (outcome.ok) {
+      setMessage(state.els.message, text, "success");
+      show(state.els.error, false);
+    } else {
+      setMessage(state.els.message, "");
+      show(state.els.error, true);
+      state.els.error.textContent = text;
+    }
   }
 
   async function refresh() {
@@ -518,6 +568,17 @@
     // Always re-read. Another control client may have finished a game since
     // this modal was last open.
     await refresh();
+
+    // Stage 7: if the last export failed, say so here too. The console strip
+    // is already showing it, but this is the panel a GM opens when they are
+    // thinking about the workbook, and the retry is one button to the right.
+    // Only when the journal itself read cleanly - a corrupt-journal message
+    // must not be pushed aside by a stale-workbook one.
+    const lastExport = window.workbookStatus && window.workbookStatus.last();
+    if (lastExport && !lastExport.ok && state.report) {
+      show(state.els.error, true);
+      state.els.error.textContent = window.workbookStatus.describe(lastExport);
+    }
   }
 
   function close() {
@@ -545,6 +606,7 @@
       close: document.getElementById("leaderboard-close"),
       done: document.getElementById("leaderboard-done"),
       refresh: document.getElementById("leaderboard-refresh"),
+      export: document.getElementById("leaderboard-export"),
       tabs: document.getElementById("leaderboard-tabs"),
       tabLeaderboard: document.getElementById("leaderboard-tab-leaderboard"),
       tabAnalytics: document.getElementById("leaderboard-tab-analytics"),
@@ -568,6 +630,7 @@
     els.close.addEventListener("click", close);
     els.done.addEventListener("click", close);
     els.refresh.addEventListener("click", refresh);
+    if (els.export) els.export.addEventListener("click", exportWorkbook);
 
     els.room.addEventListener("change", onFilterChanged);
     els.period.addEventListener("change", onFilterChanged);

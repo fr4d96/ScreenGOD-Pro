@@ -28,6 +28,60 @@ const staffService = require("../analytics/staffService.js");
 const sessionStore = require("../storage/sessionStore.js");
 const analyticsService = require("../analytics/analyticsService.js");
 
+// Stage 7: the workbook. Safe to require here for the same reason sessionStore
+// is - it reaches path.js (and therefore Electron) only lazily, via
+// sessionStore.getPaths().
+const excelExporter = require("../storage/excelExporter.js");
+
+// ---------------------------------------------------------------------------
+// Stage 7 — the ONE place an export becomes an outcome
+// ---------------------------------------------------------------------------
+//
+// THIS FUNCTION CANNOT THROW, AND THAT IS ITS WHOLE JOB.
+//
+// The journals are authoritative and the workbook is derived from them, so a
+// failed export means the spreadsheet is stale - never that a game was lost.
+// The rule that follows, and which Stage 7 exists to enforce, is that an export
+// failure must never fail a game, block a finalize, or escape into a path that
+// was doing something more important. So every failure becomes a VALUE here,
+// and the two callers below decide what to do with it.
+//
+// Both triggers - the automatic one on finalize and the manual one from the
+// modal's Export button - come through this same function, so they cannot
+// diverge on what counts as success, on what the GM is told, or on how a retry
+// behaves. `trigger` rides along only so the UI can word itself differently.
+//
+// Serialization against a concurrent export is NOT done here; it is done once,
+// inside excelExporter.exportWorkbook(), so it also covers any future caller
+// that does not come through this file.
+//
+// @param {"finalize"|"manual"} trigger
+// @returns {Promise<object>} always resolves; `ok` says which shape it is.
+async function runWorkbookExport(trigger) {
+  try {
+    const result = await excelExporter.exportWorkbook();
+    return { ok: true, trigger, ...result };
+  } catch (error) {
+    // WORKBOOK_LOCKED already carries the plan's §23.2 wording as its message;
+    // the other codes carry their own. `code` is what the UI branches on.
+    const code =
+      error instanceof excelExporter.ExcelExportError
+        ? error.code
+        : error.code || "EXPORT_FAILED";
+    console.error(`[session] Workbook export (${trigger}) failed:`, error);
+    return {
+      ok: false,
+      trigger,
+      code,
+      error: error.message,
+      filePath: error.filePath || null,
+      // Stated explicitly, in one place, because it is the fact that makes this
+      // an annoyance rather than an emergency - and every surface repeats it.
+      dataSafe: true,
+    };
+  }
+}
+
 // Fire-and-forget notifications (ipcRenderer.send / WS "event").
 //
 // All of these are best-effort by design: a failure to record must never
@@ -147,8 +201,33 @@ const invokeHandlers = {
    * and NOTHING clock-shaped. Refuses a session that is already finished, so a
    * second click - or a second control client - cannot rewrite a game.
    */
-  "finalize-session": async (payload) =>
-    gameSessionService.finalizeSession(payload),
+  //
+  // STAGE 7 ADDED THE EXPORT, AFTER THE WRITE AND OUTSIDE ITS FATE.
+  //
+  // Finalize is the trigger for regenerating the workbook - not hint-send, and
+  // not any other mid-game moment. Excel is deliberately off the hot path
+  // (LEADERBOARD_PLAN.md, "Storage model"): exporting on every hint would put a
+  // whole-workbook rewrite between the GM and the player screen, which is the
+  // exact design Stage 1 exists to avoid.
+  //
+  // The ordering below is the reliability requirement in one shape:
+  //
+  //   1. finalizeSession() writes the journal. That is the permanent record,
+  //      and it is complete before anything Excel-shaped is attempted.
+  //   2. Only if that succeeded is an export attempted, through
+  //      runWorkbookExport(), which cannot throw.
+  //   3. The export's outcome is ATTACHED to the reply; it never becomes the
+  //      reply. `ok` still means "the result was recorded". A locked workbook
+  //      therefore cannot fail a finalize, and a GM never sees "the result
+  //      could not be saved" because Excel happened to be open.
+  //
+  // A failed finalize skips the export entirely: there is nothing new to
+  // export, and a second failure message would only obscure the first.
+  "finalize-session": async (payload) => {
+    const outcome = await gameSessionService.finalizeSession(payload);
+    if (!outcome || !outcome.ok) return outcome;
+    return { ...outcome, export: await runWorkbookExport("finalize") };
+  },
 
   /**
    * Startup orphan scan: sessions the journal still holds as IN_PROGRESS.
@@ -201,6 +280,36 @@ const invokeHandlers = {
     }
   },
 
+  // ---- the workbook (Stage 7) --------------------------------------------
+
+  /**
+   * Regenerate `data/ScreenGOD_Data.xlsx` on demand - the leaderboard modal's
+   * Export button, and the retry for a failed finalize-triggered export.
+   *
+   * RETRYING IS JUST CALLING THIS AGAIN. The workbook is rebuilt whole from the
+   * journal every time, so there is no partial state to reconcile, no
+   * bookkeeping of what a failed run got through, and no difference between the
+   * first attempt and the fifth.
+   *
+   * Never rejects. A locked workbook comes back as
+   * `{ok: false, code: "WORKBOOK_LOCKED"}` carrying the plan's §23.2 message,
+   * and a corrupt journal as `{ok: false, code: "JOURNAL_CORRUPT"}` - both with
+   * `dataSafe: true`, because in both cases the journal still holds every game.
+   */
+  "export-workbook": async () => runWorkbookExport("manual"),
+
+  /**
+   * Where the workbook is and whether one exists yet, so the modal can show the
+   * path without attempting a write. Read-only; never throws.
+   */
+  "get-workbook-info": async () => {
+    try {
+      return { ok: true, workbookPath: excelExporter.getWorkbookPath() };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
+
   // ---- staff manager (Stage 3) -------------------------------------------
   //
   // These are invokes, not events, because the modal has to show the result:
@@ -231,4 +340,10 @@ function register(ipcMain) {
   }
 }
 
-module.exports = { register, eventHandlers, invokeHandlers };
+module.exports = {
+  register,
+  eventHandlers,
+  invokeHandlers,
+  // Stage 7, exported for tests: the never-throwing export wrapper.
+  runWorkbookExport,
+};

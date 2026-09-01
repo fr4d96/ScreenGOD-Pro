@@ -21,6 +21,32 @@
 // `Analytics` is emitted with its §22 metric rows but blank values. The real
 // computation belongs to analytics/analyticsService.js in Stage 6/7; it is
 // deliberately not built here.
+//
+// ---------------------------------------------------------------------------
+// STAGE 7 — what changed, and why
+// ---------------------------------------------------------------------------
+//
+// 1. THE ANALYTICS SHEET IS FILLED IN. Its ten §22 rows are now populated from
+//    analyticsService.computeMetrics() — the SAME call the modal's Analytics
+//    tab renders — so the sheet and the screen cannot disagree. Nothing is
+//    computed in this file; `buildAnalyticsRows()` below is label-and-format
+//    work over a metrics object it is handed.
+//
+// 2. EXPORTS ARE SERIALIZED. Two triggers now exist (a session finalize and
+//    the modal's Export button), and either can fire while the other is still
+//    writing. Every call goes through one in-process promise chain — the same
+//    device storage/sessionStore.js uses for journal writes — so two exports
+//    can never race for the same rename or the same once-a-day backup marker.
+//
+// 3. A CORRUPT JOURNAL IS A TYPED FAILURE, NOT A HALF-EMPTY WORKBOOK. The
+//    journal reads happen before anything is built or written, and a
+//    JOURNAL_CORRUPT from sessionStore is re-wrapped as an ExcelExportError so
+//    the UI can say WHICH file is unreadable instead of silently replacing a
+//    good workbook with one missing a sheet's worth of games.
+//
+// None of this changes the storage model: the journals are still authoritative
+// and this file still only ever READS them. A failed export cannot lose a
+// game, because a game was never stored here in the first place.
 
 const fs = require("fs");
 const fsp = fs.promises;
@@ -46,7 +72,7 @@ const LOCKED_MESSAGE =
 /**
  * Typed, identifiable failure so callers (Stage 7's UI) can distinguish
  * "close Excel and retry" from a genuine bug.
- * `code` is one of: "WORKBOOK_LOCKED" | "EXPORT_FAILED".
+ * `code` is one of: "WORKBOOK_LOCKED" | "JOURNAL_CORRUPT" | "EXPORT_FAILED".
  */
 class ExcelExportError extends Error {
   constructor(message, code, cause) {
@@ -79,7 +105,10 @@ const GAME_SESSION_COLUMNS = [
   ["Team Size", (s) => s.teamSize],
   ["Staff ID", (s) => s.staffId],
   ["Staff Name", (s) => s.staffName],
-  ["Game Date", (s) => s.gameDate],
+  // Stage 7: the record's own `gameDate` when it has one (it is already the
+  // operator's local day), falling back through the timestamps LOCALLY rather
+  // than by slicing an ISO instant — see toDateOnly().
+  ["Game Date", (s) => toDateOnly(s)],
   ["Session Created At", (s) => s.sessionCreatedAt],
   ["Timer Started At", (s) => s.timerStartedAt],
   ["Game Ended At", (s) => s.gameEndedAt],
@@ -137,18 +166,36 @@ const LEADERBOARD_COLUMNS = [
   "Date",
 ];
 
-// §22 — the metric rows, in order. Values are computed in Stage 6/7.
+// §22 — the metric rows, in order, each paired with the function that reads
+// its value out of an analyticsService.computeMetrics() result.
+//
+// STAGE 7 FILLED THESE IN. The labels and their order are unchanged from Stage
+// 1 (they are the plan's, and a GM's saved chart or VLOOKUP points at row
+// numbers); only the second column stopped being blank.
+//
+// THE POPULATIONS ARE NOT ALL THE SAME, and that is deliberate rather than
+// sloppy — analytics/analyticsService.js documents each one at length. In
+// short: Escape Rate excludes aborts from its DENOMINATOR (an abort is neither
+// a win nor a loss); Median Completion Time and Average Overtime are over
+// leaderboard-eligible escapes only (an orphan-recovered escape carries a
+// completionSeconds of 0 that would wreck a median); Average Hints Per Game is
+// over escapes plus failures. The Analytics TAB names each population beside
+// its tile. This sheet cannot, because §22 fixes it at two columns — so the
+// two-column shape is kept and the populations are documented here and in the
+// service, not invented differently.
 const ANALYTICS_METRICS = [
-  "Games Played",
-  "Escaped",
-  "Failed",
-  "Aborted",
-  "Escape Rate",
-  "Median Completion Time",
-  "Average Hints Per Game",
-  "No-Hint Escapes",
-  "Overtime Escapes",
-  "Average Overtime",
+  ["Games Played", (m) => m.gamesPlayed],
+  ["Escaped", (m) => m.escapedCount],
+  ["Failed", (m) => m.failedCount],
+  ["Aborted", (m) => m.abortedCount],
+  ["Escape Rate", (m) => percentCell(m.escapeRate)],
+  ["Median Completion Time", (m) => clockCell(m.medianCompletionSeconds)],
+  ["Average Hints Per Game", (m) => numberCell(m.averageHintsPerGame)],
+  // NOT `noHintGames`, which counts failures too. Stage 7 added
+  // `noHintEscapes` to the service rather than deriving a second answer here.
+  ["No-Hint Escapes", (m) => m.noHintEscapes],
+  ["Overtime Escapes", (m) => m.overtimeGameCount],
+  ["Average Overtime", (m) => clockCell(m.averageOvertimeSeconds)],
 ];
 
 // ---------------------------------------------------------------------------
@@ -177,6 +224,53 @@ function yesNo(value) {
   return value ? "Y" : "N";
 }
 
+// The Analytics sheet's empty-set cell.
+//
+// analyticsService returns `null` — never NaN, never a misleading 0 — for
+// every average, median and rate computed over no games. An em dash is how the
+// modal renders that, and using the same mark here keeps "we have no data" from
+// being read as "the rate is zero" by someone looking only at the workbook. A
+// count of zero is a fact and stays a real 0.
+const EMPTY_METRIC = "—";
+
+/** A rate from the service (already a percentage to one decimal) as `72.7%`. */
+function percentCell(value) {
+  if (value === null || value === undefined) return EMPTY_METRIC;
+  const n = Number(value);
+  return Number.isFinite(n) ? `${n}%` : EMPTY_METRIC;
+}
+
+/** Seconds as `MM:SS`, or the empty-set dash. */
+function clockCell(seconds) {
+  if (seconds === null || seconds === undefined) return EMPTY_METRIC;
+  const n = Number(seconds);
+  return Number.isFinite(n) ? formatClock(n) : EMPTY_METRIC;
+}
+
+/** A possibly-fractional mean, kept NUMERIC so the cell can still be charted. */
+function numberCell(value) {
+  if (value === null || value === undefined) return EMPTY_METRIC;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : EMPTY_METRIC;
+}
+
+/**
+ * The §22 sheet's body: `[label, value]` pairs, in §22's order.
+ *
+ * Exported so a test can compare it against computeMetrics() directly, rather
+ * than only through a round trip via a written file.
+ *
+ * @param {object} metrics an analyticsService.computeMetrics() result.
+ * @returns {Array<[string, (string|number)]>}
+ */
+function buildAnalyticsRows(metrics) {
+  const m = metrics || {};
+  return ANALYTICS_METRICS.map(([label, get]) => {
+    const value = get(m);
+    return [label, value === null || value === undefined ? EMPTY_METRIC : value];
+  });
+}
+
 /** `Clock Puzzle → Mirror Puzzle → Chest Lock` (original plan §9). */
 function hintSequenceFor(session, ctx) {
   const events = ctx.hintEventsBySession.get(session.sessionId);
@@ -184,12 +278,24 @@ function hintSequenceFor(session, ctx) {
   return events.map((e) => e.clueLabel || e.clueText || "").join(" → ");
 }
 
-function toDateOnly(value) {
-  if (!value) return "";
-  // `gameDate` is already a date string in the journal; ISO timestamps get
-  // trimmed to their date part.
-  const text = String(value);
-  return text.length >= 10 ? text.slice(0, 10) : text;
+/**
+ * The local calendar day a session belongs to, as `YYYY-MM-DD`.
+ *
+ * STAGE 7 DELETED THE ISO SLICE THAT USED TO LIVE HERE. `gameDate` is written
+ * by gameSessionService.formatGameDate() from the OPERATOR'S local calendar,
+ * and Stage 6 found a real game created at 22:31Z that correctly recorded
+ * 2026-09-02 — a record whose `sessionCreatedAt.slice(0, 10)` says 2026-09-01.
+ * Trimming an ISO instant to ten characters yields the UTC day, which in this
+ * app's timezone is the WRONG day for every evening game, so the fallback is
+ * parsed and re-formatted locally instead of cut.
+ *
+ * analyticsService.sessionDateKey is that rule, and it is the one the modal
+ * and the ranking's tie-break already use — so the sheet's Date column cannot
+ * disagree with the row above it.
+ */
+function toDateOnly(session) {
+  if (!session) return "";
+  return analyticsService.sessionDateKey(session);
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +359,9 @@ function buildLeaderboardRows(sessions, hintEventsBySession) {
     row.hints,
     formatClock(row.overtimeSeconds),
     row.staffName,
-    toDateOnly(row.gameDate),
+    // Already `YYYY-MM-DD` in the operator's local calendar: buildLeaderboard
+    // sets it from analyticsService.sessionDateKey. Nothing to trim.
+    row.gameDate,
   ]);
 }
 
@@ -309,16 +417,45 @@ function getWorkbookPath() {
  *                    sessionCount: number, hintEventCount: number,
  *                    staffCount: number}>}
  */
-async function exportWorkbook(options = {}) {
+async function runExport(options = {}) {
   const now = options.now || new Date();
   const paths = sessionStore.getPaths();
   const workbookPath = path.join(paths.dataFolderPath, WORKBOOK_FILE_NAME);
 
-  const [sessions, hintEvents, staff] = await Promise.all([
-    sessionStore.readSessions(),
-    sessionStore.readHintEvents(),
-    sessionStore.readStaff(),
-  ]);
+  // READ EVERYTHING FIRST, BEFORE A SINGLE BYTE IS WRITTEN.
+  //
+  // sessionStore refuses to reset a journal it cannot parse and raises
+  // JOURNAL_CORRUPT instead. If that reaches here, the right outcome is a loud
+  // failure with the offending path — NOT a workbook built from the two files
+  // that did parse, which would look complete and quietly be missing every
+  // game. Because this runs before the workbook is built, the previous export
+  // is still on disk and still correct.
+  let sessions;
+  let hintEvents;
+  let staff;
+  try {
+    [sessions, hintEvents, staff] = await Promise.all([
+      sessionStore.readSessions(),
+      sessionStore.readHintEvents(),
+      sessionStore.readStaff(),
+    ]);
+  } catch (err) {
+    if (err && err.code === "JOURNAL_CORRUPT") {
+      const wrapped = new ExcelExportError(
+        `The game journal could not be read, so the workbook was not ` +
+          `updated: ${err.message}`,
+        "JOURNAL_CORRUPT",
+        err
+      );
+      wrapped.filePath = err.filePath || null;
+      throw wrapped;
+    }
+    throw new ExcelExportError(
+      `Failed to read the game journal: ${err.message}`,
+      "EXPORT_FAILED",
+      err
+    );
+  }
 
   const hintEventsBySession = new Map();
   for (const event of hintEvents) {
@@ -338,7 +475,26 @@ async function exportWorkbook(options = {}) {
   workbook.created = now;
   workbook.modified = now;
 
-  addTableSheet(workbook, "Game Sessions", GAME_SESSION_COLUMNS, sessions, ctx);
+  const sessionsSheet = addTableSheet(
+    workbook,
+    "Game Sessions",
+    GAME_SESSION_COLUMNS,
+    sessions,
+    ctx
+  );
+
+  // Stage 5 made `notes` and `abortReason` real (they were hardcoded "" before
+  // it), so the Notes column now routinely holds a sentence a GM typed, and
+  // the Hint Sequence column holds an arrow-joined chain of clue labels. Both
+  // are wide free text in a fixed-width column; without wrapping, Excel shows
+  // the first few words and hides the rest behind the next cell. Nothing about
+  // the VALUE changes — this is display only.
+  for (const header of ["Hint Sequence", "Notes"]) {
+    const column = sessionsSheet.getColumn(header);
+    if (!column) continue;
+    column.width = 48;
+    column.alignment = { wrapText: true, vertical: "top" };
+  }
   addTableSheet(
     workbook,
     "Hint Events",
@@ -372,10 +528,22 @@ async function exportWorkbook(options = {}) {
     { header: "Value", key: "Value", width: 18 },
   ];
   analytics.getRow(1).font = { bold: true };
-  // Stage 1: the metric rows exist so the sheet's shape is fixed; the values
-  // are computed by analytics/analyticsService.js in Stage 6/7.
-  for (const metric of ANALYTICS_METRICS) {
-    analytics.addRow([metric, ""]);
+
+  // STAGE 7. The values come from the one implementation, over the SAME
+  // population the Leaderboard sheet above was built from: every finished game
+  // in the journal, unfiltered — All Time, all rooms, all staff.
+  //
+  // The modal's filters are deliberately NOT applied. Someone who opens
+  // ScreenGOD_Data.xlsx expects the whole record; a workbook that silently
+  // reflected whatever the last GM had left the Room dropdown set to would be a
+  // trap, and a spreadsheet has filters of its own. That is also why the metrics
+  // here can differ from the tab on screen — the tab is filtered, this is not.
+  const metrics = analyticsService.computeMetrics(
+    sessions.filter(analyticsService.isFinished),
+    hintEventsBySession
+  );
+  for (const row of buildAnalyticsRows(metrics)) {
+    analytics.addRow(row);
   }
 
   const backupPath = await backupIfFirstExportToday(
@@ -415,7 +583,50 @@ async function exportWorkbook(options = {}) {
     sessionCount: sessions.length,
     hintEventCount: hintEvents.length,
     staffCount: staff.length,
+    exportedAt: now.toISOString(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Serialization — one export at a time, process-wide
+// ---------------------------------------------------------------------------
+//
+// STAGE 7. There are now two triggers: `finalize-session` fires one
+// automatically, and the leaderboard modal's Export button fires one on
+// demand. They can overlap trivially — a GM who presses Export while saving a
+// result on a second control client — and overlapping exports are not merely
+// wasteful:
+//
+//   - two runs would build two temp files and race to `rename` over the same
+//     target, and on Windows the loser's rename is exactly the EBUSY this
+//     module treats as "Excel has it open", which would report a phantom lock;
+//   - `backupIfFirstExportToday` uses the EXISTENCE of the dated backup file as
+//     its once-a-day marker, and two runs interleaving between its `existsSync`
+//     and its `copyFile` could both decide they were the first.
+//
+// So every export links onto one promise chain, the same device
+// storage/sessionStore.js uses for journal writes. A rejected export must not
+// poison the chain for the export queued behind it — which is the whole point,
+// since "retry" is precisely "queue another one" — hence the swallowing `.then`
+// on the tail that is kept.
+let exportQueueTail = Promise.resolve();
+
+/**
+ * Regenerate the whole workbook from the journal, serialized against every
+ * other export in this process.
+ *
+ * @param {{ now?: Date }} [options]
+ * @returns {Promise<{workbookPath: string, backupPath: string|null,
+ *                    sessionCount: number, hintEventCount: number,
+ *                    staffCount: number, exportedAt: string}>}
+ */
+function exportWorkbook(options = {}) {
+  const result = exportQueueTail.then(() => runExport(options));
+  exportQueueTail = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
 }
 
 module.exports = {
@@ -428,6 +639,9 @@ module.exports = {
   // rather than reinventing it.
   formatClock,
   yesNo,
+  buildAnalyticsRows,
+  ANALYTICS_METRIC_LABELS: ANALYTICS_METRICS.map(([label]) => label),
+  EMPTY_METRIC,
   SHEET_NAMES: [
     "Game Sessions",
     "Hint Events",
