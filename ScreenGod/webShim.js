@@ -134,6 +134,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
     getActiveSession: () => invoke("get-active-session"),
 
+    // Stage 5: the Finish Game dialog's three channels. Without these a
+    // browser control tab would stop a game, freeze its clock, and then have
+    // no way to say whether the team escaped - leaving every game it ran
+    // stuck IN_PROGRESS.
+    getPendingFinish: () => invoke("get-pending-finish"),
+    finalizeSession: (finish) => invoke("finalize-session", finish),
+    getOrphanSessions: () => invoke("get-orphan-sessions"),
+
     // Stage 3 staff manager - the browser half of the three-place rule. Without
     // these four a served control tab would open the Start dialog to an empty
     // Game Master dropdown and no way to fill it.

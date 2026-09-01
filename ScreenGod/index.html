@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="styles/camera-settings.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/game-setup.css" />
+    <link rel="stylesheet" href="styles/game-finish.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -609,6 +610,126 @@
       </div>
     </div>
 
+    <!-- Stage 5: the Finish Game dialog. Opened by clues.js's stopGame() AFTER
+         the clock has already been stopped and the numbers frozen, and reused
+         at launch to finish a game the app died in the middle of. Reuses the
+         Start dialog's overlay/panel/head/body/foot shell wholesale
+         (styles/game-setup.css); styles/game-finish.css only adds the result
+         picker, the read-only context block and the checkbox row. -->
+    <div class="game-setup-overlay hidden" id="finish-game-dialog">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <h2 id="finish-game-title">Finish Game</h2>
+          <button
+            class="game-setup-close"
+            id="finish-game-close"
+            type="button"
+            title="Decide later"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body">
+          <!-- Orphan recovery, and the "nothing is being recorded" case. -->
+          <p class="game-setup-notice hidden" id="finish-game-notice"></p>
+
+          <!-- Read-only. These numbers were frozen the instant Stop was
+               pressed; nothing in this dialog can change them. -->
+          <dl class="finish-game-context">
+            <dt>Team</dt>
+            <dd id="finish-game-team">-</dd>
+            <dt>Session</dt>
+            <dd id="finish-game-session">-</dd>
+            <dt>Time played</dt>
+            <dd id="finish-game-time">-</dd>
+            <dt>Overtime</dt>
+            <dd id="finish-game-overtime">-</dd>
+            <dt>Hints used</dt>
+            <dd id="finish-game-hints">-</dd>
+          </dl>
+
+          <div class="game-setup-form finish-game-form">
+            <label>Result</label>
+            <div class="finish-game-results" id="finish-game-results">
+              <label class="finish-game-choice">
+                <input
+                  type="radio"
+                  name="finish-game-result"
+                  value="ESCAPED"
+                />
+                <span>
+                  <strong>Escaped</strong>
+                  <em>The team completed the room.</em>
+                </span>
+              </label>
+              <label class="finish-game-choice">
+                <input type="radio" name="finish-game-result" value="FAILED" />
+                <span>
+                  <strong>Failed</strong>
+                  <em>The team ran out of time.</em>
+                </span>
+              </label>
+              <label class="finish-game-choice">
+                <input type="radio" name="finish-game-result" value="ABORTED" />
+                <span>
+                  <strong>Aborted</strong>
+                  <em>Stopped early; the game did not count.</em>
+                </span>
+              </label>
+            </div>
+
+            <!-- `display: contents` while shown, so the label and the input
+                 sit in the form grid exactly as if this wrapper were not
+                 here; `display: none` when hidden. Only aborts are asked. -->
+            <div class="finish-game-row hidden" id="finish-game-abort-row">
+              <label for="finish-game-abort-reason">Abort reason</label>
+              <input
+                type="text"
+                id="finish-game-abort-reason"
+                autocomplete="off"
+                maxlength="200"
+                placeholder="Why was the game stopped?"
+              />
+            </div>
+
+            <label for="finish-game-notes">Notes</label>
+            <textarea
+              id="finish-game-notes"
+              rows="3"
+              maxlength="1000"
+              placeholder="Anything worth remembering about this game."
+            ></textarea>
+
+            <label for="finish-game-eligible">Leaderboard</label>
+            <label class="finish-game-check">
+              <input type="checkbox" id="finish-game-eligible" />
+              <span>Eligible for the leaderboard</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="finish-game-message"></span>
+          <div class="game-setup-actions">
+            <!-- Cancel. The game is already stopped and its clock already
+                 frozen, so this cannot mean "un-stop": it means decide later.
+                 Nothing is written and the session stays unfinished. -->
+            <button class="camera-btn" id="finish-game-later" type="button">
+              Decide Later
+            </button>
+            <button
+              class="camera-btn is-primary"
+              id="finish-game-save"
+              type="button"
+            >
+              Save Result
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="game-setup-overlay hidden" id="staff-manager">
       <div class="game-setup-panel">
         <div class="game-setup-head">
@@ -686,6 +807,12 @@
     <!-- Stage 4: clue-identity rules, shared with analytics/gameSessionService.js.
          Must load BEFORE clues.js, which calls window.hintDetails at send time. -->
     <script src="control_section/hintDetails.js"></script>
+    <!-- Stage 5: the three results, their player-screen messages and the
+         Finish dialog's validation. Also require()d by
+         analytics/gameSessionService.js, so the dialog and the permanent
+         record can never disagree about what a result means. Must load BEFORE
+         clues.js, which asks it for the message to send. -->
+    <script src="control_section/gameResults.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>
@@ -703,6 +830,10 @@
     <!-- Stage 3: the Start Game dialog and the staff manager. Loaded AFTER
          clues.js, which is what lets it call the startGame() defined there. -->
     <script src="control_section/gameSetup.js"></script>
+    <!-- Stage 5: the Finish Game dialog and the unfinished-game prompt. After
+         clues.js for the same reason gameSetup.js is - it calls the
+         applyGameFinish() defined there. -->
+    <script src="control_section/gameFinish.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

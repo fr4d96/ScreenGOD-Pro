@@ -79,6 +79,12 @@ const gameDetails = require("../control_section/gameDetails.js");
 // `hint-sent` is fire-and-forget across two transports and this record is
 // permanent.
 const hintDetails = require("../control_section/hintDetails.js");
+
+// Stage 5: the three results, the eligibility default and the validation the
+// Finish Game dialog runs. Required here for the same reason gameDetails is —
+// `finalize-session` is reachable over two transports and writes a PERMANENT
+// record, so the dialog's rules are enforced again on this side.
+const gameResults = require("../control_section/gameResults.js");
 const PLACEHOLDER_TEAM_NAME = gameDetails.PLACEHOLDER_TEAM_NAME;
 const PLACEHOLDER_STAFF_NAME = gameDetails.PLACEHOLDER_STAFF_NAME;
 
@@ -253,6 +259,24 @@ function getOfficialDurationSeconds() {
 /** @type {LiveSession|null} */
 let live = null;
 
+/**
+ * Stage 5's SECOND phase slot.
+ *
+ * `endGame()` moves the live session here: the clock is stopped, the numbers
+ * are frozen and written, but the GM has not chosen a result yet because the
+ * Finish Game dialog is still on screen. It holds only the stored record and
+ * its id — no clock, nothing that can keep running.
+ *
+ * It exists so that `get-pending-finish` can hand the dialog the frozen
+ * numbers to display, and so that a Stop pressed again re-opens the same
+ * dialog instead of doing nothing. It is NOT what makes finalization safe:
+ * `finalizeSession()` reads the journal, so it works just as well after a
+ * restart, when this slot is empty.
+ *
+ * @type {{sessionId: string|null, record: object}|null}
+ */
+let pendingFinish = null;
+
 function isoOrNull(epochMs) {
   return typeof epochMs === "number" ? new Date(epochMs).toISOString() : null;
 }
@@ -270,7 +294,10 @@ function formatGameDate(epochMs) {
  * The full session record for a live session, in the shape Stage 1's journal
  * stores (LEADERBOARD_PLAN.md "Storage model").
  */
-function buildRecord(session, { result, endedAt, abortReason, leaderboardEligible }) {
+function buildRecord(
+  session,
+  { result, endedAt, abortReason, leaderboardEligible, notes, frozen }
+) {
   const clock = computeClock({
     timerStartedAt: session.timerStartedAt,
     endedAt: typeof endedAt === "number" ? endedAt : null,
@@ -279,7 +306,13 @@ function buildRecord(session, { result, endedAt, abortReason, leaderboardEligibl
     officialDurationSeconds: session.officialDurationSeconds,
   });
 
-  const finished = result !== "IN_PROGRESS";
+  // `frozen` is Stage 5's two-phase finalize (see endGame below): the clock
+  // has been stopped and the numbers are final, but the GM has not yet said
+  // what the result was. Such a record keeps `result: "IN_PROGRESS"` — so it
+  // is still visibly unfinalized, and still picked up by the orphan scan if
+  // the app dies with the Finish dialog open — while carrying real
+  // completion/overtime/pause figures and a real `gameEndedAt`.
+  const finished = result !== "IN_PROGRESS" || frozen === true;
 
   return {
     sessionId: session.sessionId,
@@ -318,7 +351,7 @@ function buildRecord(session, { result, endedAt, abortReason, leaderboardEligibl
       typeof leaderboardEligible === "boolean"
         ? leaderboardEligible
         : result === "ESCAPED",
-    notes: "",
+    notes: typeof notes === "string" ? notes : "",
   };
 }
 
@@ -361,7 +394,7 @@ async function startGame(details) {
     superseded = live.sessionId;
     await stopGame({
       result: "ABORTED",
-      abortReason: "Superseded by a new game start",
+      abortReason: gameResults.SUPERSEDED_ABORT_REASON,
       leaderboardEligible: false,
       endedAt: startedAt,
     });
@@ -584,11 +617,12 @@ function notifyTimerAdjusted(deltaSeconds) {
 /**
  * Stop pressed. Finalizes the live session.
  *
- * Stage 2 finalizes as ESCAPED with `leaderboardEligible: true`, matching the
- * assumption the app makes today (the player screen has always just said
- * `ESCAPED! Time : …`). Stage 5 replaces that with the Finish Game dialog's
- * ESCAPED / FAILED / ABORTED choice; the signature already takes the values it
- * will pass.
+ * ONE-SHOT finalize: freeze the clock AND record a result in a single call.
+ * Stage 5 no longer uses this for the Stop button — Stop goes through
+ * endGame() + finalizeSession(), so the GM can take as long as they like over
+ * the Finish dialog without the clock running. What still uses it is the case
+ * where the result is known without asking anybody: startGame()'s supersede
+ * path, which aborts a game the GM never stopped.
  *
  * `live` is cleared synchronously, before the first await — that is what makes
  * the `timer-paused` fired moments later by `stopGame()`'s own `toggleTimer()`
@@ -630,6 +664,267 @@ async function stopGame(options = {}) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Stage 5 — the two-phase finish
+// ---------------------------------------------------------------------------
+//
+// THE PROBLEM. Stop now opens a dialog, and the GM may take thirty seconds to
+// fill it in. If the session were finalized when they press Save, the official
+// clock would still be running for those thirty seconds and every completion
+// time in the building would be inflated by however long the GM took to type.
+//
+// THE SPLIT. "Stop the clock and freeze the numbers" and "record the result"
+// are two separate operations at two separate moments:
+//
+//   1. endGame()          — fired by `game-stopped`, the FIRST thing
+//                           clues.js's stopGame() does, exactly as in Stage 2.
+//                           It clears `live` synchronously (so the
+//                           `timer-paused` that follows a few milliseconds
+//                           later is still dropped, and a double Stop is still
+//                           harmless), computes the clock ONCE against
+//                           `endedAt = now`, and writes those numbers to the
+//                           journal. The record stays `IN_PROGRESS`, because
+//                           no result has been chosen — but its
+//                           completionSeconds, overtimeSeconds, pauseSeconds
+//                           and gameEndedAt are already final and can never
+//                           move again.
+//
+//   2. finalizeSession()  — fired by `finalize-session` when the GM saves. It
+//                           only ever patches result, notes, abortReason,
+//                           eligibility and the derived `aborted` flag. It
+//                           touches no clock field at all, so it CANNOT change
+//                           a completion time no matter when it runs.
+//
+// A crash between the two leaves exactly the artefact the orphan scan is
+// designed for, with trustworthy numbers already in it.
+
+/**
+ * Phase 1. Stop pressed: freeze the clock, write the numbers, keep the record
+ * open for a result.
+ *
+ * @param {{endedAt?: number}} [options]
+ * @returns {Promise<object|null>} the frozen record, or null if nothing was live.
+ */
+async function endGame(options = {}) {
+  if (!live) return null;
+
+  const session = live;
+  live = null; // synchronous, before any await — same guard as stopGame().
+
+  const endedAt = typeof options.endedAt === "number" ? options.endedAt : nowFn();
+  const record = buildRecord(session, {
+    result: "IN_PROGRESS",
+    endedAt,
+    frozen: true,
+  });
+
+  // Also synchronous: a `get-pending-finish` invoked immediately after the
+  // `game-stopped` event must already find it.
+  pendingFinish = { sessionId: record.sessionId, record };
+
+  try {
+    const store = getStore();
+    if (!session.sessionId) {
+      // Session creation failed earlier; allocate an id now so the game is
+      // still recorded rather than lost.
+      session.sessionId = await store.nextSessionId(
+        new Date(session.sessionCreatedAt)
+      );
+      record.sessionId = session.sessionId;
+      pendingFinish.sessionId = session.sessionId;
+    }
+    const stored = session.persisted
+      ? await store.updateSession(session.sessionId, record)
+      : await store.appendSession(record);
+    pendingFinish.record = stored;
+    return stored;
+  } catch (error) {
+    logger.error?.("[session] Failed to freeze the session record:", error);
+    return record;
+  }
+}
+
+/**
+ * The frozen record waiting for a result, or null. Read-only.
+ * @returns {object|null}
+ */
+function getPendingFinish() {
+  return pendingFinish ? { ...pendingFinish.record } : null;
+}
+
+/**
+ * Phase 2. The GM chose a result (or is finalizing an orphan from a previous
+ * launch).
+ *
+ * DOUBLE FINALIZATION is rejected here, and it is rejected by reading the
+ * JOURNAL rather than by consulting the in-memory `pendingFinish` slot. That is
+ * deliberate: after a restart the slot is empty but the record is not, and a
+ * second control client's Save must be refused just as firmly as a second
+ * click in this one. A record whose `result` is anything other than
+ * `IN_PROGRESS` is finished, full stop.
+ *
+ * NO CLOCK FIELD IS WRITTEN. Whatever endGame() froze (or, for a true orphan,
+ * whatever the app managed to persist before it died) is what stays.
+ *
+ * @param {{sessionId?: string, result?: string, notes?: string,
+ *          abortReason?: string|null, leaderboardEligible?: boolean}} input
+ * @returns {Promise<{ok: boolean, record?: object, error?: string,
+ *                    code?: string, alreadyFinalized?: boolean}>}
+ */
+async function finalizeSession(input = {}) {
+  const verdict = gameResults.validate(input);
+  if (!verdict.ok) {
+    return { ok: false, error: verdict.errors.join(" "), code: "INVALID" };
+  }
+
+  const sessionId =
+    (typeof input.sessionId === "string" && input.sessionId.trim()) ||
+    (pendingFinish && pendingFinish.sessionId) ||
+    null;
+  if (!sessionId) {
+    return { ok: false, error: "There is no game waiting to be finished.", code: "NO_SESSION" };
+  }
+
+  // A game that is still being played cannot be finished from here — Stop has
+  // to happen first, because Stop is what freezes the clock.
+  if (live && live.sessionId === sessionId) {
+    return {
+      ok: false,
+      error: "That game is still running. Press Stop first.",
+      code: "STILL_RUNNING",
+    };
+  }
+
+  const store = getStore();
+  let existing;
+  try {
+    existing = await store.getSession(sessionId);
+  } catch (error) {
+    logger.error?.("[session] Could not read the session to finalize:", error);
+    return { ok: false, error: error.message, code: error.code || "READ_FAILED" };
+  }
+
+  if (!existing) {
+    return { ok: false, error: `Unknown session ${sessionId}.`, code: "NO_SESSION" };
+  }
+  if (existing.result && existing.result !== "IN_PROGRESS") {
+    return {
+      ok: false,
+      alreadyFinalized: true,
+      code: "ALREADY_FINALIZED",
+      error: `${sessionId} was already finished as ${existing.result}.`,
+      record: existing,
+    };
+  }
+
+  const details = verdict.details;
+  const patch = {
+    result: details.result,
+    aborted: details.aborted,
+    abortReason: details.abortReason,
+    leaderboardEligible: details.leaderboardEligible,
+    notes: details.notes,
+  };
+
+  // hintCount on a RECONSTRUCTED session. A live session counts hints in
+  // memory and endGame() copies that counter onto the record; a session that
+  // outlived the process has no such counter, and whatever `hintCount` the
+  // journal holds was written when the IN_PROGRESS record was first created —
+  // i.e. zero. The hint rows themselves are the authority, so derive it.
+  //
+  // Only for a record the clock was never frozen on: a frozen one already
+  // carries the in-memory count, which cannot race a hint write still sitting
+  // in sessionStore's queue behind it.
+  if (!existing.gameEndedAt) {
+    try {
+      const events = await store.readHintEventsForSession(sessionId);
+      patch.hintCount = events.length;
+    } catch (error) {
+      logger.error?.(
+        "[session] Could not derive hintCount from the hint journal:",
+        error
+      );
+    }
+    // The clock was never stopped on this game, so its completion time is not
+    // known and must not be trusted. Recording it as an escape is fine — that
+    // is what happened — but it cannot be ranked against games that were
+    // actually timed.
+    patch.leaderboardEligible = false;
+  }
+
+  try {
+    const updated = await store.updateSession(sessionId, patch);
+    if (pendingFinish && pendingFinish.sessionId === sessionId) {
+      pendingFinish = null;
+    }
+    return { ok: true, record: updated };
+  } catch (error) {
+    logger.error?.("[session] Failed to finalize the session record:", error);
+    return { ok: false, error: error.message, code: "WRITE_FAILED" };
+  }
+}
+
+/**
+ * Every session the journal still holds as IN_PROGRESS — Stage 5's orphan
+ * scan, run once at launch.
+ *
+ * NOTHING IS AUTO-DISCARDED and nothing is auto-finalized. This only reports;
+ * the GM decides, through the same Finish Game dialog.
+ *
+ * A CORRUPT JOURNAL must not stop the app booting, so the JOURNAL_CORRUPT
+ * error (storage/sessionStore.js refuses to reset a file it cannot parse) is
+ * returned as data, not thrown.
+ *
+ * @returns {Promise<{ok: boolean, sessions: object[], error?: string, code?: string}>}
+ */
+async function listOrphanSessions() {
+  const store = getStore();
+  let sessions;
+  try {
+    sessions = await store.readSessions();
+  } catch (error) {
+    logger.error?.("[session] Could not scan for unfinished sessions:", error);
+    return {
+      ok: false,
+      sessions: [],
+      error: error.message,
+      code: error.code || "READ_FAILED",
+    };
+  }
+
+  const liveId = live ? live.sessionId : null;
+  const out = [];
+  for (const session of sessions) {
+    if (!session || session.result !== "IN_PROGRESS") continue;
+    // A game running right now, or one whose Finish dialog is open in this
+    // same session, is not an orphan.
+    if (liveId && session.sessionId === liveId) continue;
+    if (pendingFinish && session.sessionId === pendingFinish.sessionId) continue;
+
+    let hintCount = session.hintCount || 0;
+    try {
+      const events = await store.readHintEventsForSession(session.sessionId);
+      hintCount = events.length;
+    } catch (error) {
+      logger.error?.(
+        "[session] Could not count hints for an unfinished session:",
+        error
+      );
+    }
+
+    out.push({
+      ...session,
+      hintCount,
+      // True when Stop was pressed and the clock was frozen before the app
+      // died. False when the app died mid-game, in which case the completion
+      // time is unknown and finalizeSession() forces the record ineligible.
+      clockFrozen: Boolean(session.gameEndedAt),
+    });
+  }
+
+  return { ok: true, sessions: out };
+}
+
 /**
  * A read-only snapshot of the live session, including the clock as it stands
  * right now. Used by `get-active-session` for diagnostics and by any second
@@ -669,6 +964,7 @@ function getActiveSession() {
 /** Test/shutdown hook: drop the live session without writing anything. */
 function resetForTests() {
   live = null;
+  pendingFinish = null;
 }
 
 function openPause(session) {
@@ -721,6 +1017,10 @@ module.exports = {
 
   startGame,
   stopGame,
+  endGame,
+  getPendingFinish,
+  finalizeSession,
+  listOrphanSessions,
   notifyTimerRunning,
   notifyTimerPaused,
   notifyTimerAdjusted,

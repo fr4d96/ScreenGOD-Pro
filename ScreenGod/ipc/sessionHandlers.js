@@ -52,17 +52,27 @@ const eventHandlers = {
       .catch((error) => console.error("[session] game-started failed:", error));
   },
 
-  // Stop pressed. Stage 2 finalizes as ESCAPED, matching today's automatic
-  // assumption; Stage 5's Finish Game dialog will pass a real result here.
+  // Stop pressed. STAGE 5: this is now phase 1 of a two-phase finish - it
+  // stops the clock and freezes the numbers, and that is ALL it does. The
+  // result arrives separately on `finalize-session` once the GM has answered
+  // the Finish Game dialog.
+  //
+  // It stays a fire-and-forget EVENT, and clues.js still sends it as the very
+  // first statement of stopGame(), because that ordering is what keeps the
+  // `toggleTimer()` pause a few milliseconds later from being counted as
+  // official pause time (see gameSessionService's note 3). The dialog then
+  // fetches the frozen numbers with `get-pending-finish`, which is ordered
+  // behind this event on both transports.
   "game-stopped": () => {
     gameSessionService
-      .stopGame({ result: "ESCAPED", leaderboardEligible: true })
+      .endGame()
       .then((record) => {
         if (!record) return; // No live session - a stray or duplicate Stop.
         console.log(
-          `[session] Finalized ${record.sessionId}: ${record.result}, ` +
+          `[session] Clock frozen for ${record.sessionId}: ` +
             `${record.completionSeconds}s (pause ${record.pauseSeconds}s, ` +
-            `overtime ${record.overtimeSeconds}s, adjust ${record.displayAdjustmentSeconds}s)`
+            `overtime ${record.overtimeSeconds}s, adjust ${record.displayAdjustmentSeconds}s), ` +
+            `awaiting a result.`
         );
       })
       .catch((error) => console.error("[session] game-stopped failed:", error));
@@ -111,6 +121,35 @@ const invokeHandlers = {
   // Diagnostics, and how a second control client discovers that a game is
   // already under way. Read-only.
   "get-active-session": async () => gameSessionService.getActiveSession(),
+
+  // ---- the Finish Game dialog (Stage 5) ----------------------------------
+  //
+  // Invokes, not events, for the same reason the staff channels are: the
+  // dialog has to show what happened - the frozen numbers, or "that game was
+  // already finished".
+
+  /**
+   * The record whose clock `game-stopped` just froze, so the dialog can show
+   * the completion time, overtime and hint count as read-only context. Null
+   * when no game is waiting for a result.
+   */
+  "get-pending-finish": async () => gameSessionService.getPendingFinish(),
+
+  /**
+   * The GM chose a result. Writes result / notes / abort reason / eligibility
+   * and NOTHING clock-shaped. Refuses a session that is already finished, so a
+   * second click - or a second control client - cannot rewrite a game.
+   */
+  "finalize-session": async (payload) =>
+    gameSessionService.finalizeSession(payload),
+
+  /**
+   * Startup orphan scan: sessions the journal still holds as IN_PROGRESS.
+   * Returns `{ ok: false, error }` rather than throwing when the journal is
+   * corrupt (sessionStore refuses to reset a file it cannot parse), because
+   * this runs while the console is booting and must never stop it.
+   */
+  "get-orphan-sessions": async () => gameSessionService.listOrphanSessions(),
 
   // ---- staff manager (Stage 3) -------------------------------------------
   //

@@ -83,6 +83,14 @@ contextBridge.exposeInMainWorld("sessionAPI", {
     ipcRenderer.invoke("get-official-duration-seconds"),
   getActiveSession: () => ipcRenderer.invoke("get-active-session"),
 
+  // Stage 5: the Finish Game dialog. `game-stopped` (above) now only freezes
+  // the clock; these three carry the result, the read-only numbers to show
+  // while the GM decides, and the startup scan for games that were never
+  // finished. Mirrored in webShim.js and routed by ipc/sessionHandlers.js.
+  getPendingFinish: () => ipcRenderer.invoke("get-pending-finish"),
+  finalizeSession: (finish) => ipcRenderer.invoke("finalize-session", finish),
+  getOrphanSessions: () => ipcRenderer.invoke("get-orphan-sessions"),
+
   // Stage 3 staff manager. Mirrored in webShim.js and routed by
   // server/localServer.js via ipc/sessionHandlers.js's exported maps.
   getStaff: () => ipcRenderer.invoke("get-staff"),

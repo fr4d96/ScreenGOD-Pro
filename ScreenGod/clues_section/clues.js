@@ -25,6 +25,10 @@ let startTime;
 let finishTime;
 // So the timer can know if has to auto start after video
 let startTimerAfterVideo = false;
+// Stage 5: the GM clock's reading at the moment Stop was pressed, frozen so
+// that the player-screen message sent AFTER the Finish dialog still shows the
+// time the game actually ended on rather than whatever the clock says by then.
+let finishTimeText = "0:00";
 
 let popup;
 let containerNamePopup;
@@ -658,11 +662,20 @@ function startGame(details) {
 }
 
 function stopGame() {
-  // Stage 2: finalize the session FIRST, before the toggleTimer() below pauses
-  // the clock. That pause is the game ending, not an official pause; sending
-  // this first means the main process has already closed the session by the
-  // time the pause notification arrives, so it is dropped instead of being
-  // counted as paused time.
+  // Stage 2, unchanged and load-bearing: this is still the FIRST statement.
+  // What it does changed in Stage 5 - it now freezes the clock and leaves the
+  // record open for a result instead of finalizing it as ESCAPED - but the
+  // ordering property is the same one and matters for the same reason. The
+  // toggleTimer() below pauses the clock; that pause is the game ending, not
+  // an official pause, and sending this first means the main process has
+  // already closed the live session by the time the pause notification
+  // arrives, so it is dropped.
+  //
+  // THE POINT OF THE SPLIT (LEADERBOARD_PLAN.md Stage 5). The Finish dialog
+  // that opens at the bottom of this function may sit on screen for a minute
+  // while the GM types. None of that time can be allowed into the record, so
+  // the numbers are frozen HERE, now, at the moment Stop was pressed. The
+  // dialog only ever adds the result to numbers that are already final.
   window.gameSession.notifyGameStopped();
 
   // Disarm the intro-video latch before the reset below.
@@ -692,30 +705,76 @@ function stopGame() {
     toggleTimer();
   }
 
-  // Get current time from the timer element (formatted as "MM:SS")
+  // Get current time from the timer element (formatted as "MM:SS"), read once
+  // and remembered. The clock is stopped now; by the time the GM has answered
+  // the dialog the 2-minute auto-reset may even have put 60:00 back on it, so
+  // reading it again later would put the wrong time on the player screen.
   const timerText = document.getElementById("timer").textContent;
-  const formattedTime = formatTimePlayed(timerText);
+  finishTimeText = formatTimePlayed(timerText);
 
-  currentClueObject = {
-    type: "text",
-    text: `ESCAPED!<br><br> Time : ${formattedTime} `,
-  };
-
-  // Stage 4: THE system send that actually matters. This is a non-null clue
-  // object reaching the player screen through the same funnel a hint uses, so
-  // without this flag every finished game would end with a phantom
-  // "ESCAPED! Time : 42:13" hint appended to its hint list.
-  sendCurrentClue({ system: true });
-
-  // Save the times to text file
+  // Save the times to text file. Still written at Stop, exactly as before -
+  // history.txt records when the game ran, which is known now and does not
+  // depend on what the GM says the result was (LEADERBOARD_PLAN.md §30 keeps
+  // this line during the transition).
   if (startTime) {
     const formattedStart = formatDate(startTime);
     const formattedEnd = formatDate(finishTime);
-    window.electronAPI.saveTimes(formattedStart, formattedEnd, formattedTime);
+    window.electronAPI.saveTimes(formattedStart, formattedEnd, finishTimeText);
     startTime = null;
   }
 
+  // NOTHING reaches the player screen here, and the 2-minute reset is NOT
+  // armed yet. Both wait for the result: the plan's "Stop behaviour" decision
+  // is that the player screen changes only after the GM picks one, and arming
+  // the reset now would let it clear the display out from under a dialog that
+  // is still open.
+  if (window.finishGameDialog) {
+    window.finishGameDialog.open();
+  } else {
+    // A page without control_section/gameFinish.js (or one where it failed to
+    // initialise) must still finish a game the way it always did rather than
+    // leave the players staring at the last hint.
+    applyGameFinish({ result: "ESCAPED" });
+  }
+}
+
+/**
+ * The player screen's half of finishing a game, run once the result is known.
+ *
+ * Called by the Finish dialog on Save, by its Decide Later path (with no
+ * result, so nothing is announced), and directly by stopGame() as a fallback.
+ * Never called for an orphan being finalized from a previous launch - that game
+ * ended hours ago and its display has long since been reset.
+ *
+ * @param {{result?: string}} [finish]
+ */
+function applyGameFinish(finish) {
+  const message = window.gameResults
+    ? window.gameResults.playerMessage(finish && finish.result, {
+        formattedTime: finishTimeText,
+      })
+    : undefined;
+
+  // `undefined` = no result chosen (Decide Later, or a result this app does
+  // not announce): leave the display exactly as it is. `null` = clear it
+  // (ABORTED). A string is the message itself.
+  if (message !== undefined) {
+    currentClueObject =
+      message === null ? null : { type: "text", text: message };
+
+    // Stage 4: THE system send that actually matters. This is a non-null clue
+    // object reaching the player screen through the same funnel a hint uses,
+    // so without this flag every finished game would end with a phantom
+    // "ESCAPED! Time : 42:13" hint appended to its hint list.
+    sendCurrentClue({ system: true });
+  }
+
   // Leave for 2 minutes and then reset timer...
+  //
+  // Armed from HERE rather than from stopGame() so the two minutes are two
+  // minutes of the players looking at the end-of-game message, which is what
+  // they were always meant to be - and so the reset can never fire while the
+  // Finish dialog is still open and blank the display mid-decision.
   clearTimeout(endTimerTimeout);
   endTimerTimeout = setTimeout(() => {
     resetTimer();

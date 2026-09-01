@@ -1,0 +1,502 @@
+// control_section/gameFinish.js
+//
+// Stage 5 (LEADERBOARD_PLAN.md): the Finish Game dialog, and the startup
+// prompt for games that were never finished.
+//
+// WHAT THIS FILE IS FOR
+//   Until now, pressing Stop meant "the team escaped" - that was hardcoded,
+//   both on the player screen and in the record. This dialog is where a real
+//   result comes from, so the leaderboard Stage 6 builds ranks games that
+//   actually were escapes and excludes the ones that were not.
+//
+// HOW IT INTERPOSES ON STOP - AND WHAT IT DELIBERATELY DOES NOT DELAY
+//   The mirror image of what Stage 3's gameSetup.js did to Start, with one
+//   critical difference. Start could wait for the dialog because nothing had
+//   happened yet. Stop CANNOT: the clock is running, and every second the GM
+//   spends typing would otherwise be added to the team's completion time.
+//
+//   So clues.js's stopGame() still does everything time-sensitive itself, in
+//   the same order as before - notifyGameStopped() first (which freezes the
+//   official clock in the main process), then the timer pause, then
+//   history.txt - and only then opens this dialog. By the time the GM sees it,
+//   the numbers are already written and can no longer move. This dialog adds
+//   the RESULT to a record whose clock stopped a moment ago, and it shows those
+//   frozen numbers back as read-only context so it is obvious that is what is
+//   happening.
+//
+//   Two things stopGame() no longer does, and this file does instead, once the
+//   result is known: the player-screen message, and arming the 2-minute
+//   auto-reset. Both are handled by clues.js's applyGameFinish().
+//
+// ORPHANS
+//   A session is IN_PROGRESS in the journal until a result is recorded. If the
+//   app is killed mid-game - or with this dialog still open - the record stays
+//   that way, and the scan at the bottom of this file offers it back to the GM
+//   on the next launch. NOTHING is auto-discarded and nothing is guessed: the
+//   same dialog opens, with the same three results, pre-filled for the common
+//   case ("App closed during game").
+//
+// TRANSPORT
+//   Everything goes through window.gameSession -> window.sessionAPI, which is
+//   preload.js in Electron and webShim.js over the WebSocket in a served tab.
+//   All three channels exist in both places (the three-place rule).
+
+(function () {
+  "use strict";
+
+  const rules = window.gameResults; // control_section/gameResults.js
+
+  const state = {
+    els: null,
+    open: false,
+    busy: false,
+    // The session this dialog is about to write to, or null when Stop was
+    // pressed with nothing being recorded.
+    sessionId: null,
+    // Orphan mode: the game is long over, so no player-screen message is sent
+    // when it is saved.
+    orphan: false,
+    // Remaining orphans to offer after this one.
+    queue: [],
+    // Was the clock actually stopped on this session? False only for a game
+    // the app died in the middle of, whose completion time is unknown.
+    clockFrozen: true,
+  };
+
+  // -------------------------------------------------------------------------
+  // Small helpers - the same shapes gameSetup.js uses
+  // -------------------------------------------------------------------------
+
+  function show(element, visible) {
+    if (element) element.classList.toggle("hidden", !visible);
+  }
+
+  function setMessage(text, kind) {
+    const element = state.els.message;
+    if (!element) return;
+    element.textContent = text || "";
+    element.classList.toggle("is-error", kind === "error");
+    element.classList.toggle("is-success", kind === "success");
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    [state.els.save, state.els.later, state.els.close].forEach((button) => {
+      if (button) button.disabled = busy;
+    });
+  }
+
+  function selectedResult() {
+    const checked = state.els.results.find((input) => input.checked);
+    return checked ? checked.value : "";
+  }
+
+  /**
+   * Everything that follows from the chosen result: whether the abort reason
+   * is asked for, and what the eligibility checkbox defaults to.
+   *
+   * The checkbox is reset to the default on EVERY result change, including
+   * over a manual tick. That is the less surprising of the two options: the
+   * checkbox reads as "this result's default, unless you say otherwise", and a
+   * GM who switches ESCAPED -> ABORTED and does not look again must not
+   * silently leave an abort on the leaderboard.
+   */
+  function applyResultRules() {
+    const result = selectedResult();
+    const wantsReason = rules.requiresAbortReason(result);
+
+    show(state.els.abortRow, wantsReason);
+    state.els.eligible.checked = result
+      ? rules.defaultEligibility(result)
+      : false;
+
+    // A game whose clock was never stopped has no trustworthy completion time,
+    // so the main process forces it ineligible whatever this box says. Show
+    // that rather than letting the GM tick a box that will be ignored.
+    if (state.orphan && !state.clockFrozen) {
+      state.els.eligible.checked = false;
+      state.els.eligible.disabled = true;
+    } else {
+      state.els.eligible.disabled = false;
+    }
+
+    if (wantsReason && !state.els.abortReason.value && state.orphan) {
+      state.els.abortReason.value = rules.DEFAULT_ORPHAN_ABORT_REASON;
+    }
+  }
+
+  function clearFieldErrors() {
+    state.els.abortReason.classList.remove("error");
+    state.els.resultGroup.classList.remove("error");
+  }
+
+  // -------------------------------------------------------------------------
+  // The read-only context block
+  // -------------------------------------------------------------------------
+
+  function renderContext(record) {
+    const els = state.els;
+    const has = Boolean(record);
+
+    els.team.textContent = has
+      ? `${record.teamName || "Unnamed Team"}${
+          record.teamSize ? ` (${record.teamSize})` : ""
+        }`
+      : "-";
+    els.session.textContent = has ? record.sessionId || "(not recorded)" : "-";
+    els.time.textContent =
+      has && record.gameEndedAt
+        ? rules.formatClock(record.completionSeconds)
+        : "unknown";
+    els.hints.textContent = has ? String(record.hintCount || 0) : "-";
+
+    const overtime = has ? Number(record.overtimeSeconds) || 0 : 0;
+    els.overtime.textContent =
+      has && record.gameEndedAt
+        ? overtime > 0
+          ? `+${rules.formatClock(overtime)}`
+          : "none"
+        : "unknown";
+    els.overtime.classList.toggle("is-over", overtime > 0);
+  }
+
+  function renderNotice() {
+    const els = state.els;
+
+    if (state.orphan) {
+      const remaining = state.queue.length
+        ? ` ${state.queue.length} more to review after this one.`
+        : "";
+      const timing = state.clockFrozen
+        ? "Its clock was stopped, so the time above is real."
+        : "The app closed before its clock was stopped, so its playing time is " +
+          "unknown and it cannot go on the leaderboard.";
+      els.notice.textContent =
+        `This game was never finished - it was still in progress when the app ` +
+        `last closed. Record what happened, or mark it aborted. ${timing}${remaining}`;
+      show(els.notice, true);
+      return;
+    }
+
+    if (!state.sessionId) {
+      els.notice.textContent =
+        "No game session was being recorded, so nothing will be saved. " +
+        "Choosing a result here only decides what the player screen shows.";
+      show(els.notice, true);
+      return;
+    }
+
+    show(els.notice, false);
+  }
+
+  // -------------------------------------------------------------------------
+  // Opening
+  // -------------------------------------------------------------------------
+
+  function resetForm({ result, abortReason, notes }) {
+    const els = state.els;
+    els.results.forEach((input) => {
+      input.checked = input.value === result;
+    });
+    els.abortReason.value = abortReason || "";
+    els.notes.value = notes || "";
+    clearFieldErrors();
+    setMessage("");
+    applyResultRules();
+  }
+
+  /**
+   * Stop was pressed. Opens immediately with placeholder context and fills it
+   * in when the main process answers - the dialog must be on screen the
+   * instant the GM presses Stop, not one round trip later.
+   */
+  async function openForStop() {
+    if (!state.els) return;
+
+    state.orphan = false;
+    state.queue = [];
+    state.sessionId = null;
+    state.clockFrozen = true;
+    state.open = true;
+
+    state.els.title.textContent = "Finish Game";
+    state.els.save.textContent = "Save Result";
+    show(state.els.dialog, true);
+    renderContext(null);
+    show(state.els.notice, false);
+    // Nothing is preselected. The result is the one thing a GM must actually
+    // answer, and a preselected ESCAPED would be ticked by a distracted hand
+    // on a game that failed.
+    resetForm({ result: "" });
+    setBusy(false);
+
+    let record = null;
+    try {
+      record = await window.gameSession.getPendingFinish();
+    } catch (error) {
+      console.error("[gameFinish] Could not read the finished session:", error);
+    }
+    if (!state.open || state.orphan) return; // closed, or reused, while in flight
+
+    state.sessionId = record ? record.sessionId : null;
+    state.clockFrozen = Boolean(record && record.gameEndedAt);
+    renderContext(record);
+    renderNotice();
+  }
+
+  /** Open for one orphaned session from a previous launch. */
+  function openForOrphan(record) {
+    state.orphan = true;
+    state.open = true;
+    state.sessionId = record.sessionId;
+    state.clockFrozen = Boolean(record.clockFrozen || record.gameEndedAt);
+
+    state.els.title.textContent = "Unfinished Game";
+    state.els.save.textContent = "Save Result";
+    show(state.els.dialog, true);
+    renderContext(record);
+    // ABORTED with the plan's suggested reason is the common answer here, so
+    // it is pre-filled - but it is only a default, and the other two results
+    // are one click away.
+    resetForm({
+      result: rules.RESULT_ABORTED,
+      abortReason: rules.DEFAULT_ORPHAN_ABORT_REASON,
+      notes: record.notes || "",
+    });
+    renderNotice();
+    setBusy(false);
+  }
+
+  function close() {
+    state.open = false;
+    show(state.els.dialog, false);
+    setMessage("");
+    clearFieldErrors();
+  }
+
+  // -------------------------------------------------------------------------
+  // Saving
+  // -------------------------------------------------------------------------
+
+  async function save() {
+    if (state.busy || !state.open) return;
+
+    const raw = {
+      sessionId: state.sessionId,
+      result: selectedResult(),
+      abortReason: state.els.abortReason.value,
+      notes: state.els.notes.value,
+      leaderboardEligible: state.els.eligible.checked,
+    };
+
+    clearFieldErrors();
+    const verdict = rules.validate(raw);
+    if (!verdict.ok) {
+      if (verdict.fields.includes("result")) {
+        state.els.resultGroup.classList.add("error");
+      }
+      if (verdict.fields.includes("abortReason")) {
+        state.els.abortReason.classList.add("error");
+        state.els.abortReason.focus();
+      }
+      setMessage(verdict.errors.join(" "), "error");
+      return;
+    }
+
+    // Stop pressed outside a recorded game: there is nothing to write, but the
+    // player screen still has to be told what happened.
+    if (!state.sessionId) {
+      finishOnScreen(raw);
+      close();
+      advanceQueue();
+      return;
+    }
+
+    setBusy(true);
+    setMessage("Saving...");
+
+    let outcome;
+    try {
+      outcome = await window.gameSession.finalizeSession(raw);
+    } catch (error) {
+      console.error("[gameFinish] Could not record the result:", error);
+      setBusy(false);
+      setMessage("The result could not be saved.", "error");
+      return;
+    }
+    setBusy(false);
+
+    if (!outcome || !outcome.ok) {
+      // A game that is already finished cannot be finished again. Say so and
+      // leave the dialog open so the GM can read it, but there is nothing more
+      // to do here - Decide Later closes it.
+      setMessage(
+        (outcome && outcome.error) || "The result could not be saved.",
+        "error"
+      );
+      return;
+    }
+
+    finishOnScreen(raw);
+    close();
+    advanceQueue();
+  }
+
+  /**
+   * The player screen. Only for a game that has just been stopped - an orphan
+   * from a previous launch ended long ago and its display was reset with it.
+   */
+  function finishOnScreen(finish) {
+    if (state.orphan) return;
+    if (typeof window.applyGameFinish !== "function") {
+      console.error("[gameFinish] clues.js's applyGameFinish() is not available.");
+      return;
+    }
+    window.applyGameFinish(finish);
+  }
+
+  /**
+   * Cancel. The game is already stopped and its clock is already frozen, so
+   * this cannot mean "un-stop" - it means DECIDE LATER.
+   *
+   * Nothing is written, so the session stays IN_PROGRESS and comes back: press
+   * Stop again to reopen this dialog with the same frozen numbers, or leave it
+   * and answer the orphan prompt on the next launch. The completion time is
+   * identical either way, because it was frozen at Stop.
+   *
+   * The player screen is left showing whatever it was showing - announcing a
+   * result is the one thing that must not happen when no result was chosen -
+   * but the 2-minute auto-reset is still armed, so the console's clock resets
+   * on its usual schedule.
+   */
+  function decideLater() {
+    if (state.busy) return;
+    const wasOrphan = state.orphan;
+    close();
+    if (!wasOrphan && typeof window.applyGameFinish === "function") {
+      window.applyGameFinish({});
+    }
+    advanceQueue();
+  }
+
+  // -------------------------------------------------------------------------
+  // Orphan recovery
+  // -------------------------------------------------------------------------
+
+  function advanceQueue() {
+    if (!state.queue.length) return;
+    const next = state.queue.shift();
+    openForOrphan(next);
+  }
+
+  /**
+   * Run once at launch. A corrupt journal is reported as `{ ok: false }`
+   * rather than thrown (storage/sessionStore.js refuses to rewrite a file it
+   * cannot parse), and is logged and ignored here: the console must boot.
+   */
+  async function scanForOrphans() {
+    let outcome;
+    try {
+      outcome = await window.gameSession.getOrphanSessions();
+    } catch (error) {
+      console.error("[gameFinish] The unfinished-game scan failed:", error);
+      return;
+    }
+
+    if (!outcome || !outcome.ok) {
+      if (outcome && outcome.error) {
+        console.error(
+          "[gameFinish] Could not scan for unfinished games:",
+          outcome.error
+        );
+      }
+      return;
+    }
+    if (!outcome.sessions.length) return;
+    if (state.open) return; // a game was stopped before the scan came back
+
+    state.queue = outcome.sessions.slice(1);
+    openForOrphan(outcome.sessions[0]);
+  }
+
+  // -------------------------------------------------------------------------
+  // Boot
+  // -------------------------------------------------------------------------
+
+  function init() {
+    const dialog = document.getElementById("finish-game-dialog");
+    if (!dialog) return; // a page without this modal
+
+    if (!rules) {
+      console.error(
+        "[gameFinish] control_section/gameResults.js must load before this file."
+      );
+      return;
+    }
+
+    state.els = {
+      dialog,
+      title: document.getElementById("finish-game-title"),
+      notice: document.getElementById("finish-game-notice"),
+      team: document.getElementById("finish-game-team"),
+      session: document.getElementById("finish-game-session"),
+      time: document.getElementById("finish-game-time"),
+      hints: document.getElementById("finish-game-hints"),
+      overtime: document.getElementById("finish-game-overtime"),
+      resultGroup: document.getElementById("finish-game-results"),
+      results: Array.from(
+        dialog.querySelectorAll("input[name='finish-game-result']")
+      ),
+      abortRow: document.getElementById("finish-game-abort-row"),
+      abortReason: document.getElementById("finish-game-abort-reason"),
+      notes: document.getElementById("finish-game-notes"),
+      eligible: document.getElementById("finish-game-eligible"),
+      message: document.getElementById("finish-game-message"),
+      save: document.getElementById("finish-game-save"),
+      later: document.getElementById("finish-game-later"),
+      close: document.getElementById("finish-game-close"),
+    };
+
+    state.els.results.forEach((input) => {
+      input.addEventListener("change", () => {
+        clearFieldErrors();
+        setMessage("");
+        applyResultRules();
+      });
+    });
+
+    state.els.save.addEventListener("click", save);
+    state.els.later.addEventListener("click", decideLater);
+    state.els.close.addEventListener("click", decideLater);
+
+    // Enter saves from the single-line fields (not from Notes, where it has to
+    // stay a newline) - the same convention the Start dialog uses.
+    state.els.abortReason.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      save();
+    });
+
+    // Escape is Decide Later, exactly as the Close button is: there is no
+    // outcome in which backing out of this dialog un-stops the game.
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !state.open) return;
+      decideLater();
+    });
+
+    window.finishGameDialog = {
+      open: openForStop,
+      close,
+      isOpen: () => state.open,
+      scanForOrphans,
+    };
+
+    scanForOrphans();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

@@ -1,0 +1,181 @@
+/* Stage 5 (LEADERBOARD_PLAN.md): the Finish Game dialog.
+ *
+ * Deliberately SMALL. The dialog reuses the Start dialog's whole shell from
+ * styles/game-setup.css - `.game-setup-overlay` / `-panel` / `-head` / `-body`
+ * / `-form` / `-foot` / `-message` / `-notice`, `.camera-btn` with
+ * `is-primary`, and the `.hidden` toggle - because they are the same modal in
+ * the same console and should not drift apart. Everything here is the part
+ * that is genuinely new: the read-only context block, the three-way result
+ * picker, and the checkbox row.
+ *
+ * As in game-setup.css, every hideable element declares its own `.hidden`
+ * rule: this file is linked after popup.css / media-control.css, so a bare
+ * `display: …` here would otherwise outrank the shared `.hidden`.
+ *
+ * This dialog sits at the same z-index as the Start dialog (2000, inherited
+ * from `.game-setup-overlay`). They can never be open at once - one follows
+ * Start, the other follows Stop.
+ */
+
+/* --- the frozen numbers -------------------------------------------------- */
+
+/* Read-only on purpose, and styled to look it: no borders, no inputs, muted
+ * labels. These were fixed at the moment Stop was pressed and nothing in the
+ * form below can move them. */
+.finish-game-context {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: #222;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  font-size: 0.85rem;
+}
+
+.finish-game-context dt {
+  color: #999;
+  font-size: 0.8rem;
+}
+
+.finish-game-context dd {
+  margin: 0;
+  color: #eee;
+  font-variant-numeric: tabular-nums;
+}
+
+#finish-game-time {
+  font-weight: bold;
+  font-size: 1rem;
+}
+
+/* Overtime only earns a colour when there actually is some. */
+#finish-game-overtime.is-over {
+  color: #ff9f43;
+  font-weight: bold;
+}
+
+/* --- the form ------------------------------------------------------------ */
+
+/* The result picker and the notes box are both taller than one line, so the
+ * label column has to align to the top rather than the middle the Start
+ * dialog's single-line fields use. */
+.finish-game-form {
+  align-items: start;
+}
+
+.finish-game-form label {
+  padding-top: 6px;
+}
+
+.finish-game-form textarea {
+  width: 100%;
+  padding: 6px 8px;
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+.finish-game-form textarea:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+/* A wrapper that exists only so its two children can be shown and hidden
+ * together. `display: contents` puts the label and the input straight back
+ * into the form grid, so the abort row lines up with every other row. */
+.finish-game-row {
+  display: contents;
+}
+
+.finish-game-row.hidden {
+  display: none;
+}
+
+/* --- the result picker --------------------------------------------------- */
+
+.finish-game-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.finish-game-results.error {
+  outline: 1px solid #e06c6c;
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.finish-game-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  background: #111;
+  border: 1px solid #555;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.finish-game-choice:hover {
+  border-color: #777;
+  background: #191919;
+}
+
+/* The chosen result has to be obvious across a dark room at a glance. */
+.finish-game-choice:has(input:checked) {
+  border-color: #007bff;
+  background: #12233a;
+}
+
+.finish-game-choice input {
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: #007bff;
+}
+
+.finish-game-choice span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.finish-game-choice strong {
+  font-size: 0.9rem;
+  color: white;
+}
+
+.finish-game-choice em {
+  font-style: normal;
+  font-size: 0.75rem;
+  color: #999;
+}
+
+/* --- the eligibility checkbox -------------------------------------------- */
+
+.finish-game-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  font-size: 0.85rem;
+  color: #ddd;
+  cursor: pointer;
+}
+
+.finish-game-check input {
+  accent-color: #007bff;
+}
+
+/* Forced off for a game whose clock was never stopped - its playing time is
+ * unknown, so it cannot be ranked. */
+.finish-game-check input:disabled + span {
+  color: #777;
+}

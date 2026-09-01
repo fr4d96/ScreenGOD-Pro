@@ -181,6 +181,43 @@
       return read("getActiveSession");
     },
 
+    // --- the Finish Game dialog (Stage 5) -----------------------------------
+    //
+    // notifyGameStopped() above freezes the clock; these three are how the
+    // result gets recorded afterwards. All three are invokes, because the
+    // dialog has to show what came back.
+
+    /**
+     * The record whose clock Stop just froze - team, completion time, overtime
+     * and hint count - or null if no game is waiting for a result.
+     * @returns {Promise<object|null>}
+     */
+    getPendingFinish: () => read("getPendingFinish"),
+
+    /**
+     * Record the GM's choice. Writes result / notes / abort reason /
+     * eligibility only; no clock field is touched, so this is safe however
+     * long the dialog was open.
+     * @param {{sessionId?: string, result: string, notes?: string,
+     *          abortReason?: string|null, leaderboardEligible?: boolean}} finish
+     * @returns {Promise<{ok: boolean, record?: object, error?: string}>}
+     */
+    finalizeSession: (finish) =>
+      read(
+        "finalizeSession",
+        { ok: false, error: "No session bridge available." },
+        finish
+      ),
+
+    /**
+     * Sessions the journal still holds as IN_PROGRESS - checked once at
+     * launch. Resolves `{ ok: false }` rather than rejecting on a corrupt
+     * journal, so a bad file cannot stop the console booting.
+     * @returns {Promise<{ok: boolean, sessions: object[], error?: string}>}
+     */
+    getOrphanSessions: () =>
+      read("getOrphanSessions", { ok: false, sessions: [] }),
+
     // --- staff (Stage 3) ----------------------------------------------------
     //
     // Deliberately pass-through with NO cache. Two control clients can be open
