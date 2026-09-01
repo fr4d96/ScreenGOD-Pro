@@ -72,6 +72,13 @@ const DEFAULT_OFFICIAL_DURATION_SECONDS = 3600;
 // than an empty string. The two constants live in control_section/gameDetails.js
 // alongside the rules that decide when they are used.
 const gameDetails = require("../control_section/gameDetails.js");
+
+// Stage 4: the ONE definition of a clue's recorded identity, shared with the
+// renderer (loaded there as a <script> defining `window.hintDetails`). The
+// renderer builds the payload; this side normalizes it again, because
+// `hint-sent` is fire-and-forget across two transports and this record is
+// permanent.
+const hintDetails = require("../control_section/hintDetails.js");
 const PLACEHOLDER_TEAM_NAME = gameDetails.PLACEHOLDER_TEAM_NAME;
 const PLACEHOLDER_STAFF_NAME = gameDetails.PLACEHOLDER_STAFF_NAME;
 
@@ -300,7 +307,11 @@ function buildRecord(session, { result, endedAt, abortReason, leaderboardEligibl
     pauseSeconds: finished ? clock.pauseSeconds : 0,
     displayAdjustmentSeconds: session.displayAdjustmentSeconds,
 
-    hintCount: 0, // Stage 4 owns hint events.
+    // Stage 4: the live counter, incremented synchronously by
+    // recordHintSent(). Counted in memory rather than by re-reading
+    // hint-events.json so that finalize cannot race a hint write that is still
+    // in the queue behind it.
+    hintCount: session.hintCount,
     aborted: result === "ABORTED",
     abortReason: abortReason || null,
     leaderboardEligible:
@@ -358,6 +369,11 @@ async function startGame(details) {
 
   const session = {
     sessionId: null,
+    // Stage 4: resolved once startGame() has finished trying to allocate the
+    // session id. A hint sent in the gap between Start and that id landing
+    // (a very fast GM, or a slow disk) waits on this rather than being dropped.
+    idReady: null,
+    hintCount: 0,
     sessionCreatedAt: startedAt,
     teamName: normalized.teamName,
     teamSize: normalized.teamSize,
@@ -372,6 +388,11 @@ async function startGame(details) {
   // Assigned BEFORE the first await: a second Start in the same tick now sees
   // a live session and takes the duplicate branch above.
   live = session;
+
+  let markIdReady;
+  session.idReady = new Promise((resolve) => {
+    markIdReady = resolve;
+  });
 
   try {
     const store = getStore();
@@ -393,6 +414,10 @@ async function startGame(details) {
     // in-memory session so the clock is right if storage recovers by finalize
     // time; the finalize path re-appends when `persisted` is false.
     logger.error?.("[session] Failed to create the session record:", error);
+  } finally {
+    // In a `finally` so the early `return` above (superseded mid-allocation)
+    // still releases anyone waiting - a hint write must never hang forever.
+    markIdReady();
   }
 
   return {
@@ -400,6 +425,101 @@ async function startGame(details) {
     duplicate: false,
     supersededSessionId: superseded,
   };
+}
+
+/**
+ * One hint reached the player screen. Stage 4's whole job.
+ *
+ * Called from the `hint-sent` notification, whose payload carries only what the
+ * RENDERER can know - the clue's identity snapshot. Everything else is stamped
+ * here, in the main process:
+ *
+ *   sequenceNumber  - `hintCount + 1`, assigned SYNCHRONOUSLY. Two sends in the
+ *                     same tick therefore get 1 and 2 in send order, and the
+ *                     numbering cannot drift from `hintCount` on the session.
+ *                     (sessionStore.appendHintEvent would assign one too, but
+ *                     only per completed write; deciding it here is what keeps
+ *                     the two counters provably equal.)
+ *   elapsedSeconds  - THE AUTHORITATIVE CLOCK, computed from this session's own
+ *                     timestamps with pause time removed, exactly as the
+ *                     finalize path does. Never the renderer's opinion: a
+ *                     throttled background tab showed 01:50 against a real 21
+ *                     seconds during Stage 2. A hint sent before the countdown
+ *                     begins (during the intro video) is elapsed 0.
+ *   staff / room    - copied from the session, so a mid-game staff edit cannot
+ *                     rewrite who sent an earlier hint.
+ *
+ * A send with no live session is NOT an error. The GM is allowed to push a clue
+ * to the display outside a game; it simply is not part of any session's record.
+ *
+ * @param {object} payload the renderer's `hintDetails.describeSend()` output.
+ * @returns {Promise<object|null>} the stored row, or null if nothing was recorded.
+ */
+async function recordHintSent(payload) {
+  if (!live) return null; // No game running - silently not recorded.
+
+  const details = hintDetails.normalize(payload);
+  if (!details) return null; // Nothing recordable in the payload.
+
+  const session = live;
+  const at = nowFn();
+  const elapsedSeconds = currentElapsedSeconds(session, at);
+
+  // Synchronous, before any await: this is what makes the sequence numbers
+  // total-ordered and keeps `hintCount` and the row count equal.
+  session.hintCount += 1;
+  const sequenceNumber = session.hintCount;
+
+  const record = {
+    sessionId: session.sessionId,
+    sequenceNumber,
+    roomId: PLACEHOLDER_ROOM_ID,
+    clueId: details.clueId,
+    containerId: details.containerId,
+    containerName: details.containerName,
+    clueLabel: details.clueLabel,
+    clueText: details.clueText,
+    hintType: details.hintType,
+    sentAt: isoOrNull(at),
+    elapsedSeconds,
+    staffId: session.staffId,
+    staffName: session.staffName,
+  };
+
+  try {
+    if (!record.sessionId) {
+      // Start is still allocating the id. Wait for it rather than dropping a
+      // hint the players have already seen.
+      await session.idReady;
+      record.sessionId = session.sessionId;
+    }
+    if (!record.sessionId) {
+      logger.error?.(
+        "[session] A hint was sent but the session has no id; it was not recorded.",
+        record.clueLabel
+      );
+      return null;
+    }
+    return await getStore().appendHintEvent(record);
+  } catch (error) {
+    logger.error?.("[session] Failed to record a hint event:", error);
+    return null;
+  }
+}
+
+/**
+ * Official elapsed seconds for a live session as of `at` - the same arithmetic
+ * the finalize path uses, so a hint's elapsed and the game's completion time
+ * can never be computed two different ways. An open pause is closed at `at`,
+ * which is what excludes paused time from a hint sent while paused.
+ */
+function currentElapsedSeconds(session, at) {
+  return computeClock({
+    timerStartedAt: session.timerStartedAt,
+    endedAt: session.timerStartedAt === null ? null : at,
+    pauseSegments: session.pauseSegments,
+    officialDurationSeconds: session.officialDurationSeconds,
+  }).completionSeconds;
 }
 
 /**
@@ -541,6 +661,7 @@ function getActiveSession() {
     elapsedSeconds: clock.completionSeconds,
     pauseSeconds: clock.pauseSeconds,
     displayAdjustmentSeconds: live.displayAdjustmentSeconds,
+    hintCount: live.hintCount,
     persisted: live.persisted,
   };
 }
@@ -603,6 +724,7 @@ module.exports = {
   notifyTimerRunning,
   notifyTimerPaused,
   notifyTimerAdjusted,
+  recordHintSent,
   getActiveSession,
   resetForTests,
 };

@@ -79,6 +79,26 @@ const eventHandlers = {
 
   "timer-adjusted": (data) =>
     gameSessionService.notifyTimerAdjusted(data && data.deltaSeconds),
+
+  // Stage 4: a hint reached the player screen. The renderer sends only the
+  // clue identity snapshot it alone can build (clue text / image filename,
+  // container name); the session, the sequence number and above all the
+  // elapsed time are stamped in the service, from the authoritative clock.
+  //
+  // A hint with no live session is NOT an error - the GM may push a clue to
+  // the display outside a game - so this logs nothing in that case.
+  "hint-sent": (data) => {
+    gameSessionService
+      .recordHintSent(data)
+      .then((record) => {
+        if (!record) return;
+        console.log(
+          `[session] Hint ${record.sequenceNumber} for ${record.sessionId} ` +
+            `at ${record.elapsedSeconds}s (${record.hintType}): ${record.clueLabel}`
+        );
+      })
+      .catch((error) => console.error("[session] hint-sent failed:", error));
+  },
 };
 
 // Request/response channels (ipcRenderer.invoke / WS "invoke").

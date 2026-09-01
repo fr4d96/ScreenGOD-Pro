@@ -126,6 +126,11 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     notifyTimerResumed: () => send("timer-resumed"),
     notifyTimerPaused: () => send("timer-paused"),
     notifyTimerAdjusted: (deltaSeconds) => send("timer-adjusted", { deltaSeconds }),
+
+    // Stage 4: the browser half. Without this a control tab would send hints
+    // that reached the players and recorded nothing, with no error anywhere -
+    // the exact silent divergence the three-place rule exists to prevent.
+    notifyHintSent: (hint) => send("hint-sent", hint),
     getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
     getActiveSession: () => invoke("get-active-session"),
 

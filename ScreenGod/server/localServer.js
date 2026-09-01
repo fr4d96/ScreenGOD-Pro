@@ -223,9 +223,9 @@ function buildEventHandlers() {
     "to-second-window": ({ channel, data }) => displayHub.toDisplay(channel, data),
     "to-main-window": ({ channel, data }) => displayHub.toControl(channel, data),
     "send-clue": (clueObject) => displayHub.toDisplay("display-clue", clueObject),
-    // Stage 2: the six authoritative-clock notifications, shared verbatim with
-    // the Electron IPC path. `ctx` is unused by these - they are all
-    // fire-and-forget.
+    // The authoritative-clock notifications (Stage 2) plus `hint-sent`
+    // (Stage 4), shared verbatim with the Electron IPC path. `ctx` is unused by
+    // these - they are all fire-and-forget.
     ...sessionHandlers.eventHandlers,
 
     "save-volumes": (volumes) => {

@@ -452,7 +452,35 @@ function getNextUniqueClueID() {
   return maxID + 1;
 }
 
-function sendCurrentClue() {
+/**
+ * The single funnel through which anything reaches the player screen.
+ *
+ * Stage 4 (LEADERBOARD_PLAN.md) hooks it for exactly that reason:
+ * clueBoxClicked(), the custom-hint send, Remove Hint, startGame() and
+ * stopGame() ALL route through here, so one hook records every hint that
+ * actually reached the players and nothing that did not. Instrumenting the call
+ * sites individually would be five places to keep in step.
+ *
+ * The counting rules it implements (plan "Decisions taken"):
+ *
+ *   - a non-null clue is a hint, EVERY time it is sent. Re-showing a clue that
+ *     was already used counts again - that is deliberate, not a bug.
+ *   - `currentClueObject === null` is a CLEAR (a toggled-off clue box, or
+ *     Remove Hint). It reaches the display, but it is not a hint: no row, no
+ *     count.
+ *   - a SYSTEM send is not a hint either. startGame()'s reset, stopGame()'s
+ *     "ESCAPED! Time : …" message and the 2-minute post-stop reset all pass
+ *     through here but are not something a GM gave the team, so they pass
+ *     `{ system: true }`. The ESCAPED message is the only one of the three that
+ *     is non-null, and is the reason this flag has to exist rather than relying
+ *     on the null check alone.
+ *
+ * Recording is fire-and-forget and happens AFTER the display send, so a
+ * recording problem can never delay or block a hint reaching the players.
+ *
+ * @param {{system?: boolean}} [options]
+ */
+function sendCurrentClue(options) {
   let clueToSend = currentClueObject;
 
   if (
@@ -473,6 +501,51 @@ function sendCurrentClue() {
   }
 
   window.electronAPI.sendToMain("send-clue", clueToSend);
+
+  if (!(options && options.system)) {
+    recordHintSent(currentClueObject, clueToSend);
+  }
+}
+
+/**
+ * Report one hint to the main process, which stamps it with the session, the
+ * sequence number and the AUTHORITATIVE elapsed time. Nothing about the clock
+ * is computed here: a backgrounded control window is throttled (Stage 2 saw a
+ * display reading 01:50 against a real elapsed of 21 seconds), and a second
+ * control client would have a clock of its own.
+ *
+ * @param {object|null} clue the original clue object - the grouping identity.
+ * @param {object|null} sentClue what actually went to the display (the
+ *   translated substitute, when there is one).
+ */
+function recordHintSent(clue, sentClue) {
+  if (!clue) return; // A clear is not a hint.
+  if (!window.hintDetails || !window.gameSession) return;
+
+  try {
+    const payload = window.hintDetails.describeSend({
+      clue,
+      sentClue,
+      containerName: findContainerName(clue.container),
+    });
+    if (payload) window.gameSession.notifyHintSent(payload);
+  } catch (error) {
+    console.error("[clues] Could not record the hint that was sent:", error);
+  }
+}
+
+/**
+ * The container's name, snapshotted at send time. Containers DO have names
+ * (unlike clues, which have none), and this copy is what survives the container
+ * being renamed or deleted later. Custom hints have no container at all.
+ * @returns {string|null}
+ */
+function findContainerName(containerId) {
+  if (containerId === null || containerId === undefined) return null;
+  const container = cluesCollection.find(
+    (c) => String(c.uniqueID) === String(containerId)
+  );
+  return container ? container.name : null;
 }
 
 function cleanCluesForSave(clues) {
@@ -561,7 +634,10 @@ function startGame(details) {
   currentClueObject = null;
   clickedClueID = null;
   previouslyClickedIDs = [];
-  sendCurrentClue();
+  // Stage 4: a system send. It is already null (a clear records nothing), but
+  // saying so explicitly means the guard does not silently depend on the reset
+  // above staying in place.
+  sendCurrentClue({ system: true });
   renderClueSection();
   //Reset timer
   resetTimer();
@@ -609,7 +685,11 @@ function stopGame() {
     text: `ESCAPED!<br><br> Time : ${formattedTime} `,
   };
 
-  sendCurrentClue();
+  // Stage 4: THE system send that actually matters. This is a non-null clue
+  // object reaching the player screen through the same funnel a hint uses, so
+  // without this flag every finished game would end with a phantom
+  // "ESCAPED! Time : 42:13" hint appended to its hint list.
+  sendCurrentClue({ system: true });
 
   // Save the times to text file
   if (startTime) {
@@ -624,6 +704,8 @@ function stopGame() {
   endTimerTimeout = setTimeout(() => {
     resetTimer();
     currentClueObject = null;
-    sendCurrentClue();
+    // Stage 4: the post-stop reset. Null, and flagged - same reasoning as
+    // startGame()'s reset.
+    sendCurrentClue({ system: true });
   }, 2 * 60 * 1000); // 2 min
 }

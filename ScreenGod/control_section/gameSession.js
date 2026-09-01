@@ -167,6 +167,15 @@
     notifyTimerAdjusted: (deltaSeconds) =>
       notify("notifyTimerAdjusted", deltaSeconds),
 
+    /**
+     * Stage 4: one hint reached the player screen. `hint` is
+     * control_section/hintDetails.js's `describeSend()` output - the clue
+     * identity snapshot and nothing else. No timestamp and no elapsed time
+     * travel with it ON PURPOSE: this window's clock can be throttled while
+     * backgrounded, so the moment is stamped in the main process.
+     */
+    notifyHintSent: (hint) => notify("notifyHintSent", hint),
+
     /** Diagnostics: the main process's view of the live session. */
     getActiveSession() {
       return read("getActiveSession");

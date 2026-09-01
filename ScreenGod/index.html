@@ -683,6 +683,9 @@
          analytics/gameSessionService.js in the main process, so the dialog and
          the record it produces can never disagree about what is valid. -->
     <script src="control_section/gameDetails.js"></script>
+    <!-- Stage 4: clue-identity rules, shared with analytics/gameSessionService.js.
+         Must load BEFORE clues.js, which calls window.hintDetails at send time. -->
+    <script src="control_section/hintDetails.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>

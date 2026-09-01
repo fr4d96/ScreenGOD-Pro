@@ -74,6 +74,11 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   notifyTimerPaused: () => ipcRenderer.send("timer-paused"),
   notifyTimerAdjusted: (deltaSeconds) =>
     ipcRenderer.send("timer-adjusted", { deltaSeconds }),
+
+  // Stage 4: one hint reached the player screen. Fire-and-forget like the rest -
+  // the main process stamps the session, the sequence number and the
+  // authoritative elapsed time; this only carries the clue's identity snapshot.
+  notifyHintSent: (hint) => ipcRenderer.send("hint-sent", hint),
   getOfficialDurationSeconds: () =>
     ipcRenderer.invoke("get-official-duration-seconds"),
   getActiveSession: () => ipcRenderer.invoke("get-active-session"),
