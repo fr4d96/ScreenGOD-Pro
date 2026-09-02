@@ -186,6 +186,7 @@ function computeClock({
 let nowFn = () => Date.now();
 let storeOverride = null;
 let durationOverride = null;
+let roomOverride = null;
 let logger = console;
 
 /**
@@ -203,6 +204,7 @@ function configure(options = {}) {
   if ("getOfficialDurationSeconds" in options) {
     durationOverride = options.getOfficialDurationSeconds || null;
   }
+  if ("getRoomIdentity" in options) roomOverride = options.getRoomIdentity || null;
   if ("logger" in options) logger = options.logger || console;
 }
 
@@ -210,6 +212,39 @@ function getStore() {
   if (storeOverride) return storeOverride;
   // Lazy: keeps this module loadable under plain `node --test`.
   return require("../storage/sessionStore.js");
+}
+
+/**
+ * The room this session belongs to, read once per session and copied onto the
+ * record. Same lazy/injectable shape as the duration above, and the same
+ * reason: a room renamed later must not rewrite games already played in it.
+ *
+ * Falls back to the placeholders on any failure — a config that cannot be read
+ * must never stop a game starting.
+ *
+ * @returns {{roomId: string, roomName: string}}
+ */
+function getRoomIdentity() {
+  try {
+    if (roomOverride) {
+      const room = roomOverride() || {};
+      return {
+        roomId: String(room.roomId || PLACEHOLDER_ROOM_ID),
+        roomName: String(room.roomName || PLACEHOLDER_ROOM_NAME),
+      };
+    }
+    const fileManager = require("../fileManager.js");
+    return {
+      roomId: fileManager.getRoomId(),
+      roomName: fileManager.getRoomName(),
+    };
+  } catch (error) {
+    logger.error?.(
+      "[session] Could not read the room identity, using the default:",
+      error
+    );
+    return { roomId: PLACEHOLDER_ROOM_ID, roomName: PLACEHOLDER_ROOM_NAME };
+  }
 }
 
 /**
@@ -316,8 +351,10 @@ function buildRecord(
 
   return {
     sessionId: session.sessionId,
-    roomId: PLACEHOLDER_ROOM_ID,
-    roomName: PLACEHOLDER_ROOM_NAME,
+    // Captured on the live session when the game started, not read again here:
+    // renaming the room mid-game must not rewrite the record being written.
+    roomId: session.roomId || PLACEHOLDER_ROOM_ID,
+    roomName: session.roomName || PLACEHOLDER_ROOM_NAME,
     gameId: null,
 
     // Stage 3: captured by the Start Game dialog and carried on the live
@@ -380,7 +417,14 @@ function buildRecord(
  */
 async function startGame(details) {
   const startedAt = nowFn();
-  const normalized = gameDetails.normalize(details);
+  // The room is read once, here, and carried on the live session. It feeds both
+  // the record's room fields and the auto team name a blank Team Name becomes
+  // ("03/09/2026 11:15 - Gold Heist"), so the two can never disagree.
+  const room = getRoomIdentity();
+  const normalized = gameDetails.normalize(details, {
+    now: new Date(startedAt),
+    roomName: room.roomName,
+  });
   let superseded = null;
 
   if (live) {
@@ -402,6 +446,8 @@ async function startGame(details) {
 
   const session = {
     sessionId: null,
+    roomId: room.roomId,
+    roomName: room.roomName,
     // Stage 4: resolved once startGame() has finished trying to allocate the
     // session id. A hint sent in the gap between Start and that id landing
     // (a very fast GM, or a slow disk) waits on this rather than being dropped.
@@ -1014,6 +1060,7 @@ module.exports = {
 
   configure,
   getOfficialDurationSeconds,
+  getRoomIdentity,
 
   startGame,
   stopGame,

@@ -201,9 +201,20 @@
     state.els.teamSize.value = "";
 
     // Show the name this game would get if the GM just presses Start. Seeing
-    // "14:30 Game" in the field beats being told the rule - and a group with
-    // no name is the common case, not the exception.
-    const autoName = window.gameDetails.autoTeamName();
+    // "03/09/2026 11:15 - Gold Heist" in the field beats being told the rule,
+    // and a group with no name is the common case, not the exception.
+    //
+    // The room is re-read on every open rather than cached: it is a config
+    // value someone can change while the app is running, and a stale room name
+    // shown here would not match the one the record actually gets.
+    let roomName = "";
+    try {
+      const room = await window.gameSession.getRoomIdentity();
+      roomName = (room && room.roomName) || "";
+    } catch (error) {
+      console.error("[gameSetup] Could not read the room name:", error);
+    }
+    const autoName = window.gameDetails.autoTeamName(new Date(), roomName);
     state.els.teamName.placeholder = autoName;
     if (state.els.teamNameHint) {
       state.els.teamNameHint.textContent = `Optional — blank records this game as "${autoName}".`;
@@ -269,7 +280,21 @@
     closeDialog();
 
     if (typeof window.startGame === "function") {
-      window.startGame(verdict.details);
+      // Send the team name the GM ACTUALLY TYPED - including a blank one -
+      // rather than verdict.details.teamName, which validate() has already
+      // filled in with a fallback.
+      //
+      // The fallback has to be applied in the main process, because that is the
+      // side that authoritatively knows the room, and the name ends with it.
+      // Filling it in here would send a finished name that main then keeps
+      // verbatim, and the record would read "03/09/2026 11:26" while the dialog
+      // promised "03/09/2026 11:26 - Gold Heist". Everything else on the
+      // payload is validate()'s normalized value; only the name passes through
+      // raw.
+      window.startGame({
+        ...verdict.details,
+        teamName: String(raw.teamName || "").trim(),
+      });
     } else {
       console.error("[gameSetup] clues.js's startGame() is not available.");
     }

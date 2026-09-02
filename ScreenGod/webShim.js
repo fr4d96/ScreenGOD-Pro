@@ -132,6 +132,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // the exact silent divergence the three-place rule exists to prevent.
     notifyHintSent: (hint) => send("hint-sent", hint),
     getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
+    getRoomIdentity: () => invoke("get-room-identity"),
     getActiveSession: () => invoke("get-active-session"),
 
     // Stage 5: the Finish Game dialog's three channels. Without these a

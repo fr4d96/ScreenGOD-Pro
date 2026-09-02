@@ -177,6 +177,10 @@
     notifyHintSent: (hint) => notify("notifyHintSent", hint),
 
     /** Diagnostics: the main process's view of the live session. */
+    getRoomIdentity() {
+      return read("getRoomIdentity", { roomId: "default", roomName: "" });
+    },
+
     getActiveSession() {
       return read("getActiveSession");
     },

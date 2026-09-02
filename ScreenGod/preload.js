@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   notifyHintSent: (hint) => ipcRenderer.send("hint-sent", hint),
   getOfficialDurationSeconds: () =>
     ipcRenderer.invoke("get-official-duration-seconds"),
+  getRoomIdentity: () => ipcRenderer.invoke("get-room-identity"),
   getActiveSession: () => ipcRenderer.invoke("get-active-session"),
 
   // Stage 5: the Finish Game dialog. `game-stopped` (above) now only freezes

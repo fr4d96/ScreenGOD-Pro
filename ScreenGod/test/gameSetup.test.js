@@ -49,12 +49,15 @@ test("only a Game Master is required - a blank team name is allowed", () => {
   assert.equal(rules.validate({ teamName: "The Ravens", staffId: "S001" }).ok, true);
 });
 
-test("a blank or whitespace-only team name becomes the slot time", () => {
+test("a blank or whitespace-only team name becomes the slot stamp", () => {
   const at = new Date("2026-09-03T14:30:00");
   for (const blank of ["", "   ", null, undefined]) {
-    const verdict = rules.validate({ teamName: blank, staffId: "S001" }, { now: at });
+    const verdict = rules.validate(
+      { teamName: blank, staffId: "S001" },
+      { now: at, roomName: "Gold Heist" }
+    );
     assert.equal(verdict.ok, true, `blank ${JSON.stringify(blank)} must pass`);
-    assert.equal(verdict.details.teamName, "14:30 Game");
+    assert.equal(verdict.details.teamName, "03/09/2026 14:30 - Gold Heist");
   }
 
   // A real name is never overwritten.
@@ -65,12 +68,20 @@ test("a blank or whitespace-only team name becomes the slot time", () => {
   );
 });
 
-test("the auto name is local clock time, zero-padded", () => {
-  assert.equal(rules.autoTeamName(new Date("2026-09-03T09:05:00")), "09:05 Game");
-  assert.equal(rules.autoTeamName(new Date("2026-09-03T23:59:00")), "23:59 Game");
-  // An unusable date must not produce "NaN:NaN Game" in a permanent record.
-  assert.match(rules.autoTeamName(new Date("nonsense")), /^\d{2}:\d{2} Game$/);
-  assert.match(rules.autoTeamName(null), /^\d{2}:\d{2} Game$/);
+test("the auto name is a local dd/mm/yyyy hh:mm stamp plus the room", () => {
+  const at = new Date("2026-09-03T09:05:00");
+  assert.equal(rules.autoTeamName(at, "Gold Heist"), "03/09/2026 09:05 - Gold Heist");
+  // Zero-padded on both halves.
+  assert.equal(
+    rules.autoTeamName(new Date("2026-01-07T23:59:00"), "Gold Heist"),
+    "07/01/2026 23:59 - Gold Heist"
+  );
+  // A blank room name drops the separator rather than dangling it.
+  assert.equal(rules.autoTeamName(at, ""), "03/09/2026 09:05");
+  assert.equal(rules.autoTeamName(at), "03/09/2026 09:05");
+  // An unusable date must not write "NaN/NaN/NaN" into a permanent record.
+  assert.match(rules.autoTeamName(new Date("nonsense"), "R"), /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2} - R$/);
+  assert.match(rules.autoTeamName(null, "R"), /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2} - R$/);
 });
 
 test("team size is optional: blank passes validation and normalizes to null", () => {
@@ -106,8 +117,11 @@ test("normalize still records a usable game when nothing is supplied", () => {
   // caller that never went through the dialog) must still record a usable game.
   // The team name is the slot time rather than "Unnamed Team", because three
   // "Unnamed Team" rows in an evening cannot be told apart afterwards.
-  const details = rules.normalize(undefined, { now: new Date("2026-09-03T14:30:00") });
-  assert.equal(details.teamName, "14:30 Game");
+  const details = rules.normalize(undefined, {
+    now: new Date("2026-09-03T14:30:00"),
+    roomName: "Gold Heist",
+  });
+  assert.equal(details.teamName, "03/09/2026 14:30 - Gold Heist");
   assert.equal(details.staffName, "Unknown");
   assert.equal(details.staffId, null);
   assert.equal(details.teamSize, null);
@@ -343,8 +357,8 @@ test("a Start with no details at all still records a usable game", async () => {
   await playGame(undefined);
 
   const [record] = await sessionStore.readSessions();
-  // The slot time, not "Unnamed Team" - identifiable against the booking sheet.
-  assert.match(record.teamName, /^\d{2}:\d{2} Game$/);
+  // The slot stamp, not "Unnamed Team" - identifiable against the booking sheet.
+  assert.match(record.teamName, /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
   assert.equal(record.staffName, "Unknown");
   assert.equal(record.staffId, null);
   assert.equal(record.teamSize, null);

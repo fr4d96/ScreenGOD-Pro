@@ -79,6 +79,46 @@ function ensureConfigDefaults() {
   return DEFAULT_OFFICIAL_DURATION_SECONDS;
 }
 
+// --- Room identity ---------------------------------------------------------
+//
+// Until now every session recorded roomId "default" / roomName "Default Room",
+// hardcoded as the Stage 8 placeholder. That was fine while nothing displayed
+// it, but the leaderboard's Room column shows it and the auto team name now
+// ends with it, so "Default Room" is a visible lie about a room called Gold
+// Heist.
+//
+// These read config.json, so a venue names its room once. When PLAN.md Phase 2
+// lands, the Room object supplies these instead and this becomes the
+// single-room fallback rather than the source of truth.
+
+const DEFAULT_ROOM_ID = "default";
+const DEFAULT_ROOM_NAME = "Default Room";
+
+/** Human-readable room name, e.g. "Gold Heist". Never throws, never empty. */
+function getRoomName() {
+  const config = loadConfig();
+  const name = typeof config.roomName === "string" ? config.roomName.trim() : "";
+  return name || DEFAULT_ROOM_NAME;
+}
+
+/**
+ * Stable room identifier. Analytics groups by this, so it must NOT change when
+ * someone corrects the room's display name - a renamed room would otherwise
+ * split into two rows in every historical breakdown.
+ */
+function getRoomId() {
+  const config = loadConfig();
+  const id = typeof config.roomId === "string" ? config.roomId.trim() : "";
+  return id || DEFAULT_ROOM_ID;
+}
+
+/** Persist a new display name. The id is deliberately not changed with it. */
+function setRoomName(name) {
+  const value = typeof name === "string" ? name.trim() : "";
+  if (!value) throw new Error("Room name cannot be empty.");
+  updateConfig("roomName", value);
+}
+
 // Convert stored relative path to absolute path for fs operations
 function getAbsolutePath(relativeOrAbsolutePath) {
   if (!relativeOrAbsolutePath) return null;
@@ -204,6 +244,11 @@ module.exports = {
   saveDateTimes,
   loadTranslationFile,
   DEFAULT_OFFICIAL_DURATION_SECONDS,
+  DEFAULT_ROOM_ID,
+  DEFAULT_ROOM_NAME,
+  getRoomName,
+  getRoomId,
+  setRoomName,
   getOfficialDurationSeconds,
   setOfficialDurationSeconds,
   ensureConfigDefaults,

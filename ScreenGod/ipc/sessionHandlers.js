@@ -179,6 +179,10 @@ const invokeHandlers = {
   "get-official-duration-seconds": async () =>
     gameSessionService.getOfficialDurationSeconds(),
 
+  // The room this console is running. Feeds the Room column and the auto team
+  // name a blank Team Name becomes ("03/09/2026 11:15 - Gold Heist").
+  "get-room-identity": async () => gameSessionService.getRoomIdentity(),
+
   // Diagnostics, and how a second control client discovers that a game is
   // already under way. Read-only.
   "get-active-session": async () => gameSessionService.getActiveSession(),

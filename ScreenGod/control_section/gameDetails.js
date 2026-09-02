@@ -42,26 +42,41 @@
   const PLACEHOLDER_STAFF_NAME = "Unknown";
 
   /**
-   * The name a game gets when the GM leaves Team Name blank.
+   * The name a game gets when the GM leaves Team Name blank:
+   *
+   *     03/09/2026 11:15 - Gold Heist
    *
    * Team Name used to be required, which made a group that never gave one a
    * dead stop at the busiest moment of the shift - the GM either invented
    * something or held up the start. Groups genuinely often have no name.
    *
-   * "14:30 Game" is chosen so the record is still IDENTIFIABLE: a GM
-   * reconciling the leaderboard against the booking sheet an hour later needs
-   * to know which slot this was, and "Unnamed Team" three times in an evening
-   * tells them nothing. It also sorts and reads sensibly beside real names.
+   * The value is a full slot stamp rather than a placeholder because it has to
+   * stay IDENTIFIABLE for as long as the record exists. A GM reconciling the
+   * leaderboard against the booking sheet needs to know which slot this was,
+   * and "Unnamed Team" three times in an evening tells them nothing. The date
+   * is included as well as the time because the leaderboard is All Time by
+   * default, where a bare "11:15" repeats every week.
+   *
+   * `dd/mm/yyyy` matches the format clues.js already writes into history.txt,
+   * so the two files read alike.
    *
    * @param {Date} [now]
+   * @param {string} [roomName] appended after " - "; omitted entirely if blank,
+   *   so a misconfigured room yields "03/09/2026 11:15" rather than a dangling
+   *   separator.
    */
-  function autoTeamName(now = new Date()) {
+  function autoTeamName(now = new Date(), roomName = "") {
     const when = now instanceof Date && !Number.isNaN(now.getTime())
       ? now
       : new Date();
-    const hh = String(when.getHours()).padStart(2, "0");
-    const mm = String(when.getMinutes()).padStart(2, "0");
-    return `${hh}:${mm} Game`;
+
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp =
+      `${pad(when.getDate())}/${pad(when.getMonth() + 1)}/${when.getFullYear()}` +
+      ` ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+
+    const room = asTrimmedString(roomName);
+    return room ? `${stamp} - ${room}` : stamp;
   }
 
   // A team of 40 is not a team; a typo of "400" should be caught while the GM
@@ -119,7 +134,7 @@
     const fallbackName =
       options.autoName === false
         ? PLACEHOLDER_TEAM_NAME
-        : autoTeamName(options.now);
+        : autoTeamName(options.now, options.roomName);
 
     return {
       teamName: teamName || fallbackName,

@@ -191,8 +191,8 @@ test("a whole game produces exactly one record with the right numbers", async ()
   assert.equal(record.pauseSeconds, 0);
   assert.equal(record.overtimeSeconds, 0);
   assert.equal(record.officialDurationSeconds, 3600);
-  // A Start with no details records the slot time as the team name.
-  assert.match(record.teamName, /^\d{2}:\d{2} Game$/);
+  // A Start with no details records the slot stamp as the team name.
+  assert.match(record.teamName, /^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/);
   assert.equal(record.staffName, "Unknown");
   assert.equal(record.staffId, null);
   assert.equal(record.roomId, "default");
