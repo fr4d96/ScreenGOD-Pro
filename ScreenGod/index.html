@@ -882,6 +882,17 @@
             >
               📊 Analytics
             </button>
+            <!-- The counterpart to the Leaderboard tab, which by design shows
+                 ONLY ranked escapes. Without this, a GM who records a failure
+                 or an abort gets no confirmation anywhere in the app that it
+                 was saved. -->
+            <button
+              class="leaderboard-tab"
+              data-lb-tab="history"
+              type="button"
+            >
+              🕐 History
+            </button>
           </div>
 
           <div class="leaderboard-filters">
@@ -968,6 +979,31 @@
             <p class="game-setup-empty hidden" id="leaderboard-clues-empty">
               No hints were recorded for these games.
             </p>
+          </div>
+
+          <!-- ---- tab 3: recent game history --------------------------- -->
+          <!-- Every finished game in the current filter, newest first,
+               whatever its result - the failures and aborts the Leaderboard
+               tab deliberately hides. -->
+          <div class="leaderboard-panel hidden" id="leaderboard-tab-history">
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-history-table">
+                <thead>
+                  <tr>
+                    <th>Result</th>
+                    <th>Team</th>
+                    <th class="is-num">Time</th>
+                    <th class="is-num">Hints</th>
+                    <th class="is-num">Overtime</th>
+                    <th>Staff</th>
+                    <th>Date</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-history-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-history-empty"></p>
           </div>
         </div>
 

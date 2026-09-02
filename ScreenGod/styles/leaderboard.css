@@ -261,6 +261,43 @@
   color: #d2a172;
 }
 
+/* --- recent game history -------------------------------------------------- */
+
+/* The result is the column a GM scans first, so it carries weight as well as
+   colour - colour alone would fail anyone who cannot separate green from red,
+   and the word itself is always there to read. */
+.leaderboard-table .is-result {
+  font-weight: bold;
+}
+
+.leaderboard-table tr.is-result-escaped .is-result {
+  color: #6bcf7f;
+}
+
+.leaderboard-table tr.is-result-failed .is-result {
+  color: #e57373;
+}
+
+/* An abort is not a loss - it is a game that did not count. Muted rather than
+   red, so it does not read as a failure at a glance. */
+.leaderboard-table tr.is-result-aborted .is-result {
+  color: #9a9a9a;
+}
+
+/* An escape the GM excluded from the leaderboard: training, a test run, a
+   restart. Still recorded, still visible, just visibly set apart. */
+.leaderboard-table tr.is-ineligible .is-team {
+  color: #9a9a9a;
+  font-style: italic;
+}
+
+/* Notes and abort reasons are free text and can be long. Let the column take
+   the slack instead of stretching the row. */
+.leaderboard-table .is-notes {
+  max-width: 260px;
+  color: #a8a8a8;
+}
+
 /* --- stat tiles ---------------------------------------------------------- */
 
 .leaderboard-stats {

@@ -546,6 +546,60 @@
       }));
   }
 
+  /** How many recent games the history list shows before it stops. */
+  const RECENT_GAMES_LIMIT = 25;
+
+  /**
+   * Recent Game History — the original plan's §18 "optional later section".
+   *
+   * The counterpart to `buildLeaderboard`, and deliberately its opposite: the
+   * leaderboard shows ONLY ranked escapes, which means a GM who finishes a
+   * game as FAILED or ABORTED gets no confirmation anywhere in the app that it
+   * was recorded. This shows every finished game in the current filter,
+   * newest first, whatever its result.
+   *
+   * `hasTrustedTime` marks whether the clock was ever actually stopped on the
+   * game. A session recovered by the orphan prompt carries completionSeconds 0
+   * from a clock nobody froze; rendering that as "00:00" would read as a
+   * miraculous escape. The UI shows a dash instead.
+   *
+   * @param {object[]} sessions already filtered by `filterSessions`.
+   * @param {Map<string, object[]>} hintsBySession
+   * @param {{limit?: number}} [options]
+   */
+  function buildRecentGames(sessions, hintsBySession, options = {}) {
+    const limit = numberOr(options.limit, RECENT_GAMES_LIMIT);
+
+    return asArray(sessions)
+      .filter(isFinished)
+      .slice()
+      .sort((a, b) => {
+        // Newest first. gameEndedAt is the moment the clock was frozen;
+        // sessionCreatedAt covers a record that never got one.
+        const at = asTrimmedString(a.gameEndedAt || a.sessionCreatedAt);
+        const bt = asTrimmedString(b.gameEndedAt || b.sessionCreatedAt);
+        return bt.localeCompare(at) ||
+          asTrimmedString(b.sessionId).localeCompare(asTrimmedString(a.sessionId));
+      })
+      .slice(0, Math.max(0, limit))
+      .map((session) => ({
+        sessionId: asTrimmedString(session.sessionId),
+        result: resultOf(session),
+        teamName: asTrimmedString(session.teamName),
+        roomName:
+          asTrimmedString(session.roomName) || asTrimmedString(session.roomId),
+        completionSeconds: numberOr(session.completionSeconds, 0),
+        hasTrustedTime: Boolean(asTrimmedString(session.gameEndedAt)),
+        overtimeSeconds: numberOr(session.overtimeSeconds, 0),
+        hints: hintCountFor(session, hintsBySession),
+        staffName: asTrimmedString(session.staffName),
+        gameDate: sessionDateKey(session),
+        leaderboardEligible: session.leaderboardEligible === true,
+        abortReason: asTrimmedString(session.abortReason),
+        notes: asTrimmedString(session.notes),
+      }));
+  }
+
   // -------------------------------------------------------------------------
   // Analytics
   // -------------------------------------------------------------------------
@@ -621,6 +675,13 @@
       escapeRateDenominator: decided,
 
       medianCompletionSeconds: median(rankedSeconds),
+      // The original plan's §19.6 lists Fastest / Median / Average / Slowest
+      // together. Average earns its place next to the median rather than
+      // duplicating it: the gap between the two IS the reading. A room where
+      // most teams finish near the median but a few grind into overtime pulls
+      // the average well above it, and that skew is invisible from either
+      // number alone. Same population as the rest — ranked escapes only.
+      averageCompletionSeconds: mean(rankedSeconds, 0),
       fastestCompletionSeconds: rankedSeconds.length
         ? Math.min(...rankedSeconds)
         : null,
@@ -754,6 +815,11 @@
       totalFinishedGames: asArray(sessions).filter(isFinished).length,
 
       leaderboard: buildLeaderboard(filtered, hintsBySession),
+      // Every finished game in the filter, newest first — including the
+      // failures and aborts the leaderboard deliberately hides.
+      recentGames: buildRecentGames(filtered, hintsBySession, {
+        limit: options.recentGamesLimit,
+      }),
       metrics: computeMetrics(filtered, hintsBySession, {
         mostUsedCluesLimit: options.mostUsedCluesLimit,
       }),
@@ -799,6 +865,7 @@
     clueGroupKey,
     buildMostUsedClues,
     buildLeaderboard,
+    buildRecentGames,
     computeMetrics,
     listRooms,
     listStaff,

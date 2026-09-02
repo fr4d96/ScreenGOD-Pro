@@ -240,6 +240,81 @@
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Tab 3: recent game history
+  // -------------------------------------------------------------------------
+
+  /** How a result reads on screen. */
+  const RESULT_LABELS = {
+    ESCAPED: "Escaped",
+    FAILED: "Failed",
+    ABORTED: "Aborted",
+  };
+
+  /**
+   * Every finished game in the current filter, newest first.
+   *
+   * The Leaderboard tab shows only ranked escapes, so this is where a GM
+   * confirms that the failure or abort they just recorded actually saved.
+   */
+  function renderHistory(report) {
+    const els = state.els;
+    const rows = report.recentGames || [];
+
+    els.historyRows.innerHTML = "";
+
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      tr.classList.add(`is-result-${(row.result || "").toLowerCase()}`);
+      // An escape that was recorded but excluded from the leaderboard is a
+      // real distinction the GM made; dim it rather than hide it.
+      if (row.result === "ESCAPED" && !row.leaderboardEligible) {
+        tr.classList.add("is-ineligible");
+      }
+
+      appendCell(
+        tr,
+        RESULT_LABELS[row.result] || row.result || DASH,
+        "is-result"
+      );
+      appendCell(tr, row.teamName || "(no name)", "is-team");
+      // A game the clock was never stopped on has no trustworthy time - see
+      // buildRecentGames. Rendering its completionSeconds 0 as "00:00" would
+      // read as a miraculous escape.
+      appendCell(
+        tr,
+        row.hasTrustedTime ? clock(row.completionSeconds) : DASH,
+        "is-num"
+      );
+      appendCell(tr, count(row.hints), "is-num");
+      appendCell(
+        tr,
+        row.overtimeSeconds > 0 ? `+${clock(row.overtimeSeconds)}` : DASH,
+        "is-num is-overtime"
+      );
+      appendCell(tr, row.staffName || DASH);
+      appendCell(tr, row.gameDate || DASH);
+      // Abort reason and notes share a column: an aborted game's reason is
+      // the note that matters, and the two are never both the headline.
+      const trailing = [row.abortReason, row.notes]
+        .filter((text) => text)
+        .join(" — ");
+      appendCell(tr, trailing || DASH, "is-notes");
+
+      els.historyRows.appendChild(tr);
+    });
+
+    const empty = rows.length === 0;
+    show(els.historyTable.parentElement, !empty);
+    show(els.historyEmpty, empty);
+    if (empty) {
+      els.historyEmpty.textContent =
+        report.totalFinishedGames === 0
+          ? "No games recorded yet. Finish a game and it will appear here."
+          : "No games match these filters.";
+    }
+  }
+
   function appendCell(row, text, className) {
     const td = document.createElement("td");
     td.textContent = text;
@@ -284,10 +359,21 @@
       {
         label: "Median Completion",
         value: m.medianCompletionSeconds === null ? DASH : clock(m.medianCompletionSeconds),
+        // The average sits in the median's note rather than in a tile of its
+        // own, because on its own it says little - the GAP between the two is
+        // the reading. An average well above the median means a tail of slow
+        // finishes; side by side that is obvious, and a separate tile would
+        // have hidden it.
         note:
           m.rankedGameCount === 0
             ? "No ranked escapes"
-            : `over ${m.rankedGameCount} ranked escape${m.rankedGameCount === 1 ? "" : "s"}`,
+            : `over ${m.rankedGameCount} ranked escape${
+                m.rankedGameCount === 1 ? "" : "s"
+              }${
+                m.averageCompletionSeconds === null
+                  ? ""
+                  : ` · avg ${clock(m.averageCompletionSeconds)}`
+              }`,
       },
       {
         label: "Fastest Escape",
@@ -413,8 +499,10 @@
   // Tabs
   // -------------------------------------------------------------------------
 
+  const TABS = ["leaderboard", "analytics", "history"];
+
   function selectTab(tab) {
-    state.tab = tab === "analytics" ? "analytics" : "leaderboard";
+    state.tab = TABS.includes(tab) ? tab : "leaderboard";
     const els = state.els;
 
     els.tabs.querySelectorAll("[data-lb-tab]").forEach((button) => {
@@ -426,9 +514,10 @@
 
     show(els.tabLeaderboard, state.tab === "leaderboard");
     show(els.tabAnalytics, state.tab === "analytics");
+    show(els.tabHistory, state.tab === "history");
 
-    // No refetch: both tabs render from the SAME report, so switching cannot
-    // change which games are being described.
+    // No refetch: all three tabs render from the SAME report, so switching
+    // cannot change which games are being described.
   }
 
   // -------------------------------------------------------------------------
@@ -533,6 +622,7 @@
     renderFilters(state.report);
     renderLeaderboard(state.report);
     renderAnalytics(state.report);
+    renderHistory(state.report);
 
     const m = state.report.metrics;
     setMessage(
@@ -610,6 +700,10 @@
       tabs: document.getElementById("leaderboard-tabs"),
       tabLeaderboard: document.getElementById("leaderboard-tab-leaderboard"),
       tabAnalytics: document.getElementById("leaderboard-tab-analytics"),
+      tabHistory: document.getElementById("leaderboard-tab-history"),
+      historyTable: document.getElementById("leaderboard-history-table"),
+      historyRows: document.getElementById("leaderboard-history-rows"),
+      historyEmpty: document.getElementById("leaderboard-history-empty"),
       room: document.getElementById("leaderboard-room"),
       period: document.getElementById("leaderboard-period"),
       staff: document.getElementById("leaderboard-staff"),

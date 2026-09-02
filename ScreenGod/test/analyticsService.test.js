@@ -600,3 +600,149 @@ test("the workbook's Leaderboard sheet and the modal rank identically", () => {
   assert.equal(exporter.formatClock(modalRows[0].completionSeconds), "20:00");
   assert.equal(exporter.formatClock(modalRows[1].completionSeconds), "40:00");
 });
+
+// ---------------------------------------------------------------------------
+// Average completion (the original plan's §19.6 supplementary value)
+// ---------------------------------------------------------------------------
+
+test("average completion uses the same population as the median", () => {
+  const sessions = [
+    session({ completionSeconds: 1800 }),
+    session({ completionSeconds: 2400 }),
+    session({ completionSeconds: 4200 }),
+    // Excluded from both, for the two independent reasons.
+    session({ result: "FAILED", completionSeconds: 3600 }),
+    session({ completionSeconds: 60, leaderboardEligible: false }),
+  ];
+
+  const m = report(sessions).metrics;
+  assert.equal(m.rankedGameCount, 3);
+  assert.equal(m.averageCompletionSeconds, 2800); // (1800+2400+4200)/3
+  assert.equal(m.medianCompletionSeconds, 2400);
+});
+
+test("average and median diverge on a skewed set - which is the point of showing both", () => {
+  const sessions = [
+    session({ completionSeconds: 1800 }),
+    session({ completionSeconds: 1800 }),
+    session({ completionSeconds: 1800 }),
+    session({ completionSeconds: 5400 }), // one grinder
+  ];
+
+  const m = report(sessions).metrics;
+  assert.equal(m.medianCompletionSeconds, 1800);
+  assert.equal(m.averageCompletionSeconds, 2700);
+  assert.ok(m.averageCompletionSeconds > m.medianCompletionSeconds);
+});
+
+test("average completion is null, not zero or NaN, with no ranked escapes", () => {
+  const m = report([session({ result: "FAILED" })]).metrics;
+  assert.equal(m.averageCompletionSeconds, null);
+  assert.equal(m.medianCompletionSeconds, null);
+});
+
+// ---------------------------------------------------------------------------
+// Recent game history (the original plan's §18 optional section)
+// ---------------------------------------------------------------------------
+
+test("recent games include failures and aborts the leaderboard hides", () => {
+  const sessions = [
+    session({ teamName: "Winner" }),
+    session({ teamName: "Loser", result: "FAILED" }),
+    session({
+      teamName: "Evacuated",
+      result: "ABORTED",
+      aborted: true,
+      abortReason: "Fire alarm",
+      leaderboardEligible: false,
+    }),
+  ];
+
+  const r = report(sessions);
+  assert.deepEqual(r.leaderboard.map((x) => x.teamName), ["Winner"]);
+  assert.deepEqual(
+    r.recentGames.map((x) => x.teamName).sort(),
+    ["Evacuated", "Loser", "Winner"]
+  );
+  const aborted = r.recentGames.find((x) => x.teamName === "Evacuated");
+  assert.equal(aborted.result, "ABORTED");
+  assert.equal(aborted.abortReason, "Fire alarm");
+});
+
+test("recent games are newest first", () => {
+  const sessions = [
+    session({ teamName: "Oldest", gameEndedAt: "2026-08-01T09:00:00.000Z" }),
+    session({ teamName: "Newest", gameEndedAt: "2026-08-01T18:00:00.000Z" }),
+    session({ teamName: "Middle", gameEndedAt: "2026-08-01T13:00:00.000Z" }),
+  ];
+
+  assert.deepEqual(
+    report(sessions).recentGames.map((x) => x.teamName),
+    ["Newest", "Middle", "Oldest"]
+  );
+});
+
+test("recent games exclude IN_PROGRESS", () => {
+  const sessions = [
+    session({ teamName: "Done" }),
+    session({ teamName: "Live", result: "IN_PROGRESS", gameEndedAt: null }),
+  ];
+
+  assert.deepEqual(report(sessions).recentGames.map((x) => x.teamName), ["Done"]);
+});
+
+test("a game the clock was never stopped on is marked as having no trusted time", () => {
+  // What orphan recovery leaves behind: a real escape, but completionSeconds 0
+  // from a clock nobody froze. Rendering that as 00:00 would read as a record.
+  const sessions = [
+    session({
+      teamName: "Recovered",
+      completionSeconds: 0,
+      gameEndedAt: null,
+      leaderboardEligible: false,
+    }),
+    session({ teamName: "Normal" }),
+  ];
+
+  const rows = report(sessions).recentGames;
+  const recovered = rows.find((x) => x.teamName === "Recovered");
+  const normal = rows.find((x) => x.teamName === "Normal");
+  assert.equal(recovered.hasTrustedTime, false);
+  assert.equal(normal.hasTrustedTime, true);
+  // It is still listed - nothing is hidden, only marked.
+  assert.equal(rows.length, 2);
+});
+
+test("recent games respect the filters and the limit", () => {
+  const sessions = [
+    session({ staffName: "Alex", staffId: "S001" }),
+    session({ staffName: "Sam", staffId: "S002" }),
+    session({ staffName: "Sam", staffId: "S002", result: "FAILED" }),
+  ];
+
+  const filtered = report(sessions, [], { staffId: "S002" }).recentGames;
+  assert.equal(filtered.length, 2);
+  assert.ok(filtered.every((x) => x.staffName === "Sam"));
+
+  const capped = analytics.buildRecentGames(sessions, new Map(), { limit: 1 });
+  assert.equal(capped.length, 1);
+});
+
+test("recent games take the stored hint count, falling back to the journal", () => {
+  // The record's own hintCount wins when it has one — Stage 4 writes it at
+  // finalize from the live counter. The journal is the fallback for a record
+  // that never got one, which is exactly the orphan-recovery case.
+  const finalized = session({ teamName: "Finalized", hintCount: 3 });
+  const recovered = session({ teamName: "Recovered" });
+  delete recovered.hintCount;
+
+  const hints = [
+    hint(finalized.sessionId, { sequenceNumber: 1 }),
+    hint(recovered.sessionId, { sequenceNumber: 1 }),
+    hint(recovered.sessionId, { sequenceNumber: 2 }),
+  ];
+
+  const rows = report([finalized, recovered], hints).recentGames;
+  assert.equal(rows.find((r) => r.teamName === "Finalized").hints, 3);
+  assert.equal(rows.find((r) => r.teamName === "Recovered").hints, 2);
+});
