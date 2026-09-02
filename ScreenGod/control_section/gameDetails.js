@@ -17,10 +17,12 @@
 // second control client (or a future caller) could send anything at all. One
 // set of rules, one file, no chance of the two halves disagreeing.
 //
-// The rules (plan Stage 3): Team Name and Game Master are REQUIRED, Team Size
-// is OPTIONAL. An empty Team Size must become `null` - not `0`, and above all
-// not `NaN`, which would end up in a permanent JSON record as `null` anyway but
-// only after silently passing through arithmetic as a poison value.
+// The rules: Game Master is REQUIRED; Team Name and Team Size are OPTIONAL.
+// Team Name was required in Stage 3 and no longer is - a blank one becomes the
+// slot time instead of blocking the start (see autoTeamName). An empty Team
+// Size must become `null` - not `0`, and above all not `NaN`, which would end
+// up in a permanent JSON record as `null` anyway but only after silently
+// passing through arithmetic as a poison value.
 
 (function (root, factory) {
   const api = factory();
@@ -38,6 +40,29 @@
   // writing an empty string into a permanent record.
   const PLACEHOLDER_TEAM_NAME = "Unnamed Team";
   const PLACEHOLDER_STAFF_NAME = "Unknown";
+
+  /**
+   * The name a game gets when the GM leaves Team Name blank.
+   *
+   * Team Name used to be required, which made a group that never gave one a
+   * dead stop at the busiest moment of the shift - the GM either invented
+   * something or held up the start. Groups genuinely often have no name.
+   *
+   * "14:30 Game" is chosen so the record is still IDENTIFIABLE: a GM
+   * reconciling the leaderboard against the booking sheet an hour later needs
+   * to know which slot this was, and "Unnamed Team" three times in an evening
+   * tells them nothing. It also sorts and reads sensibly beside real names.
+   *
+   * @param {Date} [now]
+   */
+  function autoTeamName(now = new Date()) {
+    const when = now instanceof Date && !Number.isNaN(now.getTime())
+      ? now
+      : new Date();
+    const hh = String(when.getHours()).padStart(2, "0");
+    const mm = String(when.getMinutes()).padStart(2, "0");
+    return `${hh}:${mm} Game`;
+  }
 
   // A team of 40 is not a team; a typo of "400" should be caught while the GM
   // is still looking at the field, not discovered in the analytics later.
@@ -81,15 +106,23 @@
    * @returns {{teamName: string, teamSize: number|null,
    *            staffId: string|null, staffName: string}}
    */
-  function normalize(raw) {
+  function normalize(raw, options = {}) {
     const source = raw && typeof raw === "object" ? raw : {};
 
     const teamName = asTrimmedString(source.teamName);
     const staffId = asTrimmedString(source.staffId);
     const staffName = asTrimmedString(source.staffName);
 
+    // A blank name becomes the slot time. `autoName: false` opts out and keeps
+    // the old "Unnamed Team" placeholder — used by callers that are not a GM
+    // starting a game and should not have a time stamped on them.
+    const fallbackName =
+      options.autoName === false
+        ? PLACEHOLDER_TEAM_NAME
+        : autoTeamName(options.now);
+
     return {
-      teamName: teamName || PLACEHOLDER_TEAM_NAME,
+      teamName: teamName || fallbackName,
       teamSize: parseTeamSize(source.teamSize),
       staffId: staffId || null,
       staffName: staffName || PLACEHOLDER_STAFF_NAME,
@@ -106,15 +139,15 @@
    *            details: {teamName: string, teamSize: number|null,
    *                      staffId: string|null, staffName: string}}}
    */
-  function validate(raw) {
+  function validate(raw, options = {}) {
     const source = raw && typeof raw === "object" ? raw : {};
     const errors = [];
     const fields = [];
 
-    if (!asTrimmedString(source.teamName)) {
-      errors.push("Team name is required.");
-      fields.push("teamName");
-    }
+    // Team Name is NO LONGER REQUIRED. A blank one becomes the slot time (see
+    // autoTeamName) rather than blocking the start. Game Master stays
+    // required: a name can be reconstructed later from the booking sheet, but
+    // who was running the room cannot.
 
     if (!asTrimmedString(source.staffId)) {
       errors.push("Select a Game Master.");
@@ -133,13 +166,14 @@
       ok: errors.length === 0,
       errors,
       fields,
-      details: normalize(source),
+      details: normalize(source, options),
     };
   }
 
   return {
     PLACEHOLDER_TEAM_NAME,
     PLACEHOLDER_STAFF_NAME,
+    autoTeamName,
     MAX_TEAM_SIZE,
     parseTeamSize,
     normalize,

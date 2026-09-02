@@ -199,6 +199,16 @@
     setMessage(state.els.dialogMessage, "");
     state.els.teamName.value = "";
     state.els.teamSize.value = "";
+
+    // Show the name this game would get if the GM just presses Start. Seeing
+    // "14:30 Game" in the field beats being told the rule - and a group with
+    // no name is the common case, not the exception.
+    const autoName = window.gameDetails.autoTeamName();
+    state.els.teamName.placeholder = autoName;
+    if (state.els.teamNameHint) {
+      state.els.teamNameHint.textContent = `Optional — blank records this game as "${autoName}".`;
+    }
+
     await refreshDialog();
     state.els.teamName.focus();
   }
@@ -450,6 +460,7 @@
       dialog,
       staffModal,
       teamName: document.getElementById("start-game-team-name"),
+      teamNameHint: document.getElementById("start-game-team-name-hint"),
       teamSize: document.getElementById("start-game-team-size"),
       staffSelect: document.getElementById("start-game-staff"),
       dialogMessage: document.getElementById("start-game-message"),

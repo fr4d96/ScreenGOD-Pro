@@ -35,22 +35,42 @@ const MINUTE = 60 * 1000;
 // 1. The shared validation rules
 // ---------------------------------------------------------------------------
 
-test("a team name and a Game Master are both required", () => {
-  const missingBoth = rules.validate({ teamName: "", staffId: "" });
-  assert.equal(missingBoth.ok, false);
-  // Both problems at once - the GM should not have to fix one, retry, and
-  // discover the other.
-  assert.deepEqual(missingBoth.fields, ["teamName", "staffId"]);
+test("only a Game Master is required - a blank team name is allowed", () => {
+  // Team Name was required until groups that never gave one turned the busiest
+  // moment of a shift into a dead stop. It now falls back to the slot time.
+  // Game Master stays required: a name can be reconstructed from the booking
+  // sheet afterwards, but who ran the room cannot.
+  const missingStaff = rules.validate({ teamName: "", staffId: "" });
+  assert.equal(missingStaff.ok, false);
+  assert.deepEqual(missingStaff.fields, ["staffId"]);
 
   assert.equal(rules.validate({ teamName: "The Ravens", staffId: "" }).ok, false);
-  assert.equal(rules.validate({ teamName: "", staffId: "S001" }).ok, false);
+  assert.equal(rules.validate({ teamName: "", staffId: "S001" }).ok, true);
   assert.equal(rules.validate({ teamName: "The Ravens", staffId: "S001" }).ok, true);
 });
 
-test("a whitespace-only team name is not a team name", () => {
-  const verdict = rules.validate({ teamName: "   ", staffId: "S001" });
-  assert.equal(verdict.ok, false);
-  assert.deepEqual(verdict.fields, ["teamName"]);
+test("a blank or whitespace-only team name becomes the slot time", () => {
+  const at = new Date("2026-09-03T14:30:00");
+  for (const blank of ["", "   ", null, undefined]) {
+    const verdict = rules.validate({ teamName: blank, staffId: "S001" }, { now: at });
+    assert.equal(verdict.ok, true, `blank ${JSON.stringify(blank)} must pass`);
+    assert.equal(verdict.details.teamName, "14:30 Game");
+  }
+
+  // A real name is never overwritten.
+  assert.equal(
+    rules.validate({ teamName: "  The Ravens  ", staffId: "S001" }, { now: at })
+      .details.teamName,
+    "The Ravens"
+  );
+});
+
+test("the auto name is local clock time, zero-padded", () => {
+  assert.equal(rules.autoTeamName(new Date("2026-09-03T09:05:00")), "09:05 Game");
+  assert.equal(rules.autoTeamName(new Date("2026-09-03T23:59:00")), "23:59 Game");
+  // An unusable date must not produce "NaN:NaN Game" in a permanent record.
+  assert.match(rules.autoTeamName(new Date("nonsense")), /^\d{2}:\d{2} Game$/);
+  assert.match(rules.autoTeamName(null), /^\d{2}:\d{2} Game$/);
 });
 
 test("team size is optional: blank passes validation and normalizes to null", () => {
@@ -81,14 +101,21 @@ test("a team size that is present is validated, and kept as a number", () => {
   }
 });
 
-test("normalize falls back to the Stage 2 placeholders when nothing is supplied", () => {
+test("normalize still records a usable game when nothing is supplied", () => {
   // A `game-started` that carries no details at all (an older client, or a
   // caller that never went through the dialog) must still record a usable game.
-  const details = rules.normalize(undefined);
-  assert.equal(details.teamName, "Unnamed Team");
+  // The team name is the slot time rather than "Unnamed Team", because three
+  // "Unnamed Team" rows in an evening cannot be told apart afterwards.
+  const details = rules.normalize(undefined, { now: new Date("2026-09-03T14:30:00") });
+  assert.equal(details.teamName, "14:30 Game");
   assert.equal(details.staffName, "Unknown");
   assert.equal(details.staffId, null);
   assert.equal(details.teamSize, null);
+});
+
+test("autoName: false opts out, for callers that are not a GM starting a game", () => {
+  const details = rules.normalize({}, { autoName: false });
+  assert.equal(details.teamName, rules.PLACEHOLDER_TEAM_NAME);
 });
 
 test("normalize trims the values it stores", () => {
@@ -310,13 +337,14 @@ test("the IN_PROGRESS record already carries the team, before the game ends", as
   await service.stopGame();
 });
 
-test("a Start with no details at all still records the Stage 2 placeholders", async () => {
+test("a Start with no details at all still records a usable game", async () => {
   // The notification is fire-and-forget over two transports; a caller that
   // sends nothing must not write an empty string into a permanent record.
   await playGame(undefined);
 
   const [record] = await sessionStore.readSessions();
-  assert.equal(record.teamName, "Unnamed Team");
+  // The slot time, not "Unnamed Team" - identifiable against the booking sheet.
+  assert.match(record.teamName, /^\d{2}:\d{2} Game$/);
   assert.equal(record.staffName, "Unknown");
   assert.equal(record.staffId, null);
   assert.equal(record.teamSize, null);

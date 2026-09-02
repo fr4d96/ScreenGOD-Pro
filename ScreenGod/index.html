@@ -626,6 +626,12 @@
             autocomplete="off"
             maxlength="80"
           />
+          <!-- The placeholder is filled in by gameSetup.js with the name this
+               game would actually get, so the GM can see the consequence of
+               leaving it blank rather than being told about it. -->
+          <p class="game-setup-hint" id="start-game-team-name-hint">
+            Optional.
+          </p>
 
           <label for="start-game-team-size">Team Size</label>
           <input type="number" id="start-game-team-size" min="1" max="99" />
