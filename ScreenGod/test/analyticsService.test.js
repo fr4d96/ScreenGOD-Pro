@@ -746,3 +746,102 @@ test("recent games take the stored hint count, falling back to the journal", () 
   assert.equal(rows.find((r) => r.teamName === "Finalized").hints, 3);
   assert.equal(rows.find((r) => r.teamName === "Recovered").hints, 2);
 });
+
+// ---------------------------------------------------------------------------
+// Game time beside the date, and the per-game hint breakdown
+// ---------------------------------------------------------------------------
+
+test("rows carry the local start time beside the date", () => {
+  const s = session({
+    gameDate: "2026-09-02",
+    timerStartedAt: "2026-09-02T01:23:15.414Z",
+  });
+
+  const row = report([s]).leaderboard[0];
+  assert.equal(row.gameDate, "2026-09-02");
+  // Local, not a slice of the ISO string. Whatever this machine's zone is, the
+  // label must match what local getters say about that instant.
+  const local = new Date("2026-09-02T01:23:15.414Z");
+  const expected = `${String(local.getHours()).padStart(2, "0")}:${String(
+    local.getMinutes()
+  ).padStart(2, "0")}`;
+  assert.equal(row.gameTime, expected);
+});
+
+test("game time falls back through the instants, and is empty when there are none", () => {
+  const noTimer = session({ timerStartedAt: null });
+  assert.equal(
+    analytics.sessionTimeLabel(noTimer),
+    analytics.sessionTimeLabel({ sessionCreatedAt: noTimer.sessionCreatedAt })
+  );
+  assert.equal(analytics.sessionTimeLabel({}), "");
+  assert.equal(analytics.sessionTimeLabel(null), "");
+});
+
+test("a late-evening UTC instant does not report the wrong local time", () => {
+  // The same trap sessionDateKey documents: an ISO string's characters are UTC.
+  const s = session({ gameDate: "2026-09-02", timerStartedAt: "2026-09-01T22:31:00.000Z" });
+  const local = new Date("2026-09-01T22:31:00.000Z");
+  assert.equal(
+    report([s]).leaderboard[0].gameTime,
+    `${String(local.getHours()).padStart(2, "0")}:${String(local.getMinutes()).padStart(2, "0")}`
+  );
+});
+
+test("the hint breakdown is ordered by sequence, not by arrival", () => {
+  const s = session({ teamName: "Curious" });
+  // Deliberately out of order, and two sharing a timestamp.
+  const hints = [
+    hint(s.sessionId, { sequenceNumber: 3, elapsedSeconds: 1800, clueLabel: "Third" }),
+    hint(s.sessionId, { sequenceNumber: 1, elapsedSeconds: 600, clueLabel: "First" }),
+    hint(s.sessionId, { sequenceNumber: 2, elapsedSeconds: 600, clueLabel: "Second" }),
+  ];
+
+  const row = report([s], hints).leaderboard[0];
+  assert.deepEqual(
+    row.hintBreakdown.map((h) => h.clueLabel),
+    ["First", "Second", "Third"]
+  );
+  assert.deepEqual(row.hintBreakdown.map((h) => h.elapsedSeconds), [600, 600, 1800]);
+});
+
+test("the hint breakdown keeps the container name and marks custom hints", () => {
+  const s = session();
+  const hints = [
+    hint(s.sessionId, {
+      sequenceNumber: 1,
+      containerName: "Vault",
+      clueLabel: "The code is a date",
+    }),
+    hint(s.sessionId, {
+      sequenceNumber: 2,
+      hintType: "CUSTOM",
+      containerName: "",
+      clueLabel: "You are very close now",
+      clueId: null,
+    }),
+  ];
+
+  const [preset, custom] = report([s], hints).leaderboard[0].hintBreakdown;
+  assert.equal(preset.containerName, "Vault");
+  assert.equal(preset.hintType, "PRESET");
+  assert.equal(custom.hintType, "CUSTOM");
+  assert.equal(custom.containerName, "");
+  assert.equal(custom.clueLabel, "You are very close now");
+});
+
+test("a game with no hints has an empty breakdown, not a missing one", () => {
+  const row = report([session({ hintCount: 0 })], []).leaderboard[0];
+  assert.deepEqual(row.hintBreakdown, []);
+});
+
+test("recent games carry the same breakdown as the leaderboard", () => {
+  const s = session({ teamName: "Both Tabs" });
+  const hints = [hint(s.sessionId, { sequenceNumber: 1, clueLabel: "Only hint" })];
+
+  const r = report([s], hints);
+  assert.deepEqual(
+    r.leaderboard[0].hintBreakdown,
+    r.recentGames[0].hintBreakdown
+  );
+});

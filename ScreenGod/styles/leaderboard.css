@@ -261,6 +261,86 @@
   color: #d2a172;
 }
 
+/* --- expandable hint breakdown -------------------------------------------- */
+
+/* The hint count is a button when there is something behind it. Styled as a
+   number that happens to be clickable rather than as a button that happens to
+   contain a number - the column still has to read as a column of figures. */
+.leaderboard-hint-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: #6aa9ff;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-style: dotted;
+}
+
+.leaderboard-hint-toggle:hover {
+  color: #9cc6ff;
+}
+
+.leaderboard-hint-toggle.is-open {
+  color: #ffd479;
+}
+
+/* The row that slides in underneath. Recessed so it reads as belonging to the
+   row above rather than as another game. */
+.leaderboard-hint-detail > td {
+  background: #202020;
+  border-left: 3px solid #3a6ea5;
+  padding: 10px 14px 12px;
+}
+
+.leaderboard-hint-detail-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8a8a8a;
+  margin-bottom: 8px;
+}
+
+.leaderboard-hint-list {
+  margin: 0;
+  padding-left: 22px;
+  color: #ccc;
+}
+
+.leaderboard-hint-list li {
+  padding: 2px 0;
+}
+
+/* Elapsed time first and monospaced, so the times line up into a column the
+   eye can scan for the gaps between hints. */
+.leaderboard-hint-when {
+  display: inline-block;
+  min-width: 60px;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: #8fb8e0;
+}
+
+.leaderboard-hint-what {
+  color: #ddd;
+}
+
+.leaderboard-hint-tag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #3a3a3a;
+  color: #aaa;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Date plus time is wider than a bare date; keep it on one line. */
+.leaderboard-table .is-when {
+  white-space: nowrap;
+}
+
 /* --- recent game history -------------------------------------------------- */
 
 /* The result is the column a GM scans first, so it carries weight as well as

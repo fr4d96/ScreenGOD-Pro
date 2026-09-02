@@ -215,7 +215,7 @@
       appendCell(tr, row.teamName || "(no name)", "is-team");
       appendCell(tr, row.roomName || DASH);
       appendCell(tr, clock(row.completionSeconds), "is-num");
-      appendCell(tr, count(row.hints), "is-num");
+      appendHintsCell(tr, row);
       // No overtime is blank rather than "00:00": a clean finish should not
       // look like it has an overtime value of zero.
       appendCell(
@@ -224,7 +224,7 @@
         "is-num is-overtime"
       );
       appendCell(tr, row.staffName || DASH);
-      appendCell(tr, row.gameDate || DASH);
+      appendCell(tr, dateTime(row), "is-when");
 
       els.rows.appendChild(tr);
     });
@@ -286,14 +286,14 @@
         row.hasTrustedTime ? clock(row.completionSeconds) : DASH,
         "is-num"
       );
-      appendCell(tr, count(row.hints), "is-num");
+      appendHintsCell(tr, row);
       appendCell(
         tr,
         row.overtimeSeconds > 0 ? `+${clock(row.overtimeSeconds)}` : DASH,
         "is-num is-overtime"
       );
       appendCell(tr, row.staffName || DASH);
-      appendCell(tr, row.gameDate || DASH);
+      appendCell(tr, dateTime(row), "is-when");
       // Abort reason and notes share a column: an aborted game's reason is
       // the note that matters, and the two are never both the headline.
       const trailing = [row.abortReason, row.notes]
@@ -313,6 +313,126 @@
           ? "No games recorded yet. Finish a game and it will appear here."
           : "No games match these filters.";
     }
+  }
+
+  /** "2026-09-02 13:22", or just the date when no instant was recorded. */
+  function dateTime(row) {
+    if (!row.gameDate) return DASH;
+    return row.gameTime ? `${row.gameDate} ${row.gameTime}` : row.gameDate;
+  }
+
+  /**
+   * The Hints cell, clickable when there is something to show.
+   *
+   * A hint count answers "how much help did they need"; the GM's next question
+   * is always "help with what". The detail row underneath answers it without
+   * leaving the table or opening a second window.
+   *
+   * A game with no hints is plain text - nothing to expand, so nothing should
+   * look like it expands.
+   */
+  function appendHintsCell(tr, row) {
+    const td = document.createElement("td");
+    td.className = "is-num is-hints";
+
+    const hints = row.hintBreakdown || [];
+    if (hints.length === 0) {
+      td.textContent = count(row.hints);
+      td.title = "No hints were sent in this game";
+      tr.appendChild(td);
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "leaderboard-hint-toggle";
+    button.textContent = count(row.hints);
+    button.title = "Show the hints sent in this game";
+    button.setAttribute("aria-expanded", "false");
+    button.addEventListener("click", () => toggleHintDetail(tr, row, button));
+
+    td.appendChild(button);
+    tr.appendChild(td);
+  }
+
+  /** Open or close the detail row beneath `tr`. */
+  function toggleHintDetail(tr, row, button) {
+    const existing = tr.nextElementSibling;
+    if (existing && existing.classList.contains("leaderboard-hint-detail")) {
+      existing.remove();
+      button.setAttribute("aria-expanded", "false");
+      button.classList.remove("is-open");
+      return;
+    }
+
+    // Only one open at a time: two expanded games several rows apart are hard
+    // to tell apart, and the question is always about one game.
+    tr.parentElement
+      .querySelectorAll(".leaderboard-hint-detail")
+      .forEach((el) => el.remove());
+    tr.parentElement
+      .querySelectorAll(".leaderboard-hint-toggle.is-open")
+      .forEach((el) => {
+        el.classList.remove("is-open");
+        el.setAttribute("aria-expanded", "false");
+      });
+
+    tr.insertAdjacentElement("afterend", buildHintDetailRow(tr, row));
+    button.setAttribute("aria-expanded", "true");
+    button.classList.add("is-open");
+  }
+
+  function buildHintDetailRow(tr, row) {
+    const detail = document.createElement("tr");
+    detail.className = "leaderboard-hint-detail";
+
+    const cell = document.createElement("td");
+    // Span the whole table however many columns this tab has.
+    cell.colSpan = tr.children.length;
+
+    const heading = document.createElement("div");
+    heading.className = "leaderboard-hint-detail-head";
+    heading.textContent = `Hints sent to ${row.teamName || "this team"}`;
+    cell.appendChild(heading);
+
+    const list = document.createElement("ol");
+    list.className = "leaderboard-hint-list";
+
+    (row.hintBreakdown || []).forEach((hintRow) => {
+      const item = document.createElement("li");
+
+      const when = document.createElement("span");
+      when.className = "leaderboard-hint-when";
+      // Elapsed time into the game, not a clock time of day - that is what
+      // the journal records and what makes two games comparable.
+      when.textContent = clock(hintRow.elapsedSeconds);
+      item.appendChild(when);
+
+      const what = document.createElement("span");
+      what.className = "leaderboard-hint-what";
+      // A custom hint has no container; a preset one is worth naming, since
+      // the container is how this room organises its hints by game phase.
+      what.textContent =
+        hintRow.hintType === "CUSTOM"
+          ? hintRow.clueLabel || "(custom hint)"
+          : [hintRow.containerName, hintRow.clueLabel]
+              .filter((part) => part)
+              .join(" — ") || "(clue)";
+      item.appendChild(what);
+
+      if (hintRow.hintType === "CUSTOM") {
+        const tag = document.createElement("span");
+        tag.className = "leaderboard-hint-tag";
+        tag.textContent = "custom";
+        item.appendChild(tag);
+      }
+
+      list.appendChild(item);
+    });
+
+    cell.appendChild(list);
+    detail.appendChild(cell);
+    return detail;
   }
 
   function appendCell(row, text, className) {

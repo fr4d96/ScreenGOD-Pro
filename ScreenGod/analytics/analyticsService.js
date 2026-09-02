@@ -190,6 +190,38 @@
   }
 
   /**
+   * The local clock time a session started, as `HH:MM`.
+   *
+   * Shown beside the date so two games on the same day are tellable apart —
+   * "the 2pm game" is how a venue actually refers to a slot.
+   *
+   * Derived from when the countdown STARTED rather than when the game ended,
+   * because that is the moment a GM associates with a booking. Falls back to
+   * session creation (Start pressed, before the intro video) and finally to
+   * the end, so a record is only timeless if it carries no instant at all.
+   *
+   * Parsed and re-formatted with local getters, never sliced out of the ISO
+   * string: an ISO instant's characters are UTC, and a 22:31Z game is 10:31
+   * the NEXT MORNING here. That is the same trap `sessionDateKey` documents.
+   *
+   * @returns {string} "" when the record carries no usable instant.
+   */
+  function sessionTimeLabel(session) {
+    if (!session) return "";
+
+    for (const field of ["timerStartedAt", "sessionCreatedAt", "gameEndedAt"]) {
+      const raw = asTrimmedString(session[field]);
+      if (!raw) continue;
+      const parsed = new Date(raw);
+      if (Number.isNaN(parsed.getTime())) continue;
+      return `${String(parsed.getHours()).padStart(2, "0")}:${String(
+        parsed.getMinutes()
+      ).padStart(2, "0")}`;
+    }
+    return "";
+  }
+
+  /**
    * The inclusive `YYYY-MM-DD` window a period covers, relative to `now`.
    * `null` means unbounded (All Time).
    *
@@ -543,6 +575,43 @@
         overtimeSeconds: numberOr(entry.session.overtimeSeconds, 0),
         staffName: asTrimmedString(entry.session.staffName),
         gameDate: sessionDateKey(entry.session),
+        gameTime: sessionTimeLabel(entry.session),
+        // The hints of this game, so clicking the Hints cell can show which
+        // ones were actually given and how far in.
+        hintBreakdown: buildHintBreakdown(entry.session.sessionId, hintsBySession),
+      }));
+  }
+
+  /**
+   * The hints of one game, in the order they reached the players.
+   *
+   * What the original plan's §9 calls the reconstructable detailed sequence:
+   *
+   *     14:22 — Clock Puzzle — Look under the rug
+   *     25:37 — Mirror Puzzle — Check behind the glass
+   *
+   * `elapsedSeconds` is official elapsed time (Stage 4 computes it in the main
+   * process from the session's timestamps, never from the visual clock), so
+   * these read as "how far into the game", not wall-clock times of day.
+   *
+   * Ordered by `sequenceNumber` rather than by `sentAt`: the sequence is the
+   * authority, and two hints sent in the same second must still order.
+   */
+  function buildHintBreakdown(sessionId, hintsBySession) {
+    const events = hintsBySession.get(asTrimmedString(sessionId)) || [];
+
+    return events
+      .slice()
+      .sort(
+        (a, b) =>
+          numberOr(a.sequenceNumber, 0) - numberOr(b.sequenceNumber, 0)
+      )
+      .map((event) => ({
+        sequenceNumber: numberOr(event.sequenceNumber, 0),
+        elapsedSeconds: numberOr(event.elapsedSeconds, 0),
+        containerName: asTrimmedString(event.containerName),
+        clueLabel: asTrimmedString(event.clueLabel),
+        hintType: asTrimmedString(event.hintType) || "PRESET",
       }));
   }
 
@@ -594,6 +663,8 @@
         hints: hintCountFor(session, hintsBySession),
         staffName: asTrimmedString(session.staffName),
         gameDate: sessionDateKey(session),
+        gameTime: sessionTimeLabel(session),
+        hintBreakdown: buildHintBreakdown(session.sessionId, hintsBySession),
         leaderboardEligible: session.leaderboardEligible === true,
         abortReason: asTrimmedString(session.abortReason),
         notes: asTrimmedString(session.notes),
@@ -853,6 +924,7 @@
     // dates
     dateKey,
     sessionDateKey,
+    sessionTimeLabel,
     periodRange,
 
     // filtering
@@ -866,6 +938,7 @@
     buildMostUsedClues,
     buildLeaderboard,
     buildRecentGames,
+    buildHintBreakdown,
     computeMetrics,
     listRooms,
     listStaff,
