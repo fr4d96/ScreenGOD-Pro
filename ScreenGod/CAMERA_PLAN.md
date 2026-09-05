@@ -3670,3 +3670,77 @@ packaged-path logic C8 verifies already exists — `camera/mediamtxBinary.js` re
 `LICENSE` through `extraResources`. C8 is verification on the venue PC, not construction.
 
 **Commit:** `build(camera): make the vendored reader patch survivable`
+
+## 2026-09-05 — Phase C8 — PARTIALLY COMPLETE (packaged and running on the venue PC; offline test NOT run)
+
+```text
+Date:        2026-09-05
+Phase:       C8 — Packaging and Offline Deployment
+Completed:   Partially — the portable build works and the cameras run from it
+             on the venue PC, but the offline requirement, which is the
+             phase's headline objective, was not exercised.
+Performed:   By the operator, on Windows. Not reproducible from the
+             development Mac (electron-builder needs Wine there, and it is not
+             installed), which is why this phase waited.
+```
+
+**What was proven**
+
+```text
+the portable exe builds                     yes
+it runs on the VENUE PC                     yes - target hardware, not a
+                                            stand-in and not the build box
+MediaMTX starts from the packaged app       yes, implied: the cameras would not
+                                            stream if the binary had not been
+                                            found and launched
+the connected cameras work                  yes
+Windows Firewall                            no prompt, nothing blocked
+```
+
+The firewall result is the one the plan explicitly asked to document, and it is
+the expected one: MediaMTX's WebRTC and Control API listeners are bound to
+127.0.0.1, so nothing needed opening to the LAN for the local camera feature.
+
+The binary resolution is the interesting pass. `camera/mediamtxBinary.js`
+resolves `<process.resourcesPath>/mediamtx/<binaryName>` in a packaged app and
+maps `win32-x64` to `win-x64/mediamtx.exe`; that branch had existed since Phase
+C1 and had never once been executed. Cameras streaming from the portable exe
+means it resolved correctly on the first real attempt.
+
+**What was NOT proven**
+
+- **The offline requirement.** The machine was online for the test. C8's
+  objective is that a portable package "contains everything required to operate
+  cameras", and the acceptance criterion is that an internet connection is not
+  required. Nothing here distinguishes "ships everything" from "quietly fetched
+  something". The test that settles it is small and specific: disconnect the
+  internet, leave the LAN up so the Foscam is still reachable, and run the exe
+  again from a folder outside the repo. Until that is done C8 stays PARTIALLY
+  COMPLETE.
+- **A genuinely clean machine.** The venue PC is the right hardware, but this
+  does not record whether it has ever had Node, npm or the repo on it. A
+  machine that has built the project before can mask a packaging gap.
+- **`npm run check:vendor` firing during the build.** The guard is wired as
+  npm's `prebuild`, so it should have run before `electron-builder`. It was not
+  observed either way. If the build succeeded, it passed - but that is
+  inference, not an observation.
+
+**Not run**
+
+- The C7 carry-ins that need the venue PC are still outstanding and are now
+  unblocked by having access to it: the multi-hour 4-camera soak, hardware
+  acceleration Test B under the venue's real display path, the 1- and 2-camera
+  soaks, and the double-save race reproducer with its output kept.
+
+**Known limitations**
+
+- Everything in the C7 entries above still stands.
+- The web transport still has no authentication (PLAN.md Phase 4). Now that the
+  app is running on the venue PC this matters more, not less: it is still bound
+  to 127.0.0.1, and must stay that way until auth lands.
+
+**Next:** finish C8 with the offline run, then Phase C9 — prepare for the
+existing multi-room roadmap. The venue PC is now available, so the C7 soaks and
+the hardware-acceleration decision should be taken at the same time.
+
+**Commit:** `build(camera): package MediaMTX with ScreenGod`
