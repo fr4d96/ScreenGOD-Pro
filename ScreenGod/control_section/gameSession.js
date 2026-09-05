@@ -181,9 +181,59 @@
       return read("getRoomIdentity", { roomId: "default", roomName: "" });
     },
 
+    /**
+     * The main process's view of the live session, or null. This is what the
+     * Start button's disabled state is driven by - not a local flag, so a
+     * control page opened or reloaded mid-game agrees with the one that
+     * started it.
+     */
     getActiveSession() {
       return read("getActiveSession");
     },
+
+    /**
+     * The Start Game dialog's values, sent AFTER the game started.
+     *
+     * Start no longer waits for the dialog, so these can no longer ride on
+     * notifyGameStarted(). An invoke, not a notification: the dialog has to
+     * show whether the update landed.
+     *
+     * Blank fields are OMITTED by the main process rather than written as
+     * placeholders, so closing the dialog without typing a team name leaves
+     * the auto name the session already has. Send the name AS TYPED - the auto
+     * name is main's to apply, because main is the side that knows the room.
+     *
+     * @param {{teamName?: string, teamSize?: (string|number|null),
+     *          staffId?: string|null, staffName?: string,
+     *          sessionId?: string}} details
+     * @returns {Promise<{ok: boolean, changed?: string[], error?: string,
+     *                    code?: string}>}
+     */
+    updateSessionDetails: (details) =>
+      read(
+        "updateSessionDetails",
+        { ok: false, error: "No session bridge available." },
+        details
+      ),
+
+    /**
+     * Un-stop a game Stop was pressed on by accident.
+     *
+     * Resolves rather than rejecting, always. A game that has already been
+     * finalized comes back as `{ok: false, code: "ALREADY_FINALIZED"}` with a
+     * message naming the result it was recorded as - a game on the leaderboard
+     * as ESCAPED must not be able to start accumulating time again.
+     *
+     * @param {{sessionId?: string}} [payload]
+     * @returns {Promise<{ok: boolean, stoppedSeconds?: number,
+     *                    error?: string, code?: string}>}
+     */
+    resumeSession: (payload) =>
+      read(
+        "resumeSession",
+        { ok: false, error: "No session bridge available." },
+        payload
+      ),
 
     // --- the Finish Game dialog (Stage 5) -----------------------------------
     //

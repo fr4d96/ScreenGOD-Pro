@@ -576,38 +576,46 @@
     </div>
 
     <!-- ====================================================================
-         Start Game dialog + staff manager (Stage 3, LEADERBOARD_PLAN.md).
+         Game Details dialog + staff manager (Stage 3, LEADERBOARD_PLAN.md).
          Modals in this page rather than BrowserWindows, for the same reason
          the camera settings screen is one: window.sessionAPI is identical over
          Electron IPC and the WS transport, so the served browser console gets
          both screens from the same code.
-         Behaviour lives in control_section/gameSetup.js.
+
+         This dialog NO LONGER GATES START. Pressing Start begins the game and
+         opens this beside it, to be filled in while the room runs; what the GM
+         types goes to `update-session-details`, which patches the session that
+         is already being recorded. Behaviour lives in
+         control_section/gameSetup.js.
          ==================================================================== -->
     <div class="game-setup-overlay hidden" id="start-game-dialog">
       <div class="game-setup-panel">
         <div class="game-setup-head">
-          <h2>Start Game</h2>
+          <!-- "Game Details", not "Start Game": pressing Start has already
+               started the game by the time this is on screen. -->
+          <h2>Game Details</h2>
           <button
             class="game-setup-close"
             id="start-game-close"
             type="button"
-            title="Close"
+            title="Leave the details as they are"
           >
             ✕
           </button>
         </div>
 
         <div class="game-setup-body game-setup-form">
-          <!-- Shown when get-active-session reports a game already under way.
-               Stage 2 aborts that game on a new Start, which is correct but
-               should never be a surprise. -->
+          <!-- Filled in by gameSetup.js from get-active-session: which game is
+               running, how long it has been going, and that these fields
+               update a record that is already being written. -->
           <p class="game-setup-notice hidden" id="start-game-active-notice"></p>
 
           <!-- Fresh install: staff.json is seeded empty, so the dropdown has
-               nothing in it. Point the GM at the staff manager rather than let
-               them hit a validation dead end. -->
+               nothing in it. Point the GM at the staff manager rather than
+               leave them looking at an empty select. -->
           <div class="game-setup-notice is-info hidden" id="start-game-no-staff">
-            No staff have been added yet, and a game needs a Game Master.
+            No staff have been added yet. A game without one is recorded as
+            "Unknown".
             <div class="game-setup-notice-actions">
               <button
                 class="camera-btn is-small is-primary"
@@ -626,9 +634,10 @@
             autocomplete="off"
             maxlength="80"
           />
-          <!-- The placeholder is filled in by gameSetup.js with the name this
-               game would actually get, so the GM can see the consequence of
-               leaving it blank rather than being told about it. -->
+          <!-- The placeholder is filled in by gameSetup.js with the name the
+               running session ALREADY has, read back from the main process, so
+               the GM can see exactly what the record says if they leave this
+               blank. -->
           <p class="game-setup-hint" id="start-game-team-name-hint">
             Optional.
           </p>
@@ -639,8 +648,11 @@
 
           <label for="start-game-staff">Game Master</label>
           <!-- Options are built by control_section/gameSetup.js from the
-               ACTIVE staff, re-read every time this dialog opens. -->
+               ACTIVE staff, re-read every time this dialog opens. No longer a
+               blocking requirement - the game is already running, so a missing
+               Game Master is asked about, not enforced. -->
           <select id="start-game-staff"></select>
+          <p class="game-setup-hint hidden" id="start-game-staff-hint"></p>
         </div>
 
         <div class="game-setup-foot">
@@ -649,15 +661,23 @@
             <button class="camera-btn" id="start-game-manage-staff" type="button">
               Manage Staff
             </button>
-            <button class="camera-btn" id="start-game-cancel" type="button">
-              Cancel
+            <!-- Not "Cancel". Nothing here can un-start the game, so this
+                 means: leave the details as they are and let it run. -->
+            <button
+              class="camera-btn"
+              id="start-game-cancel"
+              type="button"
+              title="Leave the details as they are - the game keeps running"
+            >
+              Close
             </button>
             <button
               class="camera-btn is-primary"
               id="start-game-confirm"
               type="button"
+              title="Update the game that is already being recorded"
             >
-              Start Game
+              Save Details
             </button>
           </div>
         </div>
@@ -766,9 +786,22 @@
         <div class="game-setup-foot">
           <span class="game-setup-message" id="finish-game-message"></span>
           <div class="game-setup-actions">
-            <!-- Cancel. The game is already stopped and its clock already
-                 frozen, so this cannot mean "un-stop": it means decide later.
-                 Nothing is written and the session stays unfinished. -->
+            <!-- The accidental Stop. Hidden by default and revealed by
+                 gameFinish.js only when get-pending-finish says the main
+                 process can still un-stop this game; the main process refuses
+                 a session that has already been finalized. The stretch it was
+                 stopped for is recorded as pause time, not play time. -->
+            <button
+              class="camera-btn hidden"
+              id="finish-game-resume"
+              type="button"
+              title="Stopped by mistake - carry on playing this game"
+            >
+              Resume Session
+            </button>
+            <!-- Distinct from Resume: this accepts that the game is over and
+                 only postpones saying how it ended. Nothing is written and the
+                 session stays unfinished. -->
             <button class="camera-btn" id="finish-game-later" type="button">
               Decide Later
             </button>
@@ -1093,9 +1126,17 @@
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
     <script src="control_section/cameraCollapse.js"></script>
-    <!-- Stage 3: the Start Game dialog and the staff manager. Loaded AFTER
-         clues.js, which is what lets it call the startGame() defined there. -->
+    <!-- Stage 3: the Game Details dialog and the staff manager. Loaded AFTER
+         clues.js, which is what lets Start open it from there. -->
     <script src="control_section/gameSetup.js"></script>
+    <!-- The Start button's disabled state while a game is running. AFTER
+         clues.js and gameSession.js: it listens for the
+         `screengod:session-changed` clues.js fires, and reads session state
+         through window.gameSession. Deliberately its own file - the state is
+         driven by `get-active-session`, not by a flag any of the others set,
+         so that a page reloaded mid-game and a second control client both get
+         it right. -->
+    <script src="control_section/startButton.js"></script>
     <!-- Stage 5: the Finish Game dialog and the unfinished-game prompt. After
          clues.js for the same reason gameSetup.js is - it calls the
          applyGameFinish() defined there. -->

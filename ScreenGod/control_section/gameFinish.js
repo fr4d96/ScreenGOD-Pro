@@ -61,6 +61,11 @@
     // Was the clock actually stopped on this session? False only for a game
     // the app died in the middle of, whose completion time is unknown.
     clockFrozen: true,
+    // Can this Stop be taken back? True only while the main process still
+    // holds the live session behind the frozen record - i.e. the app has not
+    // restarted and no new game has started since. Reported by
+    // get-pending-finish; never assumed here.
+    resumable: false,
   };
 
   // -------------------------------------------------------------------------
@@ -81,9 +86,11 @@
 
   function setBusy(busy) {
     state.busy = busy;
-    [state.els.save, state.els.later, state.els.close].forEach((button) => {
-      if (button) button.disabled = busy;
-    });
+    [state.els.save, state.els.later, state.els.close, state.els.resume].forEach(
+      (button) => {
+        if (button) button.disabled = busy;
+      }
+    );
   }
 
   function selectedResult() {
@@ -217,6 +224,7 @@
     state.queue = [];
     state.sessionId = null;
     state.clockFrozen = true;
+    state.resumable = false;
     state.open = true;
 
     state.els.title.textContent = "Finish Game";
@@ -224,6 +232,10 @@
     show(state.els.dialog, true);
     renderContext(null);
     show(state.els.notice, false);
+    // Hidden until the main process says this Stop can actually be taken back.
+    // Offering a Resume that would then be refused is worse than not offering
+    // one at all.
+    show(state.els.resume, false);
     // Nothing is preselected. The result is the one thing a GM must actually
     // answer, and a preselected ESCAPED would be ticked by a distracted hand
     // on a game that failed.
@@ -240,8 +252,10 @@
 
     state.sessionId = record ? record.sessionId : null;
     state.clockFrozen = Boolean(record && record.gameEndedAt);
+    state.resumable = Boolean(record && record.resumable && record.sessionId);
     renderContext(record);
     renderNotice();
+    show(state.els.resume, state.resumable);
   }
 
   /** Open for one orphaned session from a previous launch. */
@@ -250,10 +264,15 @@
     state.open = true;
     state.sessionId = record.sessionId;
     state.clockFrozen = Boolean(record.clockFrozen || record.gameEndedAt);
+    // Never resumable. An orphan outlived the process that was timing it, so
+    // its pause segments are gone and its clock could only be guessed at - and
+    // the game itself ended hours ago.
+    state.resumable = false;
 
     state.els.title.textContent = "Unfinished Game";
     state.els.save.textContent = "Save Result";
     show(state.els.dialog, true);
+    show(state.els.resume, false);
     renderContext(record);
     // ABORTED with the plan's suggested reason is the common answer here, so
     // it is pre-filled - but it is only a default, and the other two results
@@ -361,6 +380,73 @@
     advanceQueue();
   }
 
+  // -------------------------------------------------------------------------
+  // Resume Session - the accidental Stop
+  // -------------------------------------------------------------------------
+  //
+  // Stop is one click away from Start, and a GM reaching for it mid-game is a
+  // real thing that happens. Before this, the only recovery was to record a
+  // result for a game that was still being played and start a new session for
+  // the same group, which produced two records and a wrong time on both.
+  //
+  // It genuinely un-stops the game: the live session comes back, the countdown
+  // restarts, and the frozen clock fields are cleared from the journal. The
+  // stretch between the Stop and the Resume is recorded as PAUSE time - the
+  // clock was not running across it, and counting it would inflate the
+  // completion time of every game that was ever recovered this way.
+  //
+  // THE MAIN PROCESS DECIDES, NOT THIS DIALOG. It refuses a session that has
+  // already been finalized - a game recorded as ESCAPED must not be reopened -
+  // and one whose live state no longer exists. Both come back as a reason to
+  // show, not as an exception, and this only acts on `ok`.
+
+  async function resume() {
+    if (state.busy || !state.open) return;
+    if (state.orphan || !state.sessionId) return;
+
+    setBusy(true);
+    setMessage("Resuming...");
+
+    let outcome;
+    try {
+      outcome = await window.gameSession.resumeSession({
+        sessionId: state.sessionId,
+      });
+    } catch (error) {
+      console.error("[gameFinish] Could not resume the session:", error);
+      setBusy(false);
+      setMessage("The game could not be resumed.", "error");
+      return;
+    }
+    setBusy(false);
+
+    if (!outcome || !outcome.ok) {
+      // Refused, and the reason will not change by trying again - the record
+      // is finished, or the live session is gone. Take the button away so the
+      // GM's next move is the one that is actually available: record a result.
+      show(state.els.resume, false);
+      state.resumable = false;
+      setMessage(
+        (outcome && outcome.error) || "The game could not be resumed.",
+        "error"
+      );
+      return;
+    }
+
+    close();
+
+    // Only now - the main process has restored the live session and already
+    // recorded the stopped interval as a pause, so the `timer-resumed` this
+    // fires finds no open pause and is correctly ignored.
+    if (typeof window.resumeGameAfterStop === "function") {
+      window.resumeGameAfterStop();
+    } else {
+      console.error(
+        "[gameFinish] clues.js's resumeGameAfterStop() is not available."
+      );
+    }
+  }
+
   /**
    * The player screen. Only for a game that has just been stopped - an orphan
    * from a previous launch ended long ago and its display was reset with it.
@@ -375,8 +461,9 @@
   }
 
   /**
-   * Cancel. The game is already stopped and its clock is already frozen, so
-   * this cannot mean "un-stop" - it means DECIDE LATER.
+   * Decide Later. Distinct from Resume Session, which is the button next to
+   * it: Resume takes the Stop back and the game carries on; this accepts that
+   * the game is over and only postpones saying how it ended.
    *
    * Nothing is written, so the session stays IN_PROGRESS and comes back: press
    * Stop again to reopen this dialog with the same frozen numbers, or leave it
@@ -473,6 +560,7 @@
       message: document.getElementById("finish-game-message"),
       save: document.getElementById("finish-game-save"),
       later: document.getElementById("finish-game-later"),
+      resume: document.getElementById("finish-game-resume"),
       close: document.getElementById("finish-game-close"),
     };
 
@@ -487,6 +575,7 @@
     state.els.save.addEventListener("click", save);
     state.els.later.addEventListener("click", decideLater);
     state.els.close.addEventListener("click", decideLater);
+    if (state.els.resume) state.els.resume.addEventListener("click", resume);
 
     // Enter saves from the single-line fields (not from Notes, where it has to
     // stay a newline) - the same convention the Start dialog uses.
@@ -496,8 +585,9 @@
       save();
     });
 
-    // Escape is Decide Later, exactly as the Close button is: there is no
-    // outcome in which backing out of this dialog un-stops the game.
+    // Escape is Decide Later, exactly as the Close button is. Un-stopping the
+    // game is a deliberate act with its own button, never something a stray
+    // keypress can do.
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || !state.open) return;
       decideLater();

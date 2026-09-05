@@ -23,6 +23,12 @@ let tooltipTimer;
 // For keeping track of start and finish time
 let startTime;
 let finishTime;
+// The `startTime` that stopGame() consumed, kept only so Resume Session can
+// hand it back. stopGame() writes history.txt and then clears startTime so the
+// same game can never be logged twice; a game that turns out to have been
+// stopped by accident still has to log its REAL end when it is finally
+// stopped for good, so the value is parked here rather than dropped.
+let stoppedStartTime = null;
 // So the timer can know if has to auto start after video
 let startTimerAfterVideo = false;
 // Stage 5: the GM clock's reading at the moment Stop was pressed, frozen so
@@ -151,17 +157,24 @@ startAndStop.addEventListener("click", (event) => {
   const target = event.target;
 
   if (target.classList.contains("btn-start")) {
-    // Stage 3: Start now opens the Start Game dialog, which calls startGame()
-    // back with the Team Name / Team Size / Game Master it collected. Cancel
-    // simply never makes that call, so nothing at all happens - no session, no
-    // timer reset, no intro video. If the dialog is somehow absent (a page that
-    // does not include control_section/gameSetup.js) the old direct path still
-    // works, unattributed.
-    if (window.startGameDialog) {
-      window.startGameDialog.open();
-    } else {
-      startGame();
-    }
+    // START BEGINS THE GAME AT ONCE, and the dialog opens BESIDE it.
+    //
+    // Stage 3 put the Start Game dialog in FRONT of this call, so the GM had
+    // to fill a form in before anything happened. That is exactly backwards
+    // for the busiest thirty seconds of a shift: the group is in the room and
+    // the intro video should already be playing. So the order is inverted -
+    // the game starts carrying no details at all (the session takes the auto
+    // team name main stamps on it, and staff "Unknown"), and the dialog opens
+    // afterwards, non-blocking, to be filled in while the room runs. What the
+    // GM types goes to `update-session-details`, which patches the session
+    // that is already being recorded.
+    //
+    // startGame() is called FIRST and synchronously, so `game-started` is on
+    // the wire before the dialog's own `get-active-session` - which is what
+    // lets the dialog show the real session id and the real auto name instead
+    // of computing a second opinion of either.
+    startGame();
+    if (window.startGameDialog) window.startGameDialog.open();
   } else if (target.classList.contains("btn-stop")) {
     stopGame();
   }
@@ -609,12 +622,18 @@ function formatDate(d) {
 }
 
 /**
- * Everything a Start does, unchanged since Stage 2 apart from the values it
- * now carries. Called by the Start Game dialog on confirm (and directly only
- * as a fallback when that dialog is not on the page).
+ * Everything a Start does, unchanged since Stage 2.
+ *
+ * Called by the Start BUTTON directly again, with no arguments. Stage 3 had
+ * the Start Game dialog call it on confirm; the dialog now opens beside it
+ * instead and sends what the GM types to `update-session-details` afterwards,
+ * so this runs the moment the button is pressed and the session it creates
+ * takes the auto team name and staff "Unknown" until then.
  *
  * @param {{teamName?: string, teamSize?: (number|null),
- *          staffId?: string|null, staffName?: string}} [details]
+ *          staffId?: string|null, staffName?: string}} [details] normally
+ *   absent now. Kept because a caller that already knows the details - a test,
+ *   a future booking-sheet integration - should not have to make two calls.
  */
 function startGame(details) {
   // Stage 2: tell the main process a game has been set up. This is
@@ -625,8 +644,13 @@ function startGame(details) {
   // than on the previous one. Duplicate presses are guarded in the main
   // process, not here: a second control client can press Start too.
   //
-  // Stage 3 threads the dialog's values through this SAME first statement
-  // rather than a second call, so the ordering property above is untouched.
+  // Stage 3 threaded the dialog's values through this SAME first statement.
+  // It no longer carries any - Start does not wait for the dialog any more -
+  // but it is still the first statement, for the reason above and nothing
+  // else. That property is what Stage 2 depends on, and it is independent of
+  // whether there is a payload; the details now arrive later, on
+  // `update-session-details`, which is an invoke and therefore cannot get
+  // ahead of the reset below.
   window.gameSession.notifyGameStarted(details);
 
   startTimerAfterVideo = true;
@@ -659,6 +683,11 @@ function startGame(details) {
   // instead - fired once the game has actually started, which is the moment it
   // always meant.
   document.dispatchEvent(new CustomEvent("screengod:game-started"));
+
+  // A game is running, so Start is no longer usable. The button re-reads the
+  // real session state rather than trusting this event as a flag - a page
+  // reloaded mid-game never sees it.
+  notifySessionChanged();
 }
 
 function stopGame() {
@@ -720,6 +749,9 @@ function stopGame() {
     const formattedStart = formatDate(startTime);
     const formattedEnd = formatDate(finishTime);
     window.electronAPI.saveTimes(formattedStart, formattedEnd, finishTimeText);
+    // Parked, not discarded: Resume Session puts it back, so the Stop that
+    // finally ends the game still writes a line with the real start time.
+    stoppedStartTime = startTime;
     startTime = null;
   }
 
@@ -728,6 +760,11 @@ function stopGame() {
   // is that the player screen changes only after the GM picks one, and arming
   // the reset now would let it clear the display out from under a dialog that
   // is still open.
+  // The live session is closed, so Start is usable again. Ordered behind the
+  // `game-stopped` event above on both transports, so the re-read it triggers
+  // sees the session already gone.
+  notifySessionChanged();
+
   if (window.finishGameDialog) {
     window.finishGameDialog.open();
   } else {
@@ -782,5 +819,55 @@ function applyGameFinish(finish) {
     // Stage 4: the post-stop reset. Null, and flagged - same reasoning as
     // startGame()'s reset.
     sendCurrentClue({ system: true });
+    notifySessionChanged();
   }, 2 * 60 * 1000); // 2 min
+
+  notifySessionChanged();
+}
+
+/**
+ * Resume Session: Stop was pressed by accident, and the game is going on.
+ *
+ * Called by control_section/gameFinish.js AFTER the main process has agreed to
+ * resume - never before. That ordering is the whole reliability story of this
+ * function: by the time it runs, the live session has been restored and the
+ * stopped interval has already been recorded as pause time, so the
+ * `timer-resumed` the toggle below fires finds no open pause and is correctly
+ * ignored rather than resurrecting the pause Stage 2 deliberately drops.
+ *
+ * Nothing is sent to the player screen. Stop sends nothing either - Stage 5
+ * moved the end-of-game message behind the GM's choice of result - so there is
+ * nothing on the display to undo, and a resume the guests can see is a resume
+ * that tells them the GM made a mistake.
+ */
+function resumeGameAfterStop() {
+  // The 2-minute post-stop reset may already be armed - Decide Later, then
+  // Stop again, then Resume. A resumed game must not have its clock wiped and
+  // its display cleared 120 seconds later.
+  clearTimeout(endTimerTimeout);
+  endTimerTimeout = null;
+
+  // history.txt got its line at Stop, and startTime was cleared with it. Put
+  // it back so the Stop that finally ends this game still writes a truthful
+  // one. (The accidental Stop's line stays - it is a true record of a stop
+  // that happened, and history.txt is append-only legacy.)
+  if (!startTime && stoppedStartTime) startTime = stoppedStartTime;
+  stoppedStartTime = null;
+
+  // Resume the countdown. `isRunning` is false because stopGame() paused it;
+  // the guard is for the case where it was already paused before Stop, where
+  // toggling would pause a clock that is not running.
+  if (!isRunning) toggleTimer();
+
+  notifySessionChanged();
+}
+
+/**
+ * A game started, ended or resumed. control_section/startButton.js listens and
+ * re-reads `get-active-session`, which is the only thing that decides whether
+ * Start is usable. A DOM event rather than a direct call so the button's owner
+ * stays the only file that knows about the button.
+ */
+function notifySessionChanged() {
+  document.dispatchEvent(new CustomEvent("screengod:session-changed"));
 }

@@ -135,6 +135,13 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getRoomIdentity: () => invoke("get-room-identity"),
     getActiveSession: () => invoke("get-active-session"),
 
+    // The browser half of the two channels the new Start/Stop flow adds.
+    // Without `update-session-details` a served control tab would collect a
+    // team name and a Game Master and silently throw them away; without
+    // `resume-session` its Resume Session button would do nothing at all.
+    updateSessionDetails: (details) => invoke("update-session-details", details),
+    resumeSession: (payload) => invoke("resume-session", payload),
+
     // Stage 5: the Finish Game dialog's three channels. Without these a
     // browser control tab would stop a game, freeze its clock, and then have
     // no way to say whether the team escaped - leaving every game it ran

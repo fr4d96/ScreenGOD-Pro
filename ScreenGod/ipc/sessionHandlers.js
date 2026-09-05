@@ -183,9 +183,55 @@ const invokeHandlers = {
   // name a blank Team Name becomes ("03/09/2026 11:15 - Gold Heist").
   "get-room-identity": async () => gameSessionService.getRoomIdentity(),
 
-  // Diagnostics, and how a second control client discovers that a game is
-  // already under way. Read-only.
+  // Diagnostics, how a second control client discovers that a game is already
+  // under way, and what drives the Start button's disabled state. Read-only.
+  //
+  // The Start button is deliberately driven by THIS rather than by a flag the
+  // renderer sets when it presses Start: a control page opened or reloaded
+  // mid-game has no such flag, and a second control client's flag would be its
+  // own. One source of truth, in the process that owns the session.
   "get-active-session": async () => gameSessionService.getActiveSession(),
+
+  /**
+   * The Start Game dialog was filled in AFTER the game started.
+   *
+   * Start no longer waits for the dialog - it begins the game and opens the
+   * dialog beside it - so the team name, size and Game Master can no longer
+   * ride on `game-started`. This is that second channel.
+   *
+   * An invoke, not an event, because the dialog has to be able to say "saved"
+   * or "that game is already finished". It updates the live session AND
+   * patches the IN_PROGRESS record already in the journal; see the service for
+   * why the journal write is a minimal patch (`hintCount` is on the same
+   * record and hints can be sent while this dialog is open).
+   */
+  "update-session-details": async (payload) =>
+    gameSessionService.updateSessionDetails(payload),
+
+  /**
+   * Resume Session: Stop was pressed by accident.
+   *
+   * Restores the live session, records the stopped interval as pause time
+   * rather than play time, and clears the frozen clock fields endGame() wrote.
+   * Refuses - as a value carrying a reason, never as a throw - a session that
+   * has already been finalized, or one whose live state no longer exists (a
+   * restart, or a new game since).
+   */
+  "resume-session": async (payload) => {
+    const outcome = await gameSessionService.resumeSession(payload);
+    if (outcome && outcome.ok && !outcome.alreadyRunning) {
+      console.log(
+        `[session] Resumed ${outcome.sessionId}: the ${outcome.stoppedSeconds}s ` +
+          `it was stopped for is ` +
+          (outcome.countedAsPause
+            ? "recorded as pause time, not play time."
+            : "outside the official clock, which had not started yet.")
+      );
+    } else if (outcome && !outcome.ok) {
+      console.warn(`[session] Resume refused: ${outcome.error}`);
+    }
+    return outcome;
+  },
 
   // ---- the Finish Game dialog (Stage 5) ----------------------------------
   //

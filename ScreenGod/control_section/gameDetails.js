@@ -17,12 +17,26 @@
 // second control client (or a future caller) could send anything at all. One
 // set of rules, one file, no chance of the two halves disagreeing.
 //
-// The rules: Game Master is REQUIRED; Team Name and Team Size are OPTIONAL.
-// Team Name was required in Stage 3 and no longer is - a blank one becomes the
-// slot time instead of blocking the start (see autoTeamName). An empty Team
-// Size must become `null` - not `0`, and above all not `NaN`, which would end
-// up in a permanent JSON record as `null` anyway but only after silently
-// passing through arithmetic as a poison value.
+// THE RULES, AND WHY NOTHING IS REQUIRED ANY MORE.
+//
+// Team Name was required in Stage 3 and stopped being so when a group with no
+// name turned the busiest moment of a shift into a dead stop; a blank one
+// becomes the slot stamp instead (see autoTeamName).
+//
+// Game Master was the last requirement, and it could only be one while this
+// dialog stood IN FRONT of Start. It no longer does: pressing Start begins the
+// game and the dialog opens beside it, so refusing to accept the form cannot
+// un-start a room - it can only leave a running game with a dialog the GM
+// cannot close. A missing Game Master is therefore a WARNING, not an error:
+// `validate()` reports it in `warnings` so the dialog can say, in as many
+// words, that the record will read "Unknown", and the GM can accept that with
+// a second press or fix it with a first.
+//
+// What is left as a hard error is the one thing that can be genuinely
+// MALFORMED rather than merely absent: a Team Size that is not a number in
+// range. An empty Team Size must become `null` - not `0`, and above all not
+// `NaN`, which would end up in a permanent JSON record as `null` anyway but
+// only after silently passing through arithmetic as a poison value.
 
 (function (root, factory) {
   const api = factory();
@@ -149,8 +163,19 @@
    * because the dialog shows them on one line and a GM should not have to fix
    * two mistakes in two round trips.
    *
+   * TWO SEVERITIES, and the distinction is the whole point:
+   *
+   *   errors   - the form cannot be accepted as it stands. Only a malformed
+   *              Team Size qualifies. `ok` is false.
+   *   warnings - the form CAN be accepted, and the GM should know what will be
+   *              recorded if it is. A missing Game Master is the only one:
+   *              the game is already running by the time this dialog is on
+   *              screen, so it cannot be made a condition of anything. `ok`
+   *              stays true.
+   *
    * @param {object} [raw]
    * @returns {{ok: boolean, errors: string[], fields: string[],
+   *            warnings: string[], warningFields: string[],
    *            details: {teamName: string, teamSize: number|null,
    *                      staffId: string|null, staffName: string}}}
    */
@@ -158,18 +183,22 @@
     const source = raw && typeof raw === "object" ? raw : {};
     const errors = [];
     const fields = [];
+    const warnings = [];
+    const warningFields = [];
 
-    // Team Name is NO LONGER REQUIRED. A blank one becomes the slot time (see
-    // autoTeamName) rather than blocking the start. Game Master stays
-    // required: a name can be reconstructed later from the booking sheet, but
-    // who was running the room cannot.
-
+    // Neither Team Name nor Game Master is REQUIRED. A blank name becomes the
+    // slot stamp (see autoTeamName); a missing Game Master becomes
+    // PLACEHOLDER_STAFF_NAME, and is reported here so the dialog can say so
+    // rather than leaving the GM to find out from the leaderboard later.
     if (!asTrimmedString(source.staffId)) {
-      errors.push("Select a Game Master.");
-      fields.push("staffId");
+      warnings.push(
+        `No Game Master is selected, so this game will be recorded as "${PLACEHOLDER_STAFF_NAME}".`
+      );
+      warningFields.push("staffId");
     }
 
     // Optional, but not "anything goes": a blank passes, a bad value fails.
+    // The only genuine ERROR this form can hold.
     if (!isBlank(source.teamSize) && parseTeamSize(source.teamSize) === null) {
       errors.push(
         `Team size must be a whole number between 1 and ${MAX_TEAM_SIZE}, or left blank.`
@@ -181,6 +210,8 @@
       ok: errors.length === 0,
       errors,
       fields,
+      warnings,
+      warningFields,
       details: normalize(source, options),
     };
   }

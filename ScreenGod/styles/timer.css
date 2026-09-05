@@ -75,3 +75,15 @@
 .btns-start-stop button:hover {
   opacity: 0.9;
 }
+
+/* Start is unusable while a game is running (control_section/startButton.js).
+   Grey rather than a dimmed green: a faded version of the same colour reads as
+   a rendering glitch, whereas grey reads as "not available", which is what it
+   is. The hover lift is cancelled too, so the button does not answer a mouse
+   it is going to ignore. */
+.btns-start-stop button:disabled,
+.btns-start-stop button:disabled:hover {
+  background-color: #6c757d;
+  cursor: not-allowed;
+  opacity: 0.65;
+}

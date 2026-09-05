@@ -84,6 +84,17 @@ contextBridge.exposeInMainWorld("sessionAPI", {
   getRoomIdentity: () => ipcRenderer.invoke("get-room-identity"),
   getActiveSession: () => ipcRenderer.invoke("get-active-session"),
 
+  // Start now begins the game immediately and opens the Start Game dialog
+  // beside it, so the dialog's values arrive on their own channel instead of
+  // riding on `game-started`. Mirrored in webShim.js and routed by
+  // ipc/sessionHandlers.js - the three-place rule.
+  updateSessionDetails: (details) =>
+    ipcRenderer.invoke("update-session-details", details),
+
+  // Resume Session: un-stop a game the GM stopped by accident. Mirrored in
+  // webShim.js and routed by ipc/sessionHandlers.js.
+  resumeSession: (payload) => ipcRenderer.invoke("resume-session", payload),
+
   // Stage 5: the Finish Game dialog. `game-stopped` (above) now only freezes
   // the clock; these three carry the result, the read-only numbers to show
   // while the GM decides, and the startup scan for games that were never

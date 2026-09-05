@@ -51,6 +51,18 @@
 // `endedAt` — that is the "GM paused, then pressed Stop without resuming" case,
 // where the paused stretch genuinely was not play time.
 //
+// 4. THE STOP→RESUME INTERVAL IS A PAUSE. `resumeSession()` un-stops a game
+//    the GM stopped by accident. The clock was NOT running between the Stop
+//    and the Resume, so that stretch is pushed onto `pauseSegments` as an
+//    explicit CLOSED segment before the live session is restored. Two
+//    consequences fall out of doing it that way rather than by leaving a pause
+//    open: the renderer's `timer-resumed` (fired when the countdown restarts a
+//    moment later) finds no open pause and is correctly ignored, so the
+//    dropped stop-pause of note 3 is never resurrected; and a game that was
+//    ALREADY paused when Stop was pressed has its still-open segment closed at
+//    the resume instead, so the interval is counted exactly once rather than
+//    twice over.
+//
 // ---------------------------------------------------------------------------
 // TESTABILITY
 // ---------------------------------------------------------------------------
@@ -408,9 +420,17 @@ function buildRecord(
  *     with sessions abandoned by a crash or a quit, not by an ordinary
  *     restart.)
  *
+ * DETAILS ARE NO LONGER EXPECTED HERE. Start now begins the game IMMEDIATELY
+ * and opens the Start Game dialog alongside it, so the normal call carries
+ * nothing at all and the session is created with the auto team name and staff
+ * `Unknown`. What the GM types afterwards arrives on `update-session-details`
+ * (see updateSessionDetails below). The parameter stays because it costs
+ * nothing and a caller that DOES know the details up front — a test, a future
+ * booking-sheet integration — should not have to make two calls.
+ *
  * @param {{teamName?: string, teamSize?: (number|string|null),
- *          staffId?: string|null, staffName?: string}} [details] the Start Game
- *   dialog's values. Normalized here, not trusted: see control_section/
+ *          staffId?: string|null, staffName?: string}} [details] optional
+ *   up-front values. Normalized here, not trusted: see control_section/
  *   gameDetails.js. Absent or partial details fall back to the placeholders,
  *   which is exactly the Stage 2 behaviour.
  * @returns {Promise<{session: object, duplicate: boolean, supersededSessionId: (string|null)}>}
@@ -468,6 +488,12 @@ async function startGame(details) {
   // a live session and takes the duplicate branch above.
   live = session;
 
+  // A new game has begun, so the previous one can no longer be un-stopped.
+  // Only the in-memory resume handle is dropped: `pendingFinish.record` stays,
+  // because the Finish dialog may still be on screen waiting for a RESULT for
+  // that game, and that is still a perfectly valid thing to record.
+  if (pendingFinish) pendingFinish.session = null;
+
   let markIdReady;
   session.idReady = new Promise((resolve) => {
     markIdReady = resolve;
@@ -504,6 +530,181 @@ async function startGame(details) {
     duplicate: false,
     supersededSessionId: superseded,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Details filled in AFTER the game started
+// ---------------------------------------------------------------------------
+//
+// Start no longer waits for the Start Game dialog. Pressing Start begins the
+// game — intro video, timer armed, session created — and the dialog opens
+// beside it for the GM to fill in while the room is running. So the details
+// can no longer ride on `game-started`, and there are now TWO places holding
+// them by the time they arrive:
+//
+//   - the LIVE session, which is what endGame()/stopGame() build the final
+//     record from;
+//   - the IN_PROGRESS record already in the journal, which is what the orphan
+//     prompt and any second control client read.
+//
+// Both are updated, and the journal write is a MINIMAL PATCH — team and staff
+// fields only. That is not a micro-optimisation: `hintCount` lives on the same
+// record and is incremented in memory by hints the GM can send while this
+// dialog is open, so writing a whole rebuilt record here could roll the count
+// back to whatever it was when the patch was composed.
+//
+// THE ONE RULE ABOUT NAMES: a real name replaces the auto one, and nothing
+// ever replaces a real name with the auto one. A blank Team Name means "I did
+// not type one", not "call it Unnamed" — the session already carries the auto
+// name main stamped on it at Start, and it stands. Same for the Game Master:
+// no selection leaves whatever the session has (normally `Unknown`), because a
+// game that has already started cannot be held hostage to a dropdown.
+
+/**
+ * The subset of `details` that was actually supplied, in record shape.
+ *
+ * Keys the GM left blank are ABSENT from the result rather than present-and-
+ * empty, which is what makes "never overwrite a real value with a placeholder"
+ * fall out of a plain shallow merge instead of needing a special case at each
+ * call site.
+ *
+ * `teamSize` is the exception: it is included whenever the key was sent at
+ * all, blank included, because blank means `null` there and a GM must be able
+ * to clear a size they typed by mistake.
+ *
+ * @param {object} [raw]
+ * @returns {{teamName?: string, teamSize?: (number|null),
+ *            staffId?: string, staffName?: string}}
+ */
+function buildDetailsPatch(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const patch = {};
+
+  const teamName = asTrimmed(source.teamName);
+  if (teamName) patch.teamName = teamName;
+
+  if ("teamSize" in source) {
+    patch.teamSize = gameDetails.parseTeamSize(source.teamSize);
+  }
+
+  const staffId = asTrimmed(source.staffId);
+  if (staffId) {
+    patch.staffId = staffId;
+    patch.staffName = asTrimmed(source.staffName) || PLACEHOLDER_STAFF_NAME;
+  }
+
+  return patch;
+}
+
+function asTrimmed(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+/**
+ * The GM filled the Start Game dialog in while the game was running.
+ *
+ * An INVOKE rather than a notification, unlike everything else on the start
+ * path: the dialog has to be able to say "saved" or "that game is already
+ * finished", and unlike a hint or a timer tick this one is not on any hot
+ * path — the GM is looking at a modal, not at the room.
+ *
+ * @param {{teamName?: string, teamSize?: (number|string|null),
+ *          staffId?: string|null, staffName?: string,
+ *          sessionId?: string}} [details]
+ * @returns {Promise<{ok: boolean, changed?: string[], persisted?: boolean,
+ *                    session?: object|null, record?: object,
+ *                    code?: string, error?: string}>}
+ */
+async function updateSessionDetails(details) {
+  const patch = buildDetailsPatch(details);
+  const changed = Object.keys(patch);
+
+  const session = live;
+  if (session) {
+    // In memory FIRST, and synchronously. Whatever the journal does below, the
+    // record endGame() eventually builds from this session carries the values.
+    Object.assign(session, patch);
+
+    if (!changed.length) {
+      return { ok: true, changed, persisted: false, session: getActiveSession() };
+    }
+
+    // Start may still be allocating the id (a very fast GM, or a slow disk).
+    // Waiting is safe here - `idReady` always resolves.
+    if (!session.sessionId) await session.idReady;
+
+    if (!session.sessionId || !session.persisted) {
+      // Nothing in the journal to patch yet. The values are not lost: the
+      // finalize path appends the whole record from this live session.
+      return { ok: true, changed, persisted: false, session: getActiveSession() };
+    }
+
+    try {
+      await getStore().updateSession(session.sessionId, patch);
+    } catch (error) {
+      logger.error?.("[session] Failed to update the game details:", error);
+      return {
+        ok: false,
+        code: "WRITE_FAILED",
+        error: error.message,
+        changed,
+        session: getActiveSession(),
+      };
+    }
+    return { ok: true, changed, persisted: true, session: getActiveSession() };
+  }
+
+  // No live session. The usual reason is that the GM pressed Stop with the
+  // Start dialog still open: the record is frozen but not finalized, and the
+  // details still belong on it.
+  const sessionId =
+    asTrimmed(details && details.sessionId) ||
+    (pendingFinish && pendingFinish.sessionId) ||
+    null;
+  if (!sessionId) {
+    return {
+      ok: false,
+      code: "NO_SESSION",
+      error: "No game is being recorded, so there is nothing to update.",
+    };
+  }
+
+  const store = getStore();
+  let existing;
+  try {
+    existing = await store.getSession(sessionId);
+  } catch (error) {
+    logger.error?.("[session] Could not read the session to update:", error);
+    return { ok: false, code: error.code || "READ_FAILED", error: error.message };
+  }
+  if (!existing) {
+    return { ok: false, code: "NO_SESSION", error: `Unknown session ${sessionId}.` };
+  }
+  // A finished game is a permanent record. Renaming the team on it from a
+  // dialog the GM forgot to close is exactly the kind of quiet rewrite the
+  // finalize path refuses, so this refuses it too.
+  if (existing.result && existing.result !== "IN_PROGRESS") {
+    return {
+      ok: false,
+      code: "ALREADY_FINALIZED",
+      error: `${sessionId} was already finished as ${existing.result}.`,
+      record: existing,
+    };
+  }
+  if (!changed.length) return { ok: true, changed, record: existing };
+
+  try {
+    const updated = await store.updateSession(sessionId, patch);
+    if (pendingFinish && pendingFinish.sessionId === sessionId) {
+      pendingFinish.record = { ...pendingFinish.record, ...patch };
+      if (pendingFinish.session) Object.assign(pendingFinish.session, patch);
+    }
+    return { ok: true, changed, persisted: true, record: updated };
+  } catch (error) {
+    logger.error?.("[session] Failed to update the game details:", error);
+    return { ok: false, code: "WRITE_FAILED", error: error.message, changed };
+  }
 }
 
 /**
@@ -766,7 +967,19 @@ async function endGame(options = {}) {
 
   // Also synchronous: a `get-pending-finish` invoked immediately after the
   // `game-stopped` event must already find it.
-  pendingFinish = { sessionId: record.sessionId, record };
+  //
+  // `session` and `stoppedAt` are the RESUME handle, and they are kept here
+  // rather than rebuilt later because the frozen record cannot be reversed
+  // into a live session: it carries derived totals, not the `pauseSegments`
+  // array they were derived from. Keeping the object itself is what makes
+  // resumeSession() exact instead of approximate. They are private to this
+  // module - getPendingFinish() below hands out only the record.
+  pendingFinish = {
+    sessionId: record.sessionId,
+    record,
+    session,
+    stoppedAt: endedAt,
+  };
 
   try {
     const store = getStore();
@@ -792,10 +1005,203 @@ async function endGame(options = {}) {
 
 /**
  * The frozen record waiting for a result, or null. Read-only.
+ *
+ * `resumable` is a UI hint, not a record field: it says whether the live
+ * session behind this record is still in memory, which is what decides whether
+ * the Finish dialog offers Resume Session. It is false after a restart (the
+ * orphan path) and false once a new game has started, because in both cases
+ * the clock can no longer be reconstructed rather than guessed at.
+ *
  * @returns {object|null}
  */
 function getPendingFinish() {
-  return pendingFinish ? { ...pendingFinish.record } : null;
+  if (!pendingFinish) return null;
+  return { ...pendingFinish.record, resumable: Boolean(pendingFinish.session) };
+}
+
+/**
+ * Stop was pressed by accident: un-stop the game.
+ *
+ * WHAT "UN-STOP" HAS TO MEAN, in four parts:
+ *
+ *   1. The live session comes back — the SAME object, so `timerStartedAt`,
+ *      `pauseSegments`, `hintCount` and `displayAdjustmentSeconds` are the
+ *      real ones and not a reconstruction.
+ *   2. The stopped interval is recorded as a PAUSE. The clock was not running
+ *      across it and counting it would inflate the completion time of every
+ *      game that was ever recovered this way. See note 4 at the top of this
+ *      file for why it is pushed CLOSED, and for the already-paused case.
+ *   3. The frozen numbers endGame() wrote are cleared from the journal, back
+ *      to exactly the shape an unfinished record has, so nothing downstream
+ *      can read a completion time off a game that is being played again.
+ *   4. A FINALIZED game is refused. A record whose result is no longer
+ *      IN_PROGRESS is finished, and reopening it would let a game already
+ *      published on the leaderboard as ESCAPED start accumulating time again.
+ *      Refused as a VALUE with a reason the dialog can show, never thrown -
+ *      the same contract finalizeSession() follows.
+ *
+ * @param {{sessionId?: string}} [input]
+ * @returns {Promise<{ok: boolean, sessionId?: string, stoppedSeconds?: number,
+ *                    session?: object|null, alreadyRunning?: boolean,
+ *                    alreadyFinalized?: boolean, code?: string,
+ *                    error?: string, record?: object}>}
+ */
+async function resumeSession(input = {}) {
+  const requestedId = asTrimmed(input && input.sessionId) || null;
+
+  if (live) {
+    // The SAME game is already running - a second control client got there
+    // first, or the GM double-clicked. Idempotent rather than an error: the
+    // state the caller asked for is the state that holds.
+    if (!requestedId || live.sessionId === requestedId) {
+      return {
+        ok: true,
+        alreadyRunning: true,
+        sessionId: live.sessionId,
+        stoppedSeconds: 0,
+        session: getActiveSession(),
+      };
+    }
+    // A DIFFERENT game is running. Restoring the old one would silently
+    // replace it and lose everything since.
+    return {
+      ok: false,
+      code: "NOT_RESUMABLE",
+      error:
+        `${requestedId} cannot be resumed - a different game ` +
+        `(${live.sessionId || "not yet recorded"}) is running now.`,
+    };
+  }
+
+  const sessionId =
+    requestedId || (pendingFinish && pendingFinish.sessionId) || null;
+  if (!sessionId) {
+    return {
+      ok: false,
+      code: "NO_SESSION",
+      error: "There is no stopped game to resume.",
+    };
+  }
+
+  // Part 4, and it is checked FIRST - before whether the live state still
+  // exists - because "that game was already finished as ESCAPED" is the answer
+  // the GM needs, and it is true whether or not the app has restarted since.
+  // Testing resumability first would have answered a finalized game with a
+  // story about restarts.
+  const store = getStore();
+  let existing;
+  try {
+    existing = await store.getSession(sessionId);
+  } catch (error) {
+    logger.error?.("[session] Could not read the session to resume:", error);
+    return { ok: false, code: error.code || "READ_FAILED", error: error.message };
+  }
+  if (existing && existing.result && existing.result !== "IN_PROGRESS") {
+    return {
+      ok: false,
+      alreadyFinalized: true,
+      code: "ALREADY_FINALIZED",
+      error: `${sessionId} was already finished as ${existing.result} and cannot be resumed.`,
+      record: existing,
+    };
+  }
+
+  const target = pendingFinish;
+  if (!target || target.sessionId !== sessionId || !target.session) {
+    return {
+      ok: false,
+      code: "NOT_RESUMABLE",
+      error:
+        `${sessionId} cannot be resumed - the app has restarted, or another ` +
+        `game has started, since it was stopped. Record a result for it instead.`,
+    };
+  }
+
+  // The journal read above is the only await before the live session is
+  // restored, so re-check what it could have raced with.
+  if (live) {
+    return {
+      ok: true,
+      alreadyRunning: true,
+      sessionId: live.sessionId,
+      stoppedSeconds: 0,
+      session: getActiveSession(),
+    };
+  }
+  if (pendingFinish !== target) {
+    return {
+      ok: false,
+      code: "NOT_RESUMABLE",
+      error: `${sessionId} is no longer waiting for a result.`,
+    };
+  }
+
+  const session = target.session;
+  const stoppedAt = target.stoppedAt;
+  const resumedAt = nowFn();
+
+  // Part 2. Three cases, and only the last one records anything.
+  //
+  //   a. THE COUNTDOWN NEVER BEGAN - Stop was pressed during the intro video.
+  //      There is no clock to have paused: the official clock starts at
+  //      `timerStartedAt`, which is still null and will be stamped when the
+  //      countdown finally runs, so the stopped stretch is ALREADY outside it.
+  //      Recording a pause here would subtract it a second time, from a period
+  //      it was never part of - which is exactly what an end-to-end run of
+  //      this path caught: 51 real seconds of play reported as 38.
+  //   b. A PAUSE WAS ALREADY OPEN at Stop (the GM paused, then stopped without
+  //      resuming). It already spans the stopped interval, so it is closed
+  //      here rather than joined by a second segment that would double-count.
+  //   c. THE CLOCK WAS RUNNING. The stopped interval is a pause, pushed
+  //      CLOSED so the renderer's `timer-resumed` a moment later finds nothing
+  //      open and is correctly ignored.
+  const open = openPause(session);
+  const countsAsPause = session.timerStartedAt !== null;
+  if (!countsAsPause) {
+    // case a - nothing to record.
+  } else if (open) {
+    open.resumedAt = resumedAt; // case b
+  } else {
+    session.pauseSegments.push({ pausedAt: stoppedAt, resumedAt }); // case c
+  }
+
+  // Part 1. Synchronous, before the next await - the same rule startGame() and
+  // endGame() follow, and what makes the re-checks above sufficient.
+  live = session;
+  pendingFinish = null;
+
+  // Always the real interval, whether or not it became pause time -
+  // `countedAsPause` says which, so a caller reporting it cannot imply the
+  // clock lost time it never had.
+  const stoppedSeconds = Math.max(0, Math.round((resumedAt - stoppedAt) / 1000));
+
+  // Part 3. Back to the shape buildRecord() gives an unfinished session, so an
+  // orphan scan or a second control client reading this record mid-game sees a
+  // game in progress and not a finished one.
+  if (existing) {
+    try {
+      await store.updateSession(sessionId, {
+        result: "IN_PROGRESS",
+        gameEndedAt: null,
+        completionSeconds: 0,
+        overtimeSeconds: 0,
+        pauseSeconds: 0,
+      });
+    } catch (error) {
+      logger.error?.(
+        "[session] Failed to un-freeze the resumed session record:",
+        error
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    sessionId,
+    stoppedSeconds,
+    countedAsPause: countsAsPause,
+    session: getActiveSession(),
+  };
 }
 
 /**
@@ -1063,9 +1469,12 @@ module.exports = {
   getRoomIdentity,
 
   startGame,
+  updateSessionDetails,
+  buildDetailsPatch,
   stopGame,
   endGame,
   getPendingFinish,
+  resumeSession,
   finalizeSession,
   listOrphanSessions,
   notifyTimerRunning,

@@ -8,18 +8,49 @@
 //   Master come from, so the leaderboard Stage 6 builds has something to rank
 //   and someone to attribute.
 //
-// HOW IT INTERPOSES ON START
-//   The Start button used to call clues.js's startGame() directly from a
-//   delegated click listener. It now opens this dialog instead, and the dialog
-//   calls the SAME startGame() on confirm, with the values it collected. That
-//   means:
-//     - Cancel does nothing at all. No session, no timer reset, no intro video,
-//       because none of that code is reached until confirm.
-//     - Everything startGame() does still happens in exactly the same order,
-//       including notifyGameStarted() as its first statement. The dialog's
-//       values ride along ON that notification rather than through a second
-//       channel, so the ordering property Stage 2 depends on (the reset that
-//       follows lands on the NEW session) is untouched.
+// THIS DIALOG NO LONGER GATES START - IT RUNS ALONGSIDE THE GAME
+//   Stage 3 put this dialog in FRONT of clues.js's startGame(): the GM filled
+//   it in, pressed Start Game, and only then did anything happen. That is
+//   backwards for the busiest thirty seconds of a shift, so the order is now
+//   inverted. Pressing Start starts the game immediately - intro video, timer
+//   armed, session created - and opens this dialog beside it, non-blocking,
+//   for the GM to fill in while the room is already running.
+//
+//   Four things follow from that, and each of them is a behaviour change a GM
+//   will notice:
+//
+//     - CANCEL IS NOW CLOSE. It cannot mean "don't start", because the game is
+//       already running and no button in this dialog can un-start it. It means
+//       "leave the details as they are": whatever the session already carries
+//       - the auto team name, staff Unknown - stands, and the game runs on.
+//       The button is labelled Close and Escape does the same thing.
+//
+//     - GAME MASTER IS NO LONGER A BLOCKING REQUIREMENT. It cannot be:
+//       refusing to close a dialog does not un-start a room. It is still
+//       ASKED for, twice - a standing line under the field whenever nothing is
+//       selected, and a one-time confirm on Save Details that says in as many
+//       words what the record will say instead. Press Save Details a second
+//       time and it saves as "Unknown". Closing the dialog does the same
+//       thing, silently, which is the point: a GM who walked away mid-game
+//       must not come back to a broken session.
+//
+//     - THE TEAM NAME IS ONLY EVER AN UPGRADE. A typed name replaces the auto
+//       one. A blank one changes nothing at all - the main process omits
+//       absent fields from its patch rather than writing placeholders over
+//       them, so no real name can ever be overwritten by an automatic one.
+//
+//     - CONFIRM UPDATES A RUNNING SESSION. The values no longer ride on
+//       `game-started` (that notification has already been sent, before this
+//       dialog existed on screen). They go to `update-session-details`, which
+//       patches both the live session and the IN_PROGRESS record already in
+//       the journal.
+//
+//   The auto team name shown as the field's placeholder is READ BACK from the
+//   live session rather than computed here. Main is the side that knows the
+//   room, main has already stamped the name on the session, and asking for it
+//   is the only way the placeholder and the record are guaranteed to be the
+//   same string. Computing a second opinion of it in the renderer is the bug
+//   commit 7e51bc7 fixed, and this is what stops it coming back.
 //
 // TRANSPORT
 //   Everything goes through window.gameSession, which is backed by
@@ -39,6 +70,12 @@
 
   const rules = window.gameDetails; // control_section/gameDetails.js
 
+  // The name a game keeps when no Game Master is ever chosen. Taken from the
+  // shared rules rather than spelled out here, so the string the dialog warns
+  // about and the string the record holds cannot drift apart.
+  const PLACEHOLDER_STAFF_NAME =
+    (rules && rules.PLACEHOLDER_STAFF_NAME) || "Unknown";
+
   const state = {
     els: null,
     dialogOpen: false,
@@ -48,6 +85,12 @@
     busy: false,
     // Where the staff manager was opened from, so Done goes back there.
     returnToDialog: false,
+    // The running session these details are for, read when the dialog opens.
+    sessionId: null,
+    // Has the GM already been told, this time round, that leaving Game Master
+    // blank records the game as "Unknown"? The warning is shown once and then
+    // stands aside - it is a prompt, not a gate.
+    staffPrompted: false,
   };
 
   // -------------------------------------------------------------------------
@@ -156,11 +199,32 @@
     // instead of leaving an empty dropdown and a validation dead end.
     show(state.els.noStaffNotice, state.activeStaff.length === 0);
     state.els.staffSelect.disabled = state.activeStaff.length === 0;
+    renderStaffHint();
   }
 
-  // Stage 2 finalizes a still-running game as ABORTED when a new one starts.
-  // That is deliberate and stays; this only makes sure it is never a surprise.
-  async function renderActiveSessionNotice() {
+  /**
+   * The standing prompt for the Game Master, shown under the field whenever
+   * nothing is selected. Not an error - the game is already running and this
+   * is a request, not a rule - so it says what the record will actually hold
+   * rather than what the GM has failed to do.
+   */
+  function renderStaffHint() {
+    const hint = state.els.staffHint;
+    if (!hint) return;
+    const chosen = Boolean(state.els.staffSelect.value);
+    hint.textContent = chosen
+      ? ""
+      : `Not set - this game is recorded as "${PLACEHOLDER_STAFF_NAME}" until you choose one.`;
+    show(hint, !chosen);
+  }
+
+  /**
+   * The game this dialog is about. Start has already run by the time the
+   * dialog opens, so there is normally a live session with a real id and the
+   * auto team name main stamped on it - and reading THAT back is what
+   * guarantees the placeholder and the permanent record are the same string.
+   */
+  async function renderActiveSession() {
     const notice = state.els.activeNotice;
     let active = null;
     try {
@@ -169,44 +233,47 @@
       console.error("[gameSetup] Could not read the active session:", error);
     }
 
-    if (!active) {
-      notice.textContent = "";
-      show(notice, false);
-      return;
+    state.sessionId = active ? active.sessionId : null;
+
+    const autoName = (active && active.teamName) || (await fallbackAutoName());
+    state.els.teamName.placeholder = autoName;
+    if (state.els.teamNameHint) {
+      state.els.teamNameHint.textContent = active
+        ? `Optional - left blank, this game stays recorded as "${autoName}".`
+        : `Optional - blank records a game as "${autoName}".`;
     }
 
-    const label = active.sessionId ? `${active.sessionId} ` : "";
-    const elapsed = active.timerStartedAt
-      ? ` (${clockText(active.elapsedSeconds)} played)`
-      : " (the countdown has not started yet)";
-    notice.textContent =
-      `A game is already running: ${label}for "${active.teamName}"${elapsed}. ` +
-      `Starting a new game will end it and record it as ABORTED.`;
+    if (active) {
+      const label = active.sessionId ? ` ${active.sessionId}` : "";
+      const elapsed = active.timerStartedAt
+        ? `${clockText(active.elapsedSeconds)} played`
+        : "the intro video is still playing";
+      notice.textContent =
+        `The game is running${label} (${elapsed}). Fill these in while it runs - ` +
+        `Save Details updates the record that is already being written. ` +
+        `Close leaves it exactly as it is.`;
+      // Blue, not amber: this is the normal state of affairs now, not a
+      // warning about one. The amber styling is kept for the branch below,
+      // where something genuinely is wrong.
+      notice.classList.add("is-info");
+    } else {
+      // Stop was pressed while this was open, or Start never reached the main
+      // process. Either way there is nothing live to attach details to; say so
+      // rather than let the GM type into a form that will refuse to save.
+      notice.textContent =
+        "No game is being recorded right now, so there is nothing to attach " +
+        "these details to.";
+      notice.classList.remove("is-info");
+    }
     show(notice, true);
   }
 
-  async function refreshDialog() {
-    await loadStaff();
-    renderStaffOptions();
-    await renderActiveSessionNotice();
-  }
-
-  async function openDialog() {
-    if (!state.els) return;
-    state.dialogOpen = true;
-    show(state.els.dialog, true);
-    clearFieldErrors();
-    setMessage(state.els.dialogMessage, "");
-    state.els.teamName.value = "";
-    state.els.teamSize.value = "";
-
-    // Show the name this game would get if the GM just presses Start. Seeing
-    // "03/09/2026 11:15 - Gold Heist" in the field beats being told the rule,
-    // and a group with no name is the common case, not the exception.
-    //
-    // The room is re-read on every open rather than cached: it is a config
-    // value someone can change while the app is running, and a stale room name
-    // shown here would not match the one the record actually gets.
+  /**
+   * The auto name to SHOW when there is no live session to read one off. Only
+   * a display fallback - a real record's name is always main's, computed from
+   * the room main knows about.
+   */
+  async function fallbackAutoName() {
     let roomName = "";
     try {
       const room = await window.gameSession.getRoomIdentity();
@@ -214,11 +281,30 @@
     } catch (error) {
       console.error("[gameSetup] Could not read the room name:", error);
     }
-    const autoName = window.gameDetails.autoTeamName(new Date(), roomName);
-    state.els.teamName.placeholder = autoName;
-    if (state.els.teamNameHint) {
-      state.els.teamNameHint.textContent = `Optional — blank records this game as "${autoName}".`;
-    }
+    return window.gameDetails.autoTeamName(new Date(), roomName);
+  }
+
+  async function refreshDialog() {
+    await loadStaff();
+    renderStaffOptions();
+    await renderActiveSession();
+  }
+
+  /**
+   * Opened by the Start button IMMEDIATELY AFTER clues.js's startGame(), so
+   * the game is already running by the time any of this renders.
+   */
+  async function openDialog() {
+    if (!state.els) return;
+    state.dialogOpen = true;
+    state.staffPrompted = false;
+    state.sessionId = null;
+    show(state.els.dialog, true);
+    clearFieldErrors();
+    setMessage(state.els.dialogMessage, "");
+    state.els.teamName.value = "";
+    state.els.teamSize.value = "";
+    setBusy(false);
 
     await refreshDialog();
     state.els.teamName.focus();
@@ -226,6 +312,7 @@
 
   function closeDialog() {
     state.dialogOpen = false;
+    state.staffPrompted = false;
     show(state.els.dialog, false);
     setMessage(state.els.dialogMessage, "");
     clearFieldErrors();
@@ -243,61 +330,98 @@
     };
   }
 
-  // Confirm. The one place in this file that starts a game.
-  function confirmStart() {
+  /**
+   * Save Details. The one place in this file that writes anything.
+   *
+   * It no longer starts a game - the game has been running since the button
+   * was pressed - so the only thing that can be genuinely WRONG here is a Team
+   * Size that is not a number, and that is the only thing that blocks. Game
+   * Master gets one confirm and then gets out of the way.
+   */
+  async function saveDetails() {
     if (state.busy) return;
     const raw = readDialog();
-    const verdict = rules.validate(raw);
 
     clearFieldErrors();
+    setMessage(state.els.dialogMessage, "");
+
+    // The SAME rules the main process re-applies (control_section/
+    // gameDetails.js). `errors` block; `warnings` do not.
+    const verdict = rules.validate(raw);
+
+    // Errors first. Only a malformed Team Size can be one: "400" is a typo
+    // worth catching while the GM is still looking at the field.
     if (!verdict.ok) {
-      if (verdict.fields.includes("teamName")) {
-        state.els.teamName.classList.add("error");
-      }
       if (verdict.fields.includes("teamSize")) {
         state.els.teamSize.classList.add("error");
+        state.els.teamSize.focus();
       }
-      if (verdict.fields.includes("staffId")) {
+      setMessage(state.els.dialogMessage, verdict.errors.join(" "), "error");
+      return;
+    }
+
+    // The Game Master prompt: shown once, and then it stands aside. A second
+    // press saves as "Unknown", and so does Close. A game that is already
+    // running must not be held hostage to a dropdown.
+    if (verdict.warnings.length && !state.staffPrompted) {
+      state.staffPrompted = true;
+      if (verdict.warningFields.includes("staffId")) {
         state.els.staffSelect.classList.add("error");
       }
-      // With no staff at all, "Select a Game Master" is not actionable on its
-      // own - say where the GM has to go.
-      const extra =
+      const how =
         state.activeStaff.length === 0
-          ? " Use Manage Staff to add one first."
-          : "";
+          ? "Use Manage Staff to add one, or press Save Details again to record it as is."
+          : "Choose one, or press Save Details again to record it as is.";
       setMessage(
         state.els.dialogMessage,
-        verdict.errors.join(" ") + extra,
+        `${verdict.warnings.join(" ")} ${how}`,
         "error"
       );
       return;
     }
 
-    // Hide the dialog BEFORE starting: startGame() plays the intro video and
-    // scrolls the clue list, and the GM should be looking at the console for
-    // that, not at a modal.
-    closeDialog();
+    setBusy(true);
+    setMessage(state.els.dialogMessage, "Saving...");
 
-    if (typeof window.startGame === "function") {
-      // Send the team name the GM ACTUALLY TYPED - including a blank one -
-      // rather than verdict.details.teamName, which validate() has already
-      // filled in with a fallback.
-      //
-      // The fallback has to be applied in the main process, because that is the
-      // side that authoritatively knows the room, and the name ends with it.
-      // Filling it in here would send a finished name that main then keeps
-      // verbatim, and the record would read "03/09/2026 11:26" while the dialog
-      // promised "03/09/2026 11:26 - Gold Heist". Everything else on the
-      // payload is validate()'s normalized value; only the name passes through
-      // raw.
-      window.startGame({
-        ...verdict.details,
+    let outcome;
+    try {
+      outcome = await window.gameSession.updateSessionDetails({
+        sessionId: state.sessionId || undefined,
+        // The name AS TYPED, blank included. A blank one is not "call it
+        // Unnamed" - it is "I did not type one", and main leaves the auto name
+        // it already stamped on the session alone. Filling a fallback in here
+        // would send a finished name that main keeps verbatim, which is the
+        // bug commit 7e51bc7 fixed.
         teamName: String(raw.teamName || "").trim(),
+        teamSize: raw.teamSize,
+        staffId: raw.staffId,
+        staffName: raw.staffName,
       });
-    } else {
-      console.error("[gameSetup] clues.js's startGame() is not available.");
+    } catch (error) {
+      console.error("[gameSetup] Could not update the game details:", error);
+      setBusy(false);
+      setMessage(
+        state.els.dialogMessage,
+        "The details could not be saved.",
+        "error"
+      );
+      return;
     }
+    setBusy(false);
+
+    if (!outcome || !outcome.ok) {
+      // Left OPEN on failure, unlike the success path: the GM has typed
+      // something that has not been recorded, and closing the dialog would
+      // throw it away silently.
+      setMessage(
+        state.els.dialogMessage,
+        (outcome && outcome.error) || "The details could not be saved.",
+        "error"
+      );
+      return;
+    }
+
+    closeDialog();
   }
 
   // -------------------------------------------------------------------------
@@ -488,6 +612,7 @@
       teamNameHint: document.getElementById("start-game-team-name-hint"),
       teamSize: document.getElementById("start-game-team-size"),
       staffSelect: document.getElementById("start-game-staff"),
+      staffHint: document.getElementById("start-game-staff-hint"),
       dialogMessage: document.getElementById("start-game-message"),
       activeNotice: document.getElementById("start-game-active-notice"),
       noStaffNotice: document.getElementById("start-game-no-staff"),
@@ -508,9 +633,18 @@
 
     const els = state.els;
 
-    els.confirm.addEventListener("click", confirmStart);
+    els.confirm.addEventListener("click", saveDetails);
+    // Close, not Cancel. The game is already running; this leaves the details
+    // as they are and the game runs on.
     els.cancel.addEventListener("click", closeDialog);
     els.dialogClose.addEventListener("click", closeDialog);
+
+    // Choosing a Game Master clears the prompt that asked for one.
+    els.staffSelect.addEventListener("change", () => {
+      els.staffSelect.classList.remove("error");
+      setMessage(els.dialogMessage, "");
+      renderStaffHint();
+    });
     els.manageStaff.addEventListener("click", () =>
       openStaffManager({ fromDialog: true })
     );
@@ -522,14 +656,14 @@
     els.staffDone.addEventListener("click", closeStaffManager);
     els.staffClose.addEventListener("click", closeStaffManager);
 
-    // Enter confirms from any field in the dialog, and adds from the staff
-    // name box - the same convention the camera settings form uses.
+    // Enter saves from any field in the dialog, and adds from the staff name
+    // box - the same convention the camera settings form uses.
     dialog.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
       const tag = event.target.tagName;
       if (tag !== "INPUT" && tag !== "SELECT") return;
       event.preventDefault();
-      confirmStart();
+      saveDetails();
     });
     els.staffName.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -538,7 +672,8 @@
     });
 
     // Escape backs out one level: the staff manager first, then the dialog.
-    // Backing out of the dialog is a Cancel, so no game starts.
+    // Backing out of the dialog is a Close - it leaves the details as they
+    // are. It cannot mean "don't start": the game is already running.
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       if (state.staffOpen) closeStaffManager();

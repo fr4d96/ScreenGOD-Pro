@@ -315,3 +315,45 @@
 .game-setup-actions.hidden {
   display: none;
 }
+
+/* -------------------------------------------------------------------------
+ * MODELESS: the Game Details dialog while a game is running
+ * -------------------------------------------------------------------------
+ *
+ * The Start dialog stopped being a gate. Pressing Start begins the game and
+ * opens this beside it, to be filled in while the room runs - which only works
+ * if the console UNDERNEATH stays usable. A GM whose group asks for a hint
+ * thirty seconds in must be able to click the clue, and must be able to press
+ * Stop, without answering this form first. So for `#start-game-dialog` the
+ * overlay stops being an overlay:
+ *
+ *   - no scrim, because there is nothing to dim: the thing behind is the app,
+ *     still in use;
+ *   - `pointer-events: none` on the full-screen layer so every click passes
+ *     straight through to the console, with `auto` restored on the panel
+ *     itself so the form still works;
+ *   - anchored bottom-left rather than centred, over the camera wall instead
+ *     of over the clue list. The clue list is what a GM reaches for mid-game;
+ *     the cameras are not, and they are still visible around it.
+ *
+ * The staff manager (#staff-manager) is deliberately NOT modeless. It is a
+ * deliberate detour rather than a background task, and it is short.
+ */
+
+#start-game-dialog.game-setup-overlay {
+  background: transparent;
+  pointer-events: none;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 16px;
+}
+
+#start-game-dialog .game-setup-panel {
+  pointer-events: auto;
+  width: min(440px, 92vw);
+  max-height: min(88vh, 560px);
+  /* Stronger than the modal shadow plus a visible edge: with no scrim behind
+     it, the panel has to separate itself from a busy console on its own. */
+  border-color: #5a5a5a;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.75);
+}

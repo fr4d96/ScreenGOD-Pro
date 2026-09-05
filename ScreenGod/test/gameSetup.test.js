@@ -35,18 +35,42 @@ const MINUTE = 60 * 1000;
 // 1. The shared validation rules
 // ---------------------------------------------------------------------------
 
-test("only a Game Master is required - a blank team name is allowed", () => {
-  // Team Name was required until groups that never gave one turned the busiest
-  // moment of a shift into a dead stop. It now falls back to the slot time.
-  // Game Master stays required: a name can be reconstructed from the booking
-  // sheet afterwards, but who ran the room cannot.
+test("nothing is required: a missing Game Master warns, it does not block", () => {
+  // CHANGED FROM "only a Game Master is required - a blank team name is
+  // allowed", which asserted the old rule.
+  //
+  // Game Master could only BE a requirement while this dialog stood in FRONT
+  // of Start. It no longer does: pressing Start begins the game and the dialog
+  // opens beside it, so refusing the form cannot un-start a room - it can only
+  // strand a running game behind a dialog that will not close. The rule became
+  // a WARNING, and this test moved with it.
   const missingStaff = rules.validate({ teamName: "", staffId: "" });
-  assert.equal(missingStaff.ok, false);
-  assert.deepEqual(missingStaff.fields, ["staffId"]);
+  assert.equal(missingStaff.ok, true, "a missing Game Master does not block");
+  assert.deepEqual(missingStaff.errors, []);
+  assert.deepEqual(missingStaff.fields, []);
+  assert.deepEqual(missingStaff.warningFields, ["staffId"]);
+  assert.match(missingStaff.warnings.join(" "), /Unknown/);
+  // ...and the details it hands back are still usable, which is the point of
+  // not blocking: the game is recorded, just unattributed.
+  assert.equal(missingStaff.details.staffName, rules.PLACEHOLDER_STAFF_NAME);
+  assert.equal(missingStaff.details.staffId, null);
 
-  assert.equal(rules.validate({ teamName: "The Ravens", staffId: "" }).ok, false);
+  assert.equal(rules.validate({ teamName: "The Ravens", staffId: "" }).ok, true);
   assert.equal(rules.validate({ teamName: "", staffId: "S001" }).ok, true);
-  assert.equal(rules.validate({ teamName: "The Ravens", staffId: "S001" }).ok, true);
+
+  const complete = rules.validate({ teamName: "The Ravens", staffId: "S001" });
+  assert.equal(complete.ok, true);
+  assert.deepEqual(complete.warnings, [], "a chosen Game Master warns about nothing");
+});
+
+test("the one thing that still blocks the dialog is a malformed team size", () => {
+  // The dialog cannot refuse a missing Game Master any more, so this is the
+  // only remaining reason it holds a GM up - and it holds them up for a value
+  // that is WRONG rather than merely absent.
+  const bad = rules.validate({ staffId: "S001", teamSize: "400" });
+  assert.equal(bad.ok, false);
+  assert.deepEqual(bad.fields, ["teamSize"]);
+  assert.deepEqual(bad.warnings, [], "a chosen Game Master warns about nothing");
 });
 
 test("a blank or whitespace-only team name becomes the slot stamp", () => {
