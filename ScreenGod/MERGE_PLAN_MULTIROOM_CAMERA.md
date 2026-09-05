@@ -3,6 +3,24 @@
 Status: **plan only.** Nothing has been merged, rebased or pushed. All three lines of work
 are intact on their own branches.
 
+## The goal, and what it is NOT
+
+Produce **one branch — `integrate/multi-room-camera` — that is `main`'s camera work with
+Flo's multi-room commits merged into it, conflicts resolved**, and hand it to Flo so the
+rest of his multi-room work continues on a base that is already reconciled.
+
+That is the whole objective of Phase 1. It is emphatically **not** a decision to land
+multi-room on `main`: `main` is not touched, and Flo's branch is understood to be
+partially done.
+
+Doing it now rather than at the end is the entire point. The five conflicts are
+camera-against-multi-room and exist whatever happens to the leaderboard; resolving them
+against a moving target is strictly worse than resolving them once and building forward
+from the result.
+
+**Phase 2 is a separate, later question** and is documented here only so the shape of it is
+known. Do not start it as part of this work.
+
 Companion to [LEADERBOARD_INTEGRATION.md](LEADERBOARD_INTEGRATION.md), which assessed
 *whether* and *in what order*. This document is the *how*: the exact sequence, measured
 against the repository as it stands on 2026-09-06.
@@ -118,22 +136,40 @@ git tag pre-multiroom-leaderboard feat/leaderboard-flow
 A tag is local and costs nothing. Pushing `feat/leaderboard-flow` to `origin` is the
 stronger backup, but it publishes the work — a separate decision, taken deliberately.
 
-### Two questions to settle before any command is run
+### What Flo needs — notice, not permission
 
-1. **Is `multi-room-web-cutover` finished and intended for `main`?** This is Flo's to
-   answer, not ours to assume. Merging it declares their branch done on their behalf, and
-   it retires `preload.js` for everyone.
-2. **Are cameras per-room or venue-wide?** They are venue-wide today, stored under
-   `app.getPath("userData")` rather than the data folder. That is arguably still correct —
-   a foyer camera belongs to no single room — but Phase 1 step 5 forces the question, and
-   it should be a decision rather than an accident.
+Flo's sign-off is **not** a precondition here, because nothing is being landed on `main`
+and no claim is being made that his branch is finished. Merging into a side branch decides
+nothing on his behalf.
+
+What he does need is to be **told**, and told before he writes much more:
+
+> The rest of multi-room should continue from `integrate/multi-room-camera`, not from
+> `multi-room-web-cutover`.
+
+If he keeps building on the old branch, these same five conflicts regrow against his new
+commits and this work is thrown away. That is the only way this exercise fails, and it
+fails through silence rather than through anything technical.
+
+### The one decision that has to be taken during the merge
+
+**Are cameras per-room or venue-wide?** They are venue-wide today, stored under
+`app.getPath("userData")` rather than the data folder. That is arguably still correct — a
+foyer camera belongs to no single room — but Phase 1 step 5 forces the question, and it
+should be a decision rather than an accident. It does not block starting; it blocks
+finishing step 5.
+
+### Merge, not rebase
+
+Flo's eight commits are already published on `origin`. Rebasing them would rewrite public
+history and orphan anything he has locally. This is a merge commit, deliberately.
 
 ---
 
 ## Phase 1 — camera ⇄ multi-room
 
 ```bash
-git switch -c integrate/multi-room main
+git switch -c integrate/multi-room-camera main
 git merge origin/multi-room-web-cutover
 ```
 
@@ -210,32 +246,61 @@ steering to anything on the venue LAN.
 Check this deliberately, as its own step. The re-homing in step 5 will not carry it
 automatically.
 
-### Verifying Phase 1 — by hand, because there are no tests
+### Verifying Phase 1 — a narrow bar, by hand, because there are no tests
 
 ```bash
 cd ScreenGod && npm start
 ```
 
-In the Electron app:
+**The question being asked is only: did the conflict resolution lose anything?** It is NOT
+"does multi-room work". Flo's branch is partially done, so half-built multi-room behaviour
+will fail by design, and reading that as a botched merge would send someone hunting a bug
+that does not exist.
+
+What must hold — the camera subsystem, which was complete before the merge and must still
+be:
 
 ```text
-cameras stream                          the 2x2 wall renders and reconnects
-PTZ actually moves a camera             clues send to the player screen
-rooms switch                            the timer runs, pauses, adjusts
+the app boots                           cameras stream
+the 2x2 wall renders and reconnects     PTZ actually moves a camera
+clues send to the player screen         the timer runs, pauses, adjusts
 ```
 
-Then **the same list again in a browser tab** at `localhost:4173`. After Phase 3 that
-transport is the only one, so a browser-only regression is a total regression, not a
-degraded mode.
+Then the same list in a browser tab at `localhost:4173`. After Phase 3 that transport is
+the only one, so a browser-only regression is a total regression, not a degraded mode.
+
+Structural checks, which matter more here than behaviour:
+
+```text
+all 9 of Flo's new files present        preload.js gone
+Flo's router structure intact in server/localServer.js
+the 8 camera channels inside the auth gate, not beside it
+```
+
+Anything failing that is *recognisably* an unfinished multi-room feature is Flo's
+remaining work, not a merge defect. Note it for him rather than fixing it.
 
 ### Escape hatches
 
 ```bash
-git merge --abort                                    # mid-conflict, before committing
-git switch main && git branch -D integrate/multi-room   # after committing; throws it all away
+git merge --abort                                          # mid-conflict, before committing
+git switch main && git branch -D integrate/multi-room-camera  # after committing; discards the attempt
 ```
 
-Nothing reaches GitHub until an explicit `git push`. Every step in Phase 1 is reversible.
+`main` is never modified by Phase 1, and nothing reaches GitHub until an explicit
+`git push`. Every step is reversible.
+
+### Handing it over
+
+Once the bar above is met, the branch is a deliverable rather than an experiment — Flo
+builds on it, so it has to be somewhere he can reach:
+
+```bash
+git push -u origin integrate/multi-room-camera
+```
+
+Then tell him, in the words of *What Flo needs* above. Pushing publishes the work, so take
+that step deliberately.
 
 ---
 
@@ -244,7 +309,7 @@ Nothing reaches GitHub until an explicit `git push`. Every step in Phase 1 is re
 Only once Phase 1 is signed off by hand.
 
 ```bash
-git switch -c integrate/leaderboard integrate/multi-room
+git switch -c integrate/leaderboard integrate/multi-room-camera
 ```
 
 ### 2a. Take the architecture-independent files verbatim
