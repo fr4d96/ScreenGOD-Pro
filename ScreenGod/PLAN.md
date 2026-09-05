@@ -22,6 +22,10 @@ Phase 0/1 are additive and behavior-preserving — the app keeps working exactly
 
 ---
 
+## Related documents
+
+- **[BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md)** — adversarial testing of the Phase 2 build (2026-08-27). **All P1/P2/P3 items are fixed.** What remains is the upload endpoint's dependency on Phase 4 authentication, plus two deferred items (free-text room names, and clue text rendered with `innerHTML`). Read it before starting Phase 4; it also records what has already been proven sound, so that does not get re-tested.
+
 ## How to use this file
 
 - **Before starting:** read this file top to bottom, find the first unchecked (`- [ ]`) item, and read its surrounding phase context before touching code.
@@ -73,21 +77,114 @@ Refactors/bugfixes only, in this order (each independently testable/revertable):
 
 ## Phase 2 — Room abstraction & multi-room data
 
-- [ ] Replace the singletons (`mainWindow`, `secondWindow`, `dataFolderPath`) with a `Room` class: own `data/rooms/<id>/` (config.json, clue file, ha-links.json, history.txt), own WS client sets (control + display).
-- [ ] `global.haLinks` becomes per-room; HA event dispatch resolves target room(s) instead of broadcasting.
-- [ ] Add a room registry/admin surface (new room, list rooms, assign clue files).
-- [ ] WS envelope gains a `room` field; `server/localServer.js` routes by room.
+**Decisions taken before starting (see Progress Log 2026-08-27):**
+- **Rooms are FULLY ISOLATED.** Everything — config, clue files, media, translations, thumbnails, HA links, history — lives inside `data/rooms/<id>/`. Nothing is shared between rooms, so a room folder can be copied or backed up as a self-contained unit. (The alternative, a shared media library at the data root, was rejected.)
+- **Migration copies, never moves.** On first launch the old flat `data/` contents are copied into `data/rooms/default/`, leaving the originals in place as a fallback.
+- **Admin surface is a web page** (`rooms.html`), not Electron menu entries — it is reachable from any LAN/remote client, which is where Phases 3–5 end up anyway.
+
+- [x] **`dataFolderPath` singleton replaced by a `Room` class** (`server/room.js`): own folder, config, clue file, ha-links, history, thumbnails, and own WS client sets (`controlClients` / `displayClients`). `server/roomRegistry.js` owns the set of rooms, discovery, creation, lazy init and the legacy-data migration. `fileManager.js` and `thumbnailLoader.js` are now thin forwarders to the **active room** so the whole Electron IPC path kept working unchanged.
+  - **`mainWindow`/`secondWindow` are deliberately NOT replaced yet** — they stay bound to the single "active room" until Phase 3 retires the Electron IPC path entirely. `displayHub` gates on the active room so a background room's clue can never appear on the local Electron display. This differs from the original wording of this step, which implied all three singletons go at once; splitting it keeps Phase 2 additive.
+- [x] **`global.haLinks` is now per-room** (`room.haLinks`, primed from each room's own `ha-links.json`). `main.js`'s HA `event` handler walks every room and matches against that room's links, then sends the action through `displayHub.toControl(..., room)` — so an automation fires only in the rooms that configured it, and two rooms may legitimately watch the same entity. Links for **all** rooms are primed on HA authentication, not just the active one, so a background room's automations keep firing.
+- [x] **Room registry + admin surface**: `rooms.html`, served by `localServer` and backed by new invoke channels `list-rooms`, `create-room`, `set-active-room`, `list-clue-files`, `assign-clue-file`, `create-clue-file`. Lists rooms with live client counts, creates rooms, assigns/creates clue files, switches the active room, and links straight to each room's control and display pages.
+- [x] **WS envelope gains a `room` field**; `server/localServer.js` routes by room. Clients declare their room at connect time (`?room=<id>`, handled in `webShim.js`) and may override per message. Media URLs became **`/media/<roomId>/<path>`**, resolved inside that room's folder with the path-traversal guard now anchored to the room. Omitting the room falls back to the active room, so every Phase 1 URL still works.
+
+**Admin page additions (same session, after first review):**
+- [x] **Per-room progress bar on `rooms.html`.** The track is one hour (`ROOM_DURATION_SECONDS` in `server/room.js`, matching `control_section/timer.js`'s `60 * 60`). It fills as the game runs and **overflows past the track's right edge** with a striped red segment once a team goes into overtime, with the exact figure beside it (`+04:15 OVERTIME`). Also renders paused (`45:36 left · paused`), idle (`Not running`), and warns `control disconnected` when a room reports running but has no control client left.
+- [x] **`timer-update` payload extended** with `totalSeconds` and `isRunning` (it previously carried only the formatted `timeString` and `isRed`, which is neither enough to compute progress nor to tell running from paused). `totalSeconds` goes negative in overtime, which is what drives the overflow. `toggleTimer()` now calls `updateDisplay()` after flipping state — pausing stops the interval, so without that the last update the server ever saw would still say "running". Both transports record it via `room.recordTimerUpdate()`.
+- [x] **"← Rooms" bar on the control page** (`control_section/roomBar.js` + `.room-bar` in `styles/global.css`), showing the room's display name and linking back to the admin page. Shown **only when served over HTTP** — inside Electron the page is loaded via `file://`, where `/rooms.html` would not resolve and the native menu bar is the navigation. It is `position: fixed` in the bottom-right rather than in the document flow, because `body` is `height: 100vh; overflow: hidden` and an in-flow bar would push the app section down and clip it.
+  - Deliberately **not** added to `secondWindow.html`: that page is the guest-facing display, and operator navigation must never appear on it.
+
+**Live room state moved to the server (bug fix — taking control reset the room):**
+
+Opening a second control page for a running room reset it. Root cause: the clock and the clue selection lived in each control client (`control_section/timer.js` owned `totalSeconds` + its own `setInterval`; `clues_section/clues.js` owned `currentClueObject` / `clickedClueID` / `previouslyClickedIDs`). A freshly opened control started at 60:00/stopped with a blank board and immediately broadcast that as the room's state. With one operator the running page's next tick papered over it; with two operators, or if the first page closed, the real game was gone.
+
+- [x] **The room owns its clock.** `server/roomTimer.js` is the single owner: it holds the interval, applies `timer-command` actions (`start`/`pause`/`toggle`/`reset`/`add`/`subtract`) and broadcasts `update-timer` to **every** client of that room — controls included, via the new `displayHub.toRoom()`. `control_section/timer.js` is now a view: it renders what it receives and sends commands. `toggleTimer`/`resetTimer`/`addMinute`/`removeMinute` keep their names so `clues.js`'s `startGame`/`stopGame` are unchanged.
+- [x] **The room owns its clue state** — `room.gameState` holds the clue on the display, the untranslated object control pages work with, the selected box, and the ids shown so far. Controls send the whole selection as `clue-state`; the server stores it, renders it to the displays and mirrors it to every *other* control. `clues.js` gained `applyClueState()`, which adopts pushed state and never echoes back (echoing is what would make two control pages fight).
+- [x] **State is pushed on connect** — a WS client gets the room's real clock and clue the moment it connects, and the Electron windows get the same on `did-finish-load`. The old client-authored `timer-update` and `send-clue` channels are gone: a client sending them would be trying to overwrite a running game.
+
+**Verified:** with a game running at 47:50 and a clue on the display, a second control page opened mid-game showed **47:35, paused-state correct, and the current clue already adopted**, disturbing neither the display nor the first control. Acting from the second control (pause + new clue) propagated to the first control and the display. A **display reloaded mid-game** recovered the exact time and clue rather than resetting to 60:00 — so a display PC rebooting mid-game no longer wipes the room. Room isolation held throughout (`default` untouched at 60:00 while `pirate-ship` ran).
+
+**Virtual screen replaced with a live display copy (the preview showed nothing):**
+
+The control panel's "virtual screen" was a **screen capture** — `getDisplayMedia()` in `control_section/virtualscreen.js`, routed by `main.js`'s `setDisplayMediaRequestHandler` to the second monitor. It could only ever film a monitor physically attached to the machine running the control page, so it failed everywhere except the original single-PC Electron setup: a browser control page was refused outright (`NotAllowedError` — it is called on `DOMContentLoaded` with no user gesture, and Electron's handler does not cover an external browser), and macOS refused it too (`Failed to get sources`, needs Screen Recording permission). More fundamentally, once room displays are LAN clients there is **no local monitor to film** — and for a remote operator it would have captured their own desktop.
+
+- [x] **The preview is now the real display page, embedded and scaled.** `secondWindow.html?preview=1&room=<id>` in an iframe, rendered at a fixed 1920x1080 logical size and scaled to fit with a `ResizeObserver`. It is a state-driven page, so a second copy renders identical output — exact, no permissions, no video stream, and it works from any machine.
+- [x] **New `preview` client role.** Previews receive everything a display does (`displayHub.toDisplay` fans out to `room.previewClients`) but are counted separately, so the admin page still reports how many REAL guest screens a room drives. `room.previewClients` is its own set.
+- [x] **Preview is silent and inert** — `secondWindow.js` forces `muted` on the video when `preview=1` (re-applied on every `play`, since the volume handlers reassign `volume` from the room's config), or the room's audio would play out of the operator's machine as well as the room. The iframe is `pointer-events: none` so a stray click can never reach the guest page.
+- [x] **`setDisplayMediaRequestHandler` deleted from `main.js`**, along with the now-unused `desktopCapturer`/`session` imports and the dead `screenAPI` bridge in `preload.js`. This also removes the long-standing unhandled `Failed to get sources` rejection — confirmed gone from the startup log.
+- New IPC/WS channel `get-server-origin`: Electron loads its pages from `file://`, so the renderer cannot derive the local server's address for the iframe. Over HTTP it is simply `location.origin`.
+
+**Verified:** with a game running, the control panel's preview showed the guest display live (52:53 and the current clue, matching the control's own timer), the embedded video reported `muted: true`, the iframe `pointer-events: none`, and the room reported `1 control / 0 displays / 1 preview`. A freshly opened control page showed the in-progress game in its preview immediately, confirming previews get pushed state on connect.
+
+**Choosing which room a machine comes up on:**
+
+The active room (the one this machine's Electron windows drive) was runtime-only and always started at `default`. It is now configurable and remembered, resolved on startup in this order:
+
+1. **`ACTIVE_ROOM` in `.env`** — explicit deployment config, wins every start. For a fixed install that must always come up on the same room. An id that does not exist is warned about and ignored, never fatal.
+2. **The remembered choice** — `set-active-room` ("Make active" on the Rooms page) now persists to `data/active-room.json`.
+3. **`default`**, then whatever room exists, so the app always has something to load.
+
+`active-room.json` lives at the **data root, not in a room folder** — it is a property of the installation, not of any room, and a room folder must stay copyable between machines without dragging another PC's choice with it. Setting the active room while `ACTIVE_ROOM` is set logs a warning that the .env value will take over on the next restart.
+
+"Make active" asks for confirmation first. It re-points the machine and rewrites a setting that persists across restarts, so it must not happen on a mis-click. The dialog names the room being replaced, and when that room's clock is running it says so **with the live time on it**. The wording is deliberately accurate about scope: no room data is deleted and no running game is stopped (other control pages keep working) - what changes is which room this PC's local windows follow. Both branches verified: cancel leaves the active room untouched, accept switches it and persists.
+
+**Switching the active room now actually re-points this machine.** `roomRegistry.onActiveRoomChange()` notifies `main.js`, which re-applies the window title and reloads both Electron windows. Without this the switch was cosmetic: `displayHub` began routing the new room's events immediately, but the renderers still held the OLD room's clue list, media config and timer — and if the new room was idle, nothing would ever arrive to correct them, so the window sat on the old room indefinitely. Reloading re-runs every load-time fetch against the new active room, and the existing `did-finish-load` hook then pushes it the room's live clock and clue. **Verified** by watching the Electron window's own preview client move from `default` (previews 1 → 0) to `pirate-ship` (0 → 1) across the switch, with `[rooms] Active room is now "pirate-ship" - reloading local windows` in the log and no errors. This supersedes the earlier note that said a manual reload was needed and that it would be left to Phase 3.
+
+**Verified** all four cases end to end: baseline → `default`; "Make active" on Pirate Ship → written to `data/active-room.json` and still active after a full restart; `ACTIVE_ROOM=default` with `pirate-ship` remembered → env won and the remembered file was left untouched; `ACTIVE_ROOM=does-not-exist` → warned and fell back to the remembered room.
+
+**Verification — all passed:**
+1. First launch migrated the legacy `data/` into `data/rooms/default/` (copy; originals untouched) and reported `[rooms] 1 room(s) available: default`.
+2. Created a second room "Pirate Ship" (`pirate-ship`) from `rooms.html`.
+3. **Isolation proven both directions:** a clue sent from the `pirate-ship` control reached only the `pirate-ship` display (`default`'s stayed empty), and vice versa.
+4. **Two concurrent games:** both rooms ran independent timers at once (default 59:07 while pirate-ship showed 59:55, matching their separate start times) — timer events never crossed rooms.
+5. **File isolation:** creating a clue file for `pirate-ship` wrote only `data/rooms/pirate-ship/{config.json,pirate-clues.json}`; `default`'s folder was untouched.
+6. **Path traversal guards hold** on the room-scoped media route: `/media/pirate-ship/pirate-clues.json` → 200, while `../../../package.json` (raw and URL-encoded), an unknown room, `/media/../package.json`, `/package.json` and `/.env` all → 404.
 
 ## Phase 3 — Full cutover to the web server
 
-- [ ] Electron's own windows switch from `loadFile()`+IPC to `loadURL('http://localhost:PORT/...')`+`webShim.js`, same as any other client.
-- [ ] `preload.js`/`ipcMain` retired in favor of the WS router exclusively.
+- [x] **Electron's own windows load from the local server** — `loadURL('http://localhost:PORT/index.html?room=<id>&local=1')` and `.../secondWindow.html?...`, plus the Home Assistant Linker window. Same URLs, same `webShim.js`, same WebSocket protocol as a LAN display or a remote browser. `startLocalServer()` now returns a `ready` promise and the windows are not pointed at anything until it resolves, since they depend on it for their pages.
+- [x] **`preload.js` deleted; no `ipcMain` anywhere.** The `register()` functions in `ipc/clueHandlers.js`, `ipc/mediaHandlers.js` and `ipc/haHandlers.js` are gone; those files now hold only the shared logic the WS router calls (`getContainers`, `resolveMediaConfig`, the HA helpers). `menu.js`'s eight direct `webContents.send()` calls go through `displayHub` instead.
+- [x] **`displayHub` lost all its Electron special-casing** — the window getters, the "is this the active room?" gate, and the dual-payload media send existed only to bridge IPC to WS. Routing is now just "which room is this client in".
+- [x] **New `local=1` client flag.** Ambient music/sound must play from the machine wired to the venue's speakers, not a remote operator's laptop — a gap flagged since Phase 1. Once Electron's window became "just another control client" that distinction was no longer expressible, so clients on the server PC now declare `local=1` and `displayHub.toLocalControl()` targets only them. This preserves the existing behaviour exactly; Phase 4/5 still has to decide where room audio really belongs (most likely the in-room display client).
+- Dead code removed on the way: `homeAssistantClient`'s `ha-event`/`ha-trigger` renderer sends (nothing listened to them), the `get-server-origin` IPC channel (pages are served over HTTP now, so `location.origin` works), and `virtualscreen.js`'s `file://` branch.
+
+**Verified:** the app starts with all three Electron surfaces connecting as WebSocket clients — `role: control, room: pirate-ship, local`, `role: display, ..., local`, and the control panel's `role: preview`. The window title reads "Screen Human - Pirate Ship - pirate-clues", and both windows render correctly with the "← Rooms" bar now visible in Electron too. **Driving the room from a plain browser tab updated both Electron windows live** (timer 60:00 → 50:51, clue text on the guest display and in the control panel's preview), which is the whole point of the phase: Electron has no privileged path any more.
+
+**Not end-to-end tested:** `toLocalControl` routing (music/sound/save-clues-request) is only triggered by native menu actions, which cannot be driven from here. The `local` flag is confirmed in the connection log; the routing itself is verified by construction only.
 
 ## Phase 4 — LAN display rollout
 
-- [ ] Additional on-site PCs (browser/kiosk) point at `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`, replacing second-monitor cabling.
-- [ ] Server binds the LAN interface (not just localhost).
-- [ ] Add basic control-role authentication (shared token/passphrase minimum) — required before this phase ships, not optional.
+> All [BREAK-TEST-FINDINGS.md](BREAK-TEST-FINDINGS.md) defects are fixed, and the upload endpoint's blocker is closed by the authentication below.
+
+**Built auth first, then the LAN bind, so the two can never exist apart.**
+
+- [x] **Shared-passphrase authentication** (`server/auth.js`), gating pages, the WebSocket **and** `POST /upload/<roomId>`. `ACCESS_TOKEN` in `.env`. A sign-in page (`login.html`) sets a long-lived `HttpOnly` cookie; the cookie carries a hash of the passphrase, not the passphrase, and is derived deterministically so a kiosk display stays signed in across a server restart.
+- [x] **The dangerous combination is impossible, not merely discouraged.** `auth.assertSafeToBind()` refuses to listen on any non-loopback host without a token, with an error that says how to fix it. Binding the LAN unauthenticated would expose room control *and* a remote file-write.
+- [x] **Server binds the LAN interface** — `LOCAL_SERVER_HOST` (default `127.0.0.1`; set `0.0.0.0` to serve the LAN).
+- [x] **Requests from the server PC are trusted by default**, so the Electron windows need no passphrase and Phase 3 behaviour is unchanged. `REQUIRE_AUTH_ON_LOOPBACK=true` turns that off.
+- [x] **Kiosk-friendly sign-in for display PCs** — a display has no keyboard, so `?token=<passphrase>` on any URL authenticates it once, sets the cookie, then **redirects to strip the token from the address** so it stops travelling in links and logs.
+- [x] **On-site PCs point at their room's display URL** — the Rooms page now shows each room's `Display PC URL` with a Copy button, built from `location.origin` so opening the admin page from the LAN yields the LAN address rather than `localhost`.
+
+**Verified end to end** (bound to `0.0.0.0`, tested from this machine's real LAN address so requests were genuinely non-loopback):
+
+| | Result |
+|---|---|
+| LAN bind with no token | **Refused to start**, nothing listening, actionable error |
+| `GET /rooms.html` from LAN, no cookie | 302 → `/login.html?next=%2Frooms.html` |
+| `POST /upload/...` from LAN, no cookie | **401** — the blocker that gated this phase |
+| `/login.html` unauthenticated | 200 (must stay reachable) |
+| Wrong passphrase | back to login with an error, `next` preserved |
+| Correct passphrase | cookie set, redirected to the intended page |
+| `next=//evil.com` | ignored, falls back to `/rooms.html` (no open redirect) |
+| Kiosk `?token=` | 302 with cookie, token stripped from the URL; follow-up 200 |
+| WS from LAN: no cookie / wrong token | **closed 4401**, clients redirect to sign-in |
+| WS from LAN: cookie / valid `?token=` | allowed |
+| WS from loopback | allowed (trusted) |
+
+**Deliberate limitations, recorded rather than hidden:**
+- **One shared passphrase for everything** — the plan's stated minimum. There is no per-role or per-user credential: anyone who can open a display can also open a control page. Per-role tokens are the obvious next step if the venue ever wants display PCs to be less trusted than operators.
+- **Plain HTTP.** The passphrase and cookie cross the LAN in clear text. Acceptable on a private wired network; **not** acceptable over the internet, which is exactly why Phase 5 is a tailnet rather than port-forwarding.
+- **Trusting loopback** means anyone with a session on the server PC has full control without the passphrase. That is the venue's own machine, and it is what keeps the Electron windows working untouched.
 
 ## Phase 5 — Tailscale remote access
 
@@ -104,6 +201,7 @@ Refactors/bugfixes only, in this order (each independently testable/revertable):
 - `clues_section/clues.js`, `clues_section/popup.js` — the one media-URL edit in Phase 1.
 - `path.js`, `fileManager.js` — data-folder resolution, referenced by the new `/media/*` route.
 - New (created across Phases 0-1): `fileHelpers.js`, `ipc/clueHandlers.js`, `ipc/mediaHandlers.js`, `ipc/haHandlers.js`, `server/localServer.js`, `server/displayHub.js`, `webShim.js`.
+- New (Phase 2): `server/room.js` (the `Room` class), `server/roomRegistry.js` (room discovery/creation/migration + the active room), `rooms.html` (admin surface). `fileManager.js` and `thumbnailLoader.js` became thin forwarders to the active room and are retired along with the IPC path in Phase 3.
 
 ---
 
@@ -126,3 +224,172 @@ Refactors/bugfixes only, in this order (each independently testable/revertable):
 **Verified end-to-end** using the Browser tool: opened `index.html` and `secondWindow.html` as two separate plain browser tabs (not Electron windows), sent a clue and ran the timer from the control tab, confirmed both updated live on the display tab. Also confirmed the *Electron* `secondWindow` received the same browser-tab-originated events (via screenshot) — proving the `displayHub` bridge works, since Electron- and WS-originated events both flow through the identical `toDisplay()`/`toControl()` calls.
 **Next:** Phase 2 — Room abstraction & multi-room data (see checklist above). Before starting, decide the `data/rooms/<id>/` layout concretely and how `global.haLinks` becomes per-room (`ipc/haHandlers.js`'s `setupHAEventListeners` and `main.js`'s HA `'event'` handler both currently assume one flat list).
 **Notes:** `dialog:openImage` (native "Browse Image" file picker) is NOT implemented over the WS transport - calling it from a browser tab logs a warning and returns `null` (popup.js's `if (path)` check just no-ops, no crash). This needs a real solution before browser/remote clients are expected to add image clues - likely an HTML `<input type="file">` upload flow in Phase 2/3, not a native dialog. Also: `music-selected`/`sound-selected` deliberately still only reach the Electron control panel (unchanged, IPC-only) - those play through whichever machine's control panel is open, and broadcasting them to remote WS control clients would mean a remote operator's laptop tries to play the venue's ambient audio through its own speakers, which is very likely not what's wanted. Left as a known, deliberate gap - revisit when Phase 5 (remote access) defines what remote operators should actually hear, if anything. The recurring "mainWindow closes itself for no code-related reason" environment quirk (documented in earlier chat history, not in this file) showed up again during Phase 1 testing - confirmed once more that it's environmental, not caused by this change (the app's own shutdown path, including the new `localServer.stop()`, ran cleanly every time).
+
+### 2026-08-26 — Claude Code session (fresh macOS clone + smoke test)
+**Done:** No plan work — cloned the repo onto a new machine (macOS, Apple Silicon) and verified the app still runs there, specifically on a machine with **no second display**. Confirmed the no-second-display fallback in `main.js` behaves as written: `secondDisplay` is `undefined`, so `secondWindowOptions` takes the else branch and `secondWindow` becomes an ordinary framed 800x600 window on the primary display instead of frameless/fullscreen/alwaysOnTop. Both windows are created; the app launches, the control panel renders correctly (timer, Start/Stop, clue entry, media tabs, menu strip), and `[localServer] Listening on http://localhost:4173` comes up. Drove the full Phase 1 stack from two browser tabs (`index.html` control + `secondWindow.html` display): custom clue send and timer start/tick both propagate control -> server -> display live. Also confirmed the Phase 0 HA reconnect fix live — with no Home Assistant on this network it backs off to the 60s cap and keeps retrying past attempt 10 instead of giving up.
+**Next:** Unchanged — Phase 2 (Room abstraction & multi-room data). Nothing found here alters that plan.
+**Notes for future sessions on macOS:**
+- The Windows npm notes in the 2026-08-25 entry do **not** apply here. This machine has node v22.23.2 / **npm 10**, and npm 10 has no `approve-scripts` gate (that was npm 11) — a plain `npm install` is enough. `electron` 34.5.8 unpacks as `node_modules/electron/dist/Electron.app`, and `sharp` + `ws` both load natively on arm64 with no rebuild.
+- **`desktopCapturer` fails on macOS**: startup logs two `UnhandledPromiseRejectionWarning: Failed to get sources` from the `setDisplayMediaRequestHandler` in `main.js`. macOS gates `desktopCapturer.getSources()` behind the Screen Recording privacy permission, which a plain `electron .` run does not hold — so the virtual-screen preview is dead on macOS until that permission is granted to the Electron binary. The same feature over the web transport fails as `NotAllowedError: Permission denied`. The rejection is currently **unhandled** (no `.catch()`), which is worth fixing regardless of platform — it is noise on Windows and a hard failure here.
+- `isDev` is `!app.isPackaged`, so `electron .` **always** takes the dev branch where `mainWindow` fills the whole work area. On a single-screen machine that completely buries the 800x600 `secondWindow` behind it — the window exists and works, it just cannot be seen without packaging the app or moving the main window. Worth knowing before concluding the second window "didn't open".
+- `mainWindow.on("closed", () => app.quit())` (`main.js:286`) means closing the control window quits the entire app, including the local server — by design, but it makes the app exit look mysterious in logs (the shutdown trace points at `homeAssistantClient.disconnect()` from `before-quit`, which is a symptom, not the cause).
+
+### 2026-08-27 — Claude Code session (Phase 2)
+**Done:** All four Phase 2 checklist items — see the ticked Phase 2 section above for the detail and the six verification steps. In short: added `server/room.js` and `server/roomRegistry.js`, made `displayHub` room-scoped, moved `global.haLinks` onto the Room, taught `localServer`/`webShim` to route by room, moved media URLs to `/media/<roomId>/...`, and built `rooms.html` as the admin surface. Verified two rooms running concurrent, fully isolated games (independent timers and clues, neither leaking to the other), per-room files on disk, and the room-anchored path-traversal guards.
+**Next:** Phase 3 — Electron's own windows switch from `loadFile()`+IPC to `loadURL('http://localhost:PORT/...?room=<id>')`+`webShim.js`, then `preload.js`/`ipcMain` retire in favour of the WS router. Phase 2 was deliberately built so this is now a deletion job rather than a rewrite: `fileManager.js`, `thumbnailLoader.js` and the whole `ipc/` folder exist only to serve the Electron IPC path, and every one of their code paths already has a working WS equivalent that addresses rooms explicitly.
+**Notes:**
+- **The `mainWindow`/`secondWindow` singletons were deliberately left in place**, even though the original Phase 2 wording lumped them in with `dataFolderPath`. They stay bound to one "active room" until Phase 3. `displayHub` gates every send on `room.id === activeRoom.id` so a background room's clue can never reach the local Electron display — that check is what makes leaving them safe, and it must not be dropped when Phase 3 rewires the windows.
+- `fileManager.js` is now a compatibility shim forwarding to the active room, not a data layer. New code that knows its room should call the Room's own methods (`room.readClues()`, `room.loadConfig()`, ...) instead. Same for `thumbnailLoader.getOrCreateThumbnail(path, room)`.
+- `menu.js` resolves the active room's folder **per call** (`getDataFolderPath()` is now a local function, no longer imported from `path.js`). It previously cached the folder once at menu construction; caching it now would silently write one room's imported media into another room's folder after a room switch.
+- `path.js`'s `getDataFolderPath()` still returns the **data root**, not a room folder — it is the parent of `data/rooms/`. Don't confuse it with `menu.js`'s same-named local helper.
+- Room ids are path segments (`data/rooms/<id>/` and `/media/<id>/...`), so they are validated against `/^[a-z0-9][a-z0-9_-]*$/` in `server/room.js`. Room names are free text and slugified into ids; the display name is stored as `roomName` in the room's own config so it travels with the folder.
+- Migration only runs when `data/rooms/` does not exist yet, and copies every entry at the data root (skipping `rooms` itself). It never overwrites an existing destination file, so re-running it cannot clobber room data. On a real install with large media this first launch will copy those files — expected, given the fully-isolated decision.
+- Still **no authentication** and still bound to `127.0.0.1` — unchanged from Phase 1, and still required before Phase 4 ships.
+- Testing note for future sessions: when driving the app from browser tabs, a display read issued immediately after a control click in the same `browser_batch` can run *before* the WS round-trip lands, and the Start button's intro-video phase delays the timer by several seconds. Both look exactly like "the event never arrived". Re-read after a beat before concluding anything is broken.
+
+### 2026-08-27 — Claude Code session (Phase 2 admin-page follow-up)
+**Done:** Added the per-room timer bar to `rooms.html` and a "← Rooms" back button to the control page — see the Phase 2 section above for the full detail. Extended the `timer-update` payload with `totalSeconds`/`isRunning` and made `toggleTimer()` redraw so pause/resume is actually reported; `Room` now keeps a live `timerState` (not persisted — it is game state, and a restarted server has no running games) recorded from both transports. Verified all four bar states against a real running room: running, **overtime** (bar full + striped spill past the track, `+04:15 OVERTIME`), paused, and idle, plus the `control disconnected` warning after closing the control tab mid-game.
+**Next:** Still Phase 3 — unchanged by this work.
+**Notes:**
+- The admin page polls `list-rooms` once a second and updates **only** the meta line and the bar in place; it does a full rebuild only when the set of room ids changes. Rebuilding whole cards every second would reset the clue-file dropdown while an operator was choosing from it.
+- The overflow segment is visually capped at 25% of the track so a long overtime cannot blow out the card layout; the number next to it is always exact.
+- Testing gotcha worth knowing: **the green Start button cannot be driven from a browser tab in this environment.** `startGame()` waits for the intro video's `video-ended`, and the pane blocks autoplay, so the timer never starts and it looks like a routing bug. Drive `#playPause` (and `addMinute`/`removeMinute` to reach an overtime state quickly) instead — same code path the bar consumes. This is a test-environment limitation, not an app bug; the video path works in Electron.
+
+### 2026-08-27 — Claude Code session (server-owned room state)
+**Done:** Fixed a real bug found in testing — opening a control page for an active room reset it — by moving live room state out of the control clients and onto the server, per Flo's instruction that "the state of the room, time and current shown clues... should all live in the server". Added `server/roomTimer.js` (sole owner of every room's clock) and `room.gameState` (clue on display, selected box, ids shown so far). `control_section/timer.js` became a view that renders `update-timer` and sends `timer-command`; `clues_section/clues.js` sends the whole selection as `clue-state` and adopts pushed state via `applyClueState()`. State is pushed to any client the moment it connects, and to the Electron windows on `did-finish-load`. See the Phase 2 section above for the detail and what was verified.
+**Next:** Phase 3 — unchanged, and now materially easier: the renderers no longer own game state, so switching Electron's windows to `loadURL(...)` is closer to a pure transport swap.
+**Notes:**
+- **The client-authored `timer-update` and `send-clue` channels are deliberately gone**, not deprecated. Any client still sending them is asserting its own idea of a running game's state, which is exactly the bug. If something breaks with a silent "unknown event channel" warning, that is the cause.
+- `displayHub.toRoom()` (control + display) exists specifically for the clock: control pages now *render* the timer rather than driving it, so they must receive it like any display.
+- `clue-state` carries both `clue` (what the display renders — may be the translated copy) and `controlClue` (the untranslated object control pages branch on). Collapsing those two into one field will subtly break translated clues.
+- `applyClueState()` must never send. The send path is `sendCurrentClue()` only. Wiring the adopt path back into a send is how you get two control pages ping-ponging state at each other.
+- Timer state is intentionally **not persisted**: it is live game state, and a restarted server has no running games. `localServer.stop()` clears any running intervals so a stray one cannot keep the process alive.
+- Still to consider for a later phase: two operators can still both hit Start; the server applies whatever arrives last. That is correct-by-construction now (one owner, last write wins) but there is no operator-presence indicator — worth revisiting when Phase 5 defines what remote operators see of each other.
+
+### 2026-08-27 — Claude Code session (display preview)
+**Done:** Replaced the control panel's screen-capture "virtual screen" with a live, scaled, muted copy of the room's actual display page, added a `preview` client role so previews don't count as real guest screens, and deleted the screen-capture path entirely. See the Phase 2 section above for detail and verification.
+**Next:** Phase 3 unchanged. Note that Phase 4 (LAN displays) is now the natural next practical step for the venue — see the hardware note below.
+**Notes:**
+- **Hardware direction confirmed with Flo:** the three room PCs currently drive their guest screens through HDMI-over-Ethernet extenders. The extenders come OUT of the system in Phase 4 — each room PC sits by its screen on a short HDMI cable and runs Chrome in kiosk mode on `http://<server-lan-ip>:PORT/secondWindow.html?room=<id>`. Centralising the HDMI on the server PC was considered and **rejected**: it would make the server's own video output the in-room display, recreating exactly the disruption risk that ruled out RDP/VNC in the first place, and display enumeration (`screen.getAllDisplays()` ids/order) is not stable across reboots or a projector power-cycle, so room-to-screen mapping is *more* reliable as a URL than as a GPU output index. No new hardware is needed - the PCs already exist.
+- The preview is a real client of the room, so it is subject to everything a display is. If a future change makes displays do something with side effects, check it is safe for a preview to do it too.
+- The preview iframe deliberately renders at a fixed 1920x1080 and scales. If the guest screens are not 16:9 this will letterbox rather than distort; change `LOGICAL_WIDTH`/`LOGICAL_HEIGHT` in `virtualscreen.js` if a venue screen differs.
+- `main.js` no longer imports `desktopCapturer` or `session`. If screen capture is ever wanted again (it should not be), note it cannot serve a display on another machine.
+
+### 2026-08-27 — Claude Code session (active-room configuration)
+**Done:** Made the active room configurable and persistent — `ACTIVE_ROOM` in `.env` (documented in `.env.example`) overrides a remembered choice in `data/active-room.json`, which `set-active-room` now writes. See the Phase 2 section above for the precedence order and what was verified.
+**Next:** Phase 3 unchanged.
+**Notes:**
+- This came out of a real confusion worth recording: the local Electron window appeared to have a dead timer while a browser control page was running fine. Nothing was broken — the Electron windows are bound to the ACTIVE room, and every game had been started against a different room. If this is reported again, check `[rooms] ... (active: X)` in the startup log against the `?room=` of the page being compared, before looking for a bug.
+- **Known rough edge, deliberately not patched:** switching the active room at runtime re-points the Electron windows at the new room's event stream *without reloading them*, so their clue board still shows the previous room's clues while the timer follows the new one. Reloading the Electron window fixes it (the `did-finish-load` push sends correct state). Not worth a hack now — it disappears in Phase 3 when the Electron windows become ordinary `loadURL(...?room=<id>)` clients and the whole "active room" concept goes away.
+- `data/active-room.json` is per-installation state at the data root. Do not move it into a room folder, and do not commit it.
+
+### 2026-08-27 — Claude Code session (active-room switch actually applies)
+**Done:** Fixed the follow-up Flo reported: clicking "Make active" updated the admin page but left the running Electron app on the old room. Added `roomRegistry.onActiveRoomChange()`; `main.js` subscribes, re-applies the window title (it names the room) and reloads both local windows. Confirmation dialog for "Make active" added in the same pass — see the Phase 2 section.
+**Next:** Phase 3 unchanged.
+**Notes:**
+- I had earlier written this off as a Phase 3 problem needing a manual reload. That was wrong in a way worth remembering: the failure is not just a stale clue board. If the newly-activated room is idle, **no event is ever emitted**, so nothing corrects the renderer and the window stays on the old room forever. "It'll catch up on the next event" is not true for an idle room.
+- The reload is the whole fix precisely because every load-time fetch (`get-clues`, `load-config`, `get-data-folder-path`) resolves against the active room. If Phase 3 makes the Electron windows ordinary `loadURL(...?room=<id>)` clients, this listener should switch from reloading to re-navigating them to the new room's URL, and the "active room" concept can retire.
+- A browser page keeps whatever room it resolved at connect time; it is not affected by an active-room switch. That is correct - `?room=<id>` pages are explicitly bound. Only the Electron windows follow the active room.
+
+### 2026-08-27 — Claude Code session (admin page fails visibly when the app is down)
+**Done:** Flo reported that "Make active" no longer changed the local app. The switch logic was fine - **the Electron app had self-closed again**, so there was nothing running to re-point, and the admin page gave no indication. The remembered choice had in fact been written: restarting brought the app up on the room he had clicked. Fixed the silence: `rooms.html` now shows a persistent "Not connected to ScreenGod" banner with a reload button, `invoke()` rejects immediately on a closed socket instead of queueing forever, the connect promise rejects on error/close rather than never settling, and every handler is wrapped in a `guard()` that reports failures instead of dying as an unhandled rejection. Verified both states: connected (banner hidden, two room cards) and app stopped (banner shown, "Make active" reports the reason).
+**Next:** Phase 3 unchanged.
+**Notes:**
+- **The self-closing app has now caused a real diagnostic wild goose chase.** It has happened on every macOS run of this session and previously on Windows. Symptoms are confusing precisely because the browser pages keep rendering their last state - only actions fail. Before debugging anything that "stopped working", check the app is actually running (`pgrep -f node_modules/electron`, or look for the banner now).
+- The page previously hung rather than failed: `ready` was a promise that only ever resolved on `open`, so with the server down every button silently did nothing. Any future page speaking this WS protocol should reject on close/error the same way.
+- `invoke()` treats CONNECTING as acceptable (messages queue behind `ready`) but CLOSING/CLOSED as an immediate failure.
+
+### 2026-08-27 — Claude Code session (in-page dialog replaces confirm/prompt)
+**Done:** Flo reported "Make active" always answering "Active room unchanged". Cause: the confirmation used `window.confirm()`, which is **suppressed in some embedded browser contexts and returns false immediately**, so the action silently never ran. Replaced it (and the `prompt()` used for New clue file) with an in-page `<dialog>` - `ask({title, paragraphs, okLabel, input})` returning a promise. Verified end to end by clicking the real buttons: Cancel leaves the active room untouched; Confirm switches it, persists it, and the running Electron app re-points (its preview client moved `pirate-ship` 1 → 0, `default` 0 → 1) with `[rooms] Active room is now "default" - reloading local windows` in the log.
+**Next:** Phase 3 unchanged.
+**Notes:**
+- **My own testing caused this miss and the lesson generalises:** the first version was "verified" by stubbing `window.confirm` to return true/false, which tested the branches but never the dialog itself - the exact thing that was broken. Don't stub the browser API whose behaviour is the thing under test; drive the real control.
+- Do not reintroduce `confirm()`/`prompt()`/`alert()` anywhere in the served pages. They are unreliable in embedded/kiosk contexts, which is precisely where these pages will run (Phase 4 puts display pages in kiosk browsers). Use `ask()`.
+- `ask()` resolves false/null on Esc via the dialog's `close` event, so a dismissed dialog is treated as a cancel rather than hanging the promise.
+- Electron's own DevTools frontend logs `Uncaught (in promise) SyntaxError: ... "HTTP/1.1 4"` when a window with DevTools open is reloaded. It comes from `devtools://devtools/bundled/...`, not from app code - ignore it.
+
+### 2026-08-27 — Claude Code session (instrumented the self-closing app)
+**Done:** Added `lifecycleLogger.js` and wired it into `main.js` to diagnose the recurring unattended self-close, which has now caused two false bug reports. It appends to **`data/lifecycle.log`** (gitignored) as well as stdout, because the app has died unattended and overnight when nobody was watching the terminal. Captures: app start (pid/electron/platform), `before-quit`/`will-quit`/`quit` with exit code, `window-all-closed`, `child-process-gone` and `render-process-gone` (with reason + exitCode), per-window `close`/`closed`/`unresponsive`/`did-fail-load`, `powerMonitor` suspend/resume/shutdown/lock, and uncaught exceptions. Every line carries an ISO timestamp and uptime.
+**Next:** Phase 3 — but first, read `data/lifecycle.log` the next time the app closes itself.
+**How to read the log when it next happens:**
+- **`app before-quit` FIRST, then the windows close** -> something quit the *app*: an external signal, macOS logout/restart/update, or Cmd-Q.
+- **`mainWindow close` / `closed` FIRST, then `before-quit`** -> something destroyed the *window*, and our own `mainWindow.on("closed") -> app.quit()` then took the app down. That is the case worth chasing, and `render-process-gone`'s `reason` tells you which: `"crashed"` or `"oom"` is a genuine renderer crash; `"killed"` with `exitCode: 15` is a deliberate teardown.
+- A `powerMonitor` line immediately before the exit points at system sleep or shutdown.
+**Notes:**
+- **Measured limitation, do not misread it:** Electron handles SIGTERM natively and Node's `process.on("SIGTERM")` handlers do NOT reliably fire - a test `kill` produced `app before-quit` with no "process signal received" line at all. The absence of a signal line is therefore NOT evidence that no signal was sent; use the event ORDER above instead. This is recorded in a comment in `lifecycleLogger.js` too.
+- Verified working by killing the app and reading back the full teardown chain (`before-quit` -> window closes -> GPU/Utility/renderer gone with `reason: "killed", exitCode: 15` -> `app quit {exitCode: 0}`).
+- The `close` stack is intentionally captured: if our own JS ever calls `win.close()`, it will show in that stack. A native-originated close shows only the emit frame, which itself rules JS out.
+- `lifecycleLogger.js` is diagnostic scaffolding. Remove it (and its `main.js` wiring) once the cause is found - it is not meant to ship.
+- The log only ever appends. If it is still in place months from now, cap or rotate it.
+
+### 2026-08-27 — Claude Code session (break-testing)
+**Done:** Committed all Phase 2 work as `9ed05a8` on branch `phase-2-multi-room`, then break-tested the running build directly over WS/HTTP. Findings written up in **BREAK-TEST-FINDINGS.md** (linked at the top of this file and from Phase 4): five open defects — two P1 (symlink escape in `/media/`, unvalidated `timer-command` corrupting a room's clock into `NaN:NaN`), one P2 (fs errors leaking absolute paths and breaking the `{success:false}` contract), two P3 (`create-clue-file ".."` making a hidden `...json`; Windows-reserved room ids like `con` accepted). Also recorded what held up, so it is not re-tested: room-id traversal, room targeting, malformed-frame handling, timer interval leaks, client-set leaks on abrupt disconnect, 2 MB payloads, and the static allowlist.
+**Next:** Phase 3 — or fix the two P1s first if Phase 4 is coming up soon; they are cheap and they gate it.
+**Notes:**
+- Break-testing **mutates real room data**. It created junk rooms (`etc`, `con`, `script-x-script`, a 64-char id) and rewrote `default`'s config to point at a junk clue file. All cleaned up afterwards and verified (`data/rooms/` back to `default` + `pirate-ship`, `pirate-ship` untouched, working tree clean) - but use a throwaway room next time and check `data/rooms/` when finished.
+- The most useful discriminator found: almost every issue is invisible on loopback and only becomes exploitable when Phase 4 binds the LAN. That is the right lens for triaging anything else found later.
+
+### 2026-08-27 — Claude Code session (P1 fixes)
+**Done:** Fixed both P1 items from BREAK-TEST-FINDINGS.md. (1) Path containment is now realpath-based (`containedRealPath()` in `server/localServer.js`), closing the symlink escape - and closing a **second, worse instance of the same bug found while fixing it**: `get-thumbnail-path` fed a client path straight to sharp with no containment, letting any readable image be copied into the room's thumbnails folder and served. (2) `timer-command` adjustments are validated in `server/roomTimer.js` - finite numbers only, no coercion, out-of-range rejected, plus a `clampClock()` backstop so a room can never hold a non-finite clock.
+**Next:** Phase 3. The remaining P2/P3 findings are open and tracked in BREAK-TEST-FINDINGS.md.
+**Notes:**
+- **The lesson worth keeping: a lexical path check is not a containment check.** Both bugs passed `startsWith(roomFolder + sep)`. Any new code that takes a client-supplied path must go through `containedRealPath()`, not a string comparison.
+- Finding the second instance came from asking "where else does a client-supplied path reach the filesystem?" rather than only fixing what the test happened to hit. Worth repeating for the P2/P3 items.
+- Rejecting out-of-range timer adjustments beat clamping them: the clamped version was still finite but produced a 25-hour clock on the guest display from a single hostile message.
+
+### 2026-08-27 — Claude Code session (media upload)
+**Done:** Closed the Phase 1 gap where `dialog:openImage` returned `null` over the web transport. Added `POST /upload/<roomId>` (raw-body streaming, not multipart - the browser sends a File as the body, so a large intro video streams to disk with no parser and no whole-file-in-memory step), plus `list-media`/`delete-media` invokes. Two entry points as agreed: the **admin page** gained per-room media upload with real progress (XHR, since `fetch` reports none), a file list with sizes, and delete; the **clue-image picker** now opens a browser file picker and uploads, returning a room-relative path - the exact shape Electron's dialog returns, so `popup.js` is unchanged. The Electron native dialog is untouched and still used on the server PC.
+**Next:** Phase 3. Note the new Phase 4 blocker below.
+**Notes:**
+- **`POST /upload/` is now a Phase 4 blocker alongside auth** and is recorded in BREAK-TEST-FINDINGS.md. Harmless on loopback; an unauthenticated remote file-write once the LAN bind lands.
+- **The extension allowlist is a security control, not a convenience.** Room folders are served from `/media/` on the same origin as the control page, so an uploaded `.html`/`.js` would be stored XSS with a path to controlling every room. Do not widen it casually.
+- Uploads stream to a `.part` temp file and rename on success, so an aborted upload cannot leave a half-written file that looks valid.
+- Names carrying a path are **rejected**, not stripped: `path.basename()` would have silently turned `../escape.png` into `escape.png`, which is contained but surprising. Browsers send bare filenames, so a path means something is wrong.
+- `delete-media` refuses to remove a file the room is using as its clue file, wallpaper, music, sound or video - that class of mistake is not recoverable from this UI.
+- Duplicate handling differs by entry point on purpose: the admin page asks before replacing; the clue picker auto-renames (`clue-photo-2.png`), because an operator adding a second photo should not be stopped to rename it.
+- **I reintroduced `alert()` in `webShim.js` and had to remove it** - the same mistake this file already warns about. Served pages now use `window.showRoomToast()`.
+
+### 2026-08-27 — Claude Code session (remaining findings fixed)
+**Done:** Closed the last P2 and both P3 items from BREAK-TEST-FINDINGS.md, which is now clear of open defects. (1) `safeFailure()` logs filesystem errors server-side and returns only `"<action> failed (<errno>)"` to the client, so no absolute paths escape and the `{success:false}` contract holds - applied to `create-clue-file`, `assign-clue-file`, `create-room` and `save-ha-links`. (2) Clue file names now go through the same `safeRoomFileName()` helper the upload endpoint uses, restricted to `.json`, killing the hidden `...json` case; `assign-clue-file` uses it too and confirms existence via `containedRealPath()`. (3) `isValidRoomId()` rejects Windows reserved device names with a distinct, explanatory error.
+**Next:** Phase 3.
+**Notes:**
+- **The upload work paid for these fixes.** `safeRoomFileName()` was written for uploads; the clue-file and room-id rules are the same rules, so the P3s collapsed into reusing it rather than writing three separate validators. Worth remembering: when the same kind of check appears twice, the second one is usually a refactor, not new code.
+- **`create-room` deliberately does NOT sanitise all errors.** Validation messages ("is a reserved name on Windows") are written for the operator and must reach them verbatim; only errors carrying an `errno` are filtered. Filtering everything would have made the reserved-name fix useless.
+- Reserved names get their own error text on purpose - "Con" reporting the same "does not produce a usable room id" as "!!!" tells the operator nothing about why a perfectly sensible room name was refused.
+- The friendly `"good"` -> `good.json` behaviour is preserved by appending the extension *before* validating, not after.
+- ENAMETOOLONG can no longer occur: the name is rejected by validation before it ever reaches the filesystem, so that path is now unreachable rather than merely handled.
+
+### 2026-08-30 — Claude Code session (Phase 3)
+**Done:** Full cutover to the web server. Electron's windows (and the HA Linker) now load their pages from the local HTTP server with `?room=<id>&local=1` and talk over the same WebSocket as every other client; `preload.js` is deleted and there is no `ipcMain` left in the app. See the ticked Phase 3 section above for the detail and what was verified.
+**Next:** Phase 4 — LAN display rollout. Read BREAK-TEST-FINDINGS.md first: control-role authentication and the upload endpoint's dependency on it are the blockers.
+**Notes:**
+- **The `local=1` flag is the one genuinely new concept**, and it exists because Phase 3 destroyed the old way of saying "only the machine in the venue". Ambient audio plays through whichever control panel is open; before this, "Electron only" meant that implicitly. Do not delete the flag without deciding where room audio belongs - that decision is still owed from Phase 1.
+- `startLocalServer()` returns `{ ready, origin, ... }` now. The windows MUST wait on `ready`: they load their pages from that server, so creating them first would race the `listen()`.
+- The `ipc/` folder no longer contains IPC. Its three files are shared logic for the WS router (`getContainers`, `resolveMediaConfig`, HA helpers) and the name is now misleading - worth folding into `server/` or a `lib/` in a later tidy, but not worth the churn mid-phase.
+- `displayHub` got substantially simpler rather than more complex, which is the sign the phase was worth doing: the window getters, the active-room gate and the dual-payload media send all existed purely to bridge two transports.
+- Electron's DevTools logs an "unsafe-eval" CSP warning on these pages now that they are served over HTTP. It comes from the DevTools frontend, is dev-only, and does not appear in a packaged build.
+- **Everything is still bound to `127.0.0.1` with no authentication.** Phase 3 changed the transport, not the exposure.
+
+### 2026-08-30 — Claude Code session (Phase 4)
+**Done:** Phase 4 — shared-passphrase authentication, the LAN bind, and kiosk display URLs. Built **auth first, then the bind**, so the two never existed apart. See the ticked Phase 4 section above for the full verification table.
+**Next:** Phase 5 — Tailscale remote access. The two verifications it names (pulling the server's internet does not affect on-site operation; a remote control session cannot disturb an in-room display) are the point of the whole architecture, so do them properly rather than assuming.
+**Notes:**
+- **`auth.assertSafeToBind()` is the most important thing in this phase.** It makes "LAN-exposed with no password" a state the app cannot enter, rather than a mistake to avoid. Any future host/binding option must keep going through it.
+- The session cookie holds a **hash** of the passphrase, derived deterministically. Deliberate: a random server-side session id would be cleared on restart, and a kiosk display in a locked room must not need re-authenticating when the venue PC reboots. The trade-off is that the cookie is as good as the passphrase - which is already true of any shared-secret scheme.
+- **`?token=` redirects to strip itself** once the cookie is set. Without that, the passphrase would live forever in the kiosk's address bar, browser history and any screenshot of it.
+- Trusting loopback is what keeps the Electron windows working with no token plumbing. It also means anyone with a session on the server PC has full control - acceptable for a machine the venue physically controls, and switchable via `REQUIRE_AUTH_ON_LOOPBACK`.
+- **Everything is still plain HTTP.** Fine on a private wired LAN; the reason Phase 5 must be a tailnet and not a port forward.
+- One shared passphrase covers display and control alike. If the venue ever wants display PCs to be less trusted than operators, per-role tokens are the next step - the plumbing (roles are already declared at connect time) is in place.
+- Testing note: bind `0.0.0.0` and hit the machine's own LAN address (`ipconfig getifaddr en0`) - `remoteAddress` is then genuinely non-loopback, so the auth path is really exercised. Testing via `localhost` silently takes the trusted path and proves nothing.
+
+### 2026-08-30 — Claude Code session (room audio moved to the display client)
+**Done:** Resolved the audio question that had been open since Phase 1 and deliberately preserved through Phase 3. **Flo's decision: room audio belongs to the display client** - the machine in the room wired to the TV and speakers (a Raspberry Pi in the venue setup), not the operator's control panel.
+
+Ambient music and sound effects now play on the display, following the pattern **video already used**: the control panel sends `audio-control` (`toggle-play`/`play`/`pause`/`reset`/`toggle-mute`/`set-volume`) and holds no `Audio` objects at all. `control_section/secondWindow.js` owns the playback, loads the room's audio from its media config, and echoes `audio-state` back so the control panel's play/mute buttons show the room's real state instead of guessing - which matters as soon as two operators watch the same room. `menu.js` now routes `music-selected`/`sound-selected` to the display for playback and to control clients only for the file-name label.
+
+**Verified:** moving the control panel's volume slider set the display's `audioMusic.volume` to 0.25; mute toggles alternate correctly (🔈/🔇) and match the display's real state; music loops; the control panel has no `Audio` objects left.
+
+**Notes:**
+- **A real bug found by verifying rather than assuming:** the control panel's embedded preview is also a display page, so it received `audio-control` too - it un-muted itself on a mute toggle and echoed `audio-state {muted:false}`, overwriting the real room's state on every control panel. A preview is a mirror: it now never reports state, and is re-muted after every command whatever the command said. Anything added to the display page from here on must ask "what does the preview copy of this do?".
+- `displayHub.sendMediaToLocalControl`/`toLocalControl` still exist but are now used only for `save-clues-request` (the native Save menu item, which lives on the server PC). The `local=1` flag introduced in Phase 3 is no longer carrying the audio decision - it is worth keeping, but its original justification is gone.
+- Autoplay: the display starts audio only on an explicit command, so browser autoplay policy is not in the way. On a kiosk Pi, launch Chromium with `--autoplay-policy=no-user-gesture-required` anyway, because the intro **video** does autoplay.

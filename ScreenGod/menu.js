@@ -22,10 +22,24 @@ SAVING CHANGES
 - Clues (create, edit, move, delete) are only saved when you click "Save".
 - Volume levels are also saved only when you click "Save".`;
 
-//Fix that
-const { getDataFolderPath } = require("./path.js");
+const roomRegistry = require("./server/roomRegistry.js");
+
+// PLAN.md Phase 3: the Electron windows are ordinary WebSocket clients now, so
+// menu actions reach them through displayHub like any other client instead of
+// via mainWindow.webContents.send().
+const activeRoom = () => roomRegistry.getActiveRoom();
+
+// PLAN.md Phase 2: every menu action operates on the ACTIVE room's folder.
+// Resolved per call (never cached) so switching rooms takes effect
+// immediately - a cached folder would silently write one room's imported
+// media into another room's folder.
+const getDataFolderPath = () => roomRegistry.getActiveRoom().folderPath;
 
 let haLinkerWindow = null;
+
+// Set by createMenu() - the local server's origin, so menu-opened windows load
+// their pages the same way the main windows do (PLAN.md Phase 3).
+let serverOrigin = null;
 
 function createHALinkerWindow() {
   // Don't create multiple windows
@@ -42,7 +56,8 @@ function createHALinkerWindow() {
     maximizable: false,
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      // No preload - webShim.js sets the APIs up over the WebSocket, same as
+      // every other client.
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -50,7 +65,11 @@ function createHALinkerWindow() {
     backgroundColor: "#667eea",
   });
 
-  haLinkerWindow.loadFile("haAutomiser.html");
+  // HA links are per-room, so the linker has to say which room it is editing.
+  const room = activeRoom();
+  haLinkerWindow.loadURL(
+    `${serverOrigin}/haAutomiser.html?room=${encodeURIComponent(room.id)}&local=1`
+  );
 
   // Clean up reference when window is closed
   haLinkerWindow.on("closed", () => {
@@ -59,8 +78,8 @@ function createHALinkerWindow() {
 }
 
 // Add a media dropdown : wallpaper, music, sound and video button
-const createMenu = (mainWindow, secondWindow) => {
-  const dataFolderPath = getDataFolderPath();
+const createMenu = (mainWindow, secondWindow, origin) => {
+  serverOrigin = origin;
   const menuTemplate = [
     {
       label: "New File",
@@ -68,7 +87,7 @@ const createMenu = (mainWindow, secondWindow) => {
         dialog
           .showSaveDialog(mainWindow, {
             title: "Create New Clue File",
-            defaultPath: path.join(dataFolderPath, "newFile.json"),
+            defaultPath: path.join(getDataFolderPath(), "newFile.json"),
             filters: [{ name: "JSON Files", extensions: ["json"] }],
           })
           .then((result) => {
@@ -82,19 +101,16 @@ const createMenu = (mainWindow, secondWindow) => {
                 // Ensure a blank copy exists in the data folder (always
                 // overwrite — this is a brand new file, any same-named file
                 // in the data folder is stale by definition).
-                const relativePath = ensureInDataFolder(newFilePath, dataFolderPath, {
+                const relativePath = ensureInDataFolder(newFilePath, getDataFolderPath(), {
                   overwrite: true,
                 });
                 fileManager.updateConfig("lastOpenedFile", relativePath);
 
                 mainWindow.setTitle(
-                  `Screen Human - ${path.parse(relativePath).name}`
+                  `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
                 );
 
-                mainWindow.webContents.send(
-                  "load-file-after-reload",
-                  relativePath
-                );
+                displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
               } catch (err) {
                 console.error("Failed to create blank file:", err);
               }
@@ -120,10 +136,10 @@ const createMenu = (mainWindow, secondWindow) => {
             fileManager.updateConfig("lastOpenedFile", relativePath);
 
             mainWindow.setTitle(
-              `Screen Human - ${path.parse(relativePath).name}`
+              `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
             );
 
-            mainWindow.webContents.send("load-file-after-reload", relativePath);
+            displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
           }
         } catch (err) {
           console.error("Failed to open file:", err);
@@ -134,7 +150,9 @@ const createMenu = (mainWindow, secondWindow) => {
       label: "Save",
       accelerator: "Ctrl+S", // ✅ Add keyboard shortcut
       click() {
-        mainWindow.webContents.send("save-clues-request"); // ✅ Send request to renderer
+        // Only the local control panel holds unsaved clue edits worth saving
+        // from this menu; a remote operator saves from their own page.
+        displayHub.toLocalControl("save-clues-request", null, activeRoom());
         // Reset label back to "Save" after 1 second
       },
     },
@@ -158,13 +176,10 @@ const createMenu = (mainWindow, secondWindow) => {
               displayHub.sendMediaToDisplay(
                 "wallpaper-selected",
                 relativePath,
-                getDataFolderPath()
+                roomRegistry.getActiveRoom()
               );
 
-              console.log(
-                "Wallpaper updated to:",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              console.log("Wallpaper updated to:", relativePath);
             }
           },
         },
@@ -178,10 +193,11 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("music", relativePath);
-              mainWindow.webContents.send(
-                "music-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              // Room audio plays from the DISPLAY client - the machine in the
+              // room, wired to the TV/speakers (a Pi, in the venue setup).
+              // Control panels get the same event only to update their label.
+              displayHub.sendMediaToDisplay("music-selected", relativePath, activeRoom());
+              displayHub.sendMediaToControl("music-selected", relativePath, activeRoom());
               console.log("Music set to:", relativePath);
             }
           },
@@ -196,10 +212,8 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("sound", relativePath);
-              mainWindow.webContents.send(
-                "sound-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              displayHub.sendMediaToDisplay("sound-selected", relativePath, activeRoom());
+              displayHub.sendMediaToControl("sound-selected", relativePath, activeRoom());
               console.log("Sound set to:", relativePath);
             }
           },
@@ -214,16 +228,13 @@ const createMenu = (mainWindow, secondWindow) => {
             );
             if (relativePath) {
               fileManager.updateConfig("video", relativePath);
-              // Control panel just updates a file-name label - Electron only.
-              mainWindow.webContents.send(
-                "video-selected",
-                path.join(getDataFolderPath(), relativePath)
-              );
+              // Control panel just updates a file-name label.
+              displayHub.sendMediaToControl("video-selected", relativePath, activeRoom());
               // Guest display actually plays the video - needs every client.
               displayHub.sendMediaToDisplay(
                 "video-selected",
                 relativePath,
-                getDataFolderPath()
+                roomRegistry.getActiveRoom()
               );
               console.log("Video set to:", relativePath);
             }
@@ -270,10 +281,7 @@ const createMenu = (mainWindow, secondWindow) => {
               fileManager.loadTranslationFile(relativePath);
 
             if (translationData) {
-              mainWindow.webContents.send(
-                "translation-loaded",
-                translationData
-              );
+              displayHub.toControl("translation-loaded", translationData, activeRoom());
             }
           },
         },
@@ -281,7 +289,7 @@ const createMenu = (mainWindow, secondWindow) => {
           label: "Remove translation",
           click() {
             const translationData = null;
-            mainWindow.webContents.send("translation-loaded", translationData);
+            displayHub.toControl("translation-loaded", translationData, activeRoom());
           },
         },
       ],
@@ -289,7 +297,7 @@ const createMenu = (mainWindow, secondWindow) => {
     {
       label: "History",
       click() {
-        filePath = path.join(dataFolderPath, "history.txt");
+        filePath = roomRegistry.getActiveRoom().historyPath;
         shell.openPath(filePath).then((err) => {
           if (err) console.error("Error opening file:", err);
         });

@@ -3,18 +3,28 @@ const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
 
-const { saveClues, readClues, saveDateTimes, loadConfig, updateConfig } = require("../fileManager.js");
 const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const displayHub = require("./displayHub.js");
+const roomRegistry = require("./roomRegistry.js");
+const roomTimer = require("./roomTimer.js");
+const auth = require("./auth.js");
 
-// Phase 1: proves the HTTP+WebSocket transport works, running ALONGSIDE the
-// existing Electron IPC path (not replacing it). Binds to localhost only -
-// no authentication yet. See PLAN.md Phase 1 for the full design and the
-// hard requirement to add auth before any LAN/remote rollout.
+// Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
+// Electron IPC path (not replacing it). Binds to localhost only - no
+// authentication yet. See PLAN.md Phase 4 for the hard requirement to add
+// auth before any LAN/remote rollout.
+//
+// PLAN.md Phase 2: every request and every socket is now scoped to a room.
+// - HTTP media URLs are /media/<roomId>/<path>, resolved inside that room's
+//   own folder (rooms are fully isolated - see server/room.js).
+// - WS clients declare their room at connect time (?room=<id>), and may
+//   override it per message via a `room` field on the envelope.
+// - Clients that send no room at all fall back to the active room, so Phase 1
+//   clients keep working unchanged.
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -25,6 +35,7 @@ const MIME_TYPES = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".ttf": "font/ttf",
   ".mp4": "video/mp4",
@@ -44,6 +55,8 @@ const STATIC_ROOT_FILES = [
   "index.html",
   "secondWindow.html",
   "haAutomiser.html",
+  "rooms.html",
+  "login.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
 ];
@@ -63,23 +76,246 @@ function resolveStaticFile(appRootPath, urlPath) {
   return resolved;
 }
 
-function resolveMediaFile(dataFolderPath, urlPath) {
-  let rel = decodeURIComponent(urlPath.split("?")[0]).replace(/^\/media\/?/, "");
+// Resolves `candidate` and confirms it really is inside `roomFolder`.
+//
+// The lexical `startsWith` check alone is NOT enough: a symlink inside a room
+// folder satisfies it while pointing anywhere on disk (verified - a symlink to
+// /etc/hosts was served through /media/). fs.realpathSync resolves symlinks on
+// both sides, so the comparison is between real locations. Returns null if the
+// path escapes, does not exist, or cannot be read.
+function containedRealPath(roomFolder, candidate) {
+  if (!candidate.startsWith(roomFolder + path.sep)) return null;
+
+  try {
+    const realRoot = fs.realpathSync(roomFolder);
+    const realTarget = fs.realpathSync(candidate);
+    if (realTarget !== realRoot && !realTarget.startsWith(realRoot + path.sep)) return null;
+    return realTarget;
+  } catch {
+    // Missing file, broken symlink, or no permission - all are a 404 here.
+    return null;
+  }
+}
+
+// /media/<roomId>/<relative path> -> absolute path inside that room's folder.
+// Returns null for an unknown room or anything that escapes the room folder.
+function resolveMediaFile(urlPath) {
+  const rel = decodeURIComponent(urlPath.split("?")[0]).replace(/^\/media\/?/, "");
   if (!rel) return null;
 
-  const resolved = path.join(dataFolderPath, rel);
-  if (!resolved.startsWith(dataFolderPath + path.sep)) return null; // path traversal guard
-  return resolved;
+  const segments = rel.split("/");
+  const roomId = segments.shift();
+  const room = roomRegistry.getRoom(roomId);
+  if (!room) return null;
+
+  const relativePath = segments.join("/");
+  if (!relativePath) return null;
+
+  return containedRealPath(room.folderPath, path.join(room.folderPath, relativePath));
 }
 
-function mediaUrlToAbsolute(mediaUrl, dataFolderPath) {
+// Same containment requirement as the HTTP route: this feeds a client-supplied
+// path straight to sharp. Unguarded, `get-thumbnail-path` with a traversal read
+// an image from outside the room, wrote a downscaled copy INTO the room's
+// thumbnails folder, and returned a servable URL for it - i.e. arbitrary image
+// exfiltration. Returns null if the path escapes the room.
+function mediaUrlToAbsolute(mediaUrl, room) {
   const rel = decodeURIComponent(String(mediaUrl).replace(/^\/media\//, ""));
-  return path.join(dataFolderPath, rel);
+  const segments = rel.split("/");
+  // Tolerate both "/media/<roomId>/x.png" and a bare "x.png".
+  if (segments[0] === room.id) segments.shift();
+
+  return containedRealPath(room.folderPath, path.join(room.folderPath, segments.join("/")));
 }
 
-function absoluteToMediaUrl(absolutePath, dataFolderPath) {
-  const rel = path.relative(dataFolderPath, absolutePath).replace(/\\/g, "/");
-  return `/media/${rel}`;
+function absoluteToMediaUrl(absolutePath, room) {
+  const rel = path.relative(room.folderPath, absolutePath).replace(/\\/g, "/");
+  return `/media/${room.id}/${rel}`;
+}
+
+// ---------------------------------------------------------------------------
+// Uploads (PLAN.md: replaces the native file dialog, which cannot work over the
+// web transport - a remote operator has no file picker on the server PC).
+//
+// Deliberately a raw-body POST rather than multipart/form-data: the browser can
+// send a File as the request body directly, which streams to disk with no
+// parser and no whole-file-in-memory step. A room's intro video can be large.
+// ---------------------------------------------------------------------------
+
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+
+// Only media (plus .json for clue/translation files). This allowlist is a
+// SECURITY control, not a convenience: room folders are served from /media/ on
+// the same origin as the control page, so an uploaded .html or .js would be
+// stored XSS with a direct path to controlling every room.
+const UPLOADABLE_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp",
+  ".mp4", ".mp3", ".wav", ".ogg", ".m4a",
+  ".json",
+]);
+
+const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function sendJson(res, statusCode, body) {
+  if (res.headersSent) return;
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+// Never hand a raw fs error to a client: the message carries the absolute path
+// of the server's data folder, and these handlers are reachable from the LAN
+// once Phase 4 lands. The full error goes to the server log; the client gets
+// the errno, which is diagnostic without disclosing anything.
+function safeFailure(room, action, error) {
+  console.error(`[room:${room ? room.id : "?"}] ${action} failed:`, error);
+  return { success: false, error: `${action} failed (${error.code || "unexpected error"})` };
+}
+
+// Returns a safe bare filename, or null. Never returns anything with a
+// directory part - the result is always joined onto the room folder and then
+// re-checked with containedRealPath().
+function safeRoomFileName(raw, room, allowedExtensions) {
+  if (typeof raw !== "string") return null;
+
+  const trimmed = raw.trim();
+  const name = path.basename(trimmed);
+
+  // basename() would silently turn "../escape.png" into "escape.png", which is
+  // contained but surprising. A browser sends a bare filename, so anything
+  // carrying a directory part is bogus - reject rather than rewrite it.
+  if (name !== trimmed) return null;
+  if (!name || name === "." || name === "..") return null;
+  if (name.startsWith(".")) return null;            // no hidden files
+  if (name.length > 120) return null;
+  if (/[\/\\\0]/.test(name)) return null;
+
+  const ext = path.extname(name).toLowerCase();
+  if (!allowedExtensions.has(ext)) return null;
+
+  const stem = path.basename(name, path.extname(name));
+  if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
+
+  // Never let an upload clobber a room's own bookkeeping.
+  const lower = name.toLowerCase();
+  const haLinksFile = (room.loadConfig().haLinksFile || "ha-links.json").toLowerCase();
+  if (lower === "config.json" || lower === haLinksFile) return null;
+
+  return name;
+}
+
+const sanitiseUploadName = (raw, room) => safeRoomFileName(raw, room, UPLOADABLE_EXTENSIONS);
+
+// Clue files are the same rules, restricted to .json. This is what stopped
+// `create-clue-file("..")` from producing a hidden file literally named
+// "...json" and assigning it as the room's clue file.
+const CLUE_FILE_EXTENSIONS = new Set([".json"]);
+const sanitiseClueFileName = (raw, room) => safeRoomFileName(raw, room, CLUE_FILE_EXTENSIONS);
+
+// "clue.png" -> "clue-2.png" -> "clue-3.png" ... used by the clue-image picker,
+// where an operator adding a second photo of the same name should not have to
+// stop and rename it.
+function uniqueName(folder, fileName) {
+  const ext = path.extname(fileName);
+  const stem = path.basename(fileName, ext);
+
+  let candidate = fileName;
+  let n = 2;
+  while (fs.existsSync(path.join(folder, candidate))) {
+    candidate = `${stem}-${n}${ext}`;
+    n += 1;
+  }
+  return candidate;
+}
+
+// POST /upload/<roomId>?name=<file>&onExists=error|overwrite|rename
+function handleUpload(req, res, urlPath) {
+  const url = new URL(urlPath, "http://localhost");
+  const roomId = decodeURIComponent(url.pathname.replace(/^\/upload\/?/, ""));
+  const room = roomRegistry.getRoom(roomId);
+  if (!room) return sendJson(res, 404, { success: false, error: `Unknown room: ${roomId}` });
+
+  const fileName = sanitiseUploadName(url.searchParams.get("name"), room);
+  if (!fileName) {
+    return sendJson(res, 400, {
+      success: false,
+      error: "Unsupported or unsafe file name. Allowed: images, audio, video, .json",
+    });
+  }
+
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+    return sendJson(res, 413, { success: false, error: "File exceeds the upload limit" });
+  }
+
+  room.ensureFolder();
+
+  const onExists = url.searchParams.get("onExists") || "error";
+  let targetName = fileName;
+
+  if (fs.existsSync(path.join(room.folderPath, fileName))) {
+    if (onExists === "rename") targetName = uniqueName(room.folderPath, fileName);
+    else if (onExists !== "overwrite") {
+      return sendJson(res, 409, { success: false, error: `${fileName} already exists`, exists: true });
+    }
+  }
+
+  // Write to a temp file and rename on success, so an aborted upload can never
+  // leave a half-written file that looks usable.
+  const tempPath = path.join(
+    room.folderPath,
+    `.upload-${Date.now()}-${Math.random().toString(16).slice(2)}.part`
+  );
+
+  const out = fs.createWriteStream(tempPath);
+  let received = 0;
+  let failed = false;
+
+  const fail = (code, message) => {
+    if (failed) return;
+    failed = true;
+    out.destroy();
+    fs.rm(tempPath, { force: true }, () => {});
+    sendJson(res, code, { success: false, error: message });
+    req.destroy();
+  };
+
+  req.on("data", (chunk) => {
+    received += chunk.length;
+    if (received > MAX_UPLOAD_BYTES) fail(413, "File exceeds the upload limit");
+  });
+  req.on("aborted", () => fail(400, "Upload aborted"));
+  out.on("error", () => fail(500, "Could not write the file"));
+
+  out.on("finish", () => {
+    if (failed) return;
+
+    const finalPath = path.join(room.folderPath, targetName);
+    try {
+      fs.renameSync(tempPath, finalPath);
+    } catch (error) {
+      return fail(500, "Could not save the file");
+    }
+
+    // Same containment requirement as every other filesystem path here.
+    if (!containedRealPath(room.folderPath, finalPath)) {
+      fs.rm(finalPath, { force: true }, () => {});
+      return fail(400, "Rejected: resolved outside the room folder");
+    }
+
+    console.log(`[room:${room.id}] Uploaded ${targetName} (${received} bytes)`);
+    sendJson(res, 200, {
+      success: true,
+      fileName: targetName,
+      url: `/media/${room.id}/${encodeURIComponent(targetName)}`,
+      size: received,
+    });
+  });
+
+  req.pipe(out);
 }
 
 function serveFile(res, absolutePath) {
@@ -97,10 +333,76 @@ function serveFile(res, absolutePath) {
   });
 }
 
-function handleHttpRequest(req, res, { appRootPath, getDataFolderPath }) {
-  const urlPath = req.url || "/";
+function redirect(res, location, extraHeaders = {}) {
+  res.writeHead(302, { Location: location, ...extraHeaders });
+  res.end();
+}
 
-  const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(getDataFolderPath(), urlPath) : null;
+// POST /login with `token=<passphrase>` (form-encoded). On success the browser
+// gets the session cookie and is sent on to where it was headed.
+function handleLogin(req, res) {
+  let body = "";
+  let tooBig = false;
+
+  req.on("data", (chunk) => {
+    body += chunk;
+    if (body.length > 4096) {
+      tooBig = true;
+      req.destroy();
+    }
+  });
+
+  req.on("end", () => {
+    if (tooBig) return;
+
+    const form = new URLSearchParams(body);
+    const supplied = form.get("token");
+    // Only same-origin paths - never redirect to somewhere a caller supplied.
+    const next = form.get("next");
+    const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/rooms.html";
+
+    if (!auth.verifyToken(supplied)) {
+      return redirect(res, `/login.html?error=1&next=${encodeURIComponent(target)}`);
+    }
+
+    redirect(res, target, { "Set-Cookie": auth.sessionCookieHeader() });
+  });
+}
+
+function handleHttpRequest(req, res, { appRootPath }) {
+  const urlPath = req.url || "/";
+  const url = new URL(urlPath, "http://localhost");
+
+  if (req.method === "POST" && url.pathname === "/login") return handleLogin(req, res);
+
+  // The login page itself must stay reachable while unauthenticated.
+  const isLoginAsset = url.pathname === "/login.html";
+
+  if (!isLoginAsset && !auth.isAuthorised(req, url)) {
+    // Uploads and other POSTs get a machine-readable refusal; a browser
+    // navigating gets the login page.
+    if (req.method === "POST") {
+      return sendJson(res, 401, { success: false, error: "Not authorised" });
+    }
+    return redirect(res, `/login.html?next=${encodeURIComponent(urlPath)}`);
+  }
+
+  // Authenticated via ?token= (a kiosk display URL): hand over a cookie and
+  // strip the token from the address so it stops travelling in links and logs.
+  if (auth.shouldIssueCookie(req, url)) {
+    url.searchParams.delete("token");
+    const query = url.searchParams.toString();
+    return redirect(res, `${url.pathname}${query ? `?${query}` : ""}`, {
+      "Set-Cookie": auth.sessionCookieHeader(),
+    });
+  }
+
+  if (req.method === "POST") {
+    if (urlPath.startsWith("/upload/")) return handleUpload(req, res, urlPath);
+    return sendJson(res, 404, { success: false, error: "Not found" });
+  }
+
+  const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
   if (mediaPath) return serveFile(res, mediaPath);
 
   const staticPath = resolveStaticFile(appRootPath, urlPath);
@@ -111,64 +413,56 @@ function handleHttpRequest(req, res, { appRootPath, getDataFolderPath }) {
 }
 
 // Request/response style handlers (today's ipcRenderer.invoke channels).
-// Bodies here reuse the same underlying functions the Electron IPC path
-// uses (fileManager/thumbnailLoader/ipc-module exports) rather than
-// reimplementing the logic.
-function buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService }) {
+// Each receives the resolved Room as its final argument, so the same handler
+// serves any room without duplicating logic.
+function buildInvokeHandlers({ getHaClient, getCameraService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
 
   return {
-    "get-clues": async () => readClues(),
+    "get-clues": async (room) => room.readClues(),
 
-    "get-data-folder-path": async () => "/media",
+    // Room-scoped media base. Renderer code that joins this with a relative
+    // path keeps working unchanged - it just resolves into the room now.
+    "get-data-folder-path": async (room) => `/media/${room.id}`,
 
-    "get-thumbnail-path": async (mediaPath) => {
-      const dataFolderPath = getDataFolderPath();
-      const absoluteImagePath = mediaUrlToAbsolute(mediaPath, dataFolderPath);
-      const thumbAbsolute = await getOrCreateThumbnail(absoluteImagePath);
-      return absoluteToMediaUrl(thumbAbsolute, dataFolderPath);
-    },
-
-    "save-times": async (start, end, time) => {
-      saveDateTimes(start, end, time);
-    },
-
-    "load-config": async () =>
-      mediaHandlers.resolveMediaConfig((relativePath) => `/media/${relativePath.replace(/\\/g, "/")}`),
-
-    "load-ha-links": async () => {
-      try {
-        const haLinksPath = haHandlers.getHALinksPath();
-        if (fs.existsSync(haLinksPath)) {
-          return JSON.parse(fs.readFileSync(haLinksPath, "utf8"));
-        }
-        return [];
-      } catch (error) {
-        console.error("Error loading HA links:", error);
-        return [];
+    "get-thumbnail-path": async (room, mediaPath) => {
+      const absoluteImagePath = mediaUrlToAbsolute(mediaPath, room);
+      if (!absoluteImagePath) {
+        console.warn(`[room:${room.id}] Rejected thumbnail request outside the room folder`);
+        return null;
       }
+
+      const thumbAbsolute = await getOrCreateThumbnail(absoluteImagePath, room);
+      return absoluteToMediaUrl(thumbAbsolute, room);
     },
 
-    "save-ha-links": async (links) => {
+    "save-times": async (room, start, end, time) => {
+      room.saveDateTimes(start, end, time);
+    },
+
+    "load-config": async (room) =>
+      mediaHandlers.resolveMediaConfig(
+        (relativePath) => `/media/${room.id}/${relativePath.replace(/\\/g, "/")}`,
+        room
+      ),
+
+    "load-ha-links": async (room) => room.loadHaLinks(),
+
+    "save-ha-links": async (room, links) => {
       try {
-        const haLinksPath = haHandlers.getHALinksPath();
-        fs.writeFileSync(haLinksPath, JSON.stringify(links, null, 2), "utf8");
-        haHandlers.setupHAEventListeners(links, getHaClient());
+        room.saveHaLinks(links);
+        haHandlers.setupHAEventListeners(links, getHaClient(), room);
         return { success: true };
       } catch (error) {
-        console.error("Error saving HA links:", error);
-        return { success: false, error: error.message };
+        return safeFailure(room, "Saving the Home Assistant links", error);
       }
     },
 
-    "get-ha-links-file": async () => {
-      const config = loadConfig();
-      return config.haLinksFile || "ha-links.json";
-    },
+    "get-ha-links-file": async (room) => room.loadConfig().haLinksFile || "ha-links.json",
 
     "get-ha-entities": async () => haHandlers.getHaEntities(getHaClient()),
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
-    "get-containers": async () => clueHandlers.getContainers(),
+    "get-containers": async (room) => clueHandlers.getContainers(room),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //
@@ -180,68 +474,305 @@ function buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService 
     // Camera VIDEO is deliberately NOT here and must never be added: WHEP goes
     // browser -> MediaMTX directly, never through this WebSocket.
     //
-    // SECURITY: this transport still has no authentication (Phase 1 / PLAN.md
-    // Phase 4). It stays bound to loopback, so these channels are no more
-    // reachable than the clue and HA channels already beside them - but they do
-    // add camera administration to what an unauthenticated local client can do.
-    // Authentication must land before this server is exposed to LAN/Tailscale.
+    // SECURITY (was a standing warning on main, now resolved): these channels
+    // used to note that this transport had no authentication and must not reach
+    // the LAN. Phase 4 landed it - server/auth.js gates the WebSocket handshake,
+    // so everything in this table is behind ACCESS_TOKEN before a single message
+    // is dispatched. That is exactly why the channels live HERE and not on a
+    // separate or earlier-registered path: four of them (save-camera,
+    // delete-camera, restart-camera-service, camera-ptz) are camera
+    // administration and live PTZ steering, which must never be reachable
+    // unauthenticated now that the server can bind to the LAN.
+    //
+    // Signatures follow this file's convention: the dispatcher calls
+    // handler(room, ...args), so `room` is named only where it is used - as with
+    // get-ha-areas above. It is NOT optional on the channels that take
+    // arguments: without it `id`/`camera` would receive the room object.
+    //
+    // Cameras are a per-room concept (4 per room), but the store is still
+    // venue-wide: each record already carries a `roomId` that
+    // camera/cameraConfigStore.js documents as "carried through, never acted
+    // on". Acting on it is camera-store work, not conflict resolution - see
+    // MERGE_PLAN_MULTIROOM_CAMERA.md. Behaviour here is unchanged from main.
     "get-cameras": async () => cameraHandlers.getCameras(cameraService()),
     "get-camera-status": async () => cameraHandlers.getCameraStatus(cameraService()),
-    "get-camera-stream-info": async (id) => cameraHandlers.getStreamInfo(cameraService(), id),
-    "save-camera": async (camera) => cameraHandlers.saveCamera(cameraService(), camera),
-    "delete-camera": async (id) => cameraHandlers.deleteCamera(cameraService(), id),
-    "test-camera": async (camera) => cameraHandlers.testCamera(cameraService(), camera),
+    "get-camera-stream-info": async (room, id) =>
+      cameraHandlers.getStreamInfo(cameraService(), id),
+    "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), camera),
+    "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), id),
+    "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), camera),
     "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
-    "camera-ptz": async (id, action) => cameraHandlers.ptzCommand(cameraService(), id, action),
+    "camera-ptz": async (room, id, action) =>
+      cameraHandlers.ptzCommand(cameraService(), id, action),
 
+    // The web transport has no native file dialog - webShim.js opens a browser
+    // file picker and POSTs to /upload/<roomId> instead, so this channel is
+    // never reached from a browser client. Kept as a clear error in case some
+    // other client calls it.
     "dialog:openImage": async () => {
       console.warn(
-        "dialog:openImage was requested over the web transport - native file " +
-          "dialogs aren't available to a remote/browser client yet (Phase 1 limitation)."
+        "dialog:openImage is not available over the web transport - use the " +
+          "upload endpoint (see control_section/... and webShim.js)."
       );
       return null;
+    },
+
+    // Lets a client learn which room its socket resolved to, so it can build
+    // the upload URL without guessing.
+    "get-room-id": async (room) => room.id,
+
+    "list-media": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return [];
+
+      try {
+        return fs
+          .readdirSync(target.folderPath, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
+          .filter((entry) => UPLOADABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+          .filter((entry) => entry.name !== "config.json")
+          .map((entry) => ({
+            name: entry.name,
+            size: fs.statSync(path.join(target.folderPath, entry.name)).size,
+            url: `/media/${target.id}/${encodeURIComponent(entry.name)}`,
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      } catch (error) {
+        console.error(`[room:${target.id}] Error listing media:`, error.message);
+        return [];
+      }
+    },
+
+    "delete-media": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const safe = sanitiseUploadName(fileName, target);
+      if (!safe) return { success: false, error: "Invalid file name" };
+
+      // Refuse to delete anything the room is currently relying on - losing a
+      // room's wallpaper or clue file mid-setup is not a recoverable mistake
+      // from this UI.
+      const config = target.loadConfig();
+      if (config.lastOpenedFile === safe) {
+        return { success: false, error: `${safe} is this room's clue file - assign another first` };
+      }
+      for (const key of ["wallpaper", "music", "sound", "video"]) {
+        if (config[key] === safe) {
+          return { success: false, error: `${safe} is in use as this room's ${key}` };
+        }
+      }
+
+      const full = containedRealPath(target.folderPath, path.join(target.folderPath, safe));
+      if (!full) return { success: false, error: `No such file in room folder: ${safe}` };
+
+      try {
+        fs.unlinkSync(full);
+        console.log(`[room:${target.id}] Deleted ${safe}`);
+        return { success: true };
+      } catch (error) {
+        return { success: false, error: "Could not delete the file" };
+      }
+    },
+
+    // ---- room registry / admin surface (PLAN.md Phase 2) ------------------
+
+    "list-rooms": async () => ({
+      activeRoomId: roomRegistry.getActiveRoom().id,
+      rooms: roomRegistry.listRooms().map((room) => room.toJSON()),
+    }),
+
+    "create-room": async (room, name) => {
+      try {
+        const created = roomRegistry.createRoom(name);
+        return { success: true, room: created.toJSON() };
+      } catch (error) {
+        // Validation errors are written for the operator and are safe to show;
+        // anything with an errno came from the filesystem and is not.
+        if (error.code) return safeFailure(null, "Creating the room", error);
+        return { success: false, error: error.message };
+      }
+    },
+
+    "set-active-room": async (room, roomId) => {
+      const activated = roomRegistry.setActiveRoom(roomId);
+      if (!activated) return { success: false, error: `Unknown room: ${roomId}` };
+      return { success: true, room: activated.toJSON() };
+    },
+
+    // Clue files available to assign: any .json in the room's folder that
+    // isn't the room's own config or its HA links file.
+    "list-clue-files": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return [];
+
+      const haLinksFile = target.loadConfig().haLinksFile || "ha-links.json";
+      try {
+        return fs
+          .readdirSync(target.folderPath)
+          .filter((entry) => entry.toLowerCase().endsWith(".json"))
+          .filter((entry) => entry !== "config.json" && entry !== haLinksFile);
+      } catch (error) {
+        console.error(`[room:${target.id}] Error listing clue files:`, error);
+        return [];
+      }
+    },
+
+    "assign-clue-file": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const safe = sanitiseClueFileName(fileName, target);
+      if (!safe) return { success: false, error: "Invalid clue file name" };
+
+      if (!containedRealPath(target.folderPath, path.join(target.folderPath, safe))) {
+        return { success: false, error: `No such file in room folder: ${safe}` };
+      }
+
+      try {
+        target.updateConfig("lastOpenedFile", safe);
+      } catch (error) {
+        return safeFailure(target, "Assigning the clue file", error);
+      }
+      return { success: true, room: target.toJSON() };
+    },
+
+    "create-clue-file": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      // Append .json before validating, so "clues" stays a friendly input while
+      // ".." / "../x" / hidden names are still refused outright.
+      const withExtension =
+        typeof fileName === "string" && !fileName.toLowerCase().endsWith(".json")
+          ? `${fileName}.json`
+          : fileName;
+
+      const safeName = sanitiseClueFileName(withExtension, target);
+      if (!safeName) return { success: false, error: "Invalid clue file name" };
+
+      const fullPath = path.join(target.folderPath, safeName);
+      if (fs.existsSync(fullPath)) {
+        return { success: false, error: `${safeName} already exists` };
+      }
+
+      try {
+        target.ensureFolder();
+        fs.writeFileSync(fullPath, "[]", "utf8");
+        target.updateConfig("lastOpenedFile", safeName);
+      } catch (error) {
+        return safeFailure(target, "Creating the clue file", error);
+      }
+
+      return { success: true, fileName: safeName, room: target.toJSON() };
     },
   };
 }
 
 // Fire-and-forget handlers (today's ipcRenderer.send channels). `ctx.reply`
 // sends an event back to just the client that sent the message (mirrors
-// ipcMain.on's `event.reply`).
+// ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
   return {
     "save-clues": (collection, ctx) => {
-      saveClues(collection);
+      ctx.room.saveClues(collection);
       ctx.reply("clues-saved", "Clues saved successfully!");
     },
-    "timer-update": (data) => displayHub.toDisplay("update-timer", data),
-    "to-second-window": ({ channel, data }) => displayHub.toDisplay(channel, data),
-    "to-main-window": ({ channel, data }) => displayHub.toControl(channel, data),
-    "send-clue": (clueObject) => displayHub.toDisplay("display-clue", clueObject),
-    "save-volumes": (volumes) => {
+    // The room clock is owned by the server (server/roomTimer.js). Control
+    // clients send actions; they no longer report time. The old
+    // "timer-update" channel is deliberately gone - a client that still sent
+    // it would be trying to overwrite a running game's state.
+    "timer-command": ({ action, ...payload } = {}, ctx) =>
+      roomTimer.command(ctx.room, action, payload),
+    "to-second-window": ({ channel, data }, ctx) => displayHub.toDisplay(channel, data, ctx.room),
+    "to-main-window": ({ channel, data }, ctx) => displayHub.toControl(channel, data, ctx.room),
+    // Clue state is owned by the room, not by a control page. Controls send
+    // the whole selection; the server stores it, renders it to the displays
+    // and mirrors it to every OTHER control so they stay in step.
+    "clue-state": (state, ctx) => {
+      const room = ctx.room;
+      room.gameState = {
+        clue: (state && state.clue) || null,
+        controlClue: (state && state.controlClue) || null,
+        clickedClueId: (state && state.clickedClueId) || null,
+        shownClueIds: Array.isArray(state && state.shownClueIds) ? state.shownClueIds : [],
+      };
+
+      displayHub.toDisplay("display-clue", room.gameState.clue, room);
+      displayHub.toControl("clue-state", room.gameState, room);
+    },
+    "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
-      updateConfig("volume_music", volume_music);
-      updateConfig("volume_sound", volume_sound);
-      updateConfig("volume_video", volume_video);
-      console.log("Volume levels updated in config:", volumes);
+      ctx.room.updateConfig("volume_music", volume_music);
+      ctx.room.updateConfig("volume_sound", volume_sound);
+      ctx.room.updateConfig("volume_video", volume_video);
+      console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
   };
 }
 
-function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient, getCameraService }) {
-  const invokeHandlers = buildInvokeHandlers({ getDataFolderPath, getHaClient, getCameraService });
+function startLocalServer({
+  port,
+  host = "127.0.0.1",
+  appRootPath,
+  getHaClient,
+  getCameraService,
+}) {
+  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService });
   const eventHandlers = buildEventHandlers();
 
   const httpServer = http.createServer((req, res) =>
-    handleHttpRequest(req, res, { appRootPath, getDataFolderPath })
+    handleHttpRequest(req, res, { appRootPath })
   );
 
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
 
   wss.on("connection", (ws, req) => {
     const url = new URL(req.url, "http://localhost");
-    const role = url.searchParams.get("role") === "display" ? "display" : "control";
-    displayHub.registerWsClient(ws, role);
-    console.log(`[localServer] WS client connected (role: ${role})`);
+
+    // Same gate as HTTP. 4401 is a private close code the client recognises as
+    // "authenticate and try again" (see webShim.js).
+    if (!auth.isAuthorised(req, url)) {
+      console.warn("[localServer] Rejecting unauthorised WS client");
+      ws.close(4401, "Not authorised");
+      return;
+    }
+    const requestedRole = url.searchParams.get("role");
+    const role =
+      requestedRole === "display"
+        ? "display"
+        : requestedRole === "preview"
+        ? "preview"
+        : "control";
+    const requestedRoomId = url.searchParams.get("room");
+
+    const room = roomRegistry.resolveRoom(requestedRoomId);
+    if (!room) {
+      console.warn(`[localServer] Rejecting WS client for unknown room: ${requestedRoomId}`);
+      ws.close(4004, `Unknown room: ${requestedRoomId}`);
+      return;
+    }
+
+    // Clients on the server PC itself (the Electron windows) declare local=1,
+    // so venue audio can stay targeted at that machine - see
+    // displayHub.toLocalControl().
+    const local = url.searchParams.get("local") === "1";
+
+    displayHub.registerWsClient(ws, role, room, { local });
+    console.log(
+      `[localServer] WS client connected (role: ${role}, room: ${room.id}${local ? ", local" : ""})`
+    );
+
+    // Hand the newcomer the room's real state straight away, so a page opened
+    // mid-game shows the running clock and the clue already on the display
+    // instead of a fresh 60:00 and a blank board.
+    roomTimer.sendCurrentState(ws, room);
+    if (role === "control") {
+      displayHub.sendEventToClient(ws, "clue-state", room.gameState);
+    } else {
+      // Displays and previews alike render the clue, not the control state.
+      displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
+    }
 
     ws.on("message", async (raw) => {
       let msg;
@@ -252,6 +783,10 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient, g
         return;
       }
 
+      // A message may target a different room than the socket's default -
+      // the admin page uses this to act on rooms it isn't connected to.
+      const msgRoom = msg.room ? roomRegistry.getRoom(msg.room) : room;
+
       if (msg.type === "invoke") {
         const handler = invokeHandlers[msg.channel];
         let ok = true;
@@ -259,7 +794,8 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient, g
         let error;
         try {
           if (!handler) throw new Error(`Unknown channel: ${msg.channel}`);
-          result = await handler(...(msg.args || []));
+          if (!msgRoom) throw new Error(`Unknown room: ${msg.room}`);
+          result = await handler(msgRoom, ...(msg.args || []));
         } catch (err) {
           ok = false;
           error = err.message;
@@ -267,26 +803,54 @@ function startLocalServer({ port, getDataFolderPath, appRootPath, getHaClient, g
         ws.send(JSON.stringify({ type: "invoke-reply", id: msg.id, ok, result, error }));
       } else if (msg.type === "event") {
         const handler = eventHandlers[msg.channel];
-        if (handler) {
-          handler(msg.data, { reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data) });
-        } else {
+        if (!handler) {
           console.warn(`[localServer] Unknown event channel: ${msg.channel}`);
+          return;
         }
+        if (!msgRoom) {
+          console.warn(`[localServer] Event for unknown room: ${msg.room}`);
+          return;
+        }
+        handler(msg.data, {
+          room: msgRoom,
+          reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data),
+        });
       }
     });
   });
 
-  // Bind explicitly to loopback only - Phase 1 has no authentication, so
-  // this must not be reachable from the LAN yet (see PLAN.md Phase 4).
-  httpServer.listen(port, "127.0.0.1", () => {
-    console.log(`[localServer] Listening on http://localhost:${port}`);
+  // PLAN.md Phase 4: the host is configurable now, but binding beyond loopback
+  // without an access token is refused outright - that combination would put
+  // room control and a file-write endpoint on the network. See server/auth.js.
+  //
+  // PLAN.md Phase 3: the Electron windows load their pages FROM this server, so
+  // they must not be created until it is actually listening.
+  const ready = new Promise((resolve, reject) => {
+    try {
+      auth.assertSafeToBind(host);
+    } catch (error) {
+      return reject(error);
+    }
+
+    httpServer.once("error", reject);
+    httpServer.listen(port, host, () => {
+      console.log(`[localServer] Listening on http://${host}:${port} - ${auth.describe(host)}`);
+      resolve();
+    });
   });
 
   return {
+    ready,
+    // Always loopback: this is what the Electron windows load from, and they
+    // run on this machine. Binding 0.0.0.0 does not change that.
+    origin: `http://localhost:${port}`,
     httpServer,
     wss,
     stop: () =>
       new Promise((resolve) => {
+        // Clear any running room clocks first - a stray interval would keep
+        // the process alive after the server closed.
+        roomTimer.stopAll(roomRegistry.listRooms());
         wss.close(() => httpServer.close(resolve));
       }),
   };

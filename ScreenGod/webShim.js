@@ -1,19 +1,19 @@
 // Loaded as the FIRST <script> in index.html and secondWindow.html.
 //
-// Always defines window.mediaUrl(). Additionally, only when there's no
-// Electron preload present (i.e. this page was opened in a plain browser
-// tab rather than inside an Electron BrowserWindow), rebuilds
-// window.clueAPI / window.electronAPI / window.mediaAPI backed by a
-// WebSocket to server/localServer.js instead of Electron's ipcRenderer, so
-// every other renderer script (clues.js, media.js, timer.js, secondWindow.js,
-// popup.js) works completely unchanged regardless of which transport is
-// actually in use.
+// Defines window.mediaUrl(), then builds window.clueAPI / window.electronAPI /
+// window.mediaAPI on top of a WebSocket to server/localServer.js, so every
+// other renderer script (clues.js, media.js, timer.js, secondWindow.js,
+// popup.js) works unchanged.
 //
-// See PLAN.md ("Phase 1") for the WS envelope shape and channel inventory.
+// PLAN.md Phase 3: this is now the ONLY transport. preload.js is gone and
+// Electron's own windows load these pages over HTTP like any other client, so
+// the API objects below are what every renderer gets, everywhere.
+//
+// See PLAN.md for the WS envelope shape and channel inventory.
 
-// Builds a URL for a data-folder-relative path. `dataFolderBase` is
-// whatever getDataFolderPath()/mediaAPI resolved to: an absolute
-// filesystem path in Electron, or the string "/media" under this shim.
+// Builds a URL for a room-folder-relative path. `dataFolderBase` is whatever
+// getDataFolderPath() resolved to - now always "/media/<roomId>". The file://
+// branch is a leftover from the Electron-IPC era and no longer reachable.
 window.mediaUrl = function (dataFolderBase, relativePath) {
   if (!relativePath) return "";
   const normalizedRel = String(relativePath).replace(/\\/g, "/");
@@ -25,12 +25,33 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
 (function () {
   if (window.clueAPI) {
-    // Running inside Electron with preload.js already active - nothing to do.
+    // Nothing should define these before us now that preload.js is retired.
+    // Kept as a cheap guard against double-loading this script.
     return;
   }
 
-  const role = location.pathname.endsWith("secondWindow.html") ? "display" : "control";
-  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}`);
+  // A display page embedded as the control panel's preview connects as
+  // "preview": it receives everything a display does, but is not counted as a
+  // real display and never plays audio (control_section/virtualscreen.js).
+  const isPreview = new URLSearchParams(location.search).get("preview") === "1";
+  const role = location.pathname.endsWith("secondWindow.html")
+    ? (isPreview ? "preview" : "display")
+    : "control";
+
+  // PLAN.md Phase 2: a page declares which room it belongs to via ?room=<id>
+  // (e.g. secondWindow.html?room=heist for a LAN display PC). Omitting it
+  // falls back to the server's active room, which keeps Phase 1 URLs working.
+  const roomId = new URLSearchParams(location.search).get("room");
+  const roomParam = roomId ? `&room=${encodeURIComponent(roomId)}` : "";
+
+  // The Electron windows load with local=1: they run on the server PC, which is
+  // the machine wired to the venue's speakers.
+  const isLocalClient = new URLSearchParams(location.search).get("local") === "1";
+  const localParam = isLocalClient ? "&local=1" : "";
+
+  window.currentRoomId = roomId || null;
+
+  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
 
   let nextId = 0;
   const pending = new Map();
@@ -59,7 +80,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     }
   });
 
-  ws.addEventListener("close", () => {
+  ws.addEventListener("close", (event) => {
+    // 4401 is the server saying "authenticate first" (PLAN.md Phase 4). Send
+    // the operator to the login page rather than leaving a dead page that
+    // silently ignores every click.
+    if (event.code === 4401) {
+      const next = encodeURIComponent(location.pathname + location.search);
+      location.replace(`/login.html?next=${next}`);
+      return;
+    }
     console.warn("[webShim] WebSocket connection closed.");
   });
 
@@ -83,6 +112,105 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     listeners.get(channel).add(callback);
   }
 
+  // Minimal in-page notice. Deliberately NOT alert(): native dialogs are
+  // suppressed in embedded/kiosk contexts, which is exactly where these pages
+  // run, and a silently swallowed alert means the operator gets no feedback.
+  function showToast(message, kind) {
+    let toast = document.getElementById("webshim-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "webshim-toast";
+      toast.style.cssText =
+        "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);" +
+        "z-index:2147483647;max-width:min(560px,90vw);padding:10px 16px;" +
+        "border-radius:6px;font:14px Arial,Helvetica,sans-serif;" +
+        "box-shadow:0 2px 12px rgba(0,0,0,.5);white-space:pre-wrap;";
+      document.body.appendChild(toast);
+    }
+
+    toast.style.background = kind === "error" ? "#5c211a" : "#1e3a2a";
+    toast.style.color = kind === "error" ? "#ffb3a8" : "#b7e7c8";
+    toast.style.border = `1px solid ${kind === "error" ? "#7a3b34" : "#2f6b48"}`;
+    toast.textContent = message;
+    toast.style.display = "block";
+
+    clearTimeout(showToast.timer);
+    showToast.timer = setTimeout(() => { toast.style.display = "none"; }, 6000);
+  }
+
+  window.showRoomToast = showToast;
+
+  // The web transport has no native file dialog, so "Browse Image" opens a
+  // browser file picker and uploads the file into the room's folder. The
+  // resolved value is a path RELATIVE to the room folder - exactly what
+  // Electron's dialog:openImage returns - so popup.js is unchanged.
+  async function uploadFile(file, { onExists = "rename" } = {}) {
+    const roomId = window.currentRoomId || (await invoke("get-room-id"));
+    const query = new URLSearchParams({ name: file.name, onExists });
+
+    const response = await fetch(
+      `/upload/${encodeURIComponent(roomId)}?${query.toString()}`,
+      { method: "POST", body: file }
+    );
+
+    const result = await response.json().catch(() => ({
+      success: false,
+      error: `Upload failed (HTTP ${response.status})`,
+    }));
+
+    if (!result.success) throw new Error(result.error || "Upload failed");
+    return result;
+  }
+
+  function pickAndUploadImage() {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/png,image/jpeg,image/gif,image/webp";
+      input.style.display = "none";
+      document.body.appendChild(input);
+
+      // "change" never fires if the picker is dismissed, so the promise would
+      // hang forever; window focus returning with no file selected is the
+      // signal that the operator cancelled.
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        input.remove();
+        resolve(value);
+      };
+
+      input.addEventListener("change", async () => {
+        const file = input.files && input.files[0];
+        if (!file) return finish(null);
+
+        try {
+          showToast(`Uploading ${file.name}...`);
+          const result = await uploadFile(file);
+          showToast(`Uploaded ${result.fileName}`);
+          finish(result.fileName);
+        } catch (error) {
+          console.error("[webShim] Image upload failed:", error.message);
+          showToast(`Could not upload the image: ${error.message}`, "error");
+          finish(null);
+        }
+      });
+
+      window.addEventListener(
+        "focus",
+        () => setTimeout(() => { if (!input.files || !input.files.length) finish(null); }, 500),
+        { once: true }
+      );
+
+      input.click();
+    });
+  }
+
+  // Exposed so other pages (e.g. the control panel) can upload without
+  // going through the image picker.
+  window.uploadRoomMedia = uploadFile;
+
   window.clueAPI = {
     saveClues: (collection) => send("save-clues", collection),
     readClues: () => invoke("get-clues"),
@@ -93,7 +221,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   };
 
   window.electronAPI = {
-    openImageDialog: () => invoke("dialog:openImage"),
+    openImageDialog: () => pickAndUploadImage(),
     sendToMain: (channel, data) => send(channel, data),
     onFromMain: (channel, callback) => on(channel, callback),
     sendToSecondWindow: (channel, data) => send("to-second-window", { channel, data }),
@@ -107,6 +235,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getHAEntities: () => invoke("get-ha-entities"),
     getHAAreas: () => invoke("get-ha-areas"),
     getContainers: () => invoke("get-containers"),
+    // Used by control_section/roomBar.js to show this room's display name.
+    listRooms: () => invoke("list-rooms"),
+    // Over HTTP the server is simply where this page came from.
+    getServerOrigin: () => Promise.resolve(location.origin),
     getHALinksFile: () => invoke("get-ha-links-file"),
     onDoMinimizeContainer: (callback) => on("do-minimize-container", callback),
     onDoMaximizeContainer: (callback) => on("do-maximize-container", callback),

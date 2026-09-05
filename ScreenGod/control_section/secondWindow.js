@@ -6,6 +6,112 @@ const secondVideo = document.getElementById("second-video");
 
 let endTextTimeout; // To track and cancel previous timeout
 
+// When this page is embedded as the control panel's preview it must stay
+// silent - otherwise the room's video audio would play out of the operator's
+// machine as well as the room. `muted` is forced on every play, since the
+// volume handlers below reassign `volume` from the room's config.
+const IS_PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
+if (IS_PREVIEW) {
+  secondVideo.muted = true;
+  secondVideo.addEventListener("play", () => {
+    secondVideo.muted = true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Room audio.
+//
+// Ambient music and sound effects play HERE, on the display client - the
+// machine in the room, wired to the TV and speakers. It used to play from the
+// operator's control panel, which was only ever right while the operator sat
+// in the same room as the players. The control panel now just sends commands,
+// exactly as it already did for video.
+// ---------------------------------------------------------------------------
+const audioMusic = new Audio();
+const audioSound = new Audio();
+audioMusic.loop = true; // ambient bed, not a one-shot
+
+// A preview is a second copy of this page embedded in a control panel. It must
+// stay silent, or the operator's machine plays the room's audio too.
+if (IS_PREVIEW) {
+  for (const el of [audioMusic, audioSound]) {
+    el.muted = true;
+    el.addEventListener("play", () => {
+      el.muted = true;
+    });
+  }
+}
+
+function trackFor(name) {
+  return name === "sound" ? audioSound : audioMusic;
+}
+
+// Tell the control panels what the audio is actually doing, so their play /
+// mute buttons reflect this machine rather than guessing.
+//
+// A preview must NEVER report: it is a muted mirror embedded in a control
+// panel, and it receives the same audio-control events as the real display.
+// Left unguarded it echoes its own (always-muted, then toggled) state and
+// overwrites the room's real state on every control panel.
+function reportAudioState(track) {
+  if (IS_PREVIEW) return;
+
+  const el = trackFor(track);
+  window.electronAPI.sendToMain("to-main-window", {
+    channel: "audio-state",
+    data: { track, playing: !el.paused, muted: el.muted },
+  });
+}
+
+window.electronAPI.onFromMain("audio-control", ({ track, action, value } = {}) => {
+  const el = trackFor(track);
+  if (!el) return;
+
+  switch (action) {
+    case "toggle-play":
+      el.paused ? el.play().catch(() => {}) : el.pause();
+      break;
+    case "play":
+      // Sound effects always restart; music resumes where it was.
+      if (track === "sound") el.currentTime = 0;
+      el.play().catch((err) => console.warn("Audio play failed:", err));
+      break;
+    case "pause":
+      el.pause();
+      break;
+    case "reset":
+      el.pause();
+      el.currentTime = 0;
+      break;
+    case "toggle-mute":
+      el.muted = !el.muted;
+      break;
+    case "set-volume":
+      el.volume = Math.min(1, Math.max(0, Number(value) || 0));
+      break;
+  }
+
+  // A preview stays silent whatever the command said.
+  if (IS_PREVIEW) el.muted = true;
+
+  reportAudioState(track);
+});
+
+for (const [name, el] of [["music", audioMusic], ["sound", audioSound]]) {
+  el.addEventListener("play", () => reportAudioState(name));
+  el.addEventListener("pause", () => reportAudioState(name));
+  el.addEventListener("ended", () => reportAudioState(name));
+}
+
+window.mediaAPI.onMusicSelected((url) => {
+  audioMusic.src = url;
+  reportAudioState("music");
+});
+
+window.mediaAPI.onSoundSelected((url) => {
+  audioSound.src = url;
+});
+
 window.electronAPI.onFromMain("update-timer", ({ timeString, isRed }) => {
   const timer = document.getElementById("timer");
   timer.textContent = timeString;
@@ -110,8 +216,15 @@ window.addEventListener("DOMContentLoaded", async () => {
     console.log("Video path:", mediaPaths.video);
     secondVideo.src = mediaPaths.video;
     secondVideo.volume = mediaPaths.volume_video / 100;
-    secondVideo.muted = false;
+    // A preview must stay silent; a real display should not.
+    secondVideo.muted = IS_PREVIEW;
   }
+
+  // Room audio lives on this machine now, so this page owns loading it.
+  if (mediaPaths.music) audioMusic.src = mediaPaths.music;
+  if (mediaPaths.sound) audioSound.src = mediaPaths.sound;
+  audioMusic.volume = (mediaPaths.volume_music ?? 50) / 100;
+  audioSound.volume = (mediaPaths.volume_sound ?? 50) / 100;
 });
 
 secondVideo.addEventListener("ended", () => {

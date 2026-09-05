@@ -3,25 +3,35 @@ require("dotenv").config();
 const {
   app,
   BrowserWindow,
-  desktopCapturer,
-  session,
   screen,
   Menu,
-  ipcMain,
+  powerMonitor,
   safeStorage,
 } = require("electron");
 const path = require("path");
-const fs = require("fs");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
-const { loadConfig } = require("./fileManager.js");
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
-const clueHandlers = require("./ipc/clueHandlers.js");
-const mediaHandlers = require("./ipc/mediaHandlers.js");
-const haHandlers = require("./ipc/haHandlers.js");
-const cameraHandlers = require("./ipc/cameraHandlers.js");
 const { startLocalServer } = require("./server/localServer.js");
 const { CameraService } = require("./camera/cameraService.js");
+const roomRegistry = require("./server/roomRegistry.js");
+const displayHub = require("./server/displayHub.js");
+const lifecycleLogger = require("./lifecycleLogger.js");
+const auth = require("./server/auth.js");
+
+// Diagnostics for the recurring unattended self-close. Started before
+// app.whenReady() so process-level events are covered from the very start.
+// Writes to data/lifecycle.log - remove once the cause is found.
+lifecycleLogger.init({ app, getDataFolderPath });
+
+// PLAN.md Phase 2: tell the room registry where the data root lives. Must
+// happen before anything touches a room, but after `app` exists - the
+// registry itself initialises lazily on first use.
+roomRegistry.configure({
+  getDataFolderPath,
+  // Which room THIS machine's Electron windows drive. See .env.example.
+  preferredRoom: process.env.ACTIVE_ROOM,
+});
 
 const isDev = !app.isPackaged; // true if running with `electron .`
 
@@ -31,6 +41,18 @@ const isDev = !app.isPackaged; // true if running with `electron .`
 const LOCAL_SERVER_PORT = process.env.LOCAL_SERVER_PORT
   ? parseInt(process.env.LOCAL_SERVER_PORT)
   : 4173;
+
+// PLAN.md Phase 4: where the server listens. Defaults to loopback; set
+// LOCAL_SERVER_HOST=0.0.0.0 to serve the LAN, which requires ACCESS_TOKEN -
+// server/auth.js refuses the unauthenticated combination outright.
+const LOCAL_SERVER_HOST = process.env.LOCAL_SERVER_HOST || "127.0.0.1";
+
+auth.configure({
+  accessToken: process.env.ACCESS_TOKEN,
+  // Requests from the server PC itself are trusted by default, so the Electron
+  // windows need no token. Set this to require it even there.
+  requireAuthOnLoopback: process.env.REQUIRE_AUTH_ON_LOOPBACK === "true",
+});
 
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
@@ -59,18 +81,41 @@ const cameraService = new CameraService({
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
-clueHandlers.register(ipcMain);
-mediaHandlers.register(ipcMain, {
-  getMainWindow: () => mainWindow,
-  getSecondWindow: () => secondWindow,
-});
-haHandlers.register(ipcMain, { getHaClient: () => haClient });
-// Phase C4: the renderer-facing camera API. Configuration, status and commands
-// only - camera video goes from the renderer straight to MediaMTX over WHEP and
-// never through IPC, localServer or the WebSocket.
-cameraHandlers.register(ipcMain, { getCameraService: () => cameraService });
+// No preload: the windows load their pages over HTTP now, so webShim.js sets up
+// window.clueAPI/electronAPI/mediaAPI over the WebSocket exactly as it does for
+// any browser client.
+const WEB_PREFERENCES = {
+  contextIsolation: true,
+  nodeIntegration: false,
+};
+
+// Points both windows at the active room's pages on the local server.
+// Re-navigating (rather than reloading) is what makes an active-room switch
+// take effect: the room is in the URL now.
+function loadRoomIntoWindows() {
+  const room = roomRegistry.getActiveRoom();
+  const query = `?room=${encodeURIComponent(room.id)}&local=1`;
+
+  mainWindow?.loadURL(`${localServer.origin}/index.html${query}`);
+  secondWindow?.loadURL(`${localServer.origin}/secondWindow.html${query}`);
+  applyWindowTitle();
+}
+
+// The window title names the active room, so it has to be rebuilt whenever
+// that changes - not just at startup.
+function applyWindowTitle() {
+  if (!mainWindow) return;
+
+  const room = roomRegistry.getActiveRoom();
+  const relativePath = room.loadConfig().lastOpenedFile;
+  const fileLabel = relativePath ? path.parse(relativePath).name : "No file selected";
+
+  mainWindow.setTitle(`Screen Human - ${room.name} - ${fileLabel}`);
+}
 
 app.whenReady().then(async () => {
+  lifecycleLogger.watchPower(powerMonitor);
+
   // Initialize Home Assistant client
   haClient = new HomeAssistantClient({
     host: process.env.HA_HOST,
@@ -87,9 +132,14 @@ app.whenReady().then(async () => {
 
     const { entity_id, new_state, old_state } = event.data;
 
-    // Handle configured links
-    if (global.haLinks && global.haLinks.length > 0) {
-      const matchingLinks = global.haLinks.filter(
+    // PLAN.md Phase 2: links are per-room now. One Home Assistant instance
+    // serves the whole venue, so a single state change has to be resolved
+    // against every room's own link list - a room reacts only to the links it
+    // actually configured, and two rooms may legitimately watch the same
+    // entity. Actions are then sent to that room's control clients, never
+    // broadcast to all of them.
+    for (const room of roomRegistry.listRooms()) {
+      const matchingLinks = (room.haLinks || []).filter(
         (link) => link.triggerEntityId === entity_id
       );
 
@@ -127,17 +177,23 @@ app.whenReady().then(async () => {
 
           // Execute action if condition is met
           if (conditionMet) {
-            console.log(`Executing action: ${link.action} on ${link.containerId}`);
+            console.log(
+              `[room:${room.id}] Executing action: ${link.action} on ${link.containerId}`
+            );
 
+            // Routed through displayHub so the action reaches this room's
+            // control clients on BOTH transports (Electron's mainWindow when
+            // this is the active room, plus any WS control clients), instead
+            // of only the local Electron window.
             switch (link.action) {
               case "minimize":
-                mainWindow?.webContents.send("do-minimize-container", link.containerId);
+                displayHub.toControl("do-minimize-container", link.containerId, room);
                 break;
               case "maximize":
-                mainWindow?.webContents.send("do-maximize-container", link.containerId);
+                displayHub.toControl("do-maximize-container", link.containerId, room);
                 break;
               case "toggle":
-                mainWindow?.webContents.send("do-toggle-container", link.containerId);
+                displayHub.toControl("do-toggle-container", link.containerId, room);
                 break;
             }
           } else {
@@ -153,18 +209,18 @@ app.whenReady().then(async () => {
     console.log("Connected to Home Assistant!");
     haClient.subscribeEvents();
 
-    // Load saved links on startup
-    try {
-      const haLinksPath = haHandlers.getHALinksPath();
-      if (fs.existsSync(haLinksPath)) {
-        const savedLinks = JSON.parse(fs.readFileSync(haLinksPath, "utf8"));
-        haHandlers.setupHAEventListeners(savedLinks, haClient);
-        console.log(`Loaded ${savedLinks.length} HA links from: ${path.basename(haLinksPath)}`);
-      } else {
-        console.log("No HA links file found at:", haLinksPath);
+    // Load saved links on startup - for EVERY room, not just the active one.
+    // A background room's automations must keep firing even while the
+    // operator machine is showing a different room (PLAN.md Phase 2).
+    for (const room of roomRegistry.listRooms()) {
+      try {
+        const savedLinks = room.primeHaLinks();
+        console.log(
+          `[room:${room.id}] Loaded ${savedLinks.length} HA link(s) from: ${path.basename(room.haLinksPath)}`
+        );
+      } catch (error) {
+        console.error(`[room:${room.id}] Error loading HA links on startup:`, error);
       }
-    } catch (error) {
-      console.error("Error loading HA links on startup:", error);
     }
   });
 
@@ -178,11 +234,12 @@ app.whenReady().then(async () => {
       console.error("Failed to connect to Home Assistant:", error);
     });
 
-  // Phase 1: local HTTP+WS server (see PLAN.md) - additive, runs alongside
-  // the Electron windows below, not instead of them.
+  // PLAN.md Phase 3: the local HTTP+WS server is no longer "additive" - it now
+  // serves the Electron windows their pages too, so nothing below may load
+  // until it is actually listening.
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
-    getDataFolderPath,
+    host: LOCAL_SERVER_HOST,
     appRootPath: __dirname,
     getHaClient: () => haClient,
     getCameraService: () => cameraService,
@@ -210,11 +267,7 @@ app.whenReady().then(async () => {
     ? {
         width: screenWidth,
         height: screenHeight,
-        webPreferences: {
-          preload: path.join(__dirname, "preload.js"), // Add preload script
-          contextIsolation: true, // Keeps it secure
-          nodeIntegration: false, // Allows using Node.js in the renderer
-        },
+        webPreferences: WEB_PREFERENCES,
       }
     : {
         x: 0,
@@ -225,26 +278,13 @@ app.whenReady().then(async () => {
         // 1024x640: four tiles at 279x140, nothing clipped, controls reachable).
         minWidth: 1024,
         minHeight: 640,
-        webPreferences: {
-          preload: path.join(__dirname, "preload.js"),
-          contextIsolation: true,
-          nodeIntegration: false,
-        },
+        webPreferences: WEB_PREFERENCES,
       };
 
   mainWindow = new BrowserWindow(mainWindowOptions);
-  haClient.setMainWindow(mainWindow);
 
-  // Makes sure the file name is in the window title
-  const config = loadConfig();
-  const relativePath = config.lastOpenedFile;
-
-  if (relativePath) {
-    const fileNameWithoutExt = path.parse(relativePath).name;
-    mainWindow.setTitle(`Screen Human - ${fileNameWithoutExt}`);
-  } else {
-    mainWindow.setTitle("Screen Human - No file selected");
-  }
+  // Makes sure the room and file name are in the window title
+  applyWindowTitle();
 
   // Create the second window
   // If there is a second display the second window will go there in full size, else will be small window on primary display for test
@@ -258,10 +298,7 @@ app.whenReady().then(async () => {
         fullscreen: true,
         alwaysOnTop: true,
         skipTaskbar: true,
-        webPreferences: {
-          //backgroundThrottling: false,
-          preload: path.join(__dirname, "preload.js"),
-        },
+        webPreferences: WEB_PREFERENCES,
       }
     : {
         width: 800,
@@ -269,48 +306,28 @@ app.whenReady().then(async () => {
         frame: true,
         // alwaysOnTop: true,
         skipTaskbar: false,
-        webPreferences: {
-          //backgroundThrottling: false,
-          preload: path.join(__dirname, "preload.js"),
-        },
+        webPreferences: WEB_PREFERENCES,
       };
 
   secondWindow = new BrowserWindow(secondWindowOptions);
 
-  // Screen capturer to capture second display if there is one else capture primary display
-  session.defaultSession.setDisplayMediaRequestHandler(
-    (request, callback) => {
-      const displays = screen.getAllDisplays(); // Move this inside to get latest list
-      const targetDisplay =
-        displays.length > 1 ? secondDisplay : screen.getPrimaryDisplay();
-      desktopCapturer.getSources({ types: ["screen"] }).then((sources) => {
-        const matchedSource = sources.find(
-          (source) => source.display_id === targetDisplay.id.toString()
-        );
+  // PLAN.md Phase 3: these are now ordinary clients of the local server, exactly
+  // like a LAN display PC or a remote operator's browser - same URLs, same
+  // webShim.js, same WebSocket protocol. `local=1` marks them as running on the
+  // server PC (see displayHub.toLocalControl).
+  //
+  // The did-finish-load state push that used to live here is gone: every WS
+  // client is handed the room's live clock and clue on connect, and these
+  // windows are now WS clients.
+  localServer.ready
+    .then(() => {
+      loadRoomIntoWindows();
+    })
+    .catch((error) => {
+      console.error("Local server failed to start - windows cannot load:", error);
+    });
 
-        if (matchedSource) {
-          callback({
-            video: matchedSource,
-            audio: "loopback", // Optional
-          });
-        } else {
-          console.warn(
-            "No matching display found, defaulting to first screen."
-          );
-          callback({
-            video: sources[0],
-            audio: "loopback",
-          });
-        }
-      });
-    },
-    { useSystemPicker: true }
-  );
-
-  mainWindow.loadFile(path.join(__dirname, "index.html")); // Correct path
-  secondWindow.loadFile("secondWindow.html");
-
-  const menu = createMenu(mainWindow, secondWindow);
+  const menu = createMenu(mainWindow, secondWindow, localServer.origin);
   Menu.setApplicationMenu(menu); // Set the custom menu
 
   if (isDev) {
@@ -318,7 +335,19 @@ app.whenReady().then(async () => {
     secondWindow.webContents.openDevTools();
   }
 
+  lifecycleLogger.watchWindow(mainWindow, "mainWindow");
+  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+
+  // Switching the active room re-points this machine's windows. In Phase 2 this
+  // was a reload, because the room was implicit; now the room is in the URL, so
+  // it is a straight re-navigation to the new room's pages.
+  roomRegistry.onActiveRoomChange((room) => {
+    console.log(`[rooms] Active room is now "${room.id}" - re-pointing local windows`);
+    loadRoomIntoWindows();
+  });
+
   mainWindow.on("closed", () => {
+    lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
   });
   secondWindow.on("closed", () => {

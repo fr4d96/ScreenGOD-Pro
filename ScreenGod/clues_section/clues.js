@@ -462,8 +462,37 @@ function sendCurrentClue() {
     }
   }
 
-  window.electronAPI.sendToMain("send-clue", clueToSend);
+  // The room owns this state, not this page. Send the whole selection so the
+  // server can render it to the displays AND mirror it to any other control
+  // page that is open on the same room.
+  window.electronAPI.sendToMain("clue-state", {
+    clue: clueToSend || null,
+    controlClue: currentClueObject || null,
+    clickedClueId: clickedClueID || null,
+    shownClueIds: previouslyClickedIDs,
+  });
 }
+
+// Adopt room state pushed by the server - either another control page acted,
+// or this page just connected mid-game. Deliberately never sends: echoing
+// back is what would make two control pages fight each other.
+function applyClueState(state) {
+  if (!state) return;
+
+  currentClueObject = state.controlClue || null;
+  clickedClueID = state.clickedClueId || null;
+  previouslyClickedIDs = Array.isArray(state.shownClueIds)
+    ? [...state.shownClueIds]
+    : [];
+
+  document
+    .querySelectorAll(".clue-box.clicked, .clue-box.clicked-before")
+    .forEach((box) => box.classList.remove("clicked", "clicked-before"));
+
+  updateClueBoxesColor();
+}
+
+window.electronAPI.onFromMain("clue-state", applyClueState);
 
 function cleanCluesForSave(clues) {
   return clues.map((container) => {
