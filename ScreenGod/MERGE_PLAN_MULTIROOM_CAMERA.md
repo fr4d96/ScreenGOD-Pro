@@ -151,13 +151,64 @@ If he keeps building on the old branch, these same five conflicts regrow against
 commits and this work is thrown away. That is the only way this exercise fails, and it
 fails through silence rather than through anything technical.
 
-### The one decision that has to be taken during the merge
+### DECIDED 2026-09-06: cameras are per-room — 4 per room, 3 rooms, 12 total
 
-**Are cameras per-room or venue-wide?** They are venue-wide today, stored under
-`app.getPath("userData")` rather than the data folder. That is arguably still correct — a
-foyer camera belongs to no single room — but Phase 1 step 5 forces the question, and it
-should be a decision rather than an accident. It does not block starting; it blocks
-finishing step 5.
+Supersedes the venue-wide arrangement in place today. Step 5 implements this.
+
+It fits Flo's architecture rather than fighting it. `server/room.js` states the Phase 2
+decision plainly: rooms are **fully isolated** — media, clue files, translations and
+thumbnails all live in the room's own folder, *"so a room folder can be copied or backed
+up as a self-contained unit."* Cameras belonging to a room follows the same grain. It also
+maps exactly onto the existing UI: 4 cameras per room is precisely the 2x2 wall the GM
+already watches, so the console filters by room rather than changing shape.
+
+#### ⚠️ The collision this creates — camera passwords cannot live in a room folder
+
+`camera/cameraConfigStore.js` encrypts camera passwords with Electron `safeStorage`, and
+records why that constrains where they may be stored:
+
+> safeStorage is machine- and account-bound (Keychain on macOS, DPAPI on Windows)
+
+So the two principles meet head-on. A room folder is supposed to be copyable to another
+machine as a self-contained unit; an encrypted camera password copied to another machine
+is **undecryptable there**. Putting camera credentials in `data/rooms/<id>/` produces a
+room folder that looks self-contained, copies without error, and yields cameras that
+silently fail to authenticate on the destination machine.
+
+The repo has already taken this decision once, in
+[BOOKING_SHEET_SETUP.md](BOOKING_SHEET_SETUP.md), for the same reason: the Google key file
+goes in userData and *"deliberately not in `data/` — that folder gets copied around when
+rooms are moved between machines, and a credential should not travel with room content."*
+
+**Recommended split, consistent with that precedent:**
+
+| What | Where | Why |
+|---|---|---|
+| Camera **assignment and identity** — id, name, address, enabled, which room | `data/rooms/<id>/cameras.json` | No secrets. Copies cleanly. Makes the room genuinely self-contained. |
+| Camera **credentials** — encrypted passwords | `userData`, keyed by camera id | Machine-bound by construction. Re-entered once per machine, which is honest about what safeStorage guarantees. |
+
+A room copied to a new machine then arrives with its four cameras defined and needing
+passwords — a visible, recoverable state, rather than a silent authentication failure.
+
+#### OPEN — does MediaMTX publish 12 paths or 4?
+
+Not yet decided, and it changes step 5's shape. `cameraService.js` writes a single MediaMTX
+config with a `paths` map (`mediamtxConfig.writeConfig(userDataPath, { paths: this.cameraPaths })`).
+Per-room cameras means deciding what goes in it:
+
+- **All 12** — every room's cameras stream continuously. Simplest logic; three times the
+  current load on one machine.
+- **The active room's 4** — streams follow `roomRegistry`'s active room. Matches the
+  existing soak evidence exactly, but needs start/stop on room switch, and a web client
+  viewing a non-active room gets nothing.
+
+This is a resource question before it is a code question, and it connects directly to
+work already outstanding on the board: the four-camera soak showed a slight memory creep
+over 30 minutes, too small to judge, which is why a full-shift soak is still pending. That
+creep at 12 cameras is a materially different proposition, as is the
+hardware-acceleration decision that is also still open.
+
+Answer it before finishing step 5. It does not block starting the merge.
 
 ### Merge, not rebase
 
