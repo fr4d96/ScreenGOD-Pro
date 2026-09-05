@@ -1,0 +1,371 @@
+# Multi-Room ⇄ Camera ⇄ Leaderboard — Merge Plan
+
+Status: **plan only.** Nothing has been merged, rebased or pushed. All three lines of work
+are intact on their own branches.
+
+Companion to [LEADERBOARD_INTEGRATION.md](LEADERBOARD_INTEGRATION.md), which assessed
+*whether* and *in what order*. This document is the *how*: the exact sequence, measured
+against the repository as it stands on 2026-09-06.
+
+---
+
+## Measurements taken 2026-09-06
+
+Everything below was re-measured rather than carried over from the assessment. Two numbers
+in circulation were wrong and are corrected here.
+
+```text
+git version                     2.53.0
+main / origin/main              07c597c   (camera work; 16 commits past the base)
+origin/multi-room-web-cutover   dd2cca3   (FloGizzle; 8 commits past the base)
+common ancestor                 857e63e   (Phase 1)
+feat/leaderboard-flow           6d2f0d6   (leaderboard + start/stop flow; LOCAL ONLY)
+```
+
+### Correction 1 — it is 5 conflicts, and they are the assessment's 5
+
+`git merge-tree --write-tree main origin/multi-room-web-cutover` is the authoritative
+check on git 2.53 and reports exactly:
+
+```text
+CONFLICT (content):       ScreenGod/.env.example
+CONFLICT (content):       ScreenGod/index.html
+CONFLICT (content):       ScreenGod/main.js
+CONFLICT (modify/delete): ScreenGod/preload.js
+CONFLICT (content):       ScreenGod/server/localServer.js
+```
+
+An earlier count of 7 in conversation was wrong: it came from grepping the *old*
+`git merge-tree` output format, which lists `menu.js` and `webShim.js` as "changed in
+both" even though both auto-merge cleanly. The assessment's original figure of 5 was
+right.
+
+### Correction 2 — THERE ARE NO TESTS ON EITHER BRANCH BEING MERGED
+
+This is not recorded anywhere else and it changes what "verify" means in Phase 1.
+
+```text
+main                     "test": "echo \"Error: no test specified\" && exit 1"
+multi-room-web-cutover   "test": "echo \"Error: no test specified\" && exit 1"
+feat/leaderboard-flow    "test": "node --test \"test/**/*.test.js\""   → 209 tests, 10 files
+```
+
+The whole suite exists only on the leaderboard branch. Phase 1 — a five-file conflict
+resolution across `main.js`, `localServer.js` and `index.html` — therefore runs with **no
+automated safety net at all**. Verification there is launching the app and exercising it
+by hand, on both transports. The tests do not arrive until Phase 2a/2b.
+
+Plan accordingly: Phase 1's failure mode is "it looks fine and something is silently
+broken". That is the reason Phase 1 and Phase 2 are separate branches (see *Why two
+branches* below).
+
+### Conflict sizes, both sides
+
+| File | `main` side (camera) | Flo's side | Shape |
+|---|---:|---:|---|
+| `.env.example` | +22 | +27 | Both merely append. Trivial. |
+| `index.html` | +443 −157 | +20 −8 | Lopsided — camera dominates; Flo adds a room bar |
+| `main.js` | +97 −8 | +132 −98 | Flo restructures; camera adds startup |
+| `server/localServer.js` | +41 −4 | +629 −83 | Flo rewrites the router; camera holds 8 channels in it |
+| `preload.js` | +17 | *deleted* | modify/delete |
+
+Files Flo **adds**, none of which can conflict:
+
+```text
+ScreenGod/server/room.js              ScreenGod/control_section/roomBar.js
+ScreenGod/server/roomRegistry.js      ScreenGod/lifecycleLogger.js
+ScreenGod/server/roomTimer.js         ScreenGod/login.html
+ScreenGod/server/auth.js              ScreenGod/rooms.html
+ScreenGod/BREAK-TEST-FINDINGS.md
+```
+
+Files Flo **deletes**: `ScreenGod/preload.js` — and nothing else.
+
+---
+
+## Why two branches, not one
+
+Phase 1 and Phase 2 fail in different ways, and mixing them destroys the ability to tell
+which caused what.
+
+- **Phase 1 has no tests.** It fails silently. A camera channel re-homed onto the wrong
+  signature, or an auth gate that does not cover what it should, produces an app that
+  starts and looks correct.
+- **Phase 2 has 209 tests.** It fails loudly, with a test name attached.
+
+Merged into a single branch, a red test in Phase 2 might have been caused by a Phase 1
+mistake made days earlier, and there is no clean commit to bisect back to. Two branches
+means Phase 1 gets signed off by hand *before* anything depends on it.
+
+---
+
+## Phase 0 — preflight
+
+```bash
+cd /Users/user/Desktop/ScreenGod_Repo && git fetch origin && git status
+```
+
+The working tree must be clean before starting. It is, as of `6d2f0d6`.
+
+The four newest commits on `feat/leaderboard-flow` — `937375a`, `f00f577`, `4b31952`,
+`6d2f0d6` — exist **only on this machine**. Before a multi-day merge, mark them so they
+survive an accidental branch deletion:
+
+```bash
+git tag pre-multiroom-leaderboard feat/leaderboard-flow
+```
+
+A tag is local and costs nothing. Pushing `feat/leaderboard-flow` to `origin` is the
+stronger backup, but it publishes the work — a separate decision, taken deliberately.
+
+### Two questions to settle before any command is run
+
+1. **Is `multi-room-web-cutover` finished and intended for `main`?** This is Flo's to
+   answer, not ours to assume. Merging it declares their branch done on their behalf, and
+   it retires `preload.js` for everyone.
+2. **Are cameras per-room or venue-wide?** They are venue-wide today, stored under
+   `app.getPath("userData")` rather than the data folder. That is arguably still correct —
+   a foyer camera belongs to no single room — but Phase 1 step 5 forces the question, and
+   it should be a decision rather than an accident.
+
+---
+
+## Phase 1 — camera ⇄ multi-room
+
+```bash
+git switch -c integrate/multi-room main
+git merge origin/multi-room-web-cutover
+```
+
+This stops with the five conflicts above. Resolve in the order below — easiest first, so
+Flo's structure is familiar by the time the hard one arrives.
+
+### 1. `.env.example` — take both sides
+
+Both only append: camera vars against Flo's auth/LAN vars. Delete the markers, keep both
+blocks. No judgement required.
+
+### 2. `index.html` — camera's version wins, re-apply the room bar
+
+Lopsided in our favour: 443 lines of camera against 20 of room bar. Start from the camera
+side and hand-add Flo's room bar markup.
+
+Then check the `<script>` block, which both sides edited. **Script order carries meaning
+here** — `control_section/gameSession.js` must load before `control_section/startButton.js`,
+because the latter guards on `window.gameSession` existing and gives up if it does not.
+
+### 3. `preload.js` — honour the delete
+
+```bash
+git rm ScreenGod/preload.js
+```
+
+Verified on 2026-09-06 rather than taken on trust, because this is the conflict that looks
+alarming and is not:
+
+- `main`'s `webShim.js` already defines `window.cameraAPI` (line 134).
+- `main`'s `server/localServer.js` already routes all eight camera channels (lines
+  188–195): `get-cameras`, `get-camera-status`, `get-camera-stream-info`, `save-camera`,
+  `delete-camera`, `test-camera`, `restart-camera-service`, `camera-ptz`.
+- Camera **video** never used the bridge at all — `getStreamInfo()` returns WHEP URLs and
+  the renderer connects to MediaMTX directly.
+
+Cameras already work end-to-end over WebSocket. Phase 3's cutover costs them nothing.
+
+### 4. `main.js` — Flo's structure, camera's startup re-inserted
+
+Take **their** version wholesale, then re-insert the camera side's ~97 lines: `CameraService`
+startup and the MediaMTX packaged-path resolution.
+
+Do not reconcile this hunk by hunk. Flo rewrote the file's shape (+132 −98); a
+hunk-by-hunk merge yields a file that is neither shape and that nobody can reason about
+afterwards.
+
+### 5. `server/localServer.js` — the real work
+
+Take Flo's rewritten router (+629 −83), then re-home the eight camera channels into
+`buildInvokeHandlers` with the new `(room, …)` signature.
+
+This is where the per-room-vs-venue-wide camera question from Phase 0 gets answered in
+code.
+
+### ⚠️ The security interaction — verify explicitly, do not assume
+
+`main`'s camera block in `server/localServer.js` carries this warning verbatim:
+
+> SECURITY: this transport still has no authentication (Phase 1 / PLAN.md Phase 4). It
+> stays bound to loopback, so these channels are no more reachable than the clue and HA
+> channels already beside them — but they do add camera administration to what an
+> unauthenticated local client can do. **Authentication must land before this server is
+> exposed to LAN/Tailscale.**
+
+Flo's Phase 4 (`27c1e36`) does *both* halves at once: it adds shared-passphrase auth **and**
+binds to the LAN. **This merge is the moment that precondition is tested.**
+
+The eight camera channels must end up **inside** Flo's auth gate, not beside it. Four of
+them are administrative — `save-camera`, `delete-camera`, `restart-camera-service`,
+`camera-ptz`. Landing them outside the gate exposes camera administration and live PTZ
+steering to anything on the venue LAN.
+
+Check this deliberately, as its own step. The re-homing in step 5 will not carry it
+automatically.
+
+### Verifying Phase 1 — by hand, because there are no tests
+
+```bash
+cd ScreenGod && npm start
+```
+
+In the Electron app:
+
+```text
+cameras stream                          the 2x2 wall renders and reconnects
+PTZ actually moves a camera             clues send to the player screen
+rooms switch                            the timer runs, pauses, adjusts
+```
+
+Then **the same list again in a browser tab** at `localhost:4173`. After Phase 3 that
+transport is the only one, so a browser-only regression is a total regression, not a
+degraded mode.
+
+### Escape hatches
+
+```bash
+git merge --abort                                    # mid-conflict, before committing
+git switch main && git branch -D integrate/multi-room   # after committing; throws it all away
+```
+
+Nothing reaches GitHub until an explicit `git push`. Every step in Phase 1 is reversible.
+
+---
+
+## Phase 2 — rebuild the leaderboard on top
+
+Only once Phase 1 is signed off by hand.
+
+```bash
+git switch -c integrate/leaderboard integrate/multi-room
+```
+
+### 2a. Take the architecture-independent files verbatim
+
+These know nothing about transports, rooms, or where the clock lives, and are the bulk of
+the leaderboard work:
+
+```text
+storage/sessionStore.js            control_section/gameDetails.js
+storage/excelExporter.js           control_section/gameResults.js
+analytics/analyticsService.js      control_section/hintDetails.js
+styles/game-setup.css              control_section/workbookStatus.js
+styles/game-finish.css             styles/leaderboard.css
+all 10 files in test/
+```
+
+Storage location needs no change: the journals deliberately live at the top of `data/`,
+not per-room, because analytics is cross-room — which already matches the multi-room
+layout.
+
+### 2b. Restore the test script — before 2c, not after
+
+`package.json`'s `"test"` is the placeholder on both merged branches. Put it back:
+
+```json
+"test": "node --test \"test/**/*.test.js\""
+```
+
+This is what gives the rest of Phase 2 a safety net. Doing it first means every step from
+2c onward is verifiable; doing it last means repeating them.
+
+### 2c. Patch `roomRegistry.js`
+
+Its legacy migration copies everything at the data root into `rooms/default/`, skipping
+only `rooms`. Add to `LEGACY_SKIP_ENTRIES`:
+
+```text
+sessions.json   hint-events.json   staff.json   ScreenGOD_Data.xlsx   backups
+```
+
+Without this the journals are duplicated into a room folder where nothing will read them.
+
+### 2d. Re-home 13 session channels
+
+Into `buildInvokeHandlers` / `buildEventHandlers`, room-scoped, with `(room, …)` for
+invokes and `(payload, ctx)` for events.
+
+**Thirteen, not the assessment's eleven.** Commit `937375a` added two:
+`update-session-details` and `resume-session`.
+
+`ipc/sessionHandlers.js` is deleted and re-homed. `preload.js` is already gone. `webShim.js`
+becomes the only renderer-side definition — the three-place rule collapses to a two-place
+rule, which is a genuine simplification.
+
+### 2e. Re-hook `gameSessionService` onto `roomTimer.command()`
+
+Replace the renderer's four notifications:
+
+| Renderer today | Server-side hook |
+|---|---|
+| `start` / `toggle`→running | `timer-started` / `timer-resumed` |
+| `pause` / `toggle`→stopped | `timer-paused` |
+| `add` / `subtract` | `timer-adjusted` |
+
+Note their `parseAdjustment` allows any validated second count, not just ±60. The service
+becomes room-scoped: one live session per room, not one globally. The timestamp arithmetic
+itself is untouched.
+
+**This is the highest-risk step in the plan**, and specifically the `resume-session`
+arithmetic — the stop-to-resume interval must be recorded as pause time, not play time. It
+is risky because it degrades *quietly*: a pause miscounted by ninety seconds does not
+crash, it writes a completely plausible-looking leaderboard row that is wrong, onto a
+permanent record that cannot be reconstructed afterwards. The tests in 2a catch this; a
+running game watched by eye does not.
+
+### 2f. Take Flo's `timer.js` wholesale
+
+Theirs makes the file a pure view. Ours adds notifications to a renderer-owned clock that
+no longer exists after Phase 3. Drop ours entirely; the server hooks in 2e replace it.
+
+### 2g. Take Flo's `clues.js`, re-apply the Stage 3/4/5 interpositions
+
+`sendCurrentClue()` survives on their branch and is still the single funnel to the display.
+It now emits `clue-state` — the whole selection state, owned by the room.
+
+**Keep the explicit `hint-sent` event alongside `clue-state`.** `clue-state` is a state
+broadcast, not an event: it fires on selection changes and clears alike. Deriving "a hint
+was actually sent, and which one" by diffing state is fragile, and breaks outright on a
+re-show, which must count as a second hint. The renderer already knows the difference and
+says so — do not make the server infer it. `{ system: true }` continues to suppress
+recording for the Start/Stop messages.
+
+Also re-apply from `937375a`: the inverted Start flow (start the game, open the dialog
+beside it), `stoppedStartTime` parking, and the `notifySessionChanged()` calls the Start
+button listens for.
+
+### 2h. Re-verify the Start ordering property
+
+`startGame()` currently relies on `notifyGameStarted()` landing before `resetTimer()`, so
+the reset lands on the new session rather than the previous one. With the clock server-side
+the reset becomes a `timer-command` that the server orders itself.
+
+From `937375a`'s own commit message: this needs re-verifying, **not assuming**.
+
+### 2i. Verify
+
+```bash
+cd ScreenGod && npm test
+```
+
+Then a live game per transport — Electron and browser — start to finish, including a
+deliberate accidental Stop followed by Resume Session, with the recorded completion time
+checked against a stopwatch.
+
+---
+
+## Summary of what changes against the earlier assessment
+
+| Assessment said | Actually |
+|---|---|
+| 5 conflicts | 5 conflicts — confirmed, and the same five files |
+| 11 session channels to re-home | **13** — `937375a` added two |
+| (not mentioned) | **No test suite exists on either merged branch** |
+| (not mentioned) | **Phase 4's auth+LAN bind meets camera admin channels in step 5** |
