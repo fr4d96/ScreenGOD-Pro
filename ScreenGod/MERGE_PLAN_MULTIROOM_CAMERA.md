@@ -190,30 +190,41 @@ rooms are moved between machines, and a credential should not travel with room c
 A room copied to a new machine then arrives with its four cameras defined and needing
 passwords — a visible, recoverable state, rather than a silent authentication failure.
 
-#### OPEN — does MediaMTX publish 12 paths or 4?
+#### DECIDED 2026-09-06 — the active room's 4, because it is one console per room
 
-Not yet decided, and it changes step 5's shape. `cameraService.js` writes a single MediaMTX
-config with a `paths` map (`mediamtxConfig.writeConfig(userDataPath, { paths: this.cameraPaths })`).
-Per-room cameras means deciding what goes in it:
+The venue runs **one console per escape room**, three consoles. Each machine therefore
+drives one room and streams that room's 4 cameras. MediaMTX's `paths` map holds 4 entries,
+never 12.
 
-- **All 12** — every room's cameras stream continuously. Simplest logic; three times the
-  current load on one machine.
-- **The active room's 4** — streams follow `roomRegistry`'s active room. Matches the
-  existing soak evidence exactly, but needs start/stop on room switch, and a web client
-  viewing a non-active room gets nothing.
+**Flo has already built the mechanism**, which is a good sign the deployment matches the
+architecture rather than fighting it. `.env.example` on his branch:
 
-This is a resource question before it is a code question, and it connects directly to
-work already outstanding on the board: the four-camera soak showed a slight memory creep
-over 30 minutes, too small to judge, which is why a full-shift soak is still pending. That
-creep at 12 cameras is a materially different proposition, as is the
-hardware-acceleration decision that is also still open.
+```text
+# Which room THIS machine's local Electron windows control ("the active room").
+# Set this on a fixed install where a machine should ALWAYS come up on the same
+# room: it overrides the remembered choice on every start.
+# ACTIVE_ROOM=pirate-ship
+```
 
-Answer it before finishing step 5. It does not block starting the merge.
+wired in `main.js` as `preferredRoom: process.env.ACTIVE_ROOM`. Each venue PC sets
+`ACTIVE_ROOM` to its own room; `cameraService`'s path map is built from that room's
+cameras. There is no per-switch start/stop to write, because a fixed install does not
+switch.
 
-### Merge, not rebase
+**What this settles beyond the merge:**
 
-Flo's eight commits are already published on `origin`. Rebasing them would rewrite public
-history and orphan anything he has locally. This is a merge commit, deliberately.
+- **The existing soak evidence applies directly, with no extrapolation.** Four concurrent
+  cameras per machine is the real production shape, not a scaled-down test. The pending
+  full-shift soak answers the memory-creep question for the actual deployment.
+- **Hardware acceleration stays a 4-camera decision**, as already measured.
+- **The credential split above costs almost nothing.** A machine owns one room and its four
+  cameras, so re-entering passwords only arises when a room is moved to different
+  hardware — rare, and visible when it happens.
+
+**Worth raising with Flo, not blocking:** if each machine is a fixed single-room install,
+what are the Rooms admin page and the room bar for in practice — switching between rooms
+on one machine, or administering rooms whose data lives on other machines? That shapes
+what he builds next, and he is better placed to answer it than this document is.
 
 ---
 
@@ -289,13 +300,19 @@ code.
 Flo's Phase 4 (`27c1e36`) does *both* halves at once: it adds shared-passphrase auth **and**
 binds to the LAN. **This merge is the moment that precondition is tested.**
 
-The eight camera channels must end up **inside** Flo's auth gate, not beside it. Four of
-them are administrative — `save-camera`, `delete-camera`, `restart-camera-service`,
-`camera-ptz`. Landing them outside the gate exposes camera administration and live PTZ
-steering to anything on the venue LAN.
+His model, from `.env.example`: `ACCESS_TOKEN` gates the control pages, the WebSocket and
+the media upload endpoint, and the server *refuses to start on a non-loopback host* unless
+it is set. `REQUIRE_AUTH_ON_LOOPBACK` defaults false, so the console machine itself needs
+no passphrase — correct, since whoever is at the console is physically in the building.
 
-Check this deliberately, as its own step. The re-homing in step 5 will not carry it
-automatically.
+**The concrete check:** the eight camera channels must live inside
+`buildInvokeHandlers` — the router `ACCESS_TOKEN` actually gates — and not on any separate
+or earlier-registered path that bypasses it. Four of them are administrative:
+`save-camera`, `delete-camera`, `restart-camera-service`, `camera-ptz`. Outside the gate
+they expose camera administration and live PTZ steering to anything on the venue LAN.
+
+Verify by reading the merged router, as its own step. The re-homing in step 5 will not
+carry it automatically.
 
 ### Verifying Phase 1 — a narrow bar, by hand, because there are no tests
 
