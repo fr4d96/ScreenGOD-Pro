@@ -489,21 +489,23 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
     // get-ha-areas above. It is NOT optional on the channels that take
     // arguments: without it `id`/`camera` would receive the room object.
     //
-    // Cameras are a per-room concept (4 per room), but the store is still
-    // venue-wide: each record already carries a `roomId` that
-    // camera/cameraConfigStore.js documents as "carried through, never acted
-    // on". Acting on it is camera-store work, not conflict resolution - see
-    // MERGE_PLAN_MULTIROOM_CAMERA.md. Behaviour here is unchanged from main.
-    "get-cameras": async () => cameraHandlers.getCameras(cameraService()),
+    // Cameras belong to a room - four per room - so the channels that read or
+    // change a camera LIST are room-scoped, and the admin page can therefore
+    // administer a room whose video this machine never carries.
+    //
+    // The two that are not room-scoped are deliberate: `get-camera-status` and
+    // `restart-camera-service` describe the MediaMTX process itself, and this
+    // machine runs exactly one, streaming the ACTIVE room's four cameras.
+    "get-cameras": async (room) => cameraHandlers.getCameras(cameraService(), room),
     "get-camera-status": async () => cameraHandlers.getCameraStatus(cameraService()),
     "get-camera-stream-info": async (room, id) =>
-      cameraHandlers.getStreamInfo(cameraService(), id),
-    "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), camera),
-    "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), id),
-    "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), camera),
+      cameraHandlers.getStreamInfo(cameraService(), room, id),
+    "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), room, camera),
+    "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), room, id),
+    "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), room, camera),
     "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
     "camera-ptz": async (room, id, action) =>
-      cameraHandlers.ptzCommand(cameraService(), id, action),
+      cameraHandlers.ptzCommand(cameraService(), room, id, action),
 
     // The web transport has no native file dialog - webShim.js opens a browser
     // file picker and POSTs to /upload/<roomId> instead, so this channel is

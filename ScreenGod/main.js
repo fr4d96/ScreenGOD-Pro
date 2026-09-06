@@ -77,6 +77,16 @@ const cameraService = new CameraService({
   resourcesPath: process.resourcesPath,
   packaged: app.isPackaged,
   safeStorage,
+  // Cameras belong to a room, so the service needs the registry. Passed as
+  // getters, like getHaClient elsewhere: the registry initialises lazily on
+  // first use and there are no rooms yet at module scope.
+  //
+  // MediaMTX streams the ACTIVE room's four cameras - the venue runs one
+  // console per escape room, so ACTIVE_ROOM (see .env.example) decides which
+  // four. `listRooms` is only for administering the others' camera lists, and
+  // for folding a pre-split camera store into per-room files on first run.
+  getActiveRoom: () => roomRegistry.getActiveRoom(),
+  listRooms: () => roomRegistry.listRooms(),
 });
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");

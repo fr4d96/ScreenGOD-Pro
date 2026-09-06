@@ -7,11 +7,33 @@ const { redactStreamUrl, WEBRTC_BASE } = require("./mediamtxConfig.js");
 //
 // This module replaces the temporary Phase C2 `testCameraSource.js`. It owns:
 //
-//   - the on-disk camera records (under Electron's userData, never the repo)
+//   - the on-disk camera records (in the ROOM's folder, never the repo)
 //   - validation of those records
 //   - camera ID derivation and uniqueness
 //   - password encryption/decryption via Electron safeStorage
 //   - turning enabled cameras into MediaMTX path definitions
+//
+// WHERE THINGS LIVE, AND WHY THEY LIVE APART
+//
+// Cameras belong to a room - four per room - so their identity lives with the
+// rest of the room:
+//
+//     data/rooms/<roomId>/cameras.json     id, name, address, ports, enabled
+//
+// Their passwords deliberately DO NOT:
+//
+//     <userData>/camera/credentials.json   ciphertext, keyed room -> camera
+//
+// Rooms are meant to be copyable between machines as self-contained units
+// (server/room.js). safeStorage ciphertext is machine- and account-bound, so a
+// password copied to another machine cannot be decrypted there. Putting one in
+// the room folder would produce a folder that copies without error and yields
+// cameras that silently fail to authenticate on the destination machine.
+// Splitting them means a copied room arrives with its cameras DEFINED and
+// NEEDING PASSWORDS - visible and recoverable instead of silently broken.
+//
+// This follows the precedent BOOKING_SHEET_SETUP.md already set for the Google
+// key file, for exactly the same reason.
 //
 // SECURITY MODEL
 //
@@ -56,8 +78,22 @@ function getStoreDir(userDataPath) {
   return path.join(userDataPath, "camera");
 }
 
-function getStorePath(userDataPath) {
+// Machine-bound secrets, shared by every room on this machine. One file rather
+// than one per room because safeStorage availability is a property of the
+// machine, so a single failure to read it is a single, coherent error.
+function getCredentialsPath(userDataPath) {
+  return path.join(getStoreDir(userDataPath), "credentials.json");
+}
+
+// Pre-split location: one venue-wide file holding identity AND ciphertext.
+// Read once by migrateLegacyStore() and then renamed aside.
+function getLegacyStorePath(userDataPath) {
   return path.join(getStoreDir(userDataPath), "cameras.json");
+}
+
+// Camera identity for one room, inside that room's own folder.
+function getRoomStorePath(roomFolderPath) {
+  return path.join(roomFolderPath, "cameras.json");
 }
 
 // ---------------------------------------------------------------------------
@@ -232,12 +268,12 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
       rtspPort,
       httpPort,
       username,
-      encryptedPassword: null, // filled in by the store
       subStreamPath,
       mainStreamPath: mainStreamPath || null,
       transport,
-      // Phase C9: carried through, never acted on. Do not build room logic here.
-      roomId: record.roomId === undefined ? null : record.roomId,
+      // No encryptedPassword and no roomId: the ciphertext lives in this
+      // machine's credential file, and the room is the folder this record is
+      // written into. A validated camera is pure identity.
     },
   };
 }
@@ -250,15 +286,30 @@ class CameraConfigStore {
   // `safeStorage` is injected rather than required from "electron" so these
   // camera modules stay testable and free of an Electron import (same reason
   // CameraService takes userDataPath instead of calling app.getPath()).
-  constructor({ userDataPath, safeStorage = null } = {}) {
+  constructor({ userDataPath, safeStorage = null, room } = {}) {
+    if (!room) throw new Error("CameraConfigStore requires a room - cameras belong to a room.");
+
     this.userDataPath = userDataPath;
     this.safeStorage = safeStorage;
 
-    this.storePath = getStorePath(userDataPath);
+    // The room this store speaks for. Its id keys the credential file; its
+    // folder holds the identity file.
+    this.room = room;
+    this.roomId = room.id;
+
+    this.storePath = getRoomStorePath(room.folderPath);
+    this.credentialsPath = getCredentialsPath(userDataPath);
+
     this.config = defaultConfig();
+
+    // cameraId -> base64 ciphertext, for THIS room only. Never written into
+    // `config`, so it can never reach the room folder.
+    this.credentials = {};
+
     this.loaded = false;
     this.existedOnDisk = false;
     this.loadError = null;
+    this.credentialsError = null;
 
     // Logged once per process, not once per camera, so an unavailable Keychain
     // doesn't produce a wall of identical lines.
@@ -292,8 +343,11 @@ class CameraConfigStore {
   // { ok: true, password } or { ok: false, error } - never throws, so one
   // undecryptable camera cannot take out the others.
   _decrypt(camera) {
-    if (!camera.encryptedPassword) {
-      return { ok: false, error: "No password is stored for this camera. Enter it in camera settings." };
+    const encryptedPassword = this.credentials[camera.id];
+    if (!encryptedPassword) {
+      // The expected state for a room folder copied from another machine: the
+      // camera is fully defined, its password simply did not travel with it.
+      return { ok: false, error: "No password is stored for this camera on this computer. Enter it in camera settings." };
     }
     if (!this.isEncryptionAvailable()) {
       return {
@@ -303,7 +357,7 @@ class CameraConfigStore {
       };
     }
     try {
-      const password = this.safeStorage.decryptString(Buffer.from(camera.encryptedPassword, "base64"));
+      const password = this.safeStorage.decryptString(Buffer.from(encryptedPassword, "base64"));
       if (typeof password !== "string" || password.length === 0) {
         return { ok: false, error: "The stored camera password decrypted to an empty value. Re-enter it." };
       }
@@ -319,6 +373,10 @@ class CameraConfigStore {
           "The stored password could not be decrypted on this computer. Passwords are encrypted per machine and user account - re-enter this camera's password.",
       };
     }
+  }
+
+  hasPassword(id) {
+    return !!this.credentials[id];
   }
 
   // ---- load / save --------------------------------------------------------
@@ -337,6 +395,7 @@ class CameraConfigStore {
       }
       this.existedOnDisk = false;
       this.config = defaultConfig();
+      this.loadCredentials();
       this.loaded = true;
       return this.config;
     }
@@ -361,13 +420,59 @@ class CameraConfigStore {
       this.loadError = error.message;
       this.existedOnDisk = false;
       this.config = defaultConfig();
+      this.loadCredentials();
       this.loaded = true;
       return this.config;
     }
 
     this.config = normalizeStoredConfig(parsed);
+    this.loadCredentials();
     this.loaded = true;
     return this.config;
+  }
+
+  // Reads this machine's credential file and keeps only this room's slice.
+  // A missing file is normal (no camera has been given a password here yet);
+  // an unreadable one is reported and treated as empty, which disables the
+  // cameras with an actionable message rather than crashing startup.
+  loadCredentials() {
+    this.credentialsError = null;
+    this.credentials = {};
+
+    let raw;
+    try {
+      raw = fs.readFileSync(this.credentialsPath, "utf8");
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        this.credentialsError = error.message;
+        console.error(`${LOG_PREFIX} Could not read ${this.credentialsPath}: ${error.message}`);
+      }
+      return this.credentials;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      // Same rule as the identity file: never silently overwrite something we
+      // could not understand. Moving it aside loses no identity, only the
+      // machine-bound ciphertext, which is re-enterable by design.
+      const backup = `${this.credentialsPath}.invalid-${Date.now()}`;
+      try {
+        fs.renameSync(this.credentialsPath, backup);
+        console.error(
+          `${LOG_PREFIX} Camera credentials are not valid JSON (${error.message}). ` +
+            `The file was moved to ${backup}; camera passwords must be re-entered.`
+        );
+      } catch {
+        console.error(`${LOG_PREFIX} Camera credentials are not valid JSON (${error.message}).`);
+      }
+      this.credentialsError = error.message;
+      return this.credentials;
+    }
+
+    this.credentials = readRoomCredentials(parsed, this.roomId);
+    return this.credentials;
   }
 
   ensureLoaded() {
@@ -379,7 +484,7 @@ class CameraConfigStore {
   // written. Returns { ok } / { ok: false, error }.
   save() {
     try {
-      fs.mkdirSync(getStoreDir(this.userDataPath), { recursive: true });
+      this.room.ensureFolder();
       const tempPath = `${this.storePath}.tmp`;
       fs.writeFileSync(tempPath, `${JSON.stringify(this.config, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tempPath, this.storePath);
@@ -387,6 +492,41 @@ class CameraConfigStore {
       return { ok: true };
     } catch (error) {
       console.error(`${LOG_PREFIX} Could not save camera configuration:`, error.message);
+      return { ok: false, error: error.message };
+    }
+  }
+
+  // Read-modify-write of the machine-wide credential file: it holds every
+  // room's ciphertext, so this room may only replace its own slice. Written
+  // 0600 and atomically, exactly like the identity file.
+  saveCredentials() {
+    let whole = { schemaVersion: SCHEMA_VERSION, rooms: {} };
+    try {
+      const raw = fs.readFileSync(this.credentialsPath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && parsed.rooms && typeof parsed.rooms === "object") {
+        whole = { schemaVersion: SCHEMA_VERSION, rooms: { ...parsed.rooms } };
+      }
+    } catch {
+      // Missing or unreadable: start a fresh file. Other rooms' ciphertext can
+      // be lost here only if the file was already unreadable, in which case it
+      // was lost anyway - and passwords are re-enterable by design.
+    }
+
+    if (Object.keys(this.credentials).length === 0) {
+      delete whole.rooms[this.roomId];
+    } else {
+      whole.rooms[this.roomId] = { ...this.credentials };
+    }
+
+    try {
+      fs.mkdirSync(getStoreDir(this.userDataPath), { recursive: true });
+      const tempPath = `${this.credentialsPath}.tmp`;
+      fs.writeFileSync(tempPath, `${JSON.stringify(whole, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      fs.renameSync(tempPath, this.credentialsPath);
+      return { ok: true };
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Could not save camera credentials:`, error.message);
       return { ok: false, error: error.message };
     }
   }
@@ -405,7 +545,13 @@ class CameraConfigStore {
   // `encryptedPassword` is stripped (there is no reason for a UI to see even
   // the ciphertext) and replaced with a boolean.
   listCameras() {
-    return this.ensureLoaded().cameras.map((camera) => toSafeCamera(camera));
+    return this.ensureLoaded().cameras.map((camera) => this._safe(camera));
+  }
+
+  // Credential-free view of one camera, with `hasPassword` answered from this
+  // machine's credential file rather than from the record.
+  _safe(camera) {
+    return toSafeCamera(camera, this.hasPassword(camera.id));
   }
 
   // ---- writes -------------------------------------------------------------
@@ -429,15 +575,28 @@ class CameraConfigStore {
       return { ok: false, errors: [this._encryptionUnavailableMessage()] };
     }
 
-    const camera = { ...validation.camera, encryptedPassword: encrypted };
+    // Identity and ciphertext part company here and never meet again on disk.
+    const camera = { ...validation.camera };
     this.config.cameras.push(camera);
+    this.credentials[camera.id] = encrypted;
 
     const saved = this.save();
     if (!saved.ok) {
       this.config.cameras.pop();
+      delete this.credentials[camera.id];
       return { ok: false, errors: [`Could not save camera configuration: ${saved.error}`] };
     }
-    return { ok: true, camera: toSafeCamera(camera) };
+
+    const savedCredentials = this.saveCredentials();
+    if (!savedCredentials.ok) {
+      // Identity is already on disk. Roll it back too rather than leaving a
+      // camera that exists but can never authenticate.
+      this.config.cameras.pop();
+      delete this.credentials[camera.id];
+      this.save();
+      return { ok: false, errors: [`Could not save camera credentials: ${savedCredentials.error}`] };
+    }
+    return { ok: true, camera: this._safe(camera) };
   }
 
   // Edits a camera. The ID never changes, whatever the name does.
@@ -458,12 +617,13 @@ class CameraConfigStore {
       this.config.cameras.filter((camera) => camera.id !== id).map((camera) => camera.id)
     );
 
-    const merged = { ...toSafeCamera(current), ...(input || {}) };
+    const merged = { ...this._safe(current), ...(input || {}) };
     const validation = validateCamera(merged, { existingIds, id });
     if (!validation.ok) return validation;
 
     const password = input ? input.password : undefined;
-    let encryptedPassword = current.encryptedPassword;
+    const previousCredential = this.credentials[id];
+    let encryptedPassword = previousCredential;
 
     if (password !== undefined && password !== null && password !== KEEP_EXISTING_PASSWORD) {
       if (password === "") {
@@ -477,7 +637,7 @@ class CameraConfigStore {
       encryptedPassword = encrypted;
     }
 
-    const updated = { ...validation.camera, encryptedPassword };
+    const updated = { ...validation.camera };
     this.config.cameras[index] = updated;
 
     const saved = this.save();
@@ -485,7 +645,23 @@ class CameraConfigStore {
       this.config.cameras[index] = current;
       return { ok: false, errors: [`Could not save camera configuration: ${saved.error}`] };
     }
-    return { ok: true, camera: toSafeCamera(updated) };
+
+    // Only touch the credential file when the password actually changed - an
+    // ordinary rename must not rewrite a machine-wide secrets file.
+    if (encryptedPassword !== previousCredential) {
+      if (encryptedPassword) this.credentials[id] = encryptedPassword;
+      else delete this.credentials[id];
+
+      const savedCredentials = this.saveCredentials();
+      if (!savedCredentials.ok) {
+        if (previousCredential) this.credentials[id] = previousCredential;
+        else delete this.credentials[id];
+        this.config.cameras[index] = current;
+        this.save();
+        return { ok: false, errors: [`Could not save camera credentials: ${savedCredentials.error}`] };
+      }
+    }
+    return { ok: true, camera: this._safe(updated) };
   }
 
   deleteCamera(id) {
@@ -498,6 +674,20 @@ class CameraConfigStore {
     if (!saved.ok) {
       this.config.cameras.splice(index, 0, removed);
       return { ok: false, errors: [`Could not save camera configuration: ${saved.error}`] };
+    }
+
+    // Identity is gone, so the orphaned ciphertext must go too - otherwise a
+    // camera later recreated with the same id would silently inherit a stale
+    // password. A failure here is logged, not fatal: the camera IS deleted.
+    if (this.credentials[id]) {
+      delete this.credentials[id];
+      const savedCredentials = this.saveCredentials();
+      if (!savedCredentials.ok) {
+        console.error(
+          `${LOG_PREFIX} Camera "${id}" was deleted but its stored password could not be removed ` +
+            `from ${this.credentialsPath}: ${savedCredentials.error}`
+        );
+      }
     }
     return { ok: true, id };
   }
@@ -537,7 +727,7 @@ class CameraConfigStore {
     const serviceEnabled = this.isServiceEnabled();
 
     for (const stored of this.config.cameras) {
-      const description = describeCamera(stored);
+      const description = describeCamera(stored, this.hasPassword(stored.id));
 
       if (!serviceEnabled) {
         description.state = "disabled";
@@ -604,6 +794,7 @@ class CameraConfigStore {
     this.ensureLoaded();
 
     if (this.existedOnDisk) return { migrated: false, reason: "camera configuration already exists" };
+    if (this.credentialsError) return { migrated: false, reason: "camera credentials are unreadable" };
     if (this.config.cameras.length > 0) return { migrated: false, reason: "cameras already configured" };
 
     const read = (key) => {
@@ -654,6 +845,113 @@ class CameraConfigStore {
 }
 
 // ---------------------------------------------------------------------------
+// One-time migration off the pre-split, venue-wide store
+// ---------------------------------------------------------------------------
+
+// Before the split, every camera on the machine lived in one file under
+// userData, identity and ciphertext together. This distributes that file into
+// the new shape - identity into each room's folder, ciphertext into the
+// machine's credential file - and then renames the old file aside.
+//
+// Which room does a camera go to? Its `roomId` if that names a room we know
+// (the field existed pre-split, "carried through, never acted on"), otherwise
+// `fallbackRoom`. That mirrors roomRegistry's own legacy migration, which puts
+// unattributed venue-wide data into the default room.
+//
+// Runs across ALL rooms at once rather than lazily per room: a half-migrated
+// store - some cameras moved, the legacy file still present - is a state
+// nobody could reason about afterwards.
+function migrateLegacyStore({ userDataPath, safeStorage = null, rooms = [], fallbackRoom = null } = {}) {
+  const legacyPath = getLegacyStorePath(userDataPath);
+
+  let raw;
+  try {
+    raw = fs.readFileSync(legacyPath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return { migrated: false, reason: "no pre-split camera store" };
+    console.error(`${LOG_PREFIX} Could not read ${legacyPath}: ${error.message}`);
+    return { migrated: false, reason: error.message };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    console.error(
+      `${LOG_PREFIX} The pre-split camera store at ${legacyPath} is not valid JSON (${error.message}). ` +
+        `It has been left untouched - move it aside by hand once you have recovered anything you need.`
+    );
+    return { migrated: false, reason: error.message };
+  }
+
+  const legacyCameras = Array.isArray(parsed && parsed.cameras) ? parsed.cameras : [];
+  const target = fallbackRoom || rooms[0] || null;
+  if (!target) return { migrated: false, reason: "no room to migrate cameras into" };
+
+  const byRoomId = new Map(rooms.map((room) => [room.id, room]));
+
+  // Group first, write once per room: one save per room rather than per camera.
+  const grouped = new Map();
+  for (const legacy of legacyCameras) {
+    if (!legacy || typeof legacy !== "object") continue;
+    const room = (legacy.roomId && byRoomId.get(legacy.roomId)) || target;
+    if (!grouped.has(room.id)) grouped.set(room.id, { room, cameras: [] });
+    grouped.get(room.id).cameras.push(legacy);
+  }
+
+  const summary = [];
+  for (const { room, cameras } of grouped.values()) {
+    const store = new CameraConfigStore({ userDataPath, safeStorage, room });
+    store.ensureLoaded();
+
+    // Never overwrite a room that already has its own camera file.
+    if (store.existedOnDisk && store.config.cameras.length > 0) {
+      summary.push(`${room.id}: skipped (already has cameras.json)`);
+      continue;
+    }
+
+    store.config = normalizeStoredConfig({ ...parsed, cameras });
+    for (const legacy of cameras) {
+      const id = asString(legacy.id).toLowerCase();
+      if (id && typeof legacy.encryptedPassword === "string" && legacy.encryptedPassword) {
+        store.credentials[id] = legacy.encryptedPassword;
+      }
+    }
+
+    const saved = store.save();
+    const savedCredentials = store.saveCredentials();
+    if (!saved.ok || !savedCredentials.ok) {
+      console.error(
+        `${LOG_PREFIX} Could not migrate cameras into room "${room.id}": ` +
+          `${saved.error || savedCredentials.error}. The pre-split store is being left in place.`
+      );
+      return { migrated: false, reason: saved.error || savedCredentials.error };
+    }
+    summary.push(`${room.id}: ${store.config.cameras.length} camera(s)`);
+  }
+
+  // Renamed rather than deleted: the ciphertext in it is the only copy of
+  // those passwords, and this is the operator's undo.
+  const archived = `${legacyPath}.migrated-${Date.now()}`;
+  try {
+    fs.renameSync(legacyPath, archived);
+  } catch (error) {
+    console.error(
+      `${LOG_PREFIX} Cameras were migrated, but the pre-split store could not be renamed ` +
+        `(${error.message}). Remove ${legacyPath} by hand, or it will be migrated again.`
+    );
+  }
+
+  console.log(
+    `${LOG_PREFIX} Migrated the pre-split camera store into per-room files ` +
+      `(${summary.join("; ") || "no cameras"}). Identity now lives in each room's folder; ` +
+      `passwords stay on this machine in ${getCredentialsPath(userDataPath)}. ` +
+      `The old file was renamed to ${archived}.`
+  );
+  return { migrated: true, rooms: summary };
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
@@ -701,13 +999,14 @@ function normalizeStoredConfig(parsed) {
       rtspPort: Number.isInteger(port) ? port : null,
       httpPort: Number.isInteger(httpPortRaw) ? httpPortRaw : null,
       username: asString(raw.username),
-      encryptedPassword: typeof raw.encryptedPassword === "string" ? raw.encryptedPassword : null,
       subStreamPath: normalizeStreamPath(raw.subStreamPath) || DEFAULT_SUB_STREAM_PATH,
       mainStreamPath: normalizeStreamPath(raw.mainStreamPath) || null,
       transport: SUPPORTED_TRANSPORTS.includes(asString(raw.transport).toLowerCase())
         ? asString(raw.transport).toLowerCase()
         : DEFAULT_TRANSPORT,
-      roomId: raw.roomId === undefined ? null : raw.roomId,
+      // No roomId: the file lives in the room's folder, so the room is implied.
+      // A stale roomId from the pre-split store is dropped here deliberately -
+      // one fact, one place.
     });
   }
 
@@ -716,9 +1015,28 @@ function normalizeStoredConfig(parsed) {
 
 // Strips the encrypted password. Everything that leaves this module for
 // logging, status or (in Phase C4) the renderer goes through here.
-function toSafeCamera(camera) {
+function toSafeCamera(camera, hasPassword = false) {
+  // Records no longer carry a password at all, but a legacy record read during
+  // migration still might - so strip it defensively rather than trusting shape.
   const { encryptedPassword, ...rest } = camera;
-  return { ...rest, hasPassword: !!encryptedPassword };
+  return { ...rest, hasPassword: !!hasPassword };
+}
+
+// Pulls one room's { cameraId: ciphertext } map out of the machine-wide file,
+// ignoring anything that is not a string so a hand-edited file cannot inject
+// an object where a ciphertext is expected.
+function readRoomCredentials(parsed, roomId) {
+  const out = {};
+  if (!parsed || typeof parsed !== "object") return out;
+  const rooms = parsed.rooms;
+  if (!rooms || typeof rooms !== "object") return out;
+  const forRoom = rooms[roomId];
+  if (!forRoom || typeof forRoom !== "object") return out;
+
+  for (const [cameraId, ciphertext] of Object.entries(forRoom)) {
+    if (typeof ciphertext === "string" && ciphertext.length > 0) out[cameraId] = ciphertext;
+  }
+  return out;
 }
 
 function subPathNameFor(id) {
@@ -730,12 +1048,12 @@ function mainPathNameFor(id) {
 }
 
 // The credential-free description of a camera used for status and logging.
-function describeCamera(camera) {
+function describeCamera(camera, hasPassword = false) {
   const subPathName = subPathNameFor(camera.id);
   const mainPathName = camera.mainStreamPath ? mainPathNameFor(camera.id) : null;
 
   return {
-    ...toSafeCamera(camera),
+    ...toSafeCamera(camera, hasPassword),
     subPathName,
     mainPathName,
     subWhepUrl: `${WEBRTC_BASE}/${subPathName}/whep`,
@@ -765,7 +1083,10 @@ module.exports = {
   DEFAULT_MAIN_STREAM_PATH,
   DEFAULT_TRANSPORT,
   getStoreDir,
-  getStorePath,
+  getCredentialsPath,
+  getLegacyStorePath,
+  getRoomStorePath,
+  migrateLegacyStore,
   slugifyId,
   validateCamera,
   subPathNameFor,

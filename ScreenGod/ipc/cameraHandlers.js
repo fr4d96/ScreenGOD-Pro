@@ -122,10 +122,10 @@ function safeResult(result, fallbackError) {
 
 // The credential-free camera list. Straight from the Phase C3 store, which
 // already strips the ciphertext and reports `hasPassword: true|false` instead.
-function getCameras(cameraService) {
+function getCameras(cameraService, room) {
   if (!cameraService) return [];
   try {
-    return cameraService.getCameras();
+    return cameraService.getCameras(room);
   } catch (error) {
     console.error(`${LOG_PREFIX} Could not list cameras:`, error.message);
     return [];
@@ -184,11 +184,11 @@ function getCameraStatus(cameraService) {
 // MediaMTX directly.
 //
 // Returns null when there is no such camera.
-function getStreamInfo(cameraService, id) {
+function getStreamInfo(cameraService, room, id) {
   const cameraId = typeof id === "string" ? id.trim().toLowerCase() : "";
   if (!cameraId) return null;
 
-  const camera = getCameras(cameraService).find((entry) => entry.id === cameraId);
+  const camera = getCameras(cameraService, room).find((entry) => entry.id === cameraId);
   if (!camera) return null;
 
   const subPathName = subPathNameFor(camera.id);
@@ -215,20 +215,20 @@ function getStreamInfo(cameraService, id) {
 // KEEP_EXISTING_PASSWORD (or omit the field) on an edit to leave the stored
 // password alone; that is the sentinel Phase C6's form uses for an untouched
 // password field.
-async function saveCamera(cameraService, camera) {
+async function saveCamera(cameraService, room, camera) {
   if (!cameraService) return { ok: false, errors: ["The camera service is not available."] };
   try {
-    return safeResult(await cameraService.saveCamera(camera), "The camera could not be saved.");
+    return safeResult(await cameraService.saveCamera(room, camera), "The camera could not be saved.");
   } catch (error) {
     console.error(`${LOG_PREFIX} Could not save camera:`, error.message);
     return { ok: false, errors: [safeMessage(error.message, "The camera could not be saved.")] };
   }
 }
 
-async function deleteCamera(cameraService, id) {
+async function deleteCamera(cameraService, room, id) {
   if (!cameraService) return { ok: false, errors: ["The camera service is not available."] };
   try {
-    return safeResult(await cameraService.deleteCamera(id), "The camera could not be deleted.");
+    return safeResult(await cameraService.deleteCamera(room, id), "The camera could not be deleted.");
   } catch (error) {
     console.error(`${LOG_PREFIX} Could not delete camera:`, error.message);
     return { ok: false, errors: [safeMessage(error.message, "The camera could not be deleted.")] };
@@ -287,12 +287,12 @@ const TEST_RESULTS = {
   failed: "Connection failed",
 };
 
-async function testCamera(cameraService, input) {
+async function testCamera(cameraService, room, input) {
   if (!cameraService) {
     return { ok: false, code: "service-unavailable", message: TEST_RESULTS.serviceUnavailable };
   }
 
-  const prepared = prepareTestTarget(cameraService, input);
+  const prepared = prepareTestTarget(cameraService, room, input);
   if (!prepared.ok) return { ok: false, code: prepared.code, message: prepared.message };
 
   const { host, port, username, password, streamPath } = prepared.target;
@@ -313,9 +313,11 @@ async function testCamera(cameraService, input) {
 //   * the stored, encrypted one, reached through the store's single decryption
 //     point (buildMediaMtxPaths) when the caller sends the "unchanged"
 //     sentinel or no password at all for an existing camera
-function prepareTestTarget(cameraService, input) {
+function prepareTestTarget(cameraService, room, input) {
   const record = input && typeof input === "object" ? input : {};
-  const store = cameraService.configStore;
+  // The room's own store: testing a camera that belongs to a room this machine
+  // does not stream must still reach that room's records and credentials.
+  const store = cameraService.storeFor(room);
 
   const storedId = typeof record.id === "string" ? record.id.trim().toLowerCase() : "";
   const stored = storedId ? store.getCamera(storedId) : null;
@@ -440,7 +442,6 @@ function toPlainRecord(stored) {
     subStreamPath: stored.subStreamPath,
     mainStreamPath: stored.mainStreamPath,
     transport: stored.transport,
-    roomId: stored.roomId,
   };
 }
 
@@ -659,12 +660,17 @@ function classifySocketError(error) {
 // testCamera uses) and hands both to the transport. Nothing it returns carries
 // a password, a ciphertext or a credentialed URL, which is the rule preload.js
 // documents for the whole camera bridge.
-async function ptzCommand(cameraService, id, action) {
+async function ptzCommand(cameraService, room, id, action) {
   if (!foscamPtz.isKnownAction(action)) {
     return { ok: false, error: "Unknown camera control command." };
   }
 
-  const store = cameraService && cameraService.configStore;
+  let store;
+  try {
+    store = cameraService && cameraService.storeFor(room);
+  } catch {
+    store = null;
+  }
   if (!store) return { ok: false, error: "The camera service is not running." };
 
   let camera;
@@ -696,19 +702,13 @@ function asStringId(value) {
   return typeof value === "string" ? value : String(value == null ? "" : value);
 }
 
-function register(ipcMain, { getCameraService }) {
-  ipcMain.handle("get-cameras", () => getCameras(getCameraService()));
-  ipcMain.handle("get-camera-status", () => getCameraStatus(getCameraService()));
-  ipcMain.handle("get-camera-stream-info", (event, id) => getStreamInfo(getCameraService(), id));
-  ipcMain.handle("save-camera", (event, camera) => saveCamera(getCameraService(), camera));
-  ipcMain.handle("delete-camera", (event, id) => deleteCamera(getCameraService(), id));
-  ipcMain.handle("test-camera", (event, camera) => testCamera(getCameraService(), camera));
-  ipcMain.handle("restart-camera-service", () => restartService(getCameraService()));
-  ipcMain.handle("camera-ptz", (event, id, action) => ptzCommand(getCameraService(), id, action));
-}
+// There is deliberately no register(ipcMain, ...) here any more. PLAN.md Phase 3
+// retired the Electron IPC path along with preload.js, so the eight camera
+// channels are registered in exactly one place: buildInvokeHandlers() in
+// server/localServer.js, behind the ACCESS_TOKEN gate. A second registration
+// site would be a way to reach camera administration without that gate.
 
 module.exports = {
-  register,
   getCameras,
   getCameraStatus,
   getStreamInfo,

@@ -71,7 +71,15 @@ class CameraService {
   // `userDataPath`, `appRootPath`, `resourcesPath`, `packaged` and
   // `safeStorage` are passed in rather than read from Electron here, so the
   // camera modules stay testable and free of an Electron import.
-  constructor({ userDataPath, appRootPath, resourcesPath, packaged, safeStorage = null }) {
+  constructor({
+    userDataPath,
+    appRootPath,
+    resourcesPath,
+    packaged,
+    safeStorage = null,
+    getActiveRoom = null,
+    listRooms = null,
+  }) {
     this.userDataPath = userDataPath;
     this.appRootPath = appRootPath;
     this.resourcesPath = resourcesPath;
@@ -88,9 +96,20 @@ class CameraService {
     this.startPromise = null;
     this.exitHooksInstalled = false;
 
-    // Phase C3: the persistent camera configuration. safeStorage is handed
-    // straight through - the store is the only thing that touches it.
-    this.configStore = new CameraConfigStore({ userDataPath, safeStorage });
+    // Cameras belong to a room, so there is one store per room rather than one
+    // per machine. Lazily created and cached by room id.
+    //
+    // MediaMTX only ever streams the ACTIVE room's cameras: the venue runs one
+    // console per escape room, so a machine drives one room and its four
+    // cameras. The other rooms' stores exist only so their cameras can be
+    // ADMINISTERED from here (the Rooms admin page acts on rooms whose video
+    // this machine never carries). That is also why there is no room-switch
+    // start/stop: a fixed install does not switch. Changing ACTIVE_ROOM takes
+    // effect on the next reload, which is the honest scope of the decision.
+    this.safeStorage = safeStorage;
+    this.getActiveRoom = getActiveRoom;
+    this.listRooms = listRooms;
+    this.storesByRoomId = new Map();
 
     // Generated MediaMTX path definitions. This is the ONLY place in the
     // service a credentialed RTSP URL exists, and it exists only long enough to
@@ -167,7 +186,16 @@ class CameraService {
     // 2. Load the camera store (migrating the Phase C2 `.env` camera on first
     //    run) and turn it into MediaMTX paths, then generate the config under
     //    userData - never into the app directory.
-    this._loadCameras({ migrate: true });
+    // Cameras resolve through the active room now, so this can throw where it
+    // previously could not (no room registry, or no rooms yet). start() is
+    // documented as never throwing - main.js awaits it during whenReady - so a
+    // room failure has to become a reported service state, not a rejection.
+    try {
+      this._loadCameras({ migrate: true });
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Could not resolve the active room's cameras: ${error.message}`);
+      return this._fail("unavailable", `Could not resolve the active room's cameras: ${error.message}`);
+    }
 
     try {
       mediamtxConfig.ensureMediaMtxDir(this.userDataPath);
@@ -236,7 +264,12 @@ class CameraService {
     this._stopPathMonitor();
 
     // Regenerate the config first so a restart always picks up current settings.
-    this._loadCameras();
+    try {
+      this._loadCameras();
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Could not resolve the active room's cameras:`, error.message);
+      return this._fail("unavailable", `Could not resolve the active room's cameras: ${error.message}`);
+    }
     try {
       this.configPath = mediamtxConfig.writeConfig(this.userDataPath, { paths: this.cameraPaths });
       this.lastConfigWriteAt = Date.now();
@@ -259,6 +292,40 @@ class CameraService {
     return !!this.process && this.process.isRunning();
   }
 
+  // The store for one room, created on first use. Throws rather than guessing
+  // if there is no room - a camera with no room has nowhere to live.
+  storeFor(room) {
+    if (!room) throw new Error("A room is required to read or change cameras.");
+    let store = this.storesByRoomId.get(room.id);
+    if (!store) {
+      store = new CameraConfigStore({
+        userDataPath: this.userDataPath,
+        safeStorage: this.safeStorage,
+        room,
+      });
+      this.storesByRoomId.set(room.id, store);
+    }
+    return store;
+  }
+
+  // The room whose cameras this machine actually streams.
+  activeRoom() {
+    const room = this.getActiveRoom ? this.getActiveRoom() : null;
+    if (!room) throw new Error("No active room - cameras cannot be resolved.");
+    return room;
+  }
+
+  get configStore() {
+    return this.storeFor(this.activeRoom());
+  }
+
+  // True when `room` is the one MediaMTX is streaming, so a change to it has to
+  // reach the running process rather than only the disk.
+  _isActiveRoom(room) {
+    const active = this.getActiveRoom ? this.getActiveRoom() : null;
+    return !!(active && room && active.id === room.id);
+  }
+
   getStatus() {
     return {
       state: this.state,
@@ -267,7 +334,11 @@ class CameraService {
       version: this.binary && this.binary.ok ? this.binary.version : null,
       binaryPath: this.binary ? this.binary.binaryPath || null : null,
       configPath: this.configPath,
-      storePath: this.configStore.storePath,
+      // Resolved lazily via the active room, so status stays reportable
+      // even before a room is available (during early startup, say).
+      storePath: this._activeStorePathOrNull(),
+      credentialsPath: cameraConfigStore.getCredentialsPath(this.userDataPath),
+      roomId: this.getActiveRoom && this.getActiveRoom() ? this.getActiveRoom().id : null,
       controlApi: mediamtxConfig.CONTROL_API_BASE,
       lastError: this.lastError,
       // Credential-free by construction: `this.cameras` comes from
@@ -280,9 +351,19 @@ class CameraService {
     };
   }
 
-  // Safe (credential-free) camera list - what Phase C4's IPC layer will expose.
-  getCameras() {
-    return this.configStore.listCameras();
+  _activeStorePathOrNull() {
+    try {
+      return this.configStore.storePath;
+    } catch {
+      return null;
+    }
+  }
+
+  // Safe (credential-free) camera list for one room. Administering a room this
+  // machine does not stream is legitimate, so this takes the room rather than
+  // assuming the active one.
+  getCameras(room) {
+    return this.storeFor(room).listCameras();
   }
 
   // ---- camera configuration (Phase C3) ------------------------------------
@@ -294,6 +375,17 @@ class CameraService {
   // for logging and status.
   _loadCameras({ migrate = false } = {}) {
     const previousStates = this.pathStates;
+
+    if (migrate) {
+      // Before anything reads a room's cameras, fold a pre-split venue-wide
+      // store into the new layout. Runs once: it renames the old file aside.
+      cameraConfigStore.migrateLegacyStore({
+        userDataPath: this.userDataPath,
+        safeStorage: this.safeStorage,
+        rooms: this.listRooms ? this.listRooms() : [],
+        fallbackRoom: this.getActiveRoom ? this.getActiveRoom() : null,
+      });
+    }
 
     this.configStore.load();
 
@@ -369,7 +461,14 @@ class CameraService {
     const pidBefore = this.process ? this.process.getPid() : null;
 
     console.log(`${LOG_PREFIX} Applying ${reason}...`);
-    this._loadCameras();
+    try {
+      this._loadCameras();
+    } catch (error) {
+      const message = `Could not resolve the active room's cameras: ${error.message}`;
+      console.error(`${LOG_PREFIX} ${message}`);
+      this.lastError = message;
+      return { ok: false, hotReloaded: false, restarted: false, pidBefore, pidAfter: pidBefore, error: message };
+    }
 
     try {
       await this._writeConfigSpaced();
@@ -503,32 +602,38 @@ class CameraService {
   // Creates a camera (no `id`) or edits one (`id` present). Pass
   // `password: KEEP_EXISTING_PASSWORD` (or omit it) on an edit to keep the
   // stored password.
-  async saveCamera(input) {
+  // Every mutation names its room. A change to a room this machine does not
+  // stream is written to disk and stops there - there is nothing running to
+  // reload, and reloading the ACTIVE room because a different room changed
+  // would restart video for no reason.
+  async _afterChange(room, reason, result) {
+    if (!this._isActiveRoom(room)) return { ...result, reload: null };
+    this._suppressStoreWatch();
+    const reload = await this.reloadCameras(reason);
+    return { ...result, reload };
+  }
+
+  async saveCamera(room, input) {
+    const store = this.storeFor(room);
     const id = input && input.id;
-    const result = id ? this.configStore.updateCamera(id, input) : this.configStore.addCamera(input);
+    const result = id ? store.updateCamera(id, input) : store.addCamera(input);
     if (!result.ok) return result;
 
-    this._suppressStoreWatch();
-    const reload = await this.reloadCameras(`camera "${result.camera.name}" save`);
-    return { ...result, reload };
+    return this._afterChange(room, `camera "${result.camera.name}" save`, result);
   }
 
-  async deleteCamera(id) {
-    const result = this.configStore.deleteCamera(id);
+  async deleteCamera(room, id) {
+    const result = this.storeFor(room).deleteCamera(id);
     if (!result.ok) return result;
 
-    this._suppressStoreWatch();
-    const reload = await this.reloadCameras(`camera "${id}" removal`);
-    return { ...result, reload };
+    return this._afterChange(room, `camera "${id}" removal`, result);
   }
 
-  async setCameraEnabled(id, enabled) {
-    const result = this.configStore.setCameraEnabled(id, enabled);
+  async setCameraEnabled(room, id, enabled) {
+    const result = this.storeFor(room).setCameraEnabled(id, enabled);
     if (!result.ok) return result;
 
-    this._suppressStoreWatch();
-    const reload = await this.reloadCameras(`camera "${id}" ${enabled ? "enable" : "disable"}`);
-    return { ...result, reload };
+    return this._afterChange(room, `camera "${id}" ${enabled ? "enable" : "disable"}`, result);
   }
 
   // ---- camera store watching ----------------------------------------------
@@ -542,11 +647,17 @@ class CameraService {
   _startStoreWatcher() {
     this._stopStoreWatcher();
 
-    const storeDir = cameraConfigStore.getStoreDir(this.userDataPath);
+    // The identity file lives in the active room's folder now, so that is what
+    // is watched. Credentials are deliberately NOT watched: they only ever
+    // change through this service, and a secrets file is not something to
+    // re-read on every filesystem event.
+    let storeDir;
     try {
+      storeDir = this.activeRoom().folderPath;
       fs.mkdirSync(storeDir, { recursive: true });
     } catch {
-      /* the store simply won't be watched */
+      /* no active room yet, or unwritable - the store simply won't be watched */
+      return;
     }
 
     try {
