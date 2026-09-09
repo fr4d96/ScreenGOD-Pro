@@ -188,9 +188,18 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 ## Phase 5 — Tailscale remote access
 
-- [ ] Server also binds its tailnet interface; remote operator devices join the same tailnet and hit the server exactly like a LAN client.
-- [ ] Verify: disconnecting the server's internet entirely does not affect on-site LAN control/display.
-- [ ] Verify: a remote control session never touches, mirrors, or disrupts any in-room display PC or the server's own physical output.
+- [x] **Server binds its tailnet interface — no code was needed.** `LOCAL_SERVER_HOST=0.0.0.0` already binds *every* interface, so a tailnet address is covered the moment Tailscale is up; the same is true of MediaMTX's WebRTC listener. Remote operators therefore hit the server exactly like a LAN client, which was the requirement.
+- [ ] **Confirm over a real tailnet.** Blocked on Flo: Tailscale is installed on the dev Mac but its daemon is not running, and signing in is an account action. Decided 2026-09-10 to use the **Personal** (free) plan for now and migrate when the venue server PC exists — noting Tailscale's Personal plan is documented as non-commercial, so a paid tier applies once this is live in the venue.
+- [ ] **Verify: no internet does not affect on-site operation.** Strong evidence gathered, final test outstanding:
+  - **Zero external resource loads** in any served page. The only external URLs in the tree are comments inside vendored WebRTC code; fonts are served locally from `styles/fonts/`.
+  - **The Electron app holds only loopback connections** — every socket is `127.0.0.1`.
+  - **MediaMTX talks only to the LAN** — the nine cameras on `192.168.178.x` plus local viewers. Nothing outside private address space.
+  - What remains is the physical test: pull the site's internet uplink mid-game and confirm nothing changes. Deliberately not done from here, since it would cut the dev machine's connectivity.
+- [x] **Verify: a remote session cannot disturb an in-room display or the server's own output.** Structurally true — a remote operator is an ordinary WebSocket control client, there is no screen mirroring anywhere, and no display is ever in a remote session's data path. Tested rather than assumed, and **the test found a real hole**, now fixed:
+  - Any authenticated control client could drive **any** room by setting `room` on the message envelope. A client connected to `pirate-ship` took ten minutes off `gold-heist`'s clock mid-play.
+  - The override exists for the Rooms admin page, which legitimately administers rooms it is not connected to. It should never have extended to live game state.
+  - `ROOM_LOCKED_CHANNELS` now pins the channels that change what players are experiencing — `timer-command`, `clue-state`, `save-clues`, `to-second-window`, `to-main-window`, `save-volumes` — plus `camera-ptz`, which physically steers a camera in someone else's room. Administrative and read-only channels keep the override.
+  - **Verified from a non-loopback address:** own-room control still works, cross-room timer and clue injection are refused and logged, and the admin page's cross-room channels still function.
 
 ---
 

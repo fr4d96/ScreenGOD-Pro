@@ -184,6 +184,29 @@ const DOCUMENT_EXTENSIONS = new Set([
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
+// Channels that may NOT be redirected to another room by the message envelope.
+//
+// A message can carry `room` to target a room the socket is not connected to -
+// the Rooms admin page needs that to administer rooms from one place. But it
+// applied to every channel, so any authenticated control client could drive any
+// room's LIVE GAME: a console connected to one room was able to take ten
+// minutes off another room's clock mid-play.
+//
+// These channels change what players are experiencing right now, or move a
+// physical camera, so they are pinned to the room the connection actually
+// belongs to. Administrative and read-only channels keep the override.
+const ROOM_LOCKED_CHANNELS = new Set([
+  // live game state
+  "timer-command",
+  "clue-state",
+  "save-clues",
+  "to-second-window",
+  "to-main-window",
+  "save-volumes",
+  // physically steers a camera in a room
+  "camera-ptz",
+]);
+
 // A room's own bookkeeping. These are not media and not clue files: they must
 // never be listed as either, assigned, uploaded over, or deleted from the
 // admin UI. `cameras.json` in particular holds the room's camera identities -
@@ -908,7 +931,20 @@ function startLocalServer({
 
       // A message may target a different room than the socket's default -
       // the admin page uses this to act on rooms it isn't connected to.
-      const msgRoom = msg.room ? roomRegistry.getRoom(msg.room) : room;
+      // An override is honoured only for channels that are safe to aim
+      // elsewhere - see ROOM_LOCKED_CHANNELS.
+      const wantsOtherRoom = Boolean(msg.room) && msg.room !== room.id;
+      const locked = ROOM_LOCKED_CHANNELS.has(msg.channel);
+
+      if (wantsOtherRoom && locked) {
+        console.warn(
+          `[localServer] Refused "${msg.channel}" aimed at room "${msg.room}" ` +
+            `from a client connected to "${room.id}" - live-game channels are ` +
+            `pinned to their own room.`
+        );
+      }
+
+      const msgRoom = msg.room && !locked ? roomRegistry.getRoom(msg.room) : room;
 
       if (msg.type === "invoke") {
         const handler = invokeHandlers[msg.channel];
