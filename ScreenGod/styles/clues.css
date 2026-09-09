@@ -212,3 +212,48 @@
   background-color: #40916c;
   cursor: pointer;
 }
+
+/* "Clues were changed on another console." Pinned bottom-centre, above the
+   board but clear of the clue grid, and never auto-dismissed: the operator
+   decides, because reloading can discard their own unsaved edits. */
+.clues-changed-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483646;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, 90vw);
+  padding: 10px 16px;
+  border-radius: 6px;
+  background: #3b3320;
+  color: #f0dfa8;
+  border: 1px solid #7a6a34;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  font: 14px Arial, Helvetica, sans-serif;
+}
+
+.clues-changed-bar button {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 3px;
+  color: white;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.clues-changed-reload {
+  background-color: #2d6a4f;
+}
+.clues-changed-reload:hover {
+  background-color: #40916c;
+}
+
+.clues-changed-dismiss {
+  background-color: #555;
+}
+.clues-changed-dismiss:hover {
+  background-color: #6b6b6b;
+}

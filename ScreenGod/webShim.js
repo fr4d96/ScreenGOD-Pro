@@ -14,13 +14,23 @@
 // Builds a URL for a room-folder-relative path. `dataFolderBase` is whatever
 // getDataFolderPath() resolved to - now always "/media/<roomId>". The file://
 // branch is a leftover from the Electron-IPC era and no longer reachable.
+// Each path SEGMENT is percent-encoded, mirroring server/mediaUrl.js. A clue
+// image named "clue #3.png" otherwise produced a URL the browser cut at the
+// "#" - the part after it is a fragment and never leaves the browser - so the
+// image silently 404'd. `dataFolderBase` arrives already encoded from the
+// server, so only the relative path is encoded here.
 window.mediaUrl = function (dataFolderBase, relativePath) {
   if (!relativePath) return "";
-  const normalizedRel = String(relativePath).replace(/\\/g, "/");
+  const encodedRel = String(relativePath)
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/");
   if (dataFolderBase && String(dataFolderBase).startsWith("/")) {
-    return `${dataFolderBase}/${normalizedRel}`;
+    return `${dataFolderBase}/${encodedRel}`;
   }
-  return `file://${String(dataFolderBase).replace(/\\/g, "/")}/${normalizedRel}`;
+  return `file://${String(dataFolderBase).replace(/\\/g, "/")}/${encodedRel}`;
 };
 
 (function () {
@@ -309,6 +319,9 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     readClues: () => invoke("get-clues"),
     onSaveClues: (callback) => on("save-clues-request", callback),
     onClueSaved: (callback) => on("clues-saved", callback),
+    // Another console saved the clue file. Carries no clues - see the server's
+    // save-clues handler for why it is a notice rather than the new board.
+    onCluesChanged: (callback) => on("clues-changed", callback),
     getDataFolderPath: () => invoke("get-data-folder-path"),
     getThumbnailPath: (fullImagePath) => invoke("get-thumbnail-path", fullImagePath),
   };

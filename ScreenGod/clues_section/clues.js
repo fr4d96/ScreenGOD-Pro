@@ -96,6 +96,49 @@ window.clueAPI.onClueSaved((result) => {
   }
 });
 
+// Another console saved the clue file. The board on screen here is now stale,
+// but this page may hold unsaved edits of its own - so it ASKS rather than
+// reloading underneath the operator. Mid-game, an unexpected board redraw is
+// worse than a slightly out-of-date one.
+//
+// An in-page bar, not confirm(): native dialogs are suppressed in embedded and
+// kiosk contexts, which is exactly where these pages run, and a swallowed
+// confirm() returns false silently - the operator would never see the prompt
+// and we would never know.
+window.clueAPI.onCluesChanged(() => {
+  let bar = document.getElementById("clues-changed-bar");
+  if (bar) return; // already asking - a second save does not stack a second bar
+
+  bar = document.createElement("div");
+  bar.id = "clues-changed-bar";
+  bar.className = "clues-changed-bar";
+
+  const text = document.createElement("span");
+  text.textContent = "Clues were changed on another console.";
+  bar.appendChild(text);
+
+  const reload = document.createElement("button");
+  reload.type = "button";
+  reload.className = "clues-changed-reload";
+  reload.textContent = "Reload clues";
+  reload.addEventListener("click", async () => {
+    bar.remove();
+    await loadClues();
+    renderClueSection();
+  });
+  bar.appendChild(reload);
+
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "clues-changed-dismiss";
+  dismiss.textContent = "Keep mine";
+  dismiss.title = "Keep the board as it is here. Saving will overwrite the other console's changes.";
+  dismiss.addEventListener("click", () => bar.remove());
+  bar.appendChild(dismiss);
+
+  document.body.appendChild(bar);
+});
+
 window.electronAPI.onLoadFileAfterReload(async () => {
   console.log("I can see this in the console");
   await loadClues(); //this is loading

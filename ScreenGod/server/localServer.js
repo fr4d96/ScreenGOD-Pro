@@ -10,6 +10,7 @@ const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
+const { mediaUrl } = require("./mediaUrl.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
@@ -131,8 +132,7 @@ function mediaUrlToAbsolute(mediaUrl, room) {
 }
 
 function absoluteToMediaUrl(absolutePath, room) {
-  const rel = path.relative(room.folderPath, absolutePath).replace(/\\/g, "/");
-  return `/media/${room.id}/${rel}`;
+  return mediaUrl(room, path.relative(room.folderPath, absolutePath));
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +402,7 @@ function handleUpload(req, res, urlPath) {
     sendJson(res, 200, {
       success: true,
       fileName: targetName,
-      url: `/media/${room.id}/${urlFolder}${encodeURIComponent(targetName)}`,
+      url: mediaUrl(room, `${urlFolder}${targetName}`),
       size: received,
     });
   });
@@ -544,7 +544,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
 
     "load-config": async (room) =>
       mediaHandlers.resolveMediaConfig(
-        (relativePath) => `/media/${room.id}/${relativePath.replace(/\\/g, "/")}`,
+        (relativePath) => mediaUrl(room, relativePath),
         room
       ),
 
@@ -841,6 +841,12 @@ function buildEventHandlers() {
       try {
         const fileName = ctx.room.saveClues(collection);
         ctx.reply("clues-saved", { ok: true, message: `Clues saved to ${fileName}`, fileName });
+
+        // Tell the OTHER consoles the board on disk has moved on. Deliberately
+        // a notice, not the new clues: a console with unsaved edits of its own
+        // must not have them overwritten by someone else's save, so it asks
+        // rather than reloading. The saver is excluded - it has the new board.
+        displayHub.toControlExcept("clues-changed", { fileName }, ctx.room, ctx.ws);
       } catch (err) {
         console.error(`[room:${ctx.room.id}] Saving clues failed:`, err);
         ctx.reply("clues-saved", { ok: false, message: `Could not save clues: ${err.message}` });
@@ -1018,6 +1024,7 @@ function startLocalServer({
         }
         handler(msg.data, {
           room: msgRoom,
+          ws,
           reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data),
         });
       }
