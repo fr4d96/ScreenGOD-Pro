@@ -100,8 +100,10 @@
   // -------------------------------------------------------------------------
 
   class CameraStream {
-    constructor({ url, video, label, onState }) {
+    constructor({ url, auth, video, label, onState }) {
       this.url = url;
+      // MediaMTX credentials, when camera streams are network-exposed.
+      this.auth = auth || null;
       this.video = video;
       this.label = label || "camera";
       this.onState = typeof onState === "function" ? onState : function () {};
@@ -157,6 +159,11 @@
       try {
         this.reader = new window.MediaMTXWebRTCReader({
           url: this.url,
+          // Present only when camera streams are exposed to the network, in
+          // which case MediaMTX requires HTTP Basic and every session is
+          // otherwise rejected with "failed to authenticate". The reader turns
+          // these into the Authorization header itself.
+          ...(this.auth ? { user: this.auth.user, pass: this.auth.pass } : {}),
           onTrack: fenced((event) => this.handleTrack(event)),
           onError: fenced((error) => this.fail(error)),
         });
@@ -475,6 +482,7 @@
 
     tile.stream = new CameraStream({
       url: enabled ? resolveWhepUrl(streamInfo.subWhepUrl, streamInfo) : null,
+      auth: enabled && streamInfo ? streamInfo.streamAuth : null,
       video,
       label: camera.id,
       onState: () => renderTileState(tile),
@@ -581,6 +589,7 @@
 
     const stream = new CameraStream({
       url,
+      auth: streamInfo.streamAuth,
       video: view.els.expandedVideo,
       label: `${camera.id}:expanded`,
       onState: () => renderExpandedState(),

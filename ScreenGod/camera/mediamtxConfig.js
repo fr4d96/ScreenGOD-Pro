@@ -100,6 +100,19 @@ function authBlock() {
   ].join("\n");
 }
 
+// The credentials a viewing client needs to authenticate to MediaMTX.
+//
+// Handing these to the renderer is deliberate. The client has already proven
+// itself to ScreenGod (server/auth.js), and these grant nothing beyond WATCHING
+// streams that client is entitled to watch anyway - the LAN user has `read`
+// permission only. They are returned only when LAN exposure is actually on:
+// with loopback-only there is no auth to satisfy.
+function streamCredentials() {
+  if (!streamAccess.lanExposed) return null;
+  if (!streamAccess.user || !streamAccess.pass) return null;
+  return { user: streamAccess.user, pass: streamAccess.pass };
+}
+
 function requireStreamAuth() {
   if (!streamAccess.lanExposed) return;
   if (streamAccess.user && streamAccess.pass) return;
@@ -323,6 +336,7 @@ module.exports = {
   ENDPOINTS,
   configureStreamAccess,
   requireStreamAuth,
+  streamCredentials,
   CONTROL_API_BASE,
   CONTROL_API_PATHS_LIST,
   CONTROL_API_CONFIG_PATHS_LIST,

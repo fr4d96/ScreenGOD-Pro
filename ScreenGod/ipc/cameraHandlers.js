@@ -223,6 +223,11 @@ function getStreamInfo(cameraService, room, id) {
     subPathName,
     mainPathName,
     webrtcPort: mediamtxConfig.ENDPOINTS.webrtcPort,
+    // Null unless camera streams are exposed to the network. MediaMTX 1.20.1
+    // accepts these as HTTP Basic only - query parameters are rejected - and
+    // the vendored WHEP reader already builds the Authorization header from
+    // them.
+    streamAuth: mediamtxConfig.streamCredentials(),
     subWhepUrl: `${base}/${subPathName}/whep`,
     mainWhepUrl: mainPathName ? `${base}/${mainPathName}/whep` : null,
   };
