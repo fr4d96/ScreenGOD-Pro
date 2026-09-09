@@ -10,7 +10,7 @@
     "check:vendor": "node scripts/check-vendor.js",
     "prebuild": "npm run check:vendor",
     "build": "electron-builder",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test \"**/*.test.js\""
   },
   "build": {
     "appId": "tristan.screen.human",
