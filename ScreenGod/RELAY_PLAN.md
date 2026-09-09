@@ -53,8 +53,8 @@ That distinction does two separate jobs, and they should not be confused:
 
 **For safety, it is not a door.** No human passes through a cabinet, so it
 carries no egress or Building Code weight and the gate at the foot of this file
-does not apply to it. Still true that no egress door has been identified on any
-of the three boards.
+does not apply to it. But it is no longer true that the venue has no egress
+doors on these boards - see below. Piano Door is simply not one of them.
 
 **For behaviour, it is not a prop either.** This is the part that matters to
 the code. Every other channel seen so far is momentary - fire it, something
@@ -392,13 +392,90 @@ cannot reach a board is not the night to also discover the fallback was
 uninstalled. Retiring a program from a workflow and deleting it are different
 decisions.
 
-### R9 - Doors, if any ever appear
+### R9 - Doors people walk through. ON THE CRITICAL PATH
 
-No egress door has been identified at this venue. Piano Door is a cabinet
-maglock - a lock, but not a door a person passes through.
+**Confirmed by Fred, 2026-09-10: some of the maglocks on these boards hold
+doors that people walk through.** Earlier entries in this file said otherwise.
+They were wrong, and everything they implied is withdrawn.
 
-If one does turn up, it leaves this plan and enters the safety gate below. It
-does not get driven because the code happens to be capable of driving it.
+This is not an optional late phase any more, and the reason is R8. If a GM
+currently opens the LonHand app to unlock an exit door - at the end of a game,
+or when a team needs out early - then ScreenGod cannot replace that app until
+ScreenGod can unlock that door. **R9 blocks R8.**
+
+#### What the hardware already gets right
+
+Energise-to-lock, observed on the vendor app's toggle: the relay is ON to hold
+the door shut, OFF to release it. So loss of power to the board **unlocks**. A
+tripped breaker, an unplugged board or a dead PSU all open the door. That is
+the correct direction, and it is the single most important property here.
+
+#### What software cannot fix, and must not pretend to
+
+The boards latch. A ScreenGod crash, a frozen PC or a network drop leaves every
+door exactly as it was - which is to say, **locked**. Software failure does not
+release anything.
+
+So the thing that actually keeps people safe is not in this repository. It is
+the physical release on each door - push-bar, break-glass, or mechanical
+override - that bypasses the PC, the board and the network entirely. The code
+below is a convenience on top of that, and is to be built as if it will fail,
+because one day it will.
+
+Three rules carried over unchanged, and they gate the code:
+
+  1. **Software is never the only way out.** Every locked door needs a physical
+     release that bypasses all of this.
+  2. **Maglocks fail open.** Loss of power equals unlocked. Already true here -
+     confirm it per door rather than assuming it generalises.
+  3. **Never display door state you cannot read.** The protocol is write-only.
+     The UI says UNLOCK SENT. It does not say OPEN, and no colour stands in for
+     a fact, until a reed switch exists to sense it.
+
+#### What has to happen, in order
+
+1. **Identify them.** Which channels, on which boards, are doors a person
+   passes through? The bench sweep (R2) plus a walk of each room. Until a
+   channel is known to be a door it must not be configured as a prop by
+   default - an unknown channel is unknown, not safe.
+2. **Fill in the door register below.** Every row, every column.
+3. **Run the power-cut drill.** Cut power to the board mid-game and confirm
+   every door opens. Test the failure, not the success.
+4. **Then, and only then, sign off** the channel - `signedOff: true` - which is
+   what `canFire()` is waiting for. Until that flag is set the store refuses
+   the channel and no amount of correct-looking configuration gets past it.
+
+This ordering is the whole point of the gate. It is not paperwork: it exists so
+that the first time software unlocks a door, somebody has already proved what
+happens when the software is not there.
+
+#### Door register
+
+Nothing in ScreenGod may drive a door until its row is complete. Confirm with
+your building consent authority - in New Zealand this is a Building Code matter
+(means of escape) with FENZ involvement. Nothing here is legal advice.
+
+| # | Room | Door | Board | Ch | NO/NC | Power-loss state | Physical release | Release location | Release tested | Reed fitted | Signage | Signed off |
+|---:|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | | | | | | | | | | | | |
+| 2 | | | | | | | | | | | | |
+| 3 | | | | | | | | | | | | |
+| 4 | | | | | | | | | | | | |
+| 5 | | | | | | | | | | | | |
+
+**Every row's power-loss state must read `unlocked`.** Any other value is a
+wiring defect to be fixed in the wiring, never worked around in software.
+
+#### Failure drills
+
+Performed, not reasoned about. Repeat after any significant change.
+
+| Drill | Expected | Date | By | Result |
+|---|---|---|---|---|
+| Cut power to the board mid-game | **Every door opens** | | | |
+| Kill ScreenGod mid-game | Doors stay as they were; physical release still works | | | |
+| Unplug the board's network mid-game | Same | | | |
+| Physical release on each door, from inside | Door opens with no power and no PC | | | |
 
 ## Safety gate
 

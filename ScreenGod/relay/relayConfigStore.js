@@ -66,7 +66,6 @@ const DEFAULT_PORT = 8899;
 //        Has a restingState; the service re-asserts it at game start.
 // door  - an egress door a person passes through. Gated by canFire().
 const CHANNEL_KINDS = ["prop", "lock", "door"];
-const DEFAULT_KIND = "prop";
 
 const RESTING_STATES = ["on", "off"];
 
@@ -192,8 +191,20 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
     errors.push(`Channel number must be a whole number between ${RELAY_MIN_CHANNEL} and ${RELAY_MAX_CHANNEL}.`);
   }
 
-  const kind = (asString(record.kind) || DEFAULT_KIND).toLowerCase();
-  if (!CHANNEL_KINDS.includes(kind)) {
+  // Deliberately REQUIRED, with no default.
+  //
+  // It defaulted to "prop" while this venue was believed to have no doors. It
+  // has doors (RELAY_PLAN.md R9), and a default of "prop" means a door channel
+  // added without a kind silently becomes something that fires freely - which
+  // is precisely what canFire()'s gate exists to prevent. An unknown channel is
+  // unknown, not safe. The "door.*" naming rule below catches a well-named
+  // door; this catches the badly-named one.
+  const kind = asString(record.kind).toLowerCase();
+  if (!kind) {
+    errors.push(
+      `Channel kind is required for "${finalId}": "prop" (momentary), "lock" (held, e.g. a cabinet maglock) or "door" (a person walks through it).`,
+    );
+  } else if (!CHANNEL_KINDS.includes(kind)) {
     errors.push(`Channel kind must be one of: ${CHANNEL_KINDS.join(", ")}.`);
   }
 
