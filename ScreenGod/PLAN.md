@@ -393,3 +393,34 @@ Ambient music and sound effects now play on the display, following the pattern *
 - **A real bug found by verifying rather than assuming:** the control panel's embedded preview is also a display page, so it received `audio-control` too - it un-muted itself on a mute toggle and echoed `audio-state {muted:false}`, overwriting the real room's state on every control panel. A preview is a mirror: it now never reports state, and is re-muted after every command whatever the command said. Anything added to the display page from here on must ask "what does the preview copy of this do?".
 - `displayHub.sendMediaToLocalControl`/`toLocalControl` still exist but are now used only for `save-clues-request` (the native Save menu item, which lives on the server PC). The `local=1` flag introduced in Phase 3 is no longer carrying the audio decision - it is worth keeping, but its original justification is gone.
 - Autoplay: the display starts audio only on an explicit command, so browser autoplay policy is not in the way. On a kiosk Pi, launch Chromium with `--autoplay-policy=no-user-gesture-required` anyway, because the intro **video** does autoplay.
+
+### 2026-09-09/10 — Claude Code sessions (camera integration meets multi-room; first real deployment)
+
+Work happened on `integrate/multi-room-camera`, which is `main`'s camera work with all of Phases 2-4 merged into it. **The rest of the multi-room work belongs on that branch, not `multi-room-web-cutover`** - see MERGE_PLAN_MULTIROOM_CAMERA.md.
+
+**The deployment was confirmed with Flo, and it reversed an assumption the camera work was built on.** One server PC holds every room's data; each room has a thin control PC; **all three rooms are played at the same time, routinely**. The camera service had been written for one console per room, streaming only the "active" room's four cameras - which would have left two of three control PCs watching a dead wall mid-game.
+
+**Done:**
+- **MediaMTX streams every room's cameras**, not the active room's. Path names became room-scoped (`cam-<roomId>-<id>-sub`): ids are only unique *within* a room, and the camera plan's own examples are "entrance"/"exit-door", so two rooms' cameras would have collided on one path with one silently overwriting the other.
+- **Camera streams reach the network** - `CAMERA_STREAM_LAN` binds WebRTC to all interfaces while the Control API and RTSP listener stay on loopback. Exposure **requires** a password, enforced inside `writeConfig()` so a network-bound config cannot reach disk without one. The renderer rebuilds WHEP URLs against the host it loaded the app from, so the same payload works locally, on the LAN and (later) over Tailscale.
+- **Camera walls are room-scoped** - `getCameraStatus()` filters by room. Ingest covers every room; a control page only ever shows its own.
+- **`cameras.json` and friends are protected** - room bookkeeping was listed as media, assignable as a clue file, and deletable. Deleting it would have silently un-defined a room's cameras.
+- **Last-frame retention** - a dropped stream holds its last frame instead of going black, visibly dimmed with an age counter.
+- **The console reconnects itself** when the server returns, reloading rather than resuming so clue lists and media config are certainly current.
+- **A second copy refuses to start** instead of running serverless - and, more importantly, no longer kills the running copy's MediaMTX.
+- **`scripts/camera-soak.js`** committed, because the C7 harness never was.
+
+**Measured (30 min, 9 cameras, 4 clients, real hardware):** ~295 KiB/s ingest, MediaMTX 9.6% CPU avg / ~70 MB, Electron 8.2% / ~195 MB, **zero camera dropouts across 120 samples**. Memory flat between halves; the sampler's least-squares slope over-reads GC churn and should not be trusted over short runs.
+
+**Notes:**
+- **Two diagnoses I got wrong, both from not checking before concluding.** I called duplicate WebRTC sessions a leak - they were Flo's three room PCs connecting for the first time, visible immediately in the client addresses. And I first captured the frozen frame at failure time, which yields nothing: the track has ended and `videoWidth` is 0. Capture while live.
+- **The instrumentation caused a bug.** `lifecycleLogger`'s `uncaughtException` handler overrode Node's default of exiting, keeping broken processes alive. An observer must not change what it observes.
+- **The tiles going offline were never a camera fault.** Zero RTSP source drops in every run; the cameras encode H.264 with B-frames, which WebRTC cannot carry, so MediaMTX kills the session and the client reconnects. **The fix is a camera setting - H.264 Baseline profile on both sub and main streams - and it is with Flo.** 8 of 9 cameras affected, 40 closures observed. If drops continue after Baseline, something else is at fault and it needs looking at again rather than assuming.
+
+**Open, in rough priority:**
+1. Set the cameras to Baseline and confirm the drops stop (Flo; I measure after).
+2. Identify `192.168.178.90` - same hardware make as the room PCs, holds an access token, streams pirate-ship.
+3. A shift-length soak on the venue PC. 30 minutes cannot separate a plateau from a slow leak, and nothing has been measured on Windows.
+4. Replace the guest-TV HDMI extenders with LAN display clients. Confirmed as passive Cat5e/6 point-to-point boxes - not addressable - but **the cable run itself is reusable as an ordinary ethernet drop**. Note the display client is now also the room's audio source.
+5. Phase 5 (Tailscale). Its two verifications are the point of the whole architecture and deserve real testing.
+6. The leaderboard merge, still gated on whether `localServer.js`, `roomTimer.js` and `clues.js` are stable.
