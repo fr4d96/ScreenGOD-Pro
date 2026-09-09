@@ -513,6 +513,13 @@
           <!-- Here are rendered the containers and clues-->
           <!-- Button to create a new clue container -->
           <button class="btn-new-clue-container">New Section</button>
+          <!-- PLAN.md Phase 5: clue edits used to be saveable ONLY from the
+               Electron File menu, which reaches just the local control client.
+               A remote operator could add and delete clues and lose every
+               change. This button is the same save, on the page itself. -->
+          <button class="btn-save-clues" id="save-clues-btn" type="button">
+            Save clues
+          </button>
         </div>
       </div>
 

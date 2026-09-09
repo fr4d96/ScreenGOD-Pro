@@ -34,8 +34,17 @@ let contextMenu;
 // Collection of translated clues objects to display if there is any
 let translatedClues = null;
 
-window.clueAPI.onSaveClues(() => {
-  console.log("Save request received from menu.");
+// Writes the clue board and the volume sliders to the room folder.
+//
+// PLAN.md Phase 5: this used to be inline in the menu handler below, which
+// made the Electron File menu the ONLY way to persist a clue edit. That menu
+// item routes through displayHub.toLocalControl(), which by design reaches
+// only the client on the server PC - so an operator working over Tailscale
+// could add and delete clues all session and never write a byte. The body is
+// extracted here so the page can save itself, from a button or Ctrl/Cmd+S,
+// with no native menu involved.
+function saveEverything(source) {
+  console.log(`Save request received from ${source}.`);
   // Get current volume values
   const volumes = {
     volume_music: parseInt(musicSlider.value, 10),
@@ -44,6 +53,29 @@ window.clueAPI.onSaveClues(() => {
   };
   saveClues(cluesCollection);
   window.mediaAPI.saveVolumes(volumes); // ✅ Pass cluesCollection to save function
+}
+
+window.clueAPI.onSaveClues(() => saveEverything("menu"));
+
+// The in-page save. Works in every client - Electron window, LAN browser,
+// remote operator over the tailnet - because it never leaves the renderer.
+function wireSaveButton() {
+  const saveBtn = document.getElementById("save-clues-btn");
+  if (saveBtn) saveBtn.addEventListener("click", () => saveEverything("save button"));
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", wireSaveButton);
+} else {
+  wireSaveButton();
+}
+
+// Ctrl+S / Cmd+S. The Electron menu owns this accelerator in the desktop
+// windows, so this is what a browser tab would otherwise give to "save page".
+document.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+  event.preventDefault();
+  saveEverything("keyboard");
 });
 
 window.clueAPI.onClueSaved(() => {

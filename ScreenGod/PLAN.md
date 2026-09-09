@@ -433,3 +433,17 @@ Work happened on `integrate/multi-room-camera`, which is `main`'s camera work wi
 4. Replace the guest-TV HDMI extenders with LAN display clients. Confirmed as passive Cat5e/6 point-to-point boxes - not addressable - but **the cable run itself is reusable as an ordinary ethernet drop**. Note the display client is now also the room's audio source.
 5. Phase 5 (Tailscale). Its two verifications are the point of the whole architecture and deserve real testing.
 6. The leaderboard merge, still gated on whether `localServer.js`, `roomTimer.js` and `clues.js` are stable.
+
+### 2026-09-10 — Claude Code session (first remote operator over Tailscale)
+
+**Done:**
+- [x] **First real remote session.** Flo joined a second PC to the `thrillzone.co.nz` tailnet and reached the console from another network. Clues, timer, preview and control all worked — and so did **camera video**, which was the part flagged as uncertain in Phase 5 (WebRTC has to negotiate a media path via ICE, and a tailnet interface is not an ordinary LAN one). It negotiated fine. That risk is now closed by observation, not by argument.
+- [x] **Clue edits were unsaveable from any browser — fixed.** The only trigger for a save was the Electron **File → Save** menu item ([menu.js:155](menu.js:155)), which routes through `displayHub.toLocalControl()` — a channel that by design reaches only clients flagged `local=1` on the server PC. A remote operator could add and delete clues all session and never write a byte to disk, with no error to say so. The menu handler's body is now extracted to `saveEverything()` in `clues_section/clues.js` and bound to three triggers: the native menu (unchanged), a new **Save clues** button under "New Section", and Ctrl/Cmd+S in the page. Nothing about the transport changed.
+
+**Verified:** a WebSocket client connected over the tailnet address as a plain `role=control` client — no `local=1` — sent `save-clues` and the server replied `Clues saved successfully!` with the write landing in `data/rooms/pirate-ship/pirate-clues.json`. So the server was always capable of this; the renderer simply had no way to ask. 23/23 tests pass.
+
+**Notes:**
+- **This was predicted in writing and not acted on.** Phase 3 recorded "**Not end-to-end tested:** `toLocalControl` routing (music/sound/save-clues-request) is only triggered by native menu actions, which cannot be driven from here… verified by construction only" (line ~153), and Phase 4 noted the same channel was now carrying `save-clues-request` alone. The gap was documented twice and still shipped, because "verified by construction" was allowed to stand in for a test. The remaining `toLocalControl` user is **music/sound playback**, which is still verified by construction only — and that one is correct by design (audio must come from the machine wired to the speakers), so it should stay local. The lesson is narrower than "test more": an untested path that a *remote* client depends on is a defect waiting; one that a remote client must be excluded from is a feature. Sort `toLocalControl`'s callers by that question, not by coverage.
+- A save is still all-or-nothing over the whole clue board, and two operators editing at once will overwrite each other silently — acceptable while one person edits at a time, worth revisiting if remote and local editing become simultaneous.
+
+**Open, in rough priority:** unchanged from the previous entry, except Phase 5's camera-over-tailnet question, now answered. The internet-uplink-pull verification is still outstanding.

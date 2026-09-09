@@ -192,3 +192,23 @@
 .translated-blue {
   color: #000aff;
 }
+
+/* PLAN.md Phase 5: the in-page save. Distinct from "New Section" (grey) so a
+   destructive-looking board edit and the act of committing it do not read as
+   the same kind of button. */
+.btn-save-clues {
+  width: 100%;
+  padding: 10px;
+  margin-top: 6px;
+  text-align: center;
+  background-color: #2d6a4f;
+  color: white;
+  border: none;
+  border-radius: 3px;
+  transition: background-color 0.2s;
+}
+
+.btn-save-clues:hover {
+  background-color: #40916c;
+  cursor: pointer;
+}
