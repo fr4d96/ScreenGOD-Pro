@@ -9,6 +9,10 @@
 // socket. A persistent connection only becomes worth the trouble if we later
 // move to Modbus firmware, which does support status reads.
 //
+// Confirmed reasonable by observation, 2026-09-10: with the vendor app closed,
+// the venue's maglocks stay energised. The boards latch their own state, so
+// nothing needs to hold a connection open to keep a channel closed.
+//
 // NOTHING IN THE TEST SUITE MAY CONSTRUCT THIS. Unit tests inject the recording
 // transport from lonhandDriver.js instead. This file exists so that the one
 // place touching the network is small, obvious and isolated - and so that if

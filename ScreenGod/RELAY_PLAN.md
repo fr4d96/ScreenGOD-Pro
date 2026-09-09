@@ -82,6 +82,32 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### The boards latch. Closing the software does not drop the relays.
+
+Tested by Fred, 2026-09-10: with the LonHand Windows app **closed**, the
+maglocks stay energised and stay locked.
+
+That is worth writing down, because it settles a question the code was hedging
+against and it changes what the risk actually is.
+
+**What it means.** The board holds its own relay state. It does not need a
+client connected to keep a channel closed - the software sends a command, the
+board latches it, and it stays latched until something tells it otherwise or
+the board loses power. The controlling program is a remote control, not a
+life-support machine.
+
+**What it validates.** The "hit and run" transport in `relay/lonhandTcp.js` -
+connect, send, close, one connection per command - is the right shape. There is
+no reason to hold a socket open, and holding one would only create the
+one-client contention the bench sign-off worries about.
+
+**What it does NOT mean.** The resting-state requirement on R4 still stands,
+but the thing it protects against is narrower than first written. Closing
+ScreenGod is now known to be safe. Losing power to the BOARD is not - a maglock
+holds only while energised, so a blip drops it, and because the protocol is
+write-only nothing in software can notice. Re-asserting resting states at game
+start is cheap insurance against a board that rebooted since the last game.
+
 ### The protocol assumption is shakier than the driver admits
 
 The ported driver assumes: TCP to a known host:port, plaintext password, then
@@ -236,8 +262,9 @@ Responsibilities:
   * a reachability check, which is a TCP connect and nothing more
   * **re-assert every lock's resting state at game start and at reset.** The
     board cannot be asked what state a channel is in, so the only way to know a
-    cabinet is locked is to have just told it to be. This is not optional
-    tidiness: a power blip between games silently leaves a maglock open.
+    cabinet is locked is to have just told it to be. The boards latch, so
+    closing ScreenGod is safe (tested) - but a board that lost power since the
+    last game is sitting there unlocked, and nothing in software can see it.
 
 **Reachability is not health.** The protocol is write-only: connecting proves a
 socket opened. It does not prove the board is listening to us, that the frames
@@ -299,13 +326,23 @@ which is what the leaderboard and staff-insight work downstream wants.
 
 ### R8 - Retire the vendor app
 
-Not a code phase. The vendor app stays installed and available through R6, and
-the two run side by side until a GM has done real games on ScreenGod alone.
+Fred's intent, stated 2026-09-10: **once ScreenGod can drive the relays, the
+LonHand app stops being used.** No prolonged side-by-side period. That is a
+reasonable goal and it removes the contention worry entirely - two programs
+cannot fight over a channel if only one of them is ever open.
 
-One operational note for that period: the LonHand app may hold a connection to
-a board. Our transport is deliberately hit-and-run - connect, send, close - so
-the two should coexist, but that is an expectation, not a measurement. Confirm
-it during R2 rather than discovering it mid-game.
+It does raise the bar on the phases before it, though, and the bar is simply
+stated: **ScreenGod must do everything a GM currently opens the LonHand app to
+do, before the LonHand app stops being opened.** Enumerate that from the vendor
+app's own screen rather than from memory - every named channel on all three
+boards, plus whatever the timer and padlock icons on each row actually do.
+
+**Keep it installed regardless.** Not as part of the daily workflow, but as the
+fallback that is known to work. It is the only other way to reach a board, it
+costs nothing to leave on the machine, and the night to discover ScreenGod
+cannot reach a board is not the night to also discover the fallback was
+uninstalled. Retiring a program from a workflow and deleting it are different
+decisions.
 
 ### R9 - Doors, if any ever appear
 
