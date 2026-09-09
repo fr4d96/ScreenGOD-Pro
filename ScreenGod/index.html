@@ -21,23 +21,6 @@
     <link rel="stylesheet" href="styles/console-layout.css" />
   </head>
   <body>
-    <!-- Room bar: only shown when this page is served over HTTP (i.e. opened
-         from rooms.html in a browser). Inside Electron the page is loaded
-         from disk via file://, where /rooms.html would not resolve and the
-         native menu bar is the navigation instead - so it stays hidden. -->
-    <div id="room-bar" class="room-bar hidden">
-      <a class="room-bar-back" href="/rooms.html">&#8592; Rooms</a>
-      <span class="room-bar-name" id="room-bar-name"></span>
-      <!-- The only route a browser tab has to the documents screen (Electron
-           also has Room -> Documents). Lives here rather than in the camera
-           strip because these are the ROOM's documents, and this bar is
-           already the room-scoped corner of the console. -->
-      <button class="room-bar-button" id="open-documents" type="button"
-        title="This room's training material and reset guide">
-        Documents…
-      </button>
-    </div>
-
     <!-- Everything under the Menu strip.
          LEFT panel  (~60%) = the 2x2 camera wall + its control strip.
          RIGHT panel (~40%) = player display / media / timer / clues. -->
@@ -66,8 +49,11 @@
                  the expanded camera's own controls when a camera is expanded.
                  Sharing the row is what keeps the strip short. -->
             <div class="camera-steer-head">
+              <!-- The room this console drives, as the box title. Populated by
+                   control_section/roomBar.js, which resolves the display name
+                   from the server and falls back to the id in the URL. -->
               <span class="camera-steer-title" id="camera-steer-title"
-                >Camera Directions</span
+                >Room</span
               >
               <div class="camera-expanded-bar hidden" id="camera-expanded-bar">
                 <button class="camera-btn" id="camera-expanded-back">
@@ -86,55 +72,80 @@
                   >○ Connecting</span
                 >
               </div>
-
-              <!-- Phase C6: the only route a browser tab has to the settings
-                   screen (Electron also has Cameras -> Camera Settings). Right
-                   aligned, so it sits clear of both tenants of this row. -->
-              <button
-                class="camera-btn is-small camera-settings-open"
-                id="camera-settings-open"
-                type="button"
-                title="Add, edit or remove cameras"
-              >
-                Cameras…
-              </button>
             </div>
 
-            <!-- 3x3: corners are the diagonals, centre recentres. Which camera
-                 it drives is whichever tile is selected. -->
-            <div class="ptz-pad" id="ptz-pad">
-              <button class="ptz-btn" data-ptz="top-left" title="Up and left">
-                ↖
-              </button>
-              <button class="ptz-btn" data-ptz="up" title="Up">↑</button>
-              <button class="ptz-btn" data-ptz="top-right" title="Up and right">
-                ↗
-              </button>
-              <button class="ptz-btn" data-ptz="left" title="Left">←</button>
-              <button
-                class="ptz-btn ptz-centre"
-                data-ptz="reset"
-                data-ptz-tap="1"
-                title="Recentre the camera"
-              >
-                ⟳
-              </button>
-              <button class="ptz-btn" data-ptz="right" title="Right">→</button>
-              <button
-                class="ptz-btn"
-                data-ptz="bottom-left"
-                title="Down and left"
-              >
-                ↙
-              </button>
-              <button class="ptz-btn" data-ptz="down" title="Down">↓</button>
-              <button
-                class="ptz-btn"
-                data-ptz="bottom-right"
-                title="Down and right"
-              >
-                ↘
-              </button>
+            <!-- Body: every route OUT of this console on the left, the pad on
+                 the right. These three used to be scattered - two in the
+                 floating room bar over the bottom-right corner of the console,
+                 one in this box's header row - which meant an operator hunted
+                 in three places for "leave this screen". The pad shrank to pay
+                 for the column; it is still the widest thing in the box. -->
+            <div class="camera-steer-body">
+              <div class="camera-steer-actions">
+                <!-- The only route a browser tab has to each screen; Electron
+                     also has Cameras -> Camera Settings and the Documents menu. -->
+                <button
+                  class="camera-btn is-small camera-steer-action"
+                  id="camera-settings-open"
+                  type="button"
+                  title="Add, edit or remove cameras"
+                >
+                  Cameras…
+                </button>
+                <button
+                  class="camera-btn is-small camera-steer-action"
+                  id="open-documents"
+                  type="button"
+                  title="This room's training material and reset guide"
+                >
+                  Documents…
+                </button>
+                <!-- Hidden by roomBar.js when the page is not served over HTTP,
+                     since /rooms.html does not resolve from disk. -->
+                <a
+                  class="camera-btn is-small camera-steer-action"
+                  id="rooms-link"
+                  href="/rooms.html"
+                  >&#8592; Rooms</a
+                >
+              </div>
+
+              <!-- 3x3: corners are the diagonals, centre recentres. Which camera
+                   it drives is whichever tile is selected. -->
+              <div class="ptz-pad" id="ptz-pad">
+                <button class="ptz-btn" data-ptz="top-left" title="Up and left">
+                  ↖
+                </button>
+                <button class="ptz-btn" data-ptz="up" title="Up">↑</button>
+                <button class="ptz-btn" data-ptz="top-right" title="Up and right">
+                  ↗
+                </button>
+                <button class="ptz-btn" data-ptz="left" title="Left">←</button>
+                <button
+                  class="ptz-btn ptz-centre"
+                  data-ptz="reset"
+                  data-ptz-tap="1"
+                  title="Recentre the camera"
+                >
+                  ⟳
+                </button>
+                <button class="ptz-btn" data-ptz="right" title="Right">→</button>
+                <button
+                  class="ptz-btn"
+                  data-ptz="bottom-left"
+                  title="Down and left"
+                >
+                  ↙
+                </button>
+                <button class="ptz-btn" data-ptz="down" title="Down">↓</button>
+                <button
+                  class="ptz-btn"
+                  data-ptz="bottom-right"
+                  title="Down and right"
+                >
+                  ↘
+                </button>
+              </div>
             </div>
 
             <span class="ptz-message" id="ptz-message"></span>

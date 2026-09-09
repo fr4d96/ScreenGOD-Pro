@@ -265,9 +265,3 @@
   font-size: 0.78rem;
 }
 
-/* The "Cameras..." button in the camera panel's control strip. Right-aligned
-   in the header row it shares with the section title / expanded camera bar. */
-.camera-settings-open {
-  flex: 0 0 auto;
-  margin-left: auto;
-}

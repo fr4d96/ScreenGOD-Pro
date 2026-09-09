@@ -240,11 +240,57 @@
   min-width: 0;
 }
 
+/* This is the ROOM's name now, not a section label - the box title says which
+   room this console drives. Brighter than a label for that reason, but the same
+   size and tracking so it still reads as a heading for the box. */
 .camera-steer-title {
-  color: #aaa;
+  color: #ddd;
   font-size: 0.8rem;
+  font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Body: the actions column, then the pad centred in whatever is left. `auto`
+   on the first track lets the column take exactly the width of its widest
+   button and no more, so a long room name can never squeeze the pad. */
+.camera-steer-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Every route OUT of this console, stacked. Three rows at this size come to
+   almost exactly the pad's height, so the two halves of the body line up
+   without either being given a fixed height. */
+.camera-steer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* One of these is an <a>, the rest are <button>s - they have to look identical,
+   so the anchor gets the block/centre/no-underline treatment a button has by
+   default. */
+.camera-steer-action {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+.camera-steer-action.hidden {
+  display: none;
 }
 
 .camera-steer-head .camera-expanded-bar {
@@ -317,18 +363,35 @@
    corners. Which camera it drives is whichever tile is selected, so there is no
    picker here - the wall itself is the picker.
    
-   WIDE KEYS, NOT SQUARE ONES. The panel has 364px of width and barely 90px of
-   height to spend, and three rows of keys is what sets the height of the whole
-   strip - which sits on top of the camera wall. 46x26 keys have slightly MORE
-   clickable area than the 34x34 they replaced while costing 24px less height,
-   so the pad reads as big and the cameras keep the difference. */
+   WIDE KEYS, NOT SQUARE ONES. Three rows of keys is what sets the height of the
+   whole strip - which sits on top of the camera wall - so the keys are wider
+   than they are tall: that buys clickable area from the axis with width to
+   spare instead of the one the cameras are paying for.
+
+   40x22 rather than the original 46x26, which is what paid for the actions
+   column beside it. Still 880px^2 per key, comfortably above the ~44px-square
+   touch guidance an operator needs on a mouse-driven console, and it took 12px
+   off the strip's height, which went back to the camera wall. */
 .ptz-pad {
   align-self: center;
   justify-self: center;
   display: grid;
-  grid-template-columns: repeat(3, 46px);
-  grid-template-rows: repeat(3, 26px);
+  /* 40px is the TARGET width, not a floor. The actions column beside this is
+     nowrap and so has a hard minimum; with fixed columns the pad overflowed its
+     box once the window got narrow - measured clipping 32px off the right-hand
+     keys at the 750px body minimum. minmax lets the keys give way instead.
+
+     In practice they never do in the app: measured full 40px at 1024px, which
+     is the BrowserWindow's own minWidth (main.js), and still 36px at 960. Only
+     a browser tab narrower than the app can be degrades it, and it degrades by
+     shrinking rather than by hiding keys. Row height is fixed either way, so
+     the strip's height stays predictable. */
+  grid-template-columns: repeat(3, minmax(0, 40px));
+  grid-template-rows: repeat(3, 22px);
   gap: 3px;
+  min-width: 0;
+  width: 100%;
+  max-width: 126px;
 }
 
 .ptz-btn {
