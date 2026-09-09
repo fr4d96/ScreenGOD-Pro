@@ -222,3 +222,129 @@
     grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Tablets
+ *
+ * The console was built for a 1920x1080 game-master screen and, before this,
+ * global.css pinned the page to `height: 100vh; overflow: hidden;
+ * min-width: 750px`. On a portrait tablet that is three separate problems at
+ * once: the two panels each get half of ~768px so the custom-clue textarea
+ * collapses to a few characters wide, nothing can scroll, and anything under
+ * 750px overflows sideways with no way to reach it.
+ *
+ * Below 1024px the two panels stack instead of sitting side by side, and the
+ * page is allowed to scroll. The camera wall keeps a definite height so it
+ * stays watchable and the clue board is always within one short scroll -
+ * letting the wall size itself would push the clues off the bottom of a
+ * portrait screen entirely.
+ *
+ * 1024 is the breakpoint because every common tablet is below it in portrait
+ * (768-834) and at or above it in landscape (1024-1194), where the side-by-side
+ * layout still works - it is the same width main.js already allows the Electron
+ * window to reach.
+ *
+ * `dvh` rather than `vh`: mobile browsers count their collapsing address bar in
+ * `vh`, which leaves a strip of the console permanently under it.
+ * ------------------------------------------------------------------------ */
+
+@media (max-width: 1023px) {
+  body {
+    height: auto;
+    min-height: 100dvh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    min-width: 0;
+  }
+
+  .app-section {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  /* Definite, so the clue board stays reachable - see above. */
+  .camera-panel {
+    height: clamp(260px, 42dvh, 420px);
+  }
+
+  /* The console panel is full width now, so its own two columns have room
+     again (roughly 445/323 at 768px) and do not need to stack yet.
+     
+     Height is auto here, and the columns are NOT stretched to match each
+     other. On the desktop layout a definite height is what makes the media
+     strip and Remove Hint land on the same bottom edge; on a tablet it makes
+     the command column overflow instead, clipping Remove Hint - the column's
+     own content (timer, Start/Stop, clue box, Remove Hint) is simply taller
+     than the row. Letting each column be its own height costs a few pixels of
+     alignment and keeps every control reachable. */
+  .console-top {
+    height: auto;
+    align-items: start;
+  }
+
+  /* With no definite row height, the player display needs a shape of its own
+     or it collapses. 16:9 is what the guest screen actually is. */
+  .display-column .virtual-screen-section {
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 9;
+    height: auto;
+  }
+
+  /* Both of these are `flex: 1 1 auto` inside a panel that no longer has a
+     definite height, so without a floor they collapse to nothing. */
+  .command-column .custom-hint {
+    min-height: 110px;
+  }
+
+  .console-panel .clue-section {
+    min-height: 320px;
+  }
+}
+
+/* Phones, and tablets in split view. Below this the player display and the
+   timer column cannot both be usable side by side, so they stack too. */
+@media (max-width: 599px) {
+  .console-top {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    height: auto;
+  }
+
+  .display-column .virtual-screen-section {
+    height: 52vw;
+    min-height: 180px;
+  }
+
+  .command-column .timer-section {
+    height: clamp(110px, 18dvh, 180px);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Touch
+ *
+ * Not a size question - a 24px button is fine with a mouse and awkward with a
+ * finger. Keyed off the pointer, so a touchscreen console at any size gets it
+ * and a 768px browser window on a desktop does not.
+ * ------------------------------------------------------------------------ */
+
+@media (pointer: coarse) {
+  .console-panel button,
+  .btn-new-clue-container,
+  .btn-save-clues,
+  .clues-changed-bar button {
+    min-height: 44px;
+  }
+
+  .camera-controls button {
+    min-height: 32px;
+  }
+
+  /* Comfortably tappable without changing the grid's proportions. */
+  .clue-box,
+  .btn-plus {
+    min-height: 44px;
+  }
+}

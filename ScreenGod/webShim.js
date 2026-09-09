@@ -19,6 +19,26 @@
 // "#" - the part after it is a fragment and never leaves the browser - so the
 // image silently 404'd. `dataFolderBase` arrives already encoded from the
 // server, so only the relative path is encoded here.
+// Register the service worker that makes the console installable on a tablet.
+//
+// Guarded on isSecureContext because service workers are refused outside one,
+// and over a tailnet the console is plain http://100.x - so this is a no-op
+// there and the registration error never reaches the console log. Chrome and
+// Android need this worker AND https before they will offer "Install";
+// iPadOS does not use it at all - "Add to Home Screen" plus the
+// apple-mobile-web-app-* meta tags is enough, and works over http today.
+//
+// To get the install prompt on Android/Chrome, serve the console over the
+// tailnet's own HTTPS name rather than its IP (Tailscale issues a real
+// certificate for it) - see PLAN.md.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch((err) => {
+      console.warn("Service worker registration failed:", err.message);
+    });
+  });
+}
+
 window.mediaUrl = function (dataFolderBase, relativePath) {
   if (!relativePath) return "";
   const encodedRel = String(relativePath)

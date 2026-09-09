@@ -33,6 +33,8 @@ const MIME_TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -62,8 +64,12 @@ const STATIC_ROOT_FILES = [
   "login.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
+  // PWA. sw.js must be served from the root or its scope cannot cover the
+  // whole app - a worker at /js/sw.js only controls /js/.
+  "manifest.webmanifest",
+  "sw.js",
 ];
-const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation"];
+const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation", "assets"];
 
 function resolveStaticFile(appRootPath, urlPath) {
   let rel = decodeURIComponent(urlPath.split("?")[0]);
@@ -477,10 +483,20 @@ function handleHttpRequest(req, res, { appRootPath }) {
 
   if (req.method === "POST" && url.pathname === "/login") return handleLogin(req, res);
 
-  // The login page itself must stay reachable while unauthenticated.
-  const isLoginAsset = url.pathname === "/login.html";
+  // The login page itself must stay reachable while unauthenticated - and so
+  // must the handful of files a browser fetches on its own to decide whether
+  // the app is installable. It fetches the manifest with credentials omitted
+  // by spec, and the icons out of band, so behind the gate they 302 to the
+  // login page and the install option never appears. None of them says
+  // anything a caller cannot already see from login.html: an app name, an
+  // icon, and a service worker that caches nothing.
+  const isPublicAsset =
+    url.pathname === "/login.html" ||
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/assets/icons/");
 
-  if (!isLoginAsset && !auth.isAuthorised(req, url)) {
+  if (!isPublicAsset && !auth.isAuthorised(req, url)) {
     // Uploads and other POSTs get a machine-readable refusal; a browser
     // navigating gets the login page.
     if (req.method === "POST") {
