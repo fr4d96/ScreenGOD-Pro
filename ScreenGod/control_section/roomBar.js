@@ -1,35 +1,38 @@
-// Shows a "back to Rooms" bar on the control page, plus which room this page
-// is driving.
+// Puts this room's name in the camera box's title, and hides the "Rooms" link
+// when it would not work.
 //
-// PLAN.md Phase 3: every client now loads over HTTP, including Electron's own
-// windows, so this shows there too - which is what you want, since the room a
-// window is driving is no longer implicit. The protocol guard stays as a cheap
-// safety net for anything still opened from disk.
+// PLAN.md Phase 3: every client loads over HTTP, including Electron's own
+// windows, so which room a window is driving is no longer implicit - it has to
+// be on screen. It used to be on screen in a floating bar over the bottom-right
+// corner of the console; it is now the title of the camera steering box, next
+// to the three buttons that were the rest of that bar.
+//
+// The NAME is filled in unconditionally: naming the room is not navigation, and
+// a page opened from disk still needs to say which room it is. Only the link is
+// protocol-gated, because /rooms.html does not resolve from file://.
 (function () {
-  if (location.protocol !== "http:" && location.protocol !== "https:") return;
-
-  const bar = document.getElementById("room-bar");
-  if (!bar) return;
-
-  bar.classList.remove("hidden");
-
   const roomId = new URLSearchParams(location.search).get("room");
-  const label = document.getElementById("room-bar-name");
+
+  const roomsLink = document.getElementById("rooms-link");
+  if (roomsLink && location.protocol !== "http:" && location.protocol !== "https:") {
+    roomsLink.classList.add("hidden");
+  }
+
+  const label = document.getElementById("camera-steer-title");
+  if (!label) return;
 
   // Ask the server for the room's display name; fall back to the raw id.
-  if (label) {
-    label.textContent = roomId || "active room";
+  label.textContent = roomId || "Active room";
 
-    if (window.electronAPI && typeof window.electronAPI.listRooms === "function") {
-      window.electronAPI
-        .listRooms()
-        .then(({ rooms, activeRoomId }) => {
-          const match = rooms.find((r) => r.id === (roomId || activeRoomId));
-          if (match) label.textContent = match.name;
-        })
-        .catch(() => {
-          /* keep the id - the bar is navigation, not critical state */
-        });
-    }
+  if (window.electronAPI && typeof window.electronAPI.listRooms === "function") {
+    window.electronAPI
+      .listRooms()
+      .then(({ rooms, activeRoomId }) => {
+        const match = rooms.find((r) => r.id === (roomId || activeRoomId));
+        if (match) label.textContent = match.name;
+      })
+      .catch(() => {
+        /* keep the id - this is a label, not critical state */
+      });
   }
 })();

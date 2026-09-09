@@ -251,13 +251,57 @@ const createMenu = (mainWindow, secondWindow, origin) => {
       // transport too - a BrowserWindow would have been Electron-only. So this
       // item just asks the renderer to open it, over the generic
       // electronAPI.onFromMain channel both transports already expose.
+      //
+      // That channel is reached with displayHub, NOT webContents.send. This
+      // item used the latter and so did nothing at all: Phase 3 removed the
+      // preload, which left no ipcRenderer in these pages, and webShim.js
+      // installs electronAPI.onFromMain as a WebSocket listener - an IPC send
+      // arrives nowhere. toLocalControl because the menu only exists on the
+      // server PC, so only that machine's console should open the modal; a
+      // remote operator uses the "Cameras..." button in the camera strip.
       label: "Cameras",
       submenu: [
         {
           label: "Camera Settings",
           accelerator: "Ctrl+Shift+C",
           click() {
-            mainWindow.webContents.send("open-camera-settings");
+            displayHub.toLocalControl("open-camera-settings", null, activeRoom());
+            mainWindow.focus();
+          },
+        },
+      ],
+    },
+    {
+      // Per-room staff documents: training material and the room reset guide.
+      //
+      // The screen lives in the control panel's renderer (index.html +
+      // control_section/documents.js) so it works over the WS transport too,
+      // and these items only ask the renderer to open it.
+      //
+      // Sent with displayHub.toLocalControl, NOT webContents.send: since Phase
+      // 3 removed the preload there is no ipcRenderer in these pages, and
+      // electronAPI.onFromMain is a WebSocket listener installed by webShim.js
+      // - so an IPC send would reach nothing. toLocalControl because the menu
+      // only exists on the server PC, so only that machine's console should
+      // pop a modal; a remote operator opens documents from the room bar.
+      //
+      // The two items send a category so a Game Master lands on the one they
+      // came for instead of the tab that happened to be open last.
+      label: "Documents",
+      submenu: [
+        {
+          label: "Training Documents",
+          accelerator: "Ctrl+Shift+T",
+          click() {
+            displayHub.toLocalControl("open-documents", { category: "training" }, activeRoom());
+            mainWindow.focus();
+          },
+        },
+        {
+          label: "Room Reset Guide",
+          accelerator: "Ctrl+Shift+R",
+          click() {
+            displayHub.toLocalControl("open-documents", { category: "reset" }, activeRoom());
             mainWindow.focus();
           },
         },
