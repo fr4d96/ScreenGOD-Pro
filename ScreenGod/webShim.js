@@ -406,6 +406,9 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // that the board understood anything - the reply says so itself.
     testConnection: () => invoke("test-relay-connection"),
 
+    // The tail of this room's relay log, newest first. What was SENT, and when.
+    getAudit: (limit) => invoke("get-relay-audit", limit),
+
     // Commands. `state` is "on" or "off".
     //
     // Neither takes an actor or an origin: the server stamps those from the

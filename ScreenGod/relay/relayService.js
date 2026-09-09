@@ -269,6 +269,39 @@ class RelayService {
     };
   }
 
+  // The tail of this room's audit log, newest first.
+  //
+  // "Did that actually fire?" is the question a GM has mid-game, and the honest
+  // answer is only ever "here is what was sent, and when". Reads the whole file
+  // and keeps the last `limit` lines - these are one game's worth of short
+  // lines, not a stream, and a GM opening the panel is not a hot path.
+  //
+  // A malformed line is skipped rather than throwing: a half-written last line
+  // is exactly what a crash mid-append leaves behind, and that is the moment
+  // someone most wants to read the log.
+  readAudit(room, limit = 50) {
+    const file = path.join(room.folderPath, AUDIT_FILENAME);
+    let raw;
+    try {
+      raw = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      if (error.code === "ENOENT") return [];
+      console.error(`${LOG_PREFIX} Could not read the relay audit log:`, safeMessage(error));
+      return [];
+    }
+
+    const entries = [];
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        entries.push(JSON.parse(line));
+      } catch {
+        // Skip it. See above.
+      }
+    }
+    return entries.slice(-limit).reverse();
+  }
+
   // ---- lifecycle ----------------------------------------------------------
 
   async close() {

@@ -561,6 +561,8 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       relayHandlers.deleteRelayChannel(relayService(), room, id),
     "test-relay-connection": async (room) =>
       relayHandlers.testRelayConnection(relayService(), room),
+    "get-relay-audit": async (room, limit) =>
+      relayHandlers.getRelayAudit(relayService(), room, limit),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //

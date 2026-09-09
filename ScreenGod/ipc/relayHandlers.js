@@ -80,6 +80,22 @@ function getRelayStatus(relayService, room) {
   }
 }
 
+// The tail of the room's relay log, newest first, for the GM panel.
+//
+// Safe to expose: an audit entry carries the frame, the channel, the origin and
+// the client address - never a password, which is only ever part of the
+// handshake the transport writes. Asserted by a test.
+function getRelayAudit(relayService, room, limit) {
+  if (!relayService) return [];
+  const count = Number.isFinite(Number(limit)) ? Math.min(Math.max(Number(limit), 1), 200) : 50;
+  try {
+    return relayService.readAudit(room, count);
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not read the relay audit log:`, error.message);
+    return [];
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
@@ -196,6 +212,7 @@ function sanitiseContext(context) {
 
 module.exports = {
   getRelayStatus,
+  getRelayAudit,
   saveRelayBoard,
   saveRelayChannel,
   deleteRelayChannel,

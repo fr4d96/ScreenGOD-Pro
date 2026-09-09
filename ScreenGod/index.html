@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
+    <link rel="stylesheet" href="styles/relay.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
@@ -112,6 +113,14 @@
                   title="This room's training material and reset guide"
                 >
                   Documents
+                </button>
+                <button
+                  class="camera-btn is-small camera-steer-action"
+                  id="relay-open"
+                  type="button"
+                  title="Switch this room's props, locks and doors"
+                >
+                  Relays
                 </button>
                 <!-- Hidden by roomBar.js when the page is not served over HTTP,
                      since /rooms.html does not resolve from disk. -->
@@ -805,6 +814,52 @@
     </div>
     <!-- Tooltip div to display content -->
     <div id="tooltip" class="tooltip hidden"></div>
+
+    <!-- ====================================================================
+         Relay panel (RELAY_PLAN.md R6). A modal for the same reason camera
+         settings is one: window.relayAPI is identical over Electron IPC and
+         the WS transport, so the served browser page gets this screen too.
+         Behaviour lives in control_section/relay.js; the wording and grouping
+         rules - the tested half - live in control_section/relayFormat.js.
+
+         Everything shown here is what ScreenGod last SENT. The board is
+         write-only and reports nothing, so no label in this markup may say a
+         channel IS anything.
+         ==================================================================== -->
+    <div class="relay-overlay hidden" id="relay-panel">
+      <div class="relay-panel">
+        <div class="relay-head">
+          <h2>Relays</h2>
+          <button class="relay-close" id="relay-close" type="button" title="Close">
+            &#10005;
+          </button>
+        </div>
+
+        <div class="relay-board">
+          <span class="relay-board-name" id="relay-board-name">No board configured</span>
+          <span class="relay-board-address" id="relay-board-address"></span>
+          <button class="relay-test" id="relay-test" type="button">Test connection</button>
+          <span class="relay-board-probe" id="relay-board-probe"></span>
+        </div>
+
+        <div class="relay-body" id="relay-body">
+          <!-- Rows are built by control_section/relay.js -->
+        </div>
+
+        <p class="relay-error hidden" id="relay-error"></p>
+
+        <p class="relay-empty hidden" id="relay-empty">
+          No relay channels are configured for this room yet. Channel numbers
+          come from the bench run at the venue - see RELAY_PLAN.md Phase R2.
+        </p>
+
+        <div class="relay-audit" id="relay-audit">
+          <p class="relay-audit-title">Recently sent</p>
+          <div id="relay-audit-list"></div>
+        </div>
+      </div>
+    </div>
+
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
     <script src="clues_section/clues.js"></script>
@@ -821,6 +876,8 @@
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
+    <script src="control_section/relayFormat.js"></script>
+    <script src="control_section/relay.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

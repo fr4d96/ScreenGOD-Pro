@@ -384,7 +384,7 @@ is asking. Reads and configuration stay in the ordinary table.
 localServer wiring, the webShim surface and main.js construction are not
 covered by automated tests and want a real launch.
 
-### R6 - GM control UI
+### R6 - GM control UI. DONE (no configuration screen yet)
 
 `control_section/relay.js` and a stylesheet, alongside `cameras.js` and
 `timer.js`.
@@ -407,6 +407,28 @@ covered by automated tests and want a real launch.
     question they will actually have mid-game.
 
 **Done when:** a GM can run a game without opening the LonHand app.
+
+Built as a modal in index.html, for the reason camera settings is one:
+`window.relayAPI` is identical over both transports, so the served browser page
+gets the same screen from the same code. Reachable from the "Relays" button
+beside Cameras and Documents.
+
+The wording and grouping rules live in `control_section/relayFormat.js` and are
+tested (26 cases) - including a test that no state string can contain "is
+open", "is locked", "OPEN" or "CLOSED". The DOM half is thin on purpose,
+because this project has no browser test runner.
+
+**NOT built: any way to add a board or a channel.** Deliberate - the channel
+numbers to put in one are unknown until R2. Until a settings screen exists, a
+channel can be added from a console with:
+
+    await window.relayAPI.saveBoard({ name: "PoW Room 2", host: "192.168.1.50",
+                                      port: 8899, password: "..." })
+    await window.relayAPI.saveChannel({ id: "prop.horse-heads", channel: 1,
+                                        kind: "prop", label: "Horse Heads" })
+
+That is the intended path for bench day. A settings screen is the obvious next
+piece of UI work, and wants the real channel numbers to exist first.
 
 ### R7 - Game logic and automation
 

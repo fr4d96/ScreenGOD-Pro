@@ -1,0 +1,343 @@
+/* Phase R6 (RELAY_PLAN.md): the GM relay panel.
+ *
+ * A modal over the console, for the same reason camera settings is one:
+ * window.relayAPI is identical over Electron IPC and the Phase 1 HTTP/WS
+ * transport, so living inside index.html means the served browser page gets
+ * exactly this screen from exactly this code.
+ *
+ * Like styles/camera-settings.css, every hideable element declares its OWN
+ * `.hidden` rule rather than relying on the shared `.hidden { display: none }`
+ * in popup.css / media-control.css - this file is linked after those, so a
+ * bare `display: flex` here would otherwise outrank them.
+ *
+ * THE RULE THIS FILE EXISTS TO ENFORCE VISUALLY
+ *
+ * The board never reports anything. Every state shown here is a memory of what
+ * ScreenGod last SENT, so nothing may look like a reading. That is why:
+ *
+ *   - no state pill is plain green. Green reads as "confirmed" and nothing here
+ *     is confirmed. The commanded position is shown as a filled SEGMENT of a
+ *     two-part control, which reads as "this is what is selected", not "this is
+ *     what is true".
+ *   - "unknown" is a real, common, first-class state with its own look, not an
+ *     error look. After a restart every channel is unknown and that is correct.
+ *   - a time always sits beside a state. "Locked" alone is a claim; "Locked,
+ *     sent 19:42" is a fact about what we did.
+ */
+
+.relay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.relay-overlay.hidden {
+  display: none;
+}
+
+.relay-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+}
+
+.relay-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.relay-close {
+  background: none;
+  border: none;
+  color: #bbb;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.relay-close:hover {
+  color: white;
+}
+
+/* ---- board strip ------------------------------------------------------- */
+
+.relay-board {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #3a3a3a;
+  background: #262626;
+  font-size: 13px;
+}
+
+.relay-board-name {
+  font-weight: bold;
+}
+
+.relay-board-address {
+  color: #999;
+  font-family: monospace;
+}
+
+.relay-board-probe {
+  margin-left: auto;
+  color: #aaa;
+  font-size: 12px;
+  max-width: 320px;
+  text-align: right;
+}
+
+.relay-test {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: white;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.relay-test:hover:not(:disabled) {
+  background: #454545;
+}
+
+.relay-test:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- channel list ------------------------------------------------------ */
+
+.relay-body {
+  overflow-y: auto;
+  padding: 8px 16px 16px;
+  flex: 1;
+}
+
+.relay-group-title {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+
+.relay-row {
+  display: flex;
+  align-items: center;
+  /* The blocked-reason note below is flex-basis:100%, which only moves to its
+   * own line if the row is allowed to wrap. Without this it squeezes in beside
+   * the label instead and the two overlap. */
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  background: #323232;
+  margin-bottom: 6px;
+}
+
+.relay-row-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.relay-row-name {
+  display: block;
+  font-size: 14px;
+}
+
+.relay-row-meta {
+  display: block;
+  font-size: 11px;
+  color: #8a8a8a;
+  font-family: monospace;
+}
+
+/* Commanded state. Never a bare colour standing in for a fact - the text
+ * always carries the "sent" wording and a time. */
+.relay-state {
+  font-size: 11px;
+  color: #9a9a9a;
+  /* Enough for "Released, sent 11:09 AM" without forcing the label to collapse
+   * when the text is the longer "Unknown" wording. */
+  flex: 0 1 auto;
+  min-width: 132px;
+  max-width: 46%;
+  text-align: right;
+}
+
+.relay-state.is-unknown {
+  color: #c9a227;
+}
+
+/* ---- the two-segment control for a held channel ------------------------ */
+
+/* Two explicit choices rather than one flip-flop button. After a restart the
+ * commanded state is unknown, and a single toggle would have to guess which way
+ * it is pointing; two segments simply show neither as selected, and either
+ * click is an unambiguous instruction rather than a flip of something unseen. */
+.relay-segments {
+  display: flex;
+  border: 1px solid #555;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.relay-segment {
+  background: #3a3a3a;
+  border: none;
+  color: #ddd;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.relay-segment + .relay-segment {
+  border-left: 1px solid #555;
+}
+
+.relay-segment:hover:not(:disabled) {
+  background: #464646;
+}
+
+.relay-segment.is-commanded {
+  background: #5b6b7d;
+  color: white;
+  font-weight: bold;
+}
+
+.relay-segment:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- momentary props --------------------------------------------------- */
+
+.relay-fire {
+  background: #3f5a70;
+  border: 1px solid #567;
+  color: white;
+  border-radius: 4px;
+  padding: 6px 16px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.relay-fire:hover:not(:disabled) {
+  background: #4a6a85;
+}
+
+.relay-fire:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- doors ------------------------------------------------------------- */
+
+/* A door is not a prop with a different label. It gets a visual weight nothing
+ * else here has, so a GM reaching for a prop never lands on one by accident. */
+.relay-row.is-door {
+  border-color: #7a5b1e;
+  background: #37301f;
+}
+
+.relay-row.is-blocked {
+  opacity: 0.75;
+}
+
+.relay-blocked-reason {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: #c9a227;
+  margin-top: 6px;
+}
+
+/* ---- empty + errors ---------------------------------------------------- */
+
+.relay-empty {
+  color: #999;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 18px 4px;
+}
+
+.relay-empty.hidden {
+  display: none;
+}
+
+.relay-error {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid #7a3030;
+  background: #3a2424;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0c0c0;
+}
+
+.relay-error.hidden {
+  display: none;
+}
+
+/* ---- audit ------------------------------------------------------------- */
+
+.relay-audit {
+  border-top: 1px solid #444;
+  padding: 10px 16px 14px;
+  background: #262626;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.relay-audit.hidden {
+  display: none;
+}
+
+.relay-audit-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+
+.relay-audit-line {
+  font-family: monospace;
+  font-size: 11px;
+  color: #a8a8a8;
+  padding: 2px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.relay-audit-line .relay-audit-remote {
+  color: #c9a227;
+}
+
+.relay-audit-empty {
+  font-size: 12px;
+  color: #777;
+}
