@@ -654,6 +654,14 @@ class CameraService {
     return this._afterChange(room, `camera "${id}" removal`, result);
   }
 
+  // Reorder needs no MediaMTX reload at all: paths are keyed by camera id, so
+  // the generated config is byte-identical whatever order the list is in. That
+  // is what makes reordering cheap enough to do on a drag - no stream anywhere
+  // is interrupted.
+  reorderCameras(room, ids) {
+    return this.storeFor(room).reorderCameras(ids);
+  }
+
   async setCameraEnabled(room, id, enabled) {
     const result = this.storeFor(room).setCameraEnabled(id, enabled);
     if (!result.ok) return result;

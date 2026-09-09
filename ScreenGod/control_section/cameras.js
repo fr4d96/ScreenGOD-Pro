@@ -50,6 +50,15 @@
   // request) would otherwise leave a camera panning forever. Every press is
   // paired with a stop AND fenced by this deadline.
   const PTZ_MAX_MOVE_MS = 4000;
+  // A Foscam moves only while the motor is running, so a gesture that starts
+  // and stops in 150ms turns the camera by an amount nobody can see. That is
+  // fine for the pad, which is press-and-hold and where the operator controls
+  // the duration - but a DRAG is naturally quick, and "I dragged and nothing
+  // happened" is the result. So a movement always runs for at least this long,
+  // even if the gesture that asked for it is already over.
+  //
+  // Well under PTZ_MAX_MOVE_MS, so the safety timer still governs the ceiling.
+  const PTZ_MIN_MOVE_MS = 450;
   // How long a PTZ error stays on screen before the strip goes quiet again.
   const PTZ_MESSAGE_MS = 6000;
 
@@ -381,9 +390,17 @@
     ptz: {
       target: null, // camera id the pad drives
       moving: false,
+      movingSince: 0, // so a short gesture can still run out PTZ_MIN_MOVE_MS
+      stopTimer: null, // the deferred stop, while that minimum plays out
+      direction: null, // the direction currently commanded, so a drag that
+      // sweeps sectors only sends a request when it actually changes
       safetyTimer: null,
       messageTimer: null,
     },
+controlsOpen: false,
+    knownOrder: [],
+    controlState: null,
+    controlToken: 0,
   };
 
   function labelFor(state) {
@@ -518,6 +535,7 @@
   function destroyTiles() {
     view.tiles.forEach((tile) => {
       if (tile.zoom) tile.zoom.detach();
+      if (tile.dragReorder) tile.dragReorder.detach();
       if (tile.frozen) tile.frozen.destroy();
       tile.stream.close();
       if (tile.root.parentNode) tile.root.parentNode.removeChild(tile.root);
@@ -588,6 +606,7 @@
       fullscreenBtn,
       zoomEl,
       zoom: null,
+      dragReorder: null,
       stream: null,
       apiState: camera.enabled ? null : "disabled",
     };
@@ -608,6 +627,11 @@
     });
 
     tile.zoom = attachZoom(root, video, (level) => renderTileZoom(tile, level));
+
+    // Drag a tile onto another to swap their places on the wall. Every tile
+    // can be moved, including a disabled one - where a camera sits on the wall
+    // has nothing to do with whether it is streaming.
+    tile.dragReorder = attachDragReorder(tile);
 
     // Clicking the picture SELECTS the camera - it does not expand it. The
     // selection is the same thing the pan/tilt pad drives, so "click the camera
@@ -724,8 +748,11 @@
     });
 
     const zoom = attachZoom(view.els.expandedStage, view.els.expandedVideo, () => {});
+    // The expanded picture steers too - and it is the surface where dragging is
+    // most precise, since the camera fills the panel.
+    const dragSteer = attachDragSteer(view.els.expandedStage, view.els.expandedVideo, id);
 
-    view.expanded = { id, camera, stream, zoom };
+    view.expanded = { id, camera, stream, zoom, dragSteer };
     view.audibleId = null;
     setPtzTarget(id);
     stream.start();
@@ -736,6 +763,7 @@
     if (!view.expanded) return;
     view.expanded.stream.close();
     if (view.expanded.zoom) view.expanded.zoom.detach();
+    if (view.expanded.dragSteer) view.expanded.dragSteer.detach();
     view.expanded = null;
     view.audibleId = null;
     view.els.expanded.classList.add("hidden");
@@ -793,6 +821,15 @@
     return true;
   }
 
+  // A stop that is waiting for PTZ_MIN_MOVE_MS to elapse. Cancelled whenever a
+  // new movement starts, so a second drag during the run-out is not cut short
+  // by the first drag's pending stop.
+  function clearPendingStop() {
+    if (view.ptz.stopTimer === null) return;
+    window.clearTimeout(view.ptz.stopTimer);
+    view.ptz.stopTimer = null;
+  }
+
   function clearPtzSafetyTimer() {
     if (view.ptz.safetyTimer === null) return;
     window.clearTimeout(view.ptz.safetyTimer);
@@ -802,8 +839,11 @@
   // Press: start moving and arm the deadline. Every exit path goes through
   // stopPtzMove(), including the deadline itself.
   function startPtzMove(action) {
+    clearPendingStop();
     if (view.ptz.moving) return;
     view.ptz.moving = true;
+    view.ptz.movingSince = Date.now();
+    view.ptz.direction = action;
     ptzMessage("");
     sendPtz(action).then((ok) => {
       if (!ok) stopPtzMove();
@@ -817,7 +857,22 @@
 
   function stopPtzMove() {
     clearPtzSafetyTimer();
+    view.ptz.direction = null;
     if (!view.ptz.moving) return;
+
+    // Let a very short gesture finish moving before stopping it, so a flick of
+    // the mouse produces a movement that can actually be seen.
+    const elapsed = Date.now() - view.ptz.movingSince;
+    if (elapsed < PTZ_MIN_MOVE_MS) {
+      if (view.ptz.stopTimer !== null) return; // already running out
+      view.ptz.stopTimer = window.setTimeout(() => {
+        view.ptz.stopTimer = null;
+        view.ptz.moving = false;
+        sendPtz("stop");
+      }, PTZ_MIN_MOVE_MS - elapsed);
+      return;
+    }
+
     view.ptz.moving = false;
     sendPtz("stop");
   }
@@ -826,13 +881,24 @@
   // three ways: clicking a tile, the Move dropdown, or expanding a camera.
   // Whichever route is taken, everything else follows from here.
   function setPtzTarget(id) {
-    if (view.ptz.target !== id) {
+    const changed = view.ptz.target !== id;
+    if (changed) {
       // Never leave the previous camera moving because the operator switched
       // which one the pad points at.
       stopPtzMove();
       view.ptz.target = id;
     }
     renderTileSelection();
+
+    // The control pages follow the selection, exactly as the pad does. Asking
+    // the camera happens on every change of target, because two cameras on one
+    // wall are routinely different models with different capabilities.
+    if (changed) {
+      hidePresetInput();
+      view.controlState = null;
+      if (id) loadControlState(id);
+      else setControlsEnabled(false);
+    }
   }
 
   // Clicking a tile. Kept separate from setPtzTarget so the intent reads at the
@@ -859,7 +925,19 @@
     const stillThere = usable.some((camera) => camera.id === view.ptz.target);
     if (!stillThere) {
       stopPtzMove();
+      const previous = view.ptz.target;
       view.ptz.target = usable.length ? usable[0].id : null;
+
+      // This is where the FIRST camera is selected, before any operator has
+      // clicked anything, so the control pages have to be loaded from here as
+      // well as from setPtzTarget - otherwise the pages sit disabled until the
+      // wall is clicked, which reads as them being broken.
+      if (view.ptz.target !== previous) {
+        hidePresetInput();
+        view.controlState = null;
+        if (view.ptz.target) loadControlState(view.ptz.target);
+        else setControlsEnabled(false);
+      }
     }
     setPtzEnabled(usable.length > 0);
   }
@@ -873,8 +951,37 @@
 
   // --- refresh / rebuild ---------------------------------------------------
 
+  // Deliberately ORDER-INDEPENDENT: the ids are sorted before joining.
+  //
+  // The signature decides whether the whole grid is torn down and rebuilt, and
+  // rebuilding restarts every WHEP reader. Camera order is now something an
+  // operator changes by dragging a tile, so leaving order in the signature
+  // meant every reorder blacked out the wall. Which cameras exist, what they
+  // are called and whether they are enabled still force a rebuild; where they
+  // sit does not - applyCameraOrder() handles that by moving nodes.
   function signatureOf(cameras) {
-    return cameras.map((c) => `${c.id}:${c.name}:${c.enabled ? 1 : 0}`).join("|");
+    return cameras
+      .map((c) => `${c.id}:${c.name}:${c.enabled ? 1 : 0}`)
+      .sort()
+      .join("|");
+  }
+
+  // Brings the grid into the order the server reports, by moving existing nodes
+  // rather than rebuilding them. Also how a reorder made on ANOTHER console
+  // reaches this one, without either wall flickering.
+  function applyCameraOrder(cameras) {
+    if (!view.els || view.expanded) return;
+
+    const wanted = cameras.map((camera) => camera.id);
+    const current = currentTileOrder();
+    if (wanted.length !== current.length) return;
+    if (wanted.every((id, index) => id === current[index])) return;
+
+    for (const id of wanted) {
+      const tile = view.tiles.get(id);
+      if (tile) view.els.grid.appendChild(tile.root);
+    }
+    view.knownOrder = wanted.slice();
   }
 
   async function refresh() {
@@ -897,6 +1004,10 @@
       await rebuild(cameras);
       return;
     }
+
+    // The set of cameras is unchanged, but their ORDER may not be - it is not
+    // part of the signature any more.
+    applyCameraOrder(cameras);
 
     // No configuration change - just refresh what the API knows and repaint.
     if (view.expanded) {
@@ -983,6 +1094,636 @@
   }
 
   // -------------------------------------------------------------------------
+  // Camera controls (Phase C11)
+  //
+  // Two pages beside the pad: page 1 moves the camera, page 2 changes how it
+  // sees. Every control here is per-camera and follows the selection, exactly
+  // as the pad does.
+  //
+  // NOTHING ON THESE PAGES IS RENDERED FROM A GUESS. The console asks the
+  // camera what it supports and how it is set (camera-control-state), then
+  // draws that. CAMERA_PLAN.md is explicit that Foscam models differ, and these
+  // controls vary far more between models than pan/tilt does - so a control
+  // this camera does not have arrives visibly switched off, with the camera's
+  // own reason on it, rather than as a button that silently does nothing.
+  // -------------------------------------------------------------------------
+
+  // Which capability each control belongs to, so one probe result can enable or
+  // disable the whole group without repeating the mapping in three places.
+  const CONTROL_CAPABILITY = {
+    "display-wdr": "wdr",
+    "display-mirror": "mirrorFlip",
+    "display-flip": "mirrorFlip",
+    "prompt-volume": "promptVolume",
+  };
+
+  function setControlsEnabled(enabled) {
+    if (!view.els) return;
+    const controls = [
+      view.els.cruiseMode,
+      view.els.cruiseStart,
+      view.els.cruiseStop,
+      view.els.presetSelect,
+      view.els.presetAdd,
+      view.els.presetDelete,
+      view.els.presetGoto,
+      view.els.displayWdr,
+      view.els.displayMirror,
+      view.els.displayFlip,
+      view.els.promptVolume,
+      ...view.els.nightRadios,
+    ];
+    controls.forEach((el) => {
+      if (el) el.disabled = !enabled;
+    });
+    if (!enabled) hidePresetInput();
+  }
+
+  // Paints the pages from what the camera just told us about itself.
+  function renderControlState(state) {
+    if (!view.els) return;
+
+    const supported = (state && state.supported) || {};
+    const values = (state && state.values) || {};
+    const errors = (state && state.errors) || {};
+
+    // A group the camera does not have is dimmed and disabled in place. Its
+    // title carries the reason, which is the camera's own words when it gave
+    // any and "not supported" when it simply said so.
+    const applySupport = (el, capability) => {
+      if (!el) return;
+      const ok = supported[capability] === true;
+      el.disabled = !ok;
+      const holder = el.closest(".camera-ctl-check, .camera-ctl-group");
+      if (holder) holder.classList.toggle("is-unsupported", !ok);
+      el.title = ok
+        ? ""
+        : errors[capability] || "This camera does not offer this control.";
+    };
+
+    applySupport(view.els.displayWdr, "wdr");
+    applySupport(view.els.displayMirror, "mirrorFlip");
+    applySupport(view.els.displayFlip, "mirrorFlip");
+    applySupport(view.els.promptVolume, "promptVolume");
+    view.els.nightRadios.forEach((radio) => applySupport(radio, "infraLed"));
+    applySupport(view.els.cruiseMode, "cruise");
+    [view.els.cruiseStart, view.els.cruiseStop].forEach((button) => {
+      if (button) button.disabled = supported.cruise !== true;
+    });
+
+    // Say so when the pattern names are ours rather than the camera's - this
+    // camera runs cruises but will not list them over CGI, so an unrecognised
+    // name is a real possibility and the operator should know why.
+    if (state && state.cruiseFallback && view.els.cruiseMode) {
+      view.els.cruiseMode.title =
+        "This camera does not list its cruise patterns, so these are Foscam's " +
+        "standard two. If the camera does not have one, it will say so.";
+    }
+
+    applySupport(view.els.presetSelect, "presets");
+    [view.els.presetAdd, view.els.presetDelete, view.els.presetGoto].forEach((button) => {
+      if (button) button.disabled = supported.presets !== true;
+    });
+
+    // --- positions ---
+    //
+    // Values are keyed by capability because getWdrMode and getInfraLedConfig
+    // both answer with a field called `mode` - see readControlState().
+    const mirrorFlip = values.mirrorFlip || {};
+    const wdr = values.wdr || {};
+    const promptVolume = values.promptVolume || {};
+
+    if (view.els.displayMirror) view.els.displayMirror.checked = mirrorFlip.isMirror === "1";
+    if (view.els.displayFlip) view.els.displayFlip.checked = mirrorFlip.isFlip === "1";
+    if (view.els.displayWdr) view.els.displayWdr.checked = wdr.mode === "1" && !!supported.wdr;
+
+    if (view.els.promptVolume && promptVolume.volume != null) {
+      const volume = Number.parseInt(promptVolume.volume, 10);
+      if (Number.isInteger(volume)) {
+        view.els.promptVolume.value = String(volume);
+        if (view.els.promptVolumeValue) {
+          view.els.promptVolumeValue.textContent = String(volume);
+        }
+      }
+    }
+
+    renderPresets((state && state.presets) || []);
+    renderCruiseMaps((state && state.cruiseMaps) || []);
+  }
+
+  // The cruise patterns are the camera's own, fetched with the rest of its
+  // state. Hard-coding "Vertical"/"Horizontal" would have been a guess about
+  // both the names AND the command - the venue's cameras take
+  // ptzStartCruise&mapName=<one of these>, not a patrol command.
+  function renderCruiseMaps(names) {
+    const select = view.els && view.els.cruiseMode;
+    if (!select) return;
+
+    const previous = select.value;
+    select.textContent = "";
+
+    if (!names.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No patterns";
+      select.appendChild(option);
+      select.disabled = true;
+      if (view.els.cruiseStart) view.els.cruiseStart.disabled = true;
+      if (view.els.cruiseStop) view.els.cruiseStop.disabled = true;
+      return;
+    }
+
+    names.forEach((name) => {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.appendChild(option);
+    });
+    if (names.includes(previous)) select.value = previous;
+  }
+
+  // getInfraLedConfig reports the MODE (auto / manual / schedule), not whether
+  // the lamp is lit. So "On" and "Off" both read back as manual and cannot be
+  // told apart from the mode alone - the radio is left unselected in that case
+  // rather than guessing which of the two it was.
+  function renderNightVision(state) {
+    if (!view.els) return;
+    const infraLed = (state && state.values && state.values.infraLed) || {};
+    const infraMode =
+      state && state.supported && state.supported.infraLed ? infraLed.mode : null;
+
+    view.els.nightRadios.forEach((radio) => {
+      radio.checked = false;
+    });
+    if (infraMode === "0") {
+      const auto = view.els.nightRadios.find((radio) => radio.value === "night-auto");
+      if (auto) auto.checked = true;
+    } else if (infraMode === "2") {
+      const scheduled = view.els.nightRadios.find((radio) => radio.value === "night-schedule");
+      if (scheduled) scheduled.checked = true;
+    }
+  }
+
+  function renderPresets(names) {
+    const select = view.els && view.els.presetSelect;
+    if (!select) return;
+
+    const previous = select.value;
+    select.textContent = "";
+
+    if (!names.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No presets";
+      select.appendChild(option);
+      select.disabled = true;
+      if (view.els.presetDelete) view.els.presetDelete.disabled = true;
+      if (view.els.presetGoto) view.els.presetGoto.disabled = true;
+      return;
+    }
+
+    names.forEach((name) => {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      select.appendChild(option);
+    });
+    if (names.includes(previous)) select.value = previous;
+  }
+
+  // Asks the selected camera about itself. Token-guarded the same way rebuild()
+  // is: selecting a second camera while the first is still answering must not
+  // let the first camera's reply paint the second camera's controls.
+  async function loadControlState(id) {
+    if (!window.cameraAPI || !window.cameraAPI.controlState) return;
+
+    const token = (view.controlToken += 1);
+    setControlsEnabled(false);
+
+    let state;
+    try {
+      state = await window.cameraAPI.controlState(id);
+    } catch (error) {
+      if (token !== view.controlToken) return;
+      ptzMessage(`Could not read this camera's settings: ${error.message}`, true);
+      return;
+    }
+
+    if (token !== view.controlToken || view.ptz.target !== id) return;
+
+    if (!state || !state.ok) {
+      // Not fatal, and not worth shouting about on the wall: the pad still
+      // works, and the reason is on the message line.
+      ptzMessage((state && state.error) || "Could not read this camera's settings.", true);
+      return;
+    }
+
+    view.controlState = state;
+    renderControlState(state);
+    renderNightVision(state);
+  }
+
+  // Sends one control change and reports what the camera said. `reload` re-reads
+  // the camera afterwards, for the changes whose result we cannot predict -
+  // adding a preset, for instance, is only confirmed by the new list.
+  async function applyControl(action, value, { reload = false } = {}) {
+    const id = view.ptz.target;
+    if (!id) {
+      ptzMessage("No camera selected.", true);
+      return false;
+    }
+    if (!window.cameraAPI || !window.cameraAPI.control) return false;
+
+    let result;
+    try {
+      result = await window.cameraAPI.control(id, action, value);
+    } catch (error) {
+      ptzMessage(`Camera control failed: ${error.message}`, true);
+      return false;
+    }
+
+    if (!result || !result.ok) {
+      ptzMessage((result && result.error) || "The camera refused the command.", true);
+      // A camera that has just told us it does not support this is worth
+      // re-reading: the control should end up switched off, not merely failed.
+      if (result && result.unsupported) loadControlState(id);
+      return false;
+    }
+
+    ptzMessage("");
+    if (reload) loadControlState(id);
+    return true;
+  }
+
+  // --- the controls panel --------------------------------------------------
+
+  function setControlsOpen(open) {
+    if (!view.els || !view.els.ctlPanel) return;
+    view.controlsOpen = !!open;
+    view.els.ctlPanel.classList.toggle("hidden", !view.controlsOpen);
+    view.els.ctlToggle.classList.toggle("is-open", view.controlsOpen);
+    view.els.ctlToggle.setAttribute("aria-expanded", view.controlsOpen ? "true" : "false");
+
+    if (!view.controlsOpen) {
+      hidePresetInput();
+      return;
+    }
+
+    // Re-read on open rather than only on selection: the panel is shut most of
+    // the time, and a camera can be changed from another console in between.
+    if (view.ptz.target) loadControlState(view.ptz.target);
+  }
+
+  function toggleControls() {
+    setControlsOpen(!view.controlsOpen);
+  }
+
+  // --- preset naming -------------------------------------------------------
+
+  function hidePresetInput() {
+    if (!view.els || !view.els.presetInput) return;
+    view.els.presetInput.classList.add("hidden");
+    view.els.presetInput.value = "";
+    if (view.els.presetSelect) view.els.presetSelect.classList.remove("hidden");
+    if (view.els.presetAdd) view.els.presetAdd.title = "Save where this camera is pointing now";
+  }
+
+  function showPresetInput() {
+    if (!view.els || !view.els.presetInput) return;
+    view.els.presetInput.classList.remove("hidden");
+    if (view.els.presetSelect) view.els.presetSelect.classList.add("hidden");
+    if (view.els.presetAdd) view.els.presetAdd.title = "Save this preset";
+    view.els.presetInput.focus();
+  }
+
+  async function commitPreset() {
+    const input = view.els && view.els.presetInput;
+    if (!input) return;
+
+    const name = input.value.trim();
+    if (!name) {
+      hidePresetInput();
+      return;
+    }
+    const saved = await applyControl("preset-add", name, { reload: true });
+    if (saved) hidePresetInput();
+  }
+
+  // -------------------------------------------------------------------------
+  // Drag to steer
+  //
+  // Dragging on the picture points the camera the way the drag went - the
+  // gesture the Foscam client uses, and the one an operator reaches for before
+  // finding the pad. It shares the pad's machinery, including the safety timer,
+  // so a drag that loses its pointerup cannot leave a camera panning forever.
+  //
+  // A drag is distinguished from a click by distance, not by timing: under the
+  // threshold the gesture is still a click and still selects the camera, which
+  // is what makes "click to select" and "drag to steer" coexist on one surface.
+  // -------------------------------------------------------------------------
+
+  const DRAG_THRESHOLD_PX = 8;
+
+  // Eight sectors, matching the eight directions the pad offers. Atan2 gives
+  // the angle; the +22.5 rotation puts each sector's CENTRE on a direction
+  // rather than its edge, so a straight-up drag is unambiguously "up".
+  //
+  // Screen Y grows downward, so a drag DOWN is a positive dy and must command
+  // "down" - no inversion anywhere, and none wanted: this is drag-to-point, not
+  // drag-the-image.
+  const DRAG_DIRECTIONS = [
+    "right",
+    "bottom-right",
+    "down",
+    "bottom-left",
+    "left",
+    "top-left",
+    "up",
+    "top-right",
+  ];
+
+  function directionFor(dx, dy) {
+    const degrees = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const rotated = (degrees + 22.5 + 360) % 360;
+    return DRAG_DIRECTIONS[Math.floor(rotated / 45) % 8];
+  }
+
+  // Commands a new direction mid-drag. Foscam accepts a fresh ptzMove* while
+  // already moving, so a direction change is one request rather than a stop and
+  // a start - which matters when a drag sweeps through several sectors.
+  function steerDirection(action) {
+    clearPendingStop();
+    if (view.ptz.direction === action) return;
+    view.ptz.direction = action;
+    if (!view.ptz.moving) view.ptz.movingSince = Date.now();
+    view.ptz.moving = true;
+    sendPtz(action);
+    clearPtzSafetyTimer();
+    view.ptz.safetyTimer = window.setTimeout(() => {
+      view.ptz.safetyTimer = null;
+      stopPtzMove();
+    }, PTZ_MAX_MOVE_MS);
+  }
+
+  // -------------------------------------------------------------------------
+  // Drag a tile to move it on the wall
+  //
+  // Swaps two tiles rather than inserting between them: on a 2x2 wall "put this
+  // one where that one is" is what an operator means, and a swap is reversible
+  // by repeating it.
+  //
+  // The DOM nodes are moved, NOT rebuilt. Rebuilding the grid would tear down
+  // and restart every WHEP reader (see rebuild()), so the whole wall would go
+  // black to reorder it. Moving a node inside its own parent leaves the <video>
+  // elements playing untouched.
+  // -------------------------------------------------------------------------
+
+  function swapTileNodes(a, b) {
+    const grid = view.els.grid;
+    const marker = document.createComment("");
+    grid.insertBefore(marker, a);
+    grid.insertBefore(a, b);
+    grid.insertBefore(b, marker);
+    grid.removeChild(marker);
+  }
+
+  function currentTileOrder() {
+    return Array.from(view.els.grid.querySelectorAll(".camera-tile")).map(
+      (node) => node.dataset.cameraId
+    );
+  }
+
+  // The wall order lives with the room's cameras, so it survives a restart and
+  // is the same on every console driving that room.
+  async function persistTileOrder(revert) {
+    if (!window.cameraAPI || !window.cameraAPI.reorderCameras) return;
+
+    const order = currentTileOrder();
+    let result;
+    try {
+      result = await window.cameraAPI.reorderCameras(order);
+    } catch (error) {
+      ptzMessage(`Could not save the camera order: ${error.message}`, true);
+      if (revert) revert();
+      return;
+    }
+    if (!result || !result.ok) {
+      ptzMessage(
+        (result && result.errors && result.errors.join(" ")) ||
+          "Could not save the camera order.",
+        true
+      );
+      if (revert) revert();
+      return;
+    }
+
+    // Nothing to do to the signature: it is order-independent (see
+    // signatureOf), so a reorder cannot make the next refresh rebuild the wall
+    // it just moved. Clearing it here would FORCE that rebuild - every WHEP
+    // reader torn down and restarted - which is exactly what moving nodes
+    // instead of rebuilding them was for.
+    view.knownOrder = order.slice();
+    ptzMessage("");
+  }
+
+  function attachDragReorder(tile) {
+    const drag = { active: false, id: null, startX: 0, startY: 0, moved: false, target: null };
+
+    const clearTarget = () => {
+      if (drag.target) drag.target.classList.remove("is-drop-target");
+      drag.target = null;
+    };
+
+    const end = (cancelled) => {
+      if (!drag.active) return;
+      drag.active = false;
+      tile.root.classList.remove("is-dragging");
+
+      const target = drag.target;
+      clearTarget();
+      if (cancelled || !drag.moved || !target || target === tile.root) return;
+
+      const source = tile.root;
+      swapTileNodes(source, target);
+      persistTileOrder(() => swapTileNodes(target, source));
+    };
+
+    const onPointerDown = (event) => {
+      // Left button only, and never from the tile's own controls - the audio
+      // and fullscreen buttons are inside this element.
+      if (event.button !== 0) return;
+      if (event.target.closest("button")) return;
+
+      drag.active = true;
+      drag.moved = false;
+      drag.id = event.pointerId;
+      drag.startX = event.clientX;
+      drag.startY = event.clientY;
+    };
+
+    const onPointerMove = (event) => {
+      if (!drag.active || event.pointerId !== drag.id) return;
+
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+
+      if (!drag.moved) {
+        drag.moved = true;
+        tile.root.classList.add("is-dragging");
+        // Only capture once the gesture is definitely a drag: capturing on
+        // pointerdown would swallow the click that selects a camera.
+        try {
+          tile.root.setPointerCapture(event.pointerId);
+        } catch {
+          /* capture is an optimisation; the window handlers still end it */
+        }
+      }
+      event.preventDefault();
+
+      // Which tile is under the cursor? Capture retargets the events to the
+      // dragged tile, so the pointer position is asked directly instead.
+      const under = document.elementFromPoint(event.clientX, event.clientY);
+      const overTile = under && under.closest ? under.closest(".camera-tile") : null;
+      const next = overTile && overTile !== tile.root ? overTile : null;
+      if (next !== drag.target) {
+        clearTarget();
+        drag.target = next;
+        if (next) next.classList.add("is-drop-target");
+      }
+    };
+
+    const onPointerUp = (event) => {
+      if (event.pointerId !== drag.id) return;
+      try {
+        tile.root.releasePointerCapture(event.pointerId);
+      } catch {
+        /* already released */
+      }
+      end(false);
+    };
+
+    const onPointerCancel = () => end(true);
+
+    const onKeyDown = (event) => {
+      if (event.key === "Escape" && drag.active) end(true);
+    };
+
+    // A drag that ended on this tile would otherwise also fire a click, which
+    // selects the camera. Swallowed at the source so a move is only a move.
+    const onClick = (event) => {
+      if (!drag.moved) return;
+      drag.moved = false;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+
+    tile.root.addEventListener("pointerdown", onPointerDown);
+    tile.root.addEventListener("pointermove", onPointerMove);
+    tile.root.addEventListener("pointerup", onPointerUp);
+    tile.root.addEventListener("pointercancel", onPointerCancel);
+    tile.root.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKeyDown);
+
+    return {
+      detach() {
+        tile.root.removeEventListener("pointerdown", onPointerDown);
+        tile.root.removeEventListener("pointermove", onPointerMove);
+        tile.root.removeEventListener("pointerup", onPointerUp);
+        tile.root.removeEventListener("pointercancel", onPointerCancel);
+        tile.root.removeEventListener("click", onClick, true);
+        window.removeEventListener("keydown", onKeyDown);
+        end(true);
+      },
+    };
+  }
+
+  function attachDragSteer(container, video, cameraId) {
+    const drag = { active: false, id: null, startX: 0, startY: 0, moved: false };
+
+    const onPointerDown = (event) => {
+      // Left button only: right-click is the browser's, and a middle-click
+      // drag steering a camera would be a surprise.
+      if (event.button !== 0) return;
+
+      drag.active = true;
+      drag.moved = false;
+      drag.id = event.pointerId;
+      drag.startX = event.clientX;
+      drag.startY = event.clientY;
+
+      // Steering acts on the camera under the cursor, not on whatever was
+      // selected before - otherwise dragging camera 3 would move camera 1.
+      if (view.ptz.target !== cameraId) selectCamera(cameraId);
+
+      try {
+        video.setPointerCapture(event.pointerId);
+      } catch {
+        /* capture is an optimisation; the window handlers below still stop it */
+      }
+    };
+
+    const onPointerMove = (event) => {
+      if (!drag.active || event.pointerId !== drag.id) return;
+
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+
+      if (!drag.moved) {
+        drag.moved = true;
+        container.classList.add("is-steering");
+      }
+      event.preventDefault();
+      steerDirection(directionFor(dx, dy));
+    };
+
+    const end = () => {
+      if (!drag.active) return;
+      drag.active = false;
+      container.classList.remove("is-steering");
+      if (drag.moved) stopPtzMove();
+    };
+
+    const onPointerUp = (event) => {
+      if (event.pointerId !== drag.id) return;
+      try {
+        video.releasePointerCapture(event.pointerId);
+      } catch {
+        /* already released */
+      }
+      end();
+    };
+
+    // A drag that ended on the picture would otherwise also fire a click, which
+    // re-selects the camera. Harmless, but it means a drag reads as a click in
+    // every future handler on this element, so it is swallowed at the source.
+    const onClick = (event) => {
+      if (!drag.moved) return;
+      drag.moved = false;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+
+    video.addEventListener("pointerdown", onPointerDown);
+    video.addEventListener("pointermove", onPointerMove);
+    video.addEventListener("pointerup", onPointerUp);
+    video.addEventListener("pointercancel", onPointerUp);
+    video.addEventListener("click", onClick, true);
+
+    return {
+      detach() {
+        video.removeEventListener("pointerdown", onPointerDown);
+        video.removeEventListener("pointermove", onPointerMove);
+        video.removeEventListener("pointerup", onPointerUp);
+        video.removeEventListener("pointercancel", onPointerUp);
+        video.removeEventListener("click", onClick, true);
+        end();
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // Boot
   // -------------------------------------------------------------------------
 
@@ -1006,6 +1747,30 @@
       expandedStage: cameraView.querySelector(".camera-expanded-stage"),
       ptzButtons: Array.from(document.querySelectorAll("#ptz-pad .ptz-btn")),
       ptzMessage: document.getElementById("ptz-message"),
+
+      // --- camera controls (Phase C11) ---
+      ctlToggle: document.getElementById("camera-ctl-toggle"),
+      ctlPanel: document.getElementById("camera-ctl-panel"),
+      ctlClose: document.getElementById("camera-ctl-close"),
+
+      cruiseMode: document.getElementById("cruise-mode"),
+      cruiseStart: document.getElementById("cruise-start"),
+      cruiseStop: document.getElementById("cruise-stop"),
+
+      presetSelect: document.getElementById("preset-name"),
+      presetInput: document.getElementById("preset-new-name"),
+      presetAdd: document.getElementById("preset-add"),
+      presetDelete: document.getElementById("preset-delete"),
+      presetGoto: document.getElementById("preset-goto"),
+
+      displayWdr: document.getElementById("display-wdr"),
+      displayMirror: document.getElementById("display-mirror"),
+      displayFlip: document.getElementById("display-flip"),
+      nightRadios: Array.from(
+        document.querySelectorAll('input[name="night-vision"]')
+      ),
+      promptVolume: document.getElementById("prompt-volume"),
+      promptVolumeValue: document.getElementById("prompt-volume-value"),
     };
 
     view.els.expandedBack.addEventListener("click", () => {
@@ -1043,6 +1808,93 @@
     window.addEventListener("pointercancel", stopPtzMove);
     window.addEventListener("blur", stopPtzMove);
 
+    // --- control pages ---
+
+    view.els.ctlToggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleControls();
+    });
+    view.els.ctlClose.addEventListener("click", () => setControlsOpen(false));
+
+    // Clicks inside the panel are the panel's own; anything else shuts it.
+    // Bound on the document so a click on the camera wall closes it too, which
+    // is what an operator reaching for a tile expects.
+    view.els.ctlPanel.addEventListener("click", (event) => event.stopPropagation());
+    document.addEventListener("click", () => {
+      if (view.controlsOpen) setControlsOpen(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && view.controlsOpen) setControlsOpen(false);
+    });
+
+    // Cruise. The pattern lives in the dropdown, so starting is "start the one
+    // that is showing" - one decision, not two.
+    view.els.cruiseStart.addEventListener("click", () => {
+      const mapName = view.els.cruiseMode.value;
+      if (mapName) applyControl("cruise-start", mapName);
+    });
+    view.els.cruiseStop.addEventListener("click", () => {
+      applyControl("cruise-stop", null);
+    });
+
+    // Presets. "+" reveals the name field, then saves.
+    view.els.presetAdd.addEventListener("click", () => {
+      if (view.els.presetInput.classList.contains("hidden")) showPresetInput();
+      else commitPreset();
+    });
+    view.els.presetInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        commitPreset();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        hidePresetInput();
+      }
+    });
+    view.els.presetGoto.addEventListener("click", () => {
+      const name = view.els.presetSelect.value;
+      if (name) applyControl("preset-goto", name);
+    });
+    view.els.presetDelete.addEventListener("click", () => {
+      const name = view.els.presetSelect.value;
+      if (name) applyControl("preset-delete", name, { reload: true });
+    });
+
+    // Display. Each checkbox is its own command; a failure puts the box back
+    // where it was, so the UI never shows a setting the camera did not take.
+    const bindCheckbox = (el, action) => {
+      el.addEventListener("change", async () => {
+        const wanted = el.checked;
+        const ok = await applyControl(action, wanted);
+        if (!ok) el.checked = !wanted;
+      });
+    };
+    bindCheckbox(view.els.displayWdr, "wdr");
+    bindCheckbox(view.els.displayMirror, "mirror");
+    bindCheckbox(view.els.displayFlip, "flip");
+
+    // Night vision. Mutually exclusive, so a refusal is repaired by re-reading
+    // the camera rather than by guessing which radio to put back.
+    view.els.nightRadios.forEach((radio) => {
+      radio.addEventListener("change", async () => {
+        if (!radio.checked) return;
+        const ok = await applyControl(radio.value, null);
+        if (!ok && view.ptz.target) loadControlState(view.ptz.target);
+      });
+    });
+
+    // Volume. `input` paints the number as it moves; the camera is only told on
+    // `change` (pointer released), so dragging the slider is one request rather
+    // than one per pixel.
+    view.els.promptVolume.addEventListener("input", () => {
+      view.els.promptVolumeValue.textContent = view.els.promptVolume.value;
+    });
+    view.els.promptVolume.addEventListener("change", () => {
+      applyControl("prompt-volume", Number.parseInt(view.els.promptVolume.value, 10));
+    });
+
+    setControlsOpen(false);
+    setControlsEnabled(false);
     setPtzEnabled(false);
 
     if (!window.cameraAPI) {
@@ -1071,6 +1923,21 @@
         })),
       currentView: () => view.current,
       tileCount: () => view.tiles.size,
+      // Drag-to-steer, exposed for the same reason the stream fields above are:
+      // so the behaviour can be checked without physically swinging a camera in
+      // a room that may have players in it.
+      dragDirectionFor: (dx, dy) => directionFor(dx, dy),
+      dragThresholdPx: () => DRAG_THRESHOLD_PX,
+      ptzMinMoveMs: () => PTZ_MIN_MOVE_MS,
+      ptzMoving: () => view.ptz.moving,
+      tileOrder: () => currentTileOrder(),
+      reorderableTiles: () =>
+        Array.from(view.tiles.values()).map((tile) => ({
+          id: tile.id,
+          hasDragReorder: tile.dragReorder !== null,
+        })),
+      controlsOpen: () => view.controlsOpen,
+      controlState: () => view.controlState,
       isExpanded: () => view.expanded !== null,
       audibleId: () => view.audibleId,
       pendingTimers: () =>

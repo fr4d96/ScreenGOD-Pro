@@ -692,6 +692,47 @@ class CameraConfigStore {
     return { ok: true, id };
   }
 
+  // Puts the cameras in the order given. `ids` must name exactly the cameras
+  // that exist - no additions, no omissions, no duplicates - so a stale or
+  // hand-made list can never drop a camera from the room by reordering it.
+  //
+  // Array order IS the wall order: server/localServer.js hands the list to the
+  // console in this order and the grid is built from it. Nothing else depends
+  // on it - MediaMTX paths are keyed by camera id, so a reorder changes no
+  // stream, no path and no credential.
+  reorderCameras(ids) {
+    this.ensureLoaded();
+
+    if (!Array.isArray(ids)) {
+      return { ok: false, errors: ["A camera order must be a list of camera IDs."] };
+    }
+
+    const wanted = ids.map((id) => String(id == null ? "" : id));
+    if (new Set(wanted).size !== wanted.length) {
+      return { ok: false, errors: ["That camera order repeats a camera."] };
+    }
+
+    const current = this.config.cameras.map((camera) => camera.id);
+    const sameSet =
+      wanted.length === current.length && wanted.every((id) => current.includes(id));
+    if (!sameSet) {
+      return {
+        ok: false,
+        errors: ["That camera order does not match this room's cameras."],
+      };
+    }
+
+    const before = this.config.cameras;
+    this.config.cameras = wanted.map((id) => before.find((camera) => camera.id === id));
+
+    const saved = this.save();
+    if (!saved.ok) {
+      this.config.cameras = before;
+      return { ok: false, errors: [`Could not save camera order: ${saved.error}`] };
+    }
+    return { ok: true, order: wanted };
+  }
+
   setCameraEnabled(id, enabled) {
     return this.updateCamera(id, { enabled: !!enabled });
   }
