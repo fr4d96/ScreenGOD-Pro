@@ -82,6 +82,36 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### How the vendor app's power button actually behaves
+
+Described by Fred, 2026-09-10, watching the real app:
+
+  * The power icon is a **toggle**, not a momentary fire button.
+  * Lit: the relay is ON, the maglock is **energised**, the thing is **LOCKED**.
+  * Press once - the icon goes **grey**, the relay is OFF, the maglock releases,
+    and the piano door or the box **opens**.
+  * Press again - it relocks.
+
+Three things follow, and each one lands on a different phase.
+
+**1. The polarity is settled: energise-to-lock.** ON means locked, OFF means
+open. That is what `restingState: "on"` on a `lock` channel already encodes, so
+the store's default is right - but it is a WIRING fact, now observed rather than
+assumed, and it belongs in the channel table once the bench run confirms it per
+channel. A channel wired the other way would need `restingState: "off"`.
+
+**2. Locks are common here, not exceptional.** Piano Door is one of several -
+Fred also describes a small box with maglocks behaving identically. So `kind:
+"lock"` is going to be a large share of the channel map, not a special case
+bolted on for one cabinet.
+
+**3. The vendor app is tracking state it cannot actually read.** Green versus
+grey is not the board reporting in - the protocol is write-only and the board
+never reports anything. It is the app remembering what it last SENT. Which is
+fine, and is genuinely what a GM needs to operate a toggle, but it is worth
+being clear-eyed that the colour is a memory, not a measurement. If the board
+loses power, the app goes on showing green over an unlocked cabinet.
+
 ### The boards latch. Closing the software does not drop the relays.
 
 Tested by Fred, 2026-09-10: with the LonHand Windows app **closed**, the
@@ -260,11 +290,20 @@ Responsibilities:
   * `withContext()` per session, so every command records actor and origin
   * an audit sink - one line per command, appended to a per-room file
   * a reachability check, which is a TCP connect and nothing more
-  * **re-assert every lock's resting state at game start and at reset.** The
+  * track LAST COMMANDED STATE per channel, so a toggle can be rendered. It is
+    a memory of what was sent, never a reading, and every layer above must keep
+    calling it that.
+  * **re-assert every lock's resting state at GAME START and at RESET.** The
     board cannot be asked what state a channel is in, so the only way to know a
     cabinet is locked is to have just told it to be. The boards latch, so
     closing ScreenGod is safe (tested) - but a board that lost power since the
     last game is sitting there unlocked, and nothing in software can see it.
+
+    **Not at app start.** This is the easy mistake and it is worth stating
+    plainly: if ScreenGod re-asserts resting states when it launches, then
+    restarting the app mid-game RELOCKS every cabinet a team has already
+    opened, silently undoing their progress. Resting states belong to the
+    lifecycle of a GAME, not of a process.
 
 **Reachability is not health.** The protocol is write-only: connecting proves a
 socket opened. It does not prove the board is listening to us, that the frames
@@ -306,9 +345,18 @@ LAN control page, with the audit line distinguishing them.
 `timer.js`.
 
   * Channels grouped and labelled from config, not hardcoded.
-  * A fired channel reads **SENT**, with the time. It never reads ON or OPEN.
-    That is not pedantry - the board cannot tell us, so the UI must not imply
-    it can. `DoorDisplayState` in the Escape Quest repo exists for this.
+  * **Props are buttons; locks are toggles.** A prop is momentary and reads
+    **SENT** with a time after firing. A lock is held, so it renders the way the
+    vendor app does - a two-state control the GM can see the position of -
+    because a GM operating a toggle has to know which way it is currently
+    thrown.
+  * The toggle shows LAST COMMANDED state and says so. "Locked - as sent 19:42"
+    is honest and just as usable; a bare "LOCKED" is a claim the board never
+    made. Never ON, never OPEN, never a colour standing in for a fact. The
+    board cannot tell us, so the UI must not imply it can. `DoorDisplayState`
+    in the Escape Quest repo exists for exactly this distinction.
+  * After a ScreenGod restart the commanded state is UNKNOWN, and it shows as
+    unknown rather than guessing. The GM relocks or the next game start does.
   * `door`-kind channels are visually distinct and confirm before firing.
   * The audit trail is visible to the GM, because "did that fire?" is the
     question they will actually have mid-game.
