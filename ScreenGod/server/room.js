@@ -21,6 +21,10 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // A game is one hour, matching control_section/timer.js's `60 * 60` start
 // value. Used as the reference length for the admin page's progress bar -
 // a room that runs past this is in overtime and the bar overflows.
+// Enough to cover a long game without letting a stuck button grow the log
+// without limit. Mirrors the cap the renderer used to apply to the DOM.
+const MAX_HISTORY_ENTRIES = 200;
+
 // The clue file a room gets when nothing has bound one yet.
 const DEFAULT_CLUES_FILE = "clues.json";
 
@@ -126,6 +130,42 @@ class Room {
       clickedClueId: null,
       shownClueIds: [],
     };
+
+    // What the Game Master has done this game. Server-owned for the same
+    // reason the clock and the clue state are: three consoles can drive one
+    // room, and a log that lives in one renderer is a log the other two
+    // cannot see. In memory only, like gameState - the permanent record of a
+    // game is still the Start/End/Time line saveDateTimes() appends.
+    this.gameHistory = [];
+  }
+
+  // ---- game history ------------------------------------------------------
+
+  // Appends one entry and returns it, stamped with the room clock as the
+  // SERVER reads it. Stamping here rather than in the renderer means every
+  // console shows the same time against the same event, which is the whole
+  // point of moving this off the client.
+  recordHistory({ kind, label, detail } = {}) {
+    if (!label) return null;
+
+    const entry = {
+      kind: kind || "game",
+      label: String(label),
+      detail: detail ? String(detail) : null,
+      clock: this.timerPayload().timeString,
+      at: Date.now(),
+    };
+
+    this.gameHistory.push(entry);
+    // Cap from the front: a stuck button must not grow this without limit.
+    if (this.gameHistory.length > MAX_HISTORY_ENTRIES) {
+      this.gameHistory.splice(0, this.gameHistory.length - MAX_HISTORY_ENTRIES);
+    }
+    return entry;
+  }
+
+  clearHistory() {
+    this.gameHistory = [];
   }
 
   // The shape broadcast to clients as `update-timer` and surfaced to the
@@ -310,6 +350,37 @@ class Room {
       console.error(`[room:${this.id}] Failed to load translation:`, err);
       return null;
     }
+  }
+
+  // Which translation this room is currently running, recorded in its config.
+  //
+  // This used to be nowhere. The menu read the file and pushed the parsed
+  // contents straight at the control pages, so the choice lived in renderer
+  // memory: it vanished on reload - on the venue PC as much as on a remote
+  // console - and a console that connected afterwards never heard about it.
+  // A language a team is being played in is room state, so it is stored and
+  // replayed like the clock and the clue board.
+  get translationFile() {
+    return this.loadConfig().translationFile || null;
+  }
+
+  setTranslationFile(relativePath) {
+    this.updateConfig("translationFile", relativePath || null);
+  }
+
+  // The parsed translation for the configured file, or null when there is
+  // none (or the file has gone missing - a stale config entry must not stop
+  // the room loading).
+  activeTranslation() {
+    const relativePath = this.translationFile;
+    if (!relativePath) return null;
+
+    const absolute = this.getAbsolutePath(relativePath);
+    if (!fs.existsSync(absolute)) {
+      console.warn(`[room:${this.id}] Configured translation is missing:`, relativePath);
+      return null;
+    }
+    return this.loadTranslationFile(relativePath);
   }
 
   // ---- Home Assistant links ---------------------------------------------

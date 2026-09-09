@@ -205,6 +205,8 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
+  "history-record",
+  "history-clear",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -867,6 +869,21 @@ function buildEventHandlers() {
       displayHub.toDisplay("display-clue", room.gameState.clue, room);
       displayHub.toControl("clue-state", room.gameState, room);
     },
+    // Game history is room state, not page state. A console reports WHAT it
+    // observed (it has the DOM context to classify a click); the server
+    // stamps it with the authoritative clock, stores it, and mirrors the whole
+    // log to every control in the room - including the console that sent it,
+    // so there is exactly one code path that draws the list.
+    "history-record": (entry, ctx) => {
+      const room = ctx.room;
+      if (!room.recordHistory(entry || {})) return;
+      displayHub.toControl("history-updated", room.gameHistory, room);
+    },
+    "history-clear": (_data, ctx) => {
+      const room = ctx.room;
+      room.clearHistory();
+      displayHub.toControl("history-updated", room.gameHistory, room);
+    },
     "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
       ctx.room.updateConfig("volume_music", volume_music);
@@ -935,6 +952,15 @@ function startLocalServer({
     roomTimer.sendCurrentState(ws, room);
     if (role === "control") {
       displayHub.sendEventToClient(ws, "clue-state", room.gameState);
+      // A console joining mid-game gets the log so far, for the same reason it
+      // gets the clock and the clue board: it should show the game in
+      // progress, not an empty panel.
+      displayHub.sendEventToClient(ws, "history-updated", room.gameHistory);
+      // And the language the room is being played in, if one is set. Without
+      // this a reload - or a remote console joining - silently reverted to the
+      // untranslated board mid-game.
+      const translation = room.activeTranslation();
+      if (translation) displayHub.sendEventToClient(ws, "translation-loaded", translation);
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);

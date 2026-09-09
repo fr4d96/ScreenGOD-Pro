@@ -17,11 +17,23 @@
 //   rather than duplicating clues.js's toggle logic: by the time this handler
 //   runs, the box already carries (or has lost) its `clicked` class.
 //
+// WHERE IT LIVES
+//   On the SERVER, in room.gameHistory - not in this page. Three consoles can
+//   drive one room (plus a remote operator over the tailnet), and a log kept
+//   in one renderer is a log the other two never see. So this file now does
+//   two jobs and neither of them is bookkeeping:
+//     - it CLASSIFIES what just happened, which needs the DOM context above,
+//       and reports it with historyAPI.record()
+//     - it RENDERS whatever the server sends back on history-updated
+//   The console that acted renders from the same broadcast as the ones that
+//   watched, so there is exactly one drawing path and no way for them to drift.
+//
 // WHAT IT IS NOT
-//   Not persisted. This is a live scratchpad for the game in progress, cleared
-//   by Start (a new game) or by the Clear button. The permanent record of a
-//   game is still the start/finish/duration written by clues.js's stopGame()
-//   through electronAPI.saveTimes().
+//   Not written to disk. It is a live scratchpad for the game in progress,
+//   cleared by Start (a new game) or by the Clear button, and it does not
+//   survive a server restart - the same trade-off gameState makes. The
+//   permanent record of a game is still the start/finish/duration written by
+//   clues.js's stopGame() through electronAPI.saveTimes().
 
 (function () {
   "use strict";
@@ -32,14 +44,11 @@
   // How much of a hint's text to keep on one line.
   const MAX_TEXT = 70;
 
-  const state = { list: null, entries: 0, entriesBeforeClick: 0 };
-
-  // The game clock as it reads right now. Every entry is stamped with it -
-  // "at 42:15 they took hint 3" is the useful fact, not the wall-clock time.
-  function gameClock() {
-    const timer = document.getElementById("timer");
-    return timer ? timer.textContent.trim() : "";
-  }
+  // `sent` counts what THIS page reported, incremented synchronously. The
+  // Remove Hint de-duplication below depends on that: `entries` now only
+  // changes when the server's broadcast comes back, which is after the click
+  // handlers have all run, so comparing it would always look unchanged.
+  const state = { list: null, entries: 0, sent: 0, sentBeforeClick: 0 };
 
   function truncate(text) {
     const clean = String(text || "").replace(/\s+/g, " ").trim();
@@ -48,16 +57,30 @@
   }
 
   // `kind` only colours the entry; it carries no behaviour.
+  //
+  // Reports the event and returns. Nothing is drawn here - the entry appears
+  // when the server broadcasts it back, so this console and every other one
+  // render from the same message. The clock stamp comes from the server too,
+  // which is what stops two consoles disagreeing about when a hint went out.
   function record(kind, label, detail) {
-    if (!state.list) return;
+    if (!window.historyAPI) return;
+    state.sent += 1;
+    window.historyAPI.record({ kind, label, detail: detail ? String(detail) : null });
+  }
 
+  function clear() {
+    if (!window.historyAPI) return;
+    window.historyAPI.clear();
+  }
+
+  function buildEntry({ kind, label, detail, clock }) {
     const entry = document.createElement("li");
-    entry.className = `history-entry history-${kind}`;
+    entry.className = `history-entry history-${kind || "game"}`;
 
-    const clock = document.createElement("span");
-    clock.className = "history-clock";
-    clock.textContent = gameClock();
-    entry.appendChild(clock);
+    const clockEl = document.createElement("span");
+    clockEl.className = "history-clock";
+    clockEl.textContent = clock || "";
+    entry.appendChild(clockEl);
 
     const text = document.createElement("span");
     text.className = "history-label";
@@ -71,21 +94,21 @@
       extra.title = String(detail).trim();
       entry.appendChild(extra);
     }
-
-    // Newest first: the operator should never have to scroll to see what just
-    // happened.
-    state.list.insertBefore(entry, state.list.firstChild);
-    state.entries += 1;
-
-    while (state.list.children.length > MAX_ENTRIES) {
-      state.list.removeChild(state.list.lastChild);
-    }
+    return entry;
   }
 
-  function clear() {
+  // The whole log, newest first: the operator should never have to scroll to
+  // see what just happened. Redrawing all of it (rather than appending the one
+  // new entry) is what keeps a console that reconnected mid-game correct.
+  function render(entries) {
     if (!state.list) return;
+    const list = Array.isArray(entries) ? entries : [];
+
     state.list.innerHTML = "";
-    state.entries = 0;
+    for (let i = list.length - 1; i >= 0 && state.list.children.length < MAX_ENTRIES; i -= 1) {
+      state.list.appendChild(buildEntry(list[i]));
+    }
+    state.entries = list.length;
   }
 
   function init() {
@@ -94,6 +117,9 @@
 
     const clearBtn = document.getElementById("game-history-clear");
     if (clearBtn) clearBtn.addEventListener("click", clear);
+
+    // The server sends the current log on connect and after every change.
+    if (window.historyAPI) window.historyAPI.onUpdated(render);
 
     // --- timer -------------------------------------------------------------
     // timer.js delegates from #timer-section; this listens on the same element
@@ -176,8 +202,8 @@
     // synthetic click runs the clue-grid listener above, which logs "Hint
     // cleared". Logging here as well would double up.
     //
-    // Rather than guess which case is in play, take a snapshot of the entry
-    // count BEFORE anything handles the click - a capture-phase listener on
+    // Rather than guess which case is in play, take a snapshot of the count
+    // of events THIS page has reported, BEFORE anything handles the click - a capture-phase listener on
     // the document runs ahead of every handler on the button - and log here
     // only if nothing else did. That covers the custom-hint case (no clue box
     // exists to re-click, so nothing else logs) without needing to know how
@@ -187,13 +213,13 @@
       document.addEventListener(
         "click",
         (event) => {
-          if (event.target === removeHint) state.entriesBeforeClick = state.entries;
+          if (event.target === removeHint) state.sentBeforeClick = state.sent;
         },
         true
       );
 
       removeHint.addEventListener("click", () => {
-        if (state.entries === state.entriesBeforeClick) {
+        if (state.sent === state.sentBeforeClick) {
           record("hint-off", "Hint removed");
         }
       });
@@ -204,6 +230,7 @@
   window.__screengodHistory = {
     record,
     clear,
+    render,
     count: () => state.entries,
     entries: () =>
       Array.from(state.list ? state.list.children : [], (li) => li.textContent),

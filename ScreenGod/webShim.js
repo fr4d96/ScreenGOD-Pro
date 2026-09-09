@@ -313,6 +313,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getThumbnailPath: (fullImagePath) => invoke("get-thumbnail-path", fullImagePath),
   };
 
+  // Game history is server-owned room state (server/room.js), so the page
+  // reports events and renders what comes back rather than keeping its own
+  // list. Three consoles on one room therefore show the same log.
+  window.historyAPI = {
+    record: (entry) => send("history-record", entry),
+    clear: () => send("history-clear"),
+    onUpdated: (callback) => on("history-updated", callback),
+  };
+
   window.electronAPI = {
     openImageDialog: () => pickAndUploadImage(),
     sendToMain: (channel, data) => send(channel, data),
