@@ -75,9 +75,22 @@ function init({ app, getDataFolderPath }) {
   }
 
   process.on("exit", (code) => log("process exit", { code }));
-  process.on("uncaughtException", (error) =>
-    log("uncaughtException", { message: error.message, stack: error.stack })
-  );
+
+  // Log and then DIE.
+  //
+  // Registering an uncaughtException handler overrides Node's default of
+  // exiting, so this diagnostic was keeping genuinely-broken processes alive:
+  // a port conflict at startup left the app running with no server - windows
+  // dead, nothing reported - instead of failing. An observer must not change
+  // what it observes. Log it, then exit as Node would have.
+  process.on("uncaughtException", (error) => {
+    log("uncaughtException (fatal)", { message: error.message, stack: error.stack });
+    try {
+      app.exit(1);
+    } catch {
+      process.exit(1);
+    }
+  });
   process.on("unhandledRejection", (reason) =>
     log("unhandledRejection", { reason: String(reason && reason.message ? reason.message : reason) })
   );

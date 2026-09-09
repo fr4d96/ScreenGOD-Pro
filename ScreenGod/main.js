@@ -9,6 +9,7 @@ const {
   safeStorage,
 } = require("electron");
 const path = require("path");
+const net = require("net");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
@@ -111,6 +112,28 @@ const WEB_PREFERENCES = {
   nodeIntegration: false,
 };
 
+// Is the port already taken - i.e. is another copy of ScreenGod running?
+//
+// Checked BEFORE anything with side effects. Starting a second copy used to get
+// as far as the camera service, which found the first copy's MediaMTX, decided
+// it was an orphan and killed it - blacking out every room's cameras until the
+// first copy noticed and restarted it. An accidental double-launch must not
+// touch the running instance at all.
+function portInUse(port, host) {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once("error", (error) => resolve(error.code === "EADDRINUSE"));
+    probe.once("listening", () => probe.close(() => resolve(false)));
+    probe.listen(port, host);
+  });
+}
+
+function quitBecause(message) {
+  console.error(`\nScreenGod cannot start.\n\n  ${message}\n`);
+  lifecycleLogger.log("startup refused", { message });
+  app.exit(1);
+}
+
 // Points both windows at the active room's pages on the local server.
 // Re-navigating (rather than reloading) is what makes an active-room switch
 // take effect: the room is in the URL now.
@@ -137,6 +160,14 @@ function applyWindowTitle() {
 
 app.whenReady().then(async () => {
   lifecycleLogger.watchPower(powerMonitor);
+
+  // Fail fast, before the camera service or any window exists.
+  if (await portInUse(LOCAL_SERVER_PORT, LOCAL_SERVER_HOST)) {
+    return quitBecause(
+      `Port ${LOCAL_SERVER_PORT} is already in use - ScreenGod is probably ` +
+        `already running.\n  Close the other copy, or set LOCAL_SERVER_PORT in .env.`
+    );
+  }
 
   // Initialize Home Assistant client
   haClient = new HomeAssistantClient({
@@ -346,7 +377,19 @@ app.whenReady().then(async () => {
       loadRoomIntoWindows();
     })
     .catch((error) => {
-      console.error("Local server failed to start - windows cannot load:", error);
+      // Without the local server there is no app: every window loads its page
+      // from it. Carrying on would leave a venue PC that looks running and
+      // does nothing, which is the worst of both - so say why, clearly, and
+      // stop. A supervisor or the operator can then restart it.
+      console.error(
+        `\nScreenGod cannot start.\n\n  ${error.message}\n\n` +
+          `  The most common cause is another copy already running on port ` +
+          `${LOCAL_SERVER_PORT}.\n  Close it, or set LOCAL_SERVER_PORT in .env, then start again.\n`
+      );
+      lifecycleLogger.log("local server failed to start - quitting", {
+        message: error.message,
+      });
+      app.exit(1);
     });
 
   const menu = createMenu(mainWindow, secondWindow, localServer.origin);
