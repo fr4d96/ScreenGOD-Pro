@@ -109,20 +109,166 @@ board sees a connect/disconnect for every single relay command.
 
 ## Phases
 
-- **R1 - Port the driver.** Protocol, driver and TCP transport as CommonJS in
-  `relay/`, with tests under `node --test`. Drives nothing; wired to nothing.
-- **R2 - Bench + capture tool.** A standalone script that runs on the venue PC:
-  probes the candidate ports, and verifies the frame encoding against one
-  channel wired to an LED. Fills in the channel table above.
-- **R3 - Config store.** Per-room `relay.json` (board identity + channel map)
-  in the room folder; board password encrypted via safeStorage under userData.
-  Mirrors camera/cameraConfigStore.js exactly, for the same reasons.
-- **R4 - IPC + web parity.** `ipc/relayHandlers.js` exporting plain functions
-  that take the service, so server/localServer.js reuses them, as the camera
-  and clue handlers already do.
-- **R5 - GM control UI.** Buttons in the control section.
-- **R6 - Doors.** Only after R2 is signed off, and only for channels that a
-  human does not pass through.
+Each phase is landable on its own and leaves the app working. The order is not
+arbitrary: R3 has a hard dependency on R2, because a config store whose channel
+numbers are guesses is worse than no config store at all.
+
+### R1 - Port the driver. DONE
+
+`relay/lonhandProtocol.js`, `relay/lonhandDriver.js`, `relay/lonhandTcp.js`,
+plus tests. 44 cases under `node --test`, no new dependency, no socket opened in
+any test. Drives nothing; nothing in `main.js` reaches it.
+
+### R2 - Bench and capture tool. BUILT, NOT YET RUN
+
+`scripts/relay-bench.js`. Runs on the venue PC with plain Node - no Electron,
+no install. Verified end to end against a fake board on loopback.
+
+**This phase is not finished until it has been run at the venue.** It answers
+the three questions everything downstream depends on:
+
+  1. What IP is each board on? (`arp`)
+  2. Do they speak TCP, and on which port? (`probe`, else `discover`/`listen`)
+  3. Is the frame encoding right? (`fire` on an LED, then `sweep`)
+
+**Done when:** the channel table earlier in this file is filled in for all three
+boards, and an LED has blinked in response to `fire`.
+
+**If it says UDP instead:** write `relay/lonhandUdp.js` against the same
+transport shape (`send(frame)`, `close()`) and pass it where the TCP one goes.
+Nothing else in this plan changes. That is what the transport seam is for.
+
+### R3 - Config store
+
+`relay/relayConfigStore.js`, modelled directly on `camera/cameraConfigStore.js`
+- same split, same reasons, same security posture.
+
+    data/rooms/<roomId>/relay.json        board identity + channel map
+    <userData>/relay/credentials.json     board password, encrypted, by room
+
+Identity travels with the room folder so a room stays copyable between machines.
+The password does not, because safeStorage ciphertext is bound to one machine
+and account - a copied room must arrive DEFINED and NEEDING A PASSWORD, which is
+visible and fixable, rather than silently failing to authenticate.
+
+`relay.json` shape:
+
+    {
+      "schemaVersion": 1,
+      "enabled": true,
+      "board": { "name": "PoW Room 2", "mac": "D8-B0-4C-C6-8E-60",
+                 "host": "192.168.x.x", "port": 8899 },
+      "channels": {
+        "prop.horse-heads": { "channel": 1, "kind": "prop", "label": "Horse Heads" },
+        "prop.piano-door":  { "channel": 3, "kind": "prop", "label": "Piano Door" }
+      }
+    }
+
+`kind` is the safety-relevant field: `prop` or `door`. It is not decoration.
+R6 refuses to fire a `door` channel that has not been signed off, and the UI
+renders the two differently.
+
+Two things learned the hard way elsewhere in this app apply here:
+
+  * **Give the board a static DHCP reservation.** The channel map is useless if
+    the host address moves. Record the MAC in config so a moved board can be
+    re-found with `relay-bench.js arp` rather than guessed at.
+  * **No `getPassword()`, no `getBoardUrl()`, no accessor of any name that
+    could return one.** The store exists so that the IPC layer above it has
+    nothing dangerous to expose. The password is decrypted in the main process
+    only, at the moment a transport is constructed.
+
+**Done when:** a room's board and channels round-trip through the store, a
+password survives a restart, and a room folder copied to another machine
+reports "needs password" instead of failing silently.
+
+### R4 - Relay service
+
+`relay/relayService.js`. Owns one driver per room, built lazily from the store,
+and is the only thing that constructs a transport.
+
+Responsibilities:
+
+  * one driver per room, so a board that is down cannot stall another room
+  * `withContext()` per session, so every command records actor and origin
+  * an audit sink - one line per command, appended to a per-room file
+  * a reachability check, which is a TCP connect and nothing more
+
+**Reachability is not health.** The protocol is write-only: connecting proves a
+socket opened. It does not prove the board is listening to us, that the frames
+are understood, or that a relay moved. The service must never report a channel
+as `on`. Only `sent`, with a timestamp.
+
+**Done when:** two rooms' boards can be driven independently and one being
+unplugged degrades only its own room.
+
+### R5 - IPC and web parity
+
+`ipc/relayHandlers.js`, following `ipc/cameraHandlers.js` and
+`ipc/clueHandlers.js`: export plain functions that TAKE THE SERVICE as a
+parameter rather than closing over a getter, so `server/localServer.js` can call
+exactly the same logic for web clients instead of duplicating it.
+
+Surface: `getRelayConfig`, `saveRelayConfig`, `testConnection`,
+`fireChannel`, `pulseChannel`, `getRelayStatus`.
+
+Authorisation is the real work here, and it is heavier than the camera
+equivalent. A camera endpoint leaks video. A relay endpoint moves things in a
+room with people in it.
+
+  * `ACCESS_TOKEN` gates it exactly as it gates the rest of the LAN surface.
+  * Every command is stamped `on-site` or `remote` from the request's origin,
+    not from anything the client sends, and that stamp reaches the audit line.
+  * Pulse durations are clamped server-side. The driver's 30s cap is a backstop,
+    not a policy - a prop pulse is usually well under a second.
+  * Nothing that identifies or echoes the board password may travel outward,
+    and every error string is scrubbed on the way out, as `safeMessage()`
+    already does for cameras.
+
+**Done when:** the same relay call works from the Electron window and from a
+LAN control page, with the audit line distinguishing them.
+
+### R6 - GM control UI
+
+`control_section/relay.js` and a stylesheet, alongside `cameras.js` and
+`timer.js`.
+
+  * Channels grouped and labelled from config, not hardcoded.
+  * A fired channel reads **SENT**, with the time. It never reads ON or OPEN.
+    That is not pedantry - the board cannot tell us, so the UI must not imply
+    it can. `DoorDisplayState` in the Escape Quest repo exists for this.
+  * `door`-kind channels are visually distinct and confirm before firing.
+  * The audit trail is visible to the GM, because "did that fire?" is the
+    question they will actually have mid-game.
+
+**Done when:** a GM can run a game without opening the LonHand app.
+
+### R7 - Game logic and automation
+
+The actual payoff. `automation/` already drives Home Assistant; the relay
+becomes a second actuator behind the same idea, so a clue being solved can
+fire a prop without a human pressing anything.
+
+This is also where relay commands start appearing in the room's event history,
+which is what the leaderboard and staff-insight work downstream wants.
+
+### R8 - Retire the vendor app
+
+Not a code phase. The vendor app stays installed and available through R6, and
+the two run side by side until a GM has done real games on ScreenGod alone.
+
+One operational note for that period: the LonHand app may hold a connection to
+a board. Our transport is deliberately hit-and-run - connect, send, close - so
+the two should coexist, but that is an expectation, not a measurement. Confirm
+it during R2 rather than discovering it mid-game.
+
+### R9 - Doors, if any ever appear
+
+No door channel has been identified at this venue. Every channel seen so far is
+a prop, including Piano Door.
+
+If one does turn up, it leaves this plan and enters the safety gate below. It
+does not get driven because the code happens to be capable of driving it.
 
 ## Safety gate
 
