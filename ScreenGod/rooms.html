@@ -246,9 +246,14 @@
       Each room owns its own folder under <code>data/rooms/</code> - config, clue
       files, media and Home Assistant links are fully isolated per room.
       <br />
-      Point each room's display PC at its URL below. If the server requires a
-      passphrase, append <code>&amp;token=&lt;passphrase&gt;</code> once - the
-      display stores a cookie and stays signed in across reboots.
+      Point each room's control PC and display PC at their URLs below. If the
+      server requires a passphrase, append
+      <code>&amp;token=&lt;passphrase&gt;</code> once - the machine stores a
+      cookie and stays signed in across reboots.
+      <br />
+      Other machines can only reach this server if it is bound to the network:
+      set <code>LOCAL_SERVER_HOST=0.0.0.0</code> and <code>ACCESS_TOKEN</code>
+      in <code>.env</code>, then restart.
     </div>
 
     <div class="bar">
@@ -673,22 +678,39 @@
           // The URL a room's display PC should be pointed at. Built from this
           // page's own origin, so opening the admin page from the LAN gives
           // the LAN address rather than localhost.
-          const kiosk = el("div", "kiosk");
-          const kioskUrl = `${location.origin}/secondWindow.html?room=${encodeURIComponent(room.id)}`;
-          kiosk.append(el("span", "kiosk-label", "Display PC URL:"));
-          kiosk.append(el("code", "kiosk-url", kioskUrl));
+          // Two machines per room, two URLs:
+          //   Control PC - the room's operator hub (clues, timer, camera wall)
+          //   Display PC - the guest-facing screen in the room itself
+          // Built from location.origin, so opening this page from another
+          // machine yields the server's LAN address rather than localhost.
+          const urls = [
+            [
+              "Control PC URL",
+              `${location.origin}/index.html?room=${encodeURIComponent(room.id)}`,
+            ],
+            [
+              "Display PC URL",
+              `${location.origin}/secondWindow.html?room=${encodeURIComponent(room.id)}`,
+            ],
+          ];
 
-          const copy = el("button", null, "Copy");
-          copy.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(kioskUrl);
-              setStatus(`Copied the display URL for ${room.name}`, "ok");
-            } catch {
-              setStatus("Could not copy - select the URL and copy it manually", "error");
-            }
-          };
-          kiosk.append(copy);
-          card.append(kiosk);
+          for (const [label, url] of urls) {
+            const line = el("div", "kiosk");
+            line.append(el("span", "kiosk-label", `${label}:`));
+            line.append(el("code", "kiosk-url", url));
+
+            const copy = el("button", null, "Copy");
+            copy.onclick = async () => {
+              try {
+                await navigator.clipboard.writeText(url);
+                setStatus(`Copied the ${label.toLowerCase()} for ${room.name}`, "ok");
+              } catch {
+                setStatus("Could not copy - select the URL and copy it manually", "error");
+              }
+            };
+            line.append(copy);
+            card.append(line);
+          }
 
           const media = el("div", "media");
           card.append(media);

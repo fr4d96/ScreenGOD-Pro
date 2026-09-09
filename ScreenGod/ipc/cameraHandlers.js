@@ -137,7 +137,12 @@ function getCameras(cameraService, room) {
 // Per-camera `state` is CameraService's own view (it already owns the
 // online/offline transitions and the 15s startup grace window) mapped onto the
 // five renderer-facing states — no second state machine is built here.
-function getCameraStatus(cameraService) {
+// `room` scopes the result. MediaMTX streams EVERY room's cameras (one server
+// PC, all rooms live at once), so cameraService.getStatus() reports all of them
+// - but a control page must only ever show its own room's wall. Without this
+// filter a GM watching one room sees the other rooms' cameras too, which is
+// both confusing and a privacy problem.
+function getCameraStatus(cameraService, room) {
   if (!cameraService) {
     return { service: "unavailable", serviceError: "The camera service is not available.", cameras: [] };
   }
@@ -155,7 +160,14 @@ function getCameraStatus(cameraService) {
   // offline honestly — "connecting" would be a lie that never resolves.
   const serviceBroken = serviceState === "unavailable" || serviceState === "degraded" || serviceState === "stopped";
 
-  const cameras = (status.cameras || []).map((camera) => {
+  const forThisRoom = (status.cameras || []).filter(
+    // Cameras are tagged with their room by cameraService._loadCameras(). An
+    // untagged camera predates that tagging and is shown rather than hidden -
+    // losing a camera silently is worse than showing one extra.
+    (camera) => !room || !camera.roomId || camera.roomId === room.id
+  );
+
+  const cameras = forThisRoom.map((camera) => {
     let state = RENDERER_CAMERA_STATES.includes(camera.state) ? camera.state : "connecting";
     let lastError = safeMessage(camera.error, null);
 

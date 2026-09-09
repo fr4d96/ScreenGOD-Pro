@@ -156,6 +156,19 @@ const UPLOADABLE_EXTENSIONS = new Set([
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
+// A room's own bookkeeping. These are not media and not clue files: they must
+// never be listed as either, assigned, uploaded over, or deleted from the
+// admin UI. `cameras.json` in particular holds the room's camera identities -
+// deleting it silently un-defines every camera in that room.
+const ROOM_SYSTEM_FILES = new Set(["config.json", "cameras.json", "active-room.json"]);
+
+function isRoomSystemFile(name, room) {
+  const lower = String(name).toLowerCase();
+  if (ROOM_SYSTEM_FILES.has(lower)) return true;
+  const haLinksFile = (room.loadConfig().haLinksFile || "ha-links.json").toLowerCase();
+  return lower === haLinksFile;
+}
+
 function sendJson(res, statusCode, body) {
   if (res.headersSent) return;
   const payload = JSON.stringify(body);
@@ -200,9 +213,7 @@ function safeRoomFileName(raw, room, allowedExtensions) {
   if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
 
   // Never let an upload clobber a room's own bookkeeping.
-  const lower = name.toLowerCase();
-  const haLinksFile = (room.loadConfig().haLinksFile || "ha-links.json").toLowerCase();
-  if (lower === "config.json" || lower === haLinksFile) return null;
+  if (isRoomSystemFile(name, room)) return null;
 
   return name;
 }
@@ -497,7 +508,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
     // `restart-camera-service` describe the MediaMTX process itself, and this
     // machine runs exactly one, streaming the ACTIVE room's four cameras.
     "get-cameras": async (room) => cameraHandlers.getCameras(cameraService(), room),
-    "get-camera-status": async () => cameraHandlers.getCameraStatus(cameraService()),
+    "get-camera-status": async (room) => cameraHandlers.getCameraStatus(cameraService(), room),
     "get-camera-stream-info": async (room, id) =>
       cameraHandlers.getStreamInfo(cameraService(), room, id),
     "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), room, camera),
@@ -532,7 +543,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
           .readdirSync(target.folderPath, { withFileTypes: true })
           .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
           .filter((entry) => UPLOADABLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
-          .filter((entry) => entry.name !== "config.json")
+          .filter((entry) => !isRoomSystemFile(entry.name, target))
           .map((entry) => ({
             name: entry.name,
             size: fs.statSync(path.join(target.folderPath, entry.name)).size,
@@ -608,12 +619,11 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
       const target = roomId ? roomRegistry.getRoom(roomId) : room;
       if (!target) return [];
 
-      const haLinksFile = target.loadConfig().haLinksFile || "ha-links.json";
       try {
         return fs
           .readdirSync(target.folderPath)
           .filter((entry) => entry.toLowerCase().endsWith(".json"))
-          .filter((entry) => entry !== "config.json" && entry !== haLinksFile);
+          .filter((entry) => !isRoomSystemFile(entry, target));
       } catch (error) {
         console.error(`[room:${target.id}] Error listing clue files:`, error);
         return [];
