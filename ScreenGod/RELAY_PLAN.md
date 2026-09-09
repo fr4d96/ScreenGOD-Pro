@@ -279,7 +279,7 @@ and a hand-edited door disguised as a prop is dropped when the file loads.
 **No room has a relay.json yet, and none should get one until R2 has run.**
 The store is ready; the channel numbers to put in it are still unknown.
 
-### R4 - Relay service
+### R4 - Relay service. DONE
 
 `relay/relayService.js`. Owns one driver per room, built lazily from the store,
 and is the only thing that constructs a transport.
@@ -330,6 +330,15 @@ as `on`. Only `sent`, with a timestamp.
 **Done when:** two rooms' boards can be driven independently, one being
 unplugged degrades only its own room, and nothing anywhere in ScreenGod calls
 into the relay service except a human pressing something.
+
+All three are covered by `relay/relayService.test.js` (35 cases), which drives
+the real driver over a recording transport and never opens a socket. Including
+the negative one: a test asserts the service has no `assertRestingStates`,
+`onGameStart`, `onReset`, `start` or `tick` of any kind, so wiring lifecycle
+behaviour in here fails a test rather than passing review.
+
+Still wired to nothing. `main.js` does not construct a RelayService - that is
+R5, along with the IPC surface that would give a renderer a way to reach it.
 
 ### R5 - IPC and web parity
 

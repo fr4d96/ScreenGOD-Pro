@@ -1,0 +1,361 @@
+// Phase R4 service tests. Run with:  npm test
+//
+// NO TEST HERE OPENS A SOCKET. The transport and the reachability probe are
+// both injected, and the service drives the real LonhandOutputDriver over a
+// recording transport - so what these assert on is the frames that would have
+// gone down the wire.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const { RelayService, AUDIT_FILENAME } = require("./relayService.js");
+const { RelayConfigStore } = require("./relayConfigStore.js");
+const { createRecordingTransport } = require("./lonhandDriver.js");
+
+const BOARD = { name: "PoW Room 2", host: "192.168.1.50", port: 8899 };
+
+function fakeSafeStorage() {
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from(`enc:${text}`, "utf8"),
+    decryptString: (buf) => buf.toString("utf8").replace(/^enc:/, ""),
+  };
+}
+
+function makeRoom(rootDir, id) {
+  const folderPath = path.join(rootDir, "rooms", id);
+  fs.mkdirSync(folderPath, { recursive: true });
+  return {
+    id,
+    folderPath,
+    ensureFolder() {
+      fs.mkdirSync(folderPath, { recursive: true });
+      return folderPath;
+    },
+  };
+}
+
+// A configured room, plus a service whose transports are recorders.
+function makeContext({ channels = null, probe = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-svc-"));
+  const safeStorage = fakeSafeStorage();
+  const room = makeRoom(dir, "pow2");
+
+  const store = new RelayConfigStore({ userDataPath: dir, safeStorage, room });
+  store.setBoard({ ...BOARD, password: "hunter2" });
+  for (const channel of channels || [
+    { id: "prop.bomb", channel: 4, kind: "prop", label: "BOMB" },
+    { id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" },
+    { id: "door.exit.maglock", channel: 2, kind: "door" },
+  ]) {
+    const added = store.addChannel(channel);
+    assert.equal(added.ok, true, `fixture channel ${channel.id}: ${(added.errors || []).join(" ")}`);
+  }
+
+  // One recorder per room, handed out by the injected factory so tests can
+  // read back exactly what was sent.
+  const transports = new Map();
+  const service = new RelayService({
+    userDataPath: dir,
+    safeStorage,
+    createTransport: ({ host, port, password }) => {
+      const recorder = createRecordingTransport();
+      recorder.builtWith = { host, port, password };
+      recorder.closed = false;
+      const close = recorder.close.bind(recorder);
+      recorder.close = async () => {
+        recorder.closed = true;
+        return close();
+      };
+      transports.set(`${host}:${port}`, recorder);
+      return recorder;
+    },
+    probe: probe || (async () => ({ ok: true, ms: 3 })),
+  });
+
+  return { dir, room, service, transports, store };
+}
+
+test("commands", async (t) => {
+  await t.test("a prop sends the frame the driver would send", async () => {
+    const { room, service, transports } = makeContext();
+    const result = await service.setOutput(room, "prop.bomb", "on", { actor: "ana", origin: "on-site" });
+    assert.equal(result.ok, true);
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, ["55 aa 00 03 00 02 04 09"]);
+  });
+
+  await t.test("a pulse ends off, and says so", async () => {
+    const { room, service, transports } = makeContext();
+    const result = await service.pulseOutput(room, "prop.bomb", 20, {});
+    assert.equal(result.ok, true);
+    assert.equal(result.state, "off");
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
+      "55 aa 00 03 00 02 04 09",
+      "55 aa 00 03 00 01 04 08",
+    ]);
+  });
+
+  await t.test("a maglock is set and held, not pulsed", async () => {
+    const { room, service, transports } = makeContext();
+    await service.setOutput(room, "lock.piano-door", "on", {});
+    await service.setOutput(room, "lock.piano-door", "off", {});
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
+      "55 aa 00 03 00 02 03 08",
+      "55 aa 00 03 00 01 03 07",
+    ]);
+  });
+
+  await t.test("the board password reaches the transport and nothing else", async () => {
+    const { room, service, transports } = makeContext();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    assert.equal(transports.get("192.168.1.50:8899").builtWith.password, "hunter2");
+    assert.equal(JSON.stringify(service.getStatus(room)).includes("hunter2"), false);
+  });
+});
+
+test("the gate is enforced by the service, not only by the UI", async (t) => {
+  await t.test("an unsigned door is refused and no frame is sent", async () => {
+    const { room, service, transports } = makeContext();
+    const result = await service.setOutput(room, "door.exit.maglock", "off", {});
+    assert.equal(result.ok, false);
+    assert.match(result.error, /has not been signed off/);
+    assert.equal(transports.size, 0, "no transport was even built");
+  });
+
+  await t.test("a signed-off door is allowed", async () => {
+    const { room, service, store } = makeContext();
+    store.updateChannel("door.exit.maglock", { signedOff: true });
+    await service.invalidate(room.id);
+    const result = await service.setOutput(room, "door.exit.maglock", "off", {});
+    assert.equal(result.ok, true);
+  });
+
+  await t.test("an unknown channel is refused", async () => {
+    const { room, service } = makeContext();
+    const result = await service.setOutput(room, "prop.nope", "on", {});
+    assert.equal(result.ok, false);
+  });
+});
+
+test("commanded state is a memory, not a reading", async (t) => {
+  await t.test("starts unknown for every channel", () => {
+    const { room, service } = makeContext();
+    for (const channel of service.getStatus(room).channels) {
+      assert.equal(channel.commandedState, "unknown");
+      assert.equal(channel.commandedAt, null);
+    }
+  });
+
+  await t.test("records what was sent, with a time", async () => {
+    const { room, service } = makeContext();
+    await service.setOutput(room, "lock.piano-door", "on", {});
+    const channel = service.getStatus(room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "on");
+    assert.ok(channel.commandedAt);
+  });
+
+  // The important one: a failed send tells us nothing about what the board did.
+  await t.test("a failed send makes the channel unknown, not stale", async () => {
+    const { room, service } = makeContext();
+    await service.setOutput(room, "lock.piano-door", "on", {});
+
+    const cached = service.drivers.get(room.id);
+    cached.transport.send = async () => {
+      throw new Error("EHOSTUNREACH");
+    };
+
+    const result = await service.setOutput(room, "lock.piano-door", "off", {});
+    assert.equal(result.ok, false);
+    const channel = service.getStatus(room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "unknown", 'not left showing "on"');
+  });
+
+  await t.test("nothing anywhere calls it a state the board reported", () => {
+    const { room, service } = makeContext();
+    const status = service.getStatus(room);
+    for (const channel of status.channels) {
+      assert.equal(channel.state, undefined, "there is no bare `state` field to misread");
+      assert.ok("commandedState" in channel);
+    }
+  });
+});
+
+test("rooms are independent", async (t) => {
+  await t.test("one room's dead board does not affect another", async () => {
+    const { dir, room, service, store } = makeContext();
+
+    const other = makeRoom(dir, "jackpot");
+    const otherStore = new RelayConfigStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), room: other });
+    otherStore.setBoard({ name: "Jackpot Room 3", host: "192.168.1.51", port: 8899, password: "pw" });
+    otherStore.addChannel({ id: "prop.dare", channel: 5, kind: "prop" });
+
+    // Break only pow2's board.
+    await service.setOutput(room, "prop.bomb", "on", {});
+    service.drivers.get(room.id).transport.send = async () => {
+      throw new Error("EHOSTUNREACH");
+    };
+
+    assert.equal((await service.setOutput(room, "prop.bomb", "off", {})).ok, false);
+    assert.equal((await service.setOutput(other, "prop.dare", "on", {})).ok, true);
+  });
+
+  await t.test("each room gets its own driver and its own transport", async () => {
+    const { dir, room, service, transports } = makeContext();
+    const other = makeRoom(dir, "jackpot");
+    const otherStore = new RelayConfigStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), room: other });
+    otherStore.setBoard({ name: "Jackpot Room 3", host: "192.168.1.51", port: 8899, password: "pw" });
+    otherStore.addChannel({ id: "prop.dare", channel: 5, kind: "prop" });
+
+    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(other, "prop.dare", "on", {});
+    assert.equal(transports.size, 2);
+  });
+});
+
+test("the driver is cached, so commands stay serialised", async (t) => {
+  await t.test("repeated commands reuse one driver", async () => {
+    const { room, service, transports } = makeContext();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    const first = service.drivers.get(room.id).driver;
+    await service.setOutput(room, "prop.bomb", "off", {});
+    assert.equal(service.drivers.get(room.id).driver, first);
+    assert.equal(transports.size, 1, "one transport, not one per command");
+  });
+
+  // Without the shared lock a pulse's off-frame could be overtaken.
+  await t.test("a concurrent command cannot interleave with a pulse", async () => {
+    const { room, service, transports } = makeContext();
+    const pulse = service.pulseOutput(room, "prop.bomb", 10, {});
+    const other = service.setOutput(room, "lock.piano-door", "on", {});
+    await Promise.all([pulse, other]);
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
+      "55 aa 00 03 00 02 04 09",
+      "55 aa 00 03 00 01 04 08",
+      "55 aa 00 03 00 02 03 08",
+    ]);
+  });
+
+  await t.test("invalidate drops the driver and closes its transport", async () => {
+    const { room, service } = makeContext();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    const transport = service.drivers.get(room.id).transport;
+    await service.invalidate(room.id);
+    assert.equal(transport.closed, true);
+    assert.equal(service.drivers.has(room.id), false);
+  });
+
+  await t.test("a config change is picked up after invalidate", async () => {
+    const { room, service, store, transports } = makeContext();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    store.updateChannel("prop.bomb", { channel: 9 });
+    await service.invalidate(room.id);
+    await service.setOutput(room, "prop.bomb", "on", {});
+    assert.equal(transports.get("192.168.1.50:8899").frames.at(-1), "55 aa 00 03 00 02 09 0e");
+  });
+});
+
+test("the audit log", async (t) => {
+  await t.test("one line per frame, in the room's own folder", async () => {
+    const { room, service } = requireAudit();
+    await service.setOutput(room, "prop.bomb", "on", { actor: "ana", origin: "remote", reason: "team stuck" });
+
+    const lines = fs
+      .readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].semanticChannel, "prop.bomb");
+    assert.equal(lines[0].physicalChannel, 4);
+    assert.equal(lines[0].state, "on");
+    assert.equal(lines[0].frameHex, "55 aa 00 03 00 02 04 09");
+    assert.equal(lines[0].actor, "ana");
+    assert.equal(lines[0].origin, "remote");
+    assert.equal(lines[0].reason, "team stuck");
+  });
+
+  await t.test("a pulse records both frames", async () => {
+    const { room, service } = requireAudit();
+    await service.pulseOutput(room, "prop.bomb", 10, { actor: "ana" });
+    const raw = fs.readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8").trim().split("\n");
+    assert.equal(raw.length, 2);
+  });
+
+  await t.test("the board password never reaches the log", async () => {
+    const { room, service } = requireAudit();
+    await service.setOutput(room, "prop.bomb", "on", { actor: "ana" });
+    const raw = fs.readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8");
+    assert.equal(raw.includes("hunter2"), false);
+  });
+
+  function requireAudit() {
+    return makeContext();
+  }
+});
+
+test("reachability is not health", async (t) => {
+  await t.test("a successful probe refuses to claim more than it knows", async () => {
+    const { room, service } = makeContext({ probe: async () => ({ ok: true, ms: 4 }) });
+    const result = await service.testConnection(room);
+    assert.equal(result.ok, true);
+    assert.match(result.note, /does not prove/);
+  });
+
+  await t.test("a failed probe reports the failure", async () => {
+    const { room, service } = makeContext({ probe: async () => ({ ok: false, error: "ECONNREFUSED", ms: 1 }) });
+    const result = await service.testConnection(room);
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "ECONNREFUSED");
+  });
+
+  await t.test("probing does not send a relay frame", async () => {
+    const { room, service, transports } = makeContext();
+    await service.testConnection(room);
+    assert.equal(transports.size, 0);
+  });
+});
+
+// R4's defining constraint: it does nothing unless asked.
+test("the service acts only when asked", async (t) => {
+  await t.test("constructing it sends nothing and builds nothing", () => {
+    const { service, transports } = makeContext();
+    assert.equal(transports.size, 0);
+    assert.equal(service.drivers.size, 0);
+  });
+
+  await t.test("reading status sends nothing", () => {
+    const { room, service, transports } = makeContext();
+    service.getStatus(room);
+    assert.equal(transports.size, 0, "a read must never build a transport or send a frame");
+  });
+
+  // The resting-state machinery belongs to R7. If a future change wires it in
+  // here, this test is the thing that should stop it.
+  await t.test("it has no resting-state, timer or lifecycle behaviour", () => {
+    const { service } = makeContext();
+    for (const forbidden of [
+      "assertRestingStates",
+      "applyRestingStates",
+      "onGameStart",
+      "onGameEnd",
+      "onReset",
+      "start",
+      "tick",
+    ]) {
+      assert.equal(typeof service[forbidden], "undefined", `${forbidden} belongs to R7, not R4`);
+    }
+  });
+
+  await t.test("close releases every room's transport", async () => {
+    const { room, service } = makeContext();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    const transport = service.drivers.get(room.id).transport;
+    await service.close();
+    assert.equal(transport.closed, true);
+    assert.equal(service.drivers.size, 0);
+  });
+});
