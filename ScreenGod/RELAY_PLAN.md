@@ -293,25 +293,43 @@ Responsibilities:
   * track LAST COMMANDED STATE per channel, so a toggle can be rendered. It is
     a memory of what was sent, never a reading, and every layer above must keep
     calling it that.
-  * **re-assert every lock's resting state at GAME START and at RESET.** The
-    board cannot be asked what state a channel is in, so the only way to know a
-    cabinet is locked is to have just told it to be. The boards latch, so
-    closing ScreenGod is safe (tested) - but a board that lost power since the
-    last game is sitting there unlocked, and nothing in software can see it.
 
-    **Not at app start.** This is the easy mistake and it is worth stating
-    plainly: if ScreenGod re-asserts resting states when it launches, then
-    restarting the app mid-game RELOCKS every cabinet a team has already
-    opened, silently undoing their progress. Resting states belong to the
-    lifecycle of a GAME, not of a process.
+#### Explicitly NOT in R4
+
+Fred's call, 2026-09-10, and the right one: **the relay service does not touch
+anything else in ScreenGod yet.** It is a standalone way to drive a board, and
+nothing more.
+
+That means no coupling to:
+
+  * the game timer or `server/roomTimer.js`
+  * game start, game end or reset
+  * clues, `automation/`, or Home Assistant
+  * anything that fires a channel on its own
+
+Nothing in R4 sends a command unless a human asked for it. There is no
+automatic behaviour of any kind - no startup assertion, no relocking, no
+scheduled anything.
+
+An earlier draft had R4 re-asserting every lock's resting state at game start.
+That has moved to R7, where game-lifecycle integration belongs. It was the
+wrong phase for it: it would have made the relay service depend on the timer
+and the game state machine before the relay service had ever driven a real
+board, which is a lot of coupling to build on top of an unproven protocol.
+
+`restingState` stays in the config store, because it is a true fact about a
+channel - a cabinet maglock does have a state it rests in. Nothing reads it
+until R7. The store exposes `restingStates()` for that day; today it has no
+callers, deliberately.
 
 **Reachability is not health.** The protocol is write-only: connecting proves a
 socket opened. It does not prove the board is listening to us, that the frames
 are understood, or that a relay moved. The service must never report a channel
 as `on`. Only `sent`, with a timestamp.
 
-**Done when:** two rooms' boards can be driven independently and one being
-unplugged degrades only its own room.
+**Done when:** two rooms' boards can be driven independently, one being
+unplugged degrades only its own room, and nothing anywhere in ScreenGod calls
+into the relay service except a human pressing something.
 
 ### R5 - IPC and web parity
 
@@ -365,12 +383,31 @@ LAN control page, with the audit line distinguishing them.
 
 ### R7 - Game logic and automation
 
+The first phase where the relay is allowed to act on its own, and the first
+where it is wired to anything else in ScreenGod. Everything before this is
+driven by a human pressing something.
+
 The actual payoff. `automation/` already drives Home Assistant; the relay
 becomes a second actuator behind the same idea, so a clue being solved can
 fire a prop without a human pressing anything.
 
 This is also where relay commands start appearing in the room's event history,
 which is what the leaderboard and staff-insight work downstream wants.
+
+**Resting states land here**, moved from R4. At GAME START and at RESET, assert
+every lock's resting state: the board cannot be asked what state a channel is
+in, so the only way to know a cabinet is locked is to have just told it to be.
+The boards latch, so closing ScreenGod is safe (tested) - but a board that lost
+power since the last game is sitting there unlocked, and nothing in software
+can see it. `RelayConfigStore.restingStates()` already returns exactly what
+needs asserting.
+
+**Not at app start.** This is the easy mistake and it is worth stating plainly:
+if ScreenGod asserts resting states when it launches, then restarting the app
+mid-game RELOCKS every cabinet a team has already opened, silently undoing
+their progress. Resting states belong to the lifecycle of a GAME, not of a
+process. That distinction is the whole reason this waited for a phase that
+knows what a game is.
 
 ### R8 - Retire the vendor app
 

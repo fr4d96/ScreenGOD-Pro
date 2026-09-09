@@ -543,10 +543,16 @@ class RelayConfigStore {
 
   // Every enabled channel that has something to hold, as { id: "on"|"off" }.
   //
-  // The service asserts these at game start and at reset. It has to: the
-  // protocol is write-only, so the only way to know a cabinet is locked is to
-  // have just told it to be. A power blip between games leaves a maglock open
-  // and nothing in software notices.
+  // NO CALLERS YET, deliberately. R4's relay service is standalone and never
+  // acts on its own; this is for R7, where ScreenGod's game lifecycle exists
+  // and something can assert these at game start and at reset. Asserting them
+  // any earlier - at app start, say - would relock every cabinet a team had
+  // already opened, every time the app restarted mid-game.
+  //
+  // It has to happen eventually because the protocol is write-only: the only
+  // way to know a cabinet is locked is to have just told it to be, and a board
+  // that lost power between games is sitting there open with nothing in
+  // software able to see it.
   //
   // Props are omitted - a prop has no resting state worth re-asserting, and
   // firing every prop at game start would be a room full of noise.
