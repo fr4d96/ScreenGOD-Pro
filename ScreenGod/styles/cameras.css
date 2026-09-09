@@ -414,3 +414,43 @@
   display: block;
   background: #000;
 }
+
+/* --- last-frame retention -------------------------------------------------
+   A dropped WebRTC track leaves the <video> black, throwing away the picture
+   at the moment it mattered. The last frame is held on a canvas instead.
+
+   The dimming and the age badge are deliberate: a held frame is
+   indistinguishable from a live one, and a GM acting on a stale picture is
+   worse off than one looking at a blank tile. Held tiles must LOOK held. */
+.camera-frozen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* Visibly not-live, while still readable. */
+  filter: grayscale(0.55) brightness(0.62);
+  z-index: 2;
+}
+
+.camera-frozen.hidden {
+  display: none;
+}
+
+.camera-frozen-age {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgba(122, 59, 52, 0.92);
+  color: #ffd9d3;
+  font: 11px/1.3 Arial, Helvetica, sans-serif;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.camera-frozen-age.hidden {
+  display: none;
+}

@@ -396,6 +396,116 @@
     stateEl.title = title || "";
   }
 
+  // --- last-frame retention ------------------------------------------------
+  //
+  // A WebRTC track that drops leaves the <video> black, which throws away what
+  // was on screen at the moment the room mattered most. Instead the last
+  // decoded frame is copied to a canvas and held while the stream reconnects.
+  //
+  // The staleness marker is not decoration. A held frame looks exactly like a
+  // live one, and a GM who mistakes a 30-second-old picture for the room right
+  // now will act on it - worse than showing them nothing. So a held tile is
+  // visibly dimmed and says how old it is, counting up.
+
+  function attachFrozenFrame(root, video) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "camera-frozen hidden";
+
+    const badge = document.createElement("div");
+    badge.className = "camera-frozen-age hidden";
+
+    root.appendChild(canvas);
+    root.appendChild(badge);
+
+    let capturedAt = 0;   // when the held frame was grabbed
+    let frozenAt = 0;     // when the tile started showing it
+    let grabTimer = null;
+    let ageTimer = null;
+
+    // Capture WHILE LIVE, not at failure time.
+    //
+    // The first version grabbed the frame when the state flipped to offline,
+    // and got nothing: by then the track has ended and the <video> reports
+    // videoWidth 0, so there is no frame left to copy. Keeping a recent one
+    // costs one drawImage per second per tile and is always available.
+    function grab() {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (!w || !h) return;
+
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+
+      try {
+        canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+        capturedAt = Date.now();
+      } catch {
+        /* not decodable yet - the next tick will do */
+      }
+    }
+
+    function tickAge() {
+      if (!frozenAt) return;
+      const seconds = Math.max(0, Math.round((Date.now() - capturedAt) / 1000));
+      badge.textContent =
+        seconds < 60
+          ? `reconnecting - frozen ${seconds}s ago`
+          : `reconnecting - frozen ${Math.floor(seconds / 60)}m ${seconds % 60}s ago`;
+    }
+
+    return {
+      // Called while the stream is healthy.
+      live() {
+        frozenAt = 0;
+        canvas.classList.add("hidden");
+        badge.classList.add("hidden");
+        if (ageTimer) window.clearInterval(ageTimer);
+        ageTimer = null;
+
+        if (!grabTimer) {
+          grab();
+          grabTimer = window.setInterval(grab, 1000);
+        }
+      },
+
+      // Called when the stream drops. Shows the most recent captured frame,
+      // if there is one - a camera that never connected stays blank.
+      hold() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        grabTimer = null;
+
+        if (!capturedAt) return false; // nothing was ever captured
+        if (frozenAt) return true;     // already holding - keep the FIRST frame
+
+        frozenAt = Date.now();
+        canvas.classList.remove("hidden");
+        badge.classList.remove("hidden");
+        tickAge();
+        ageTimer = window.setInterval(tickAge, 1000);
+        return true;
+      },
+
+      // Nothing worth holding (disabled camera, never connected).
+      clear() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        if (ageTimer) window.clearInterval(ageTimer);
+        grabTimer = null;
+        ageTimer = null;
+        frozenAt = 0;
+        capturedAt = 0;
+        canvas.classList.add("hidden");
+        badge.classList.add("hidden");
+      },
+
+      destroy() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        if (ageTimer) window.clearInterval(ageTimer);
+        grabTimer = null;
+        ageTimer = null;
+      },
+    };
+  }
+
   // --- grid ---------------------------------------------------------------
 
   function renderTileZoom(tile, level) {
@@ -408,6 +518,7 @@
   function destroyTiles() {
     view.tiles.forEach((tile) => {
       if (tile.zoom) tile.zoom.detach();
+      if (tile.frozen) tile.frozen.destroy();
       tile.stream.close();
       if (tile.root.parentNode) tile.root.parentNode.removeChild(tile.root);
     });
@@ -426,6 +537,8 @@
     video.playsInline = true;
     video.setAttribute("playsinline", "");
     root.appendChild(video);
+
+    const frozen = attachFrozenFrame(root, video);
 
     const bar = document.createElement("div");
     bar.className = "camera-tile-bar";
@@ -465,6 +578,7 @@
     bar.appendChild(zoomEl);
 
     const tile = {
+      frozen,
       id: camera.id,
       camera,
       root,
@@ -520,6 +634,20 @@
     // cannot know about (camera disabled, MediaMTX not running).
     const state = tile.apiState || tile.stream.state;
     paintState(tile.stateEl, state, tile.camera.lastError || tile.stream.lastError || "");
+
+    // Hold the last picture across a drop, and only across a drop: a camera
+    // that is disabled or has never connected has nothing worth holding, and a
+    // stale frame under a "disabled" label would be actively misleading.
+    if (tile.frozen) {
+      if (state === "live") {
+        tile.frozen.live();
+      } else if (state === "connecting" || state === "offline" || state === "error") {
+        tile.frozen.hold();
+      } else {
+        // disabled, or anything with nothing worth showing
+        tile.frozen.clear();
+      }
+    }
 
     const audible = view.audibleId === tile.id;
     tile.audioBtn.disabled = !tile.stream.hasAudio || tile.stream.state !== "live";
