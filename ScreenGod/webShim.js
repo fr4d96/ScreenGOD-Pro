@@ -89,8 +89,98 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
       location.replace(`/login.html?next=${next}`);
       return;
     }
+
     console.warn("[webShim] WebSocket connection closed.");
+    beginReconnect();
   });
+
+  // --- reconnection --------------------------------------------------------
+  //
+  // A dropped socket used to leave the page permanently dead: it kept showing
+  // whatever it last received, and every click did nothing, until somebody
+  // noticed and pressed refresh. On an unattended room PC nobody notices.
+  //
+  // The page RELOADS rather than resuming on the reconnected socket. The
+  // server hands a fresh client the room's live clock and clue state on
+  // connect, but a page also loads clue lists and media config once at startup,
+  // and those can have changed while it was away. Reloading is the only way to
+  // be certain everything on screen is current, and it costs a fraction of a
+  // second.
+  let reconnectAttempt = 0;
+  let reconnecting = false;
+
+  function beginReconnect() {
+    if (reconnecting) return;
+    reconnecting = true;
+    showDisconnected();
+    scheduleProbe();
+  }
+
+  function scheduleProbe() {
+    // Back off quickly at first - most outages are a switch blip or a server
+    // restart and are over in seconds - then settle at 10s so a long outage
+    // does not hammer the network.
+    const delay = Math.min(10000, 500 * Math.pow(2, reconnectAttempt));
+    reconnectAttempt += 1;
+    window.setTimeout(probe, delay);
+  }
+
+  function probe() {
+    // A real WebSocket, not a fetch: the socket is what actually has to work,
+    // and the server may serve HTTP while refusing upgrades.
+    let socket;
+    try {
+      socket = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
+    } catch {
+      return scheduleProbe();
+    }
+
+    const giveUp = window.setTimeout(() => {
+      try { socket.close(); } catch {}
+      scheduleProbe();
+    }, 4000);
+
+    socket.addEventListener("open", () => {
+      window.clearTimeout(giveUp);
+      try { socket.close(); } catch {}
+      // Back, and with certainly-current state.
+      location.reload();
+    });
+
+    socket.addEventListener("error", () => {
+      window.clearTimeout(giveUp);
+    });
+
+    socket.addEventListener("close", (event) => {
+      window.clearTimeout(giveUp);
+      // The server is up but wants credentials - reloading would bounce us to
+      // the login page, which is the right destination anyway.
+      if (event.code === 4401) return location.reload();
+      scheduleProbe();
+    });
+  }
+
+  // The operator has to know the panel is stale rather than the game being
+  // quiet. Deliberately NOT shown on a guest display: players must never see
+  // our plumbing, and that screen recovers on its own.
+  function showDisconnected() {
+    if (role === "display") return;
+
+    let banner = document.getElementById("webshim-disconnected");
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "webshim-disconnected";
+      banner.style.cssText =
+        "position:fixed;top:0;left:0;right:0;z-index:2147483647;" +
+        "padding:8px 14px;text-align:center;" +
+        "background:#7a3b34;color:#ffe6e1;" +
+        "font:13px Arial,Helvetica,sans-serif;letter-spacing:.02em;";
+      banner.textContent =
+        "Connection to ScreenGod lost - this page is not live. Reconnecting...";
+      document.body.appendChild(banner);
+    }
+    banner.style.display = "block";
+  }
 
   function invoke(channel, ...args) {
     return ready.then(
