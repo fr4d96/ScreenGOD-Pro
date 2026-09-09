@@ -14,6 +14,7 @@ const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const { startLocalServer } = require("./server/localServer.js");
 const { CameraService } = require("./camera/cameraService.js");
+const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
@@ -81,12 +82,23 @@ const cameraService = new CameraService({
   // getters, like getHaClient elsewhere: the registry initialises lazily on
   // first use and there are no rooms yet at module scope.
   //
-  // MediaMTX streams the ACTIVE room's four cameras - the venue runs one
-  // console per escape room, so ACTIVE_ROOM (see .env.example) decides which
-  // four. `listRooms` is only for administering the others' camera lists, and
-  // for folding a pre-split camera store into per-room files on first run.
+  // MediaMTX streams EVERY room's cameras, because every room can be playing at
+  // the same time - the venue runs one server PC holding all rooms with a thin
+  // control PC per room. `getActiveRoom` remains only for the one-off .env
+  // camera migration and for resolving a default room folder.
   getActiveRoom: () => roomRegistry.getActiveRoom(),
   listRooms: () => roomRegistry.listRooms(),
+});
+
+// Camera streams are loopback-only unless explicitly exposed, and exposure
+// requires a password - mediamtxConfig refuses to write a LAN-bound config
+// without one. This carries live video and microphone audio of players in a
+// locked room, so it is the same "make the bad state impossible" treatment
+// server/auth.js gives the app's own LAN bind.
+mediamtxConfig.configureStreamAccess({
+  lanExposed: process.env.CAMERA_STREAM_LAN === "true",
+  user: process.env.CAMERA_STREAM_USER,
+  pass: process.env.CAMERA_STREAM_PASSWORD,
 });
 
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");

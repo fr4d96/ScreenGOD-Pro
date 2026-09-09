@@ -71,6 +71,31 @@
   const activeStreams = new Set();
 
   // -------------------------------------------------------------------------
+  // The server hands back WHEP URLs built against ITS OWN loopback, which is
+  // only correct for the Electron windows running on the server PC. A room PC
+  // or a remote operator must reach MediaMTX on the machine serving ScreenGod,
+  // so rebuild the URL against the host this page was actually loaded from.
+  // Same payload works on the server, across the LAN and over Tailscale.
+  function resolveWhepUrl(url, streamInfo) {
+    if (!url) return null;
+    // file:// (pre-Phase-3 Electron) has no usable hostname; leave it alone.
+    if (!location.hostname || location.protocol === "file:") return url;
+
+    try {
+      const parsed = new URL(url);
+      // Only rewrite the loopback the server assumed - never a host someone
+      // deliberately configured.
+      if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") return url;
+
+      parsed.protocol = location.protocol;
+      parsed.hostname = location.hostname;
+      if (streamInfo && streamInfo.webrtcPort) parsed.port = String(streamInfo.webrtcPort);
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
   // CameraStream: one WHEP reader bound to one <video>, with reconnection.
   // -------------------------------------------------------------------------
 
@@ -449,7 +474,7 @@
     const enabled = camera.enabled && streamInfo && streamInfo.subWhepUrl;
 
     tile.stream = new CameraStream({
-      url: enabled ? streamInfo.subWhepUrl : null,
+      url: enabled ? resolveWhepUrl(streamInfo.subWhepUrl, streamInfo) : null,
       video,
       label: camera.id,
       onState: () => renderTileState(tile),
@@ -545,7 +570,10 @@
 
     // Prefer cam-<id>-main; fall back to the substream when no main stream is
     // configured for this camera.
-    const url = streamInfo.mainWhepUrl || streamInfo.subWhepUrl;
+    const url = resolveWhepUrl(
+      streamInfo.mainWhepUrl || streamInfo.subWhepUrl,
+      streamInfo
+    );
     view.els.expandedName.textContent = camera.name || camera.id;
     view.els.expandedSource.textContent = streamInfo.mainWhepUrl
       ? streamInfo.mainPathName

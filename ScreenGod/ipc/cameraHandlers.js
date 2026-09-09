@@ -191,16 +191,26 @@ function getStreamInfo(cameraService, room, id) {
   const camera = getCameras(cameraService, room).find((entry) => entry.id === cameraId);
   if (!camera) return null;
 
-  const subPathName = subPathNameFor(camera.id);
-  const mainPathName = camera.mainStreamPath ? mainPathNameFor(camera.id) : null;
+  const subPathName = subPathNameFor(room.id, camera.id);
+  const mainPathName = camera.mainStreamPath ? mainPathNameFor(room.id, camera.id) : null;
   const base = mediamtxConfig.WEBRTC_BASE;
 
+  // `webrtcPort` is what makes a stream watchable from another machine.
+  //
+  // The absolute URLs below point at whatever host the SERVER resolves, which
+  // is loopback - correct for the Electron windows on the server PC, useless
+  // for a room PC or a remote operator, whose 127.0.0.1 is their own machine.
+  // The renderer rebuilds the URL against the host it actually reached
+  // ScreenGod on (see control_section/cameras.js), so the same payload works
+  // on the server, across the LAN and over Tailscale without the server having
+  // to guess which interface the client came in on.
   return {
     id: camera.id,
     name: camera.name,
     enabled: !!camera.enabled,
     subPathName,
     mainPathName,
+    webrtcPort: mediamtxConfig.ENDPOINTS.webrtcPort,
     subWhepUrl: `${base}/${subPathName}/whep`,
     mainWhepUrl: mainPathName ? `${base}/${mainPathName}/whep` : null,
   };

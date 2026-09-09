@@ -727,7 +727,7 @@ class CameraConfigStore {
     const serviceEnabled = this.isServiceEnabled();
 
     for (const stored of this.config.cameras) {
-      const description = describeCamera(stored, this.hasPassword(stored.id));
+      const description = describeCamera(stored, this.hasPassword(stored.id), this.room.id);
 
       if (!serviceEnabled) {
         description.state = "disabled";
@@ -1039,18 +1039,26 @@ function readRoomCredentials(parsed, roomId) {
   return out;
 }
 
-function subPathNameFor(id) {
-  return `cam-${id}-sub`;
+// Path names are ROOM-SCOPED.
+//
+// They used to be `cam-<id>-sub`, which was safe only while MediaMTX streamed
+// one room at a time. All three rooms are played simultaneously and are now all
+// streamed at once, and camera ids are only unique WITHIN a room - the plan's
+// own examples are "entrance", "exit-door", names every room reuses. Without
+// the room in the path, two rooms' "entrance" cameras both generate
+// `cam-entrance-sub` and one silently overwrites the other in the YAML.
+function subPathNameFor(roomId, id) {
+  return `cam-${roomId}-${id}-sub`;
 }
 
-function mainPathNameFor(id) {
-  return `cam-${id}-main`;
+function mainPathNameFor(roomId, id) {
+  return `cam-${roomId}-${id}-main`;
 }
 
 // The credential-free description of a camera used for status and logging.
-function describeCamera(camera, hasPassword = false) {
-  const subPathName = subPathNameFor(camera.id);
-  const mainPathName = camera.mainStreamPath ? mainPathNameFor(camera.id) : null;
+function describeCamera(camera, hasPassword = false, roomId) {
+  const subPathName = subPathNameFor(roomId, camera.id);
+  const mainPathName = camera.mainStreamPath ? mainPathNameFor(roomId, camera.id) : null;
 
   return {
     ...toSafeCamera(camera, hasPassword),

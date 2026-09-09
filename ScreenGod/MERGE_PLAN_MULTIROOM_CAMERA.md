@@ -220,7 +220,36 @@ rooms are moved between machines, and a credential should not travel with room c
 A room copied to a new machine then arrives with its four cameras defined and needing
 passwords — a visible, recoverable state, rather than a silent authentication failure.
 
+#### ⚠️ REVERSED 2026-09-09 by Flo — one server PC, all rooms, 12 streams
+
+**The section below is wrong about the deployment and is kept only for its reasoning.**
+Flo confirmed the actual architecture, and it is the opposite of what was assumed here:
+
+> The server PC is the one that stores all the data of all the rooms. The individual PCs
+> are just the hull to control that room from one set place.
+
+And decisively, on concurrency:
+
+> All three rooms can be played at the exact same time and often will be.
+
+So there is **one server PC holding every room's data**, with a thin control PC per room,
+and every room is live simultaneously. MediaMTX therefore streams **all rooms at once —
+12 paths, not 4**. Scoping the stream to an "active room" left the other two control PCs
+watching a dead camera wall while their games were running.
+
+Implemented 2026-09-09; see the CAMERA_PLAN.md progress entry of that date. Two things
+that section got right and that survive the reversal: cameras belong to a room, and
+credentials stay out of the room folder. Both are *more* correct under one server, because
+all 12 cameras are administered and decrypted on the same machine.
+
+**What this invalidates:** the soak evidence. "Four concurrent cameras per machine is the
+real production shape" was true only of the abandoned deployment. The real shape is
+**12 concurrent on one machine, for a full shift** — three times what C7 measured, on
+hardware nobody has tested. That is now the largest open risk in the system.
+
 #### DECIDED 2026-09-06 — the active room's 4, because it is one console per room
+
+> Superseded — see the reversal directly above.
 
 The venue runs **one console per escape room**, three consoles. Each machine therefore
 drives one room and streams that room's 4 cameras. MediaMTX's `paths` map holds 4 entries,
@@ -255,6 +284,11 @@ switch.
 what are the Rooms admin page and the room bar for in practice — switching between rooms
 on one machine, or administering rooms whose data lives on other machines? That shapes
 what he builds next, and he is better placed to answer it than this document is.
+
+> **ANSWERED 2026-09-09.** Not a fixed single-room install. One server PC owns every
+> room; the per-room PCs are thin control clients. So the Rooms admin page administers
+> all rooms from one place and is central rather than vestigial, and the multi-room
+> work in PLAN.md Phases 2-4 is exactly the architecture the venue wants.
 
 ---
 

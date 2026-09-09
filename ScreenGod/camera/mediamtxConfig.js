@@ -13,17 +13,104 @@ const path = require("path");
 // inside the pinned MediaMTX release archive (see
 // vendor/mediamtx/<target>/VERSION), not from an arbitrary version's docs.
 
-// Endpoints. Everything is loopback-only for now - see CAMERA_PLAN.md: LAN
-// exposure needs an authentication story first, which is out of scope until
-// at least Phase C4.
+// Endpoints.
+//
+// The Control API and the RTSP listener stay on loopback permanently: only this
+// process uses them, so there is nothing to gain by exposing them and a great
+// deal to lose.
+//
+// WebRTC/WHEP is different - the room PCs and any remote operator have to reach
+// it, so it can be told to bind every interface. That is opt-in and it REQUIRES
+// a password, because what it serves is live video and microphone audio of
+// paying customers in a locked room. See requireStreamAuth() below: the config
+// generator refuses to produce a LAN-bound config without credentials, the same
+// way server/auth.js refuses to bind the app itself without ACCESS_TOKEN.
 const LOOPBACK = "127.0.0.1";
+const ALL_INTERFACES = "0.0.0.0";
+
 const ENDPOINTS = {
   host: LOOPBACK,
-  apiPort: 9997, // MediaMTX Control API
+  apiPort: 9997, // MediaMTX Control API (always loopback)
   webrtcPort: 8889, // WebRTC / WHEP
   webrtcIcePort: 8189, // WebRTC ICE (UDP)
   rtspPort: 8554, // RTSP server (loopback; see RTSP_SERVER_ENABLED below)
 };
+
+// Set by configureStreamAccess() from main.js before any config is written.
+let streamAccess = { lanExposed: false, user: null, pass: null };
+
+function configureStreamAccess({ lanExposed = false, user = null, pass = null } = {}) {
+  streamAccess = { lanExposed: !!lanExposed, user: user || null, pass: pass || null };
+  return streamAccess;
+}
+
+// Where the WebRTC listener binds: this machine only, or every interface.
+function webrtcHost() {
+  return streamAccess.lanExposed ? ALL_INTERFACES : ENDPOINTS.host;
+}
+
+// ICE candidates. Loopback-only advertises just 127.0.0.1; exposed, MediaMTX
+// enumerates the real interfaces (webrtcIPsFromInterfaces) so a room PC gets a
+// candidate it can actually route to.
+function webrtcAdditionalHosts() {
+  return streamAccess.lanExposed ? "[]" : `["${ENDPOINTS.host}"]`;
+}
+
+// MediaMTX internal auth. Without exposure there is one anonymous rule, which
+// is what the app has always run with. With exposure, reads require the
+// configured user - and the loopback rule is kept so this process's own Control
+// API calls and the server PC's own windows carry on working unchanged.
+function authBlock() {
+  if (!streamAccess.lanExposed) {
+    return [
+      "authMethod: internal",
+      "authInternalUsers:",
+      "  - user: any",
+      "    ips: []",
+      "    permissions:",
+      "      - action: publish",
+      "      - action: read",
+      "      - action: playback",
+      "      - action: api",
+      "      - action: metrics",
+      "      - action: pprof",
+    ].join("\n");
+  }
+
+  return [
+    "authMethod: internal",
+    "authInternalUsers:",
+    "  # Anything on this machine keeps full access - the app's own Control API",
+    "  # calls and the server PC's windows depend on it.",
+    "  - user: any",
+    "    ips: [127.0.0.1, ::1]",
+    "    permissions:",
+    "      - action: publish",
+    "      - action: read",
+    "      - action: playback",
+    "      - action: api",
+    "      - action: metrics",
+    "      - action: pprof",
+    "  # Everyone else must authenticate, and may only watch.",
+    `  - user: ${streamAccess.user}`,
+    `    pass: ${streamAccess.pass}`,
+    "    ips: []",
+    "    permissions:",
+    "      - action: read",
+  ].join("\n");
+}
+
+function requireStreamAuth() {
+  if (!streamAccess.lanExposed) return;
+  if (streamAccess.user && streamAccess.pass) return;
+
+  throw new Error(
+    "Refusing to expose camera streams on the network without a password.\n" +
+      "  This serves live video and microphone audio from your rooms.\n" +
+      "  Set CAMERA_STREAM_USER and CAMERA_STREAM_PASSWORD in .env, or leave\n" +
+      "  CAMERA_STREAM_LAN unset to keep streams on this machine only."
+  );
+}
 
 const CONTROL_API_BASE = `http://${ENDPOINTS.host}:${ENDPOINTS.apiPort}`;
 // Runtime state of the paths (is a camera actually connected right now?).
@@ -134,14 +221,21 @@ rtspAddress: ${ENDPOINTS.host}:${ENDPOINTS.rtspPort}
 # candidates never include this machine's LAN addresses.
 
 webrtc: true
-webrtcAddress: ${ENDPOINTS.host}:${ENDPOINTS.webrtcPort}
+webrtcAddress: ${webrtcHost()}:${ENDPOINTS.webrtcPort}
 webrtcEncryption: false
-webrtcLocalUDPAddress: ${ENDPOINTS.host}:${ENDPOINTS.webrtcIcePort}
+webrtcLocalUDPAddress: ${webrtcHost()}:${ENDPOINTS.webrtcIcePort}
 webrtcLocalTCPAddress: ""
-webrtcIPsFromInterfaces: false
+webrtcIPsFromInterfaces: ${streamAccess.lanExposed}
 webrtcIPsFromInterfacesList: []
-webrtcAdditionalHosts: ["${ENDPOINTS.host}"]
+webrtcAdditionalHosts: ${webrtcAdditionalHosts()}
 webrtcICEServers2: []
+
+###############################################
+# Authentication.
+#
+# Loopback-only needs none: reaching it already means being on this machine.
+# LAN-exposed REQUIRES it - these paths carry live room video and audio.
+${authBlock()}
 
 ###############################################
 # Default path settings.
@@ -186,6 +280,11 @@ function formatScalar(value) {
 // observe a half-written file - it watches this path for hot reload from
 // Phase C3 onwards.
 function writeConfig(userDataPath, options) {
+  // Enforced here rather than at configure() time: this is the last point
+  // before a LAN-exposed config reaches disk, so nothing can bypass it by
+  // building the YAML another way.
+  requireStreamAuth();
+
   ensureMediaMtxDir(userDataPath);
   const configPath = getConfigPath(userDataPath);
   const tempPath = `${configPath}.tmp`;
@@ -222,6 +321,8 @@ function redactCredentialsInText(text) {
 
 module.exports = {
   ENDPOINTS,
+  configureStreamAccess,
+  requireStreamAuth,
   CONTROL_API_BASE,
   CONTROL_API_PATHS_LIST,
   CONTROL_API_CONFIG_PATHS_LIST,

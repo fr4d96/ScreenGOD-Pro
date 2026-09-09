@@ -3670,3 +3670,82 @@ packaged-path logic C8 verifies already exists — `camera/mediamtxBinary.js` re
 `LICENSE` through `extraResources`. C8 is verification on the venue PC, not construction.
 
 **Commit:** `build(camera): make the vendored reader patch survivable`
+
+## 2026-09-09 — All rooms streamed at once, and camera streams on the network
+
+```text
+Date:        2026-09-09
+Change:      MediaMTX now streams EVERY room's cameras, and can serve them to
+             the LAN behind a password. Reverses the one-console-per-room
+             assumption the camera work was built on.
+Driver:      Flo confirmed the deployment: one server PC holding all rooms'
+             data, a thin control PC per room, and all three rooms played
+             simultaneously - "often will be".
+```
+
+**What changed and why**
+
+The camera service resolved cameras through `getActiveRoom()` and built its path map from
+that one room. Correct for one console per room; wrong here. With one server carrying
+three concurrent games, two of the three control PCs would have watched a dead camera wall
+while their games ran. `_loadCameras()` now walks every room and merges the path maps, and
+any room's change triggers a live reload rather than only the active room's.
+
+**A latent collision this exposed — found before it could bite**
+
+Path names were `cam-<id>-sub`, with no room in them. Camera ids are only unique *within* a
+room, and this plan's own ID examples are `entrance`, `exit-door` — names every room
+reuses. Streaming all rooms at once would have put two rooms' `entrance` cameras on the
+same MediaMTX path, one silently overwriting the other: no error, one room's wall quietly
+showing another room's camera. Path names are now `cam-<roomId>-<id>-sub`.
+
+Verified by creating a camera named "Entrance" in two rooms. Both generated the id
+`entrance`, and the paths came out distinct — `cam-default-entrance-sub` and
+`cam-pirate-ship-entrance-sub` — with all four paths present in one generated config.
+
+**Camera streams can now leave the machine, and must be authenticated to**
+
+`WEBRTC_BASE` was `127.0.0.1:8889`, so streams only ever worked on the machine running
+MediaMTX. The control PCs and any remote operator need them.
+
+- `CAMERA_STREAM_LAN=true` binds WebRTC to all interfaces. The Control API and the RTSP
+  listener deliberately **stay on loopback** - only this process uses them.
+- Exposure **requires** `CAMERA_STREAM_USER` / `CAMERA_STREAM_PASSWORD`.
+  `mediamtxConfig.requireStreamAuth()` is enforced inside `writeConfig()`, so a
+  network-bound config cannot reach disk without credentials. This is the same treatment
+  `server/auth.js` gives the app's own LAN bind, and for a stronger reason: these paths
+  carry live video **and microphone audio** of players in a locked room.
+- Loopback keeps full anonymous access, so the app's own Control API calls and the server
+  PC's windows are unaffected.
+- The renderer rebuilds WHEP URLs against the host it actually loaded ScreenGod from
+  (`control_section/cameras.js` → `resolveWhepUrl`), so one payload works on the server,
+  across the LAN and over Tailscale without the server guessing which interface a client
+  arrived on.
+
+**Verified**
+
+```text
+LAN exposure with no password   config refused, MediaMTX never started
+with a password                 WebRTC on 0.0.0.0:8889; API/RTSP still 127.0.0.1
+anonymous from the LAN          HTTP 401
+authenticated from the LAN      past auth (404 - no real camera behind the path)
+anonymous from loopback         past auth (404) - server PC still trusted
+both rooms' paths in one config yes, all four
+```
+
+**Known limitations**
+
+- **The soak evidence no longer covers the deployment.** C7 measured 4 concurrent cameras
+  for 30 minutes and left memory growth over a shift open. The real shape is now **12
+  concurrent on one machine for a full shift** - three times as many, unmeasured, on
+  hardware nobody has tested. This is the largest open risk in the system and it may
+  change what the server PC needs to be. It also makes the hardware-acceleration question
+  (still INCONCLUSIVE, still disabled) more pressing, not less.
+- **Nothing here was tested against a real camera.** There are none on this machine. Path
+  generation, config generation, binding and authentication are all verified; actual video
+  and audio over the LAN are not.
+- **Existing installs regenerate their paths.** Path names changed, so any bookmarked WHEP
+  URL breaks. The config is generated on every start, so nothing needs migrating.
+- **`webrtcAdditionalHosts` is empty when exposed**, relying on
+  `webrtcIPsFromInterfaces: true` to enumerate real addresses. If ICE fails across subnets
+  or over Tailscale, that is the first thing to look at.

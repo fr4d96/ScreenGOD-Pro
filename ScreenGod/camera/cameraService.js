@@ -99,13 +99,15 @@ class CameraService {
     // Cameras belong to a room, so there is one store per room rather than one
     // per machine. Lazily created and cached by room id.
     //
-    // MediaMTX only ever streams the ACTIVE room's cameras: the venue runs one
-    // console per escape room, so a machine drives one room and its four
-    // cameras. The other rooms' stores exist only so their cameras can be
-    // ADMINISTERED from here (the Rooms admin page acts on rooms whose video
-    // this machine never carries). That is also why there is no room-switch
-    // start/stop: a fixed install does not switch. Changing ACTIVE_ROOM takes
-    // effect on the next reload, which is the honest scope of the decision.
+    // MediaMTX streams EVERY room's cameras, not just one.
+    //
+    // This reversed an earlier decision. The venue runs a single server PC that
+    // holds all rooms' data, with a thin control PC per room, and all three
+    // rooms are played at the same time - routinely, not exceptionally. So the
+    // server carries every room's cameras concurrently (4 per room), and the
+    // path map holds 12 entries rather than 4. Scoping the stream to an
+    // "active room" would have left the other two control PCs looking at a dead
+    // camera wall while their games were running.
     this.safeStorage = safeStorage;
     this.getActiveRoom = getActiveRoom;
     this.listRooms = listRooms;
@@ -319,11 +321,11 @@ class CameraService {
     return this.storeFor(this.activeRoom());
   }
 
-  // True when `room` is the one MediaMTX is streaming, so a change to it has to
-  // reach the running process rather than only the disk.
-  _isActiveRoom(room) {
-    const active = this.getActiveRoom ? this.getActiveRoom() : null;
-    return !!(active && room && active.id === room.id);
+  // Every room's cameras are streamed now, so a change to ANY room has to reach
+  // the running process rather than only the disk. Kept as a method (rather
+  // than deleting the call sites) so the reason is visible where it is used.
+  _isStreamedRoom() {
+    return true;
   }
 
   getStatus() {
@@ -387,27 +389,49 @@ class CameraService {
       });
     }
 
-    this.configStore.load();
-
     if (migrate) {
+      // The .env migration is a one-off for the original single camera, so it
+      // lands in the active room rather than being applied to all of them.
+      this.configStore.load();
       const result = this.configStore.migrateFromEnv(process.env);
       if (!result.migrated && result.reason) {
         console.log(`${LOG_PREFIX} No camera configuration migrated from .env: ${result.reason}.`);
       }
     }
 
-    const built = this.configStore.buildMediaMtxPaths();
-    this.cameraPaths = built.paths;
-    this.cameras = built.cameras;
+    // Every room, because every room can be playing right now.
+    const rooms = this.listRooms ? this.listRooms() : [];
+    if (rooms.length === 0) throw new Error("No rooms available - cameras cannot be resolved.");
+
+    const paths = {};
+    const cameras = [];
+    // The service is disabled only if EVERY room says so - one room opting out
+    // must not silence the others.
+    let anyRoomEnabled = false;
+
+    for (const room of rooms) {
+      const store = this.storeFor(room);
+      store.load();
+      if (store.isServiceEnabled()) anyRoomEnabled = true;
+
+      const built = store.buildMediaMtxPaths();
+      Object.assign(paths, built.paths);
+      // Tag each camera with its room so status, logging and the UI can tell
+      // which room a tile belongs to once several rooms are on one machine.
+      for (const camera of built.cameras) cameras.push({ ...camera, roomId: room.id });
+    }
+
+    this.cameraPaths = paths;
+    this.cameras = cameras;
 
     this.pathStates = new Map();
     this.monitoredPaths = [];
 
     if (this.cameras.length === 0) {
-      console.log(`${LOG_PREFIX} No cameras configured in ${this.configStore.storePath}.`);
+      console.log(`${LOG_PREFIX} No cameras configured in any room.`);
       return;
     }
-    if (!built.serviceEnabled) {
+    if (!anyRoomEnabled) {
       console.warn(`${LOG_PREFIX} The camera service is disabled in configuration - no camera paths generated.`);
       return;
     }
@@ -607,7 +631,8 @@ class CameraService {
   // reload, and reloading the ACTIVE room because a different room changed
   // would restart video for no reason.
   async _afterChange(room, reason, result) {
-    if (!this._isActiveRoom(room)) return { ...result, reload: null };
+    // Every room is streamed, so every room's change needs a live reload.
+    if (!this._isStreamedRoom(room)) return { ...result, reload: null };
     this._suppressStoreWatch();
     const reload = await this.reloadCameras(reason);
     return { ...result, reload };
