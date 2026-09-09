@@ -45,14 +45,38 @@ whoever set it up. **Do not infer that Horse Heads is channel 1.** The number
 for each name has to be read out of the app's edit view or confirmed by firing
 a channel on the bench.
 
-"Piano Door" is a PROP - confirmed by Fred, 2026-09-09. A piano lid, not a door
-a player walks through. It carries no egress or Building Code weight and is
-driven like any other output.
+"Piano Door" is a CABINET MAGLOCK - corrected by Fred, 2026-09-10. It is a
+magnetic lock holding a cabinet shut, driven by the relay board. Not a piano
+lid, and not a door a player walks through.
 
-That means every channel seen so far is a prop. No door channel has been
-identified on any of the three boards yet. If one turns up later, it stops
-being an ordinary output and the safety gate at the bottom of this file applies
-to it.
+That distinction does two separate jobs, and they should not be confused:
+
+**For safety, it is not a door.** No human passes through a cabinet, so it
+carries no egress or Building Code weight and the gate at the foot of this file
+does not apply to it. Still true that no egress door has been identified on any
+of the three boards.
+
+**For behaviour, it is not a prop either.** This is the part that matters to
+the code. Every other channel seen so far is momentary - fire it, something
+happens, done. A maglock is *held*: energised continuously for the whole game
+to keep the cabinet shut, then de-energised to open it. Which means:
+
+  * It is driven with `setOutput`, not `pulseOutput`. The driver's 30-second
+    pulse cap is irrelevant to it - and must not be "fixed" by someone who
+    assumes a maglock needs a long pulse.
+  * It has a RESTING STATE, which nothing else here does. At game start and at
+    reset, something has to energise it. A prop that nobody fires is simply a
+    prop that did not fire; a lock that nobody energises is an open cabinet.
+  * A power cut opens it. Maglocks hold only while powered, so a blip on the
+    board frees the cabinet and it stays free until re-energised. Harmless for
+    safety, but it can hand a team a puzzle's contents early, and nothing in
+    software will notice - the protocol is write-only.
+
+Hence `kind: "lock"` and `restingState` in the config store, and hence the
+requirement on R4 below: the service must re-assert every lock's resting state
+at game start, because the board cannot be asked what state it is in.
+
+Naming: a lock is `lock.piano-door`, not `prop.piano-door`.
 
 Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
@@ -160,13 +184,23 @@ visible and fixable, rather than silently failing to authenticate.
                  "host": "192.168.x.x", "port": 8899 },
       "channels": {
         "prop.horse-heads": { "channel": 1, "kind": "prop", "label": "Horse Heads" },
-        "prop.piano-door":  { "channel": 3, "kind": "prop", "label": "Piano Door" }
+        "lock.piano-door":  { "channel": 3, "kind": "lock", "label": "Piano Door",
+                             "restingState": "on" }
       }
     }
 
-`kind` is the safety-relevant field: `prop` or `door`. It is not decoration.
-R6 refuses to fire a `door` channel that has not been signed off, and the UI
-renders the two differently.
+`kind` is `prop`, `lock` or `door`, and it is not decoration.
+
+  * `door` is the safety-relevant one: `canFire()` refuses a door that has not
+    been signed off, and no configuration gets past that.
+  * `lock` means "held, not fired": it has a `restingState` the service must
+    re-assert at game start, and the UI shows it as held rather than as a
+    button that does something once.
+  * `prop` is momentary and stateless.
+
+`restingState` is the RELAY state, not the semantic one - for a maglock wired
+to energise-to-lock, resting is `"on"`. Which way round it goes depends on the
+NO/NC wiring, so it is recorded per channel rather than inferred.
 
 Two things learned the hard way elsewhere in this app apply here:
 
@@ -200,6 +234,10 @@ Responsibilities:
   * `withContext()` per session, so every command records actor and origin
   * an audit sink - one line per command, appended to a per-room file
   * a reachability check, which is a TCP connect and nothing more
+  * **re-assert every lock's resting state at game start and at reset.** The
+    board cannot be asked what state a channel is in, so the only way to know a
+    cabinet is locked is to have just told it to be. This is not optional
+    tidiness: a power blip between games silently leaves a maglock open.
 
 **Reachability is not health.** The protocol is write-only: connecting proves a
 socket opened. It does not prove the board is listening to us, that the frames
@@ -271,8 +309,8 @@ it during R2 rather than discovering it mid-game.
 
 ### R9 - Doors, if any ever appear
 
-No door channel has been identified at this venue. Every channel seen so far is
-a prop, including Piano Door.
+No egress door has been identified at this venue. Piano Door is a cabinet
+maglock - a lock, but not a door a person passes through.
 
 If one does turn up, it leaves this plan and enters the safety gate below. It
 does not get driven because the code happens to be capable of driving it.

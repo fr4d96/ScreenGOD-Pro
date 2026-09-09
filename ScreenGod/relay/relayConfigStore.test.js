@@ -110,10 +110,39 @@ test("validation", async (t) => {
     assert.equal(good.channel.signedOff, false, "doors start unsigned");
   });
 
-  await t.test("Piano Door is a prop, and its name says so", () => {
-    const result = validateChannel({ id: "prop.piano-door", channel: 3, label: "Piano Door" });
+  // Piano Door is a cabinet maglock: held, not fired, and not an egress door.
+  await t.test("Piano Door is a lock - held, and not a door", () => {
+    const result = validateChannel({ id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" });
     assert.equal(result.ok, true);
-    assert.equal(result.channel.kind, "prop");
+    assert.equal(result.channel.kind, "lock");
+    assert.equal(result.channel.restingState, "on", "a maglock is energised to stay shut");
+    assert.equal(result.channel.signedOff, false, "signoff is a door concept and does not gate a lock");
+  });
+
+  await t.test('a "lock." channel cannot be typed as a prop', () => {
+    const bad = validateChannel({ id: "lock.piano-door", channel: 3, kind: "prop" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.errors.join(" "), /must be "lock"/);
+  });
+
+  await t.test("props rest off, locks and doors rest on by default", () => {
+    assert.equal(validateChannel({ id: "prop.bomb", channel: 4 }).channel.restingState, "off");
+    assert.equal(validateChannel({ id: "lock.a", channel: 5, kind: "lock" }).channel.restingState, "on");
+    assert.equal(validateChannel({ id: "door.a", channel: 6, kind: "door" }).channel.restingState, "on");
+  });
+
+  // Which relay state means "locked" is an NO/NC wiring fact, so it is
+  // recorded rather than inferred.
+  await t.test("a lock wired the other way round can rest off", () => {
+    const result = validateChannel({ id: "lock.inverted", channel: 7, kind: "lock", restingState: "off" });
+    assert.equal(result.ok, true);
+    assert.equal(result.channel.restingState, "off");
+  });
+
+  await t.test("a prop that rests on is a mistyped lock, and is refused", () => {
+    const bad = validateChannel({ id: "prop.thing", channel: 8, restingState: "on" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.errors.join(" "), /should have kind "lock"/);
   });
 });
 
@@ -278,6 +307,7 @@ test("the safety gate", async (t) => {
     ctx.store.addChannel({ id: "prop.bomb", channel: 4, label: "BOMB" });
     ctx.store.addChannel({ id: "prop.off", channel: 6, enabled: false });
     ctx.store.addChannel({ id: "door.vault.maglock", channel: 2, kind: "door" });
+    ctx.store.addChannel({ id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" });
     return ctx.store;
   }
 
@@ -315,8 +345,34 @@ test("the safety gate", async (t) => {
 
   await t.test("the driver's channel map omits disabled channels", () => {
     const map = gated().channelMap();
-    assert.deepEqual(map, { "prop.bomb": 4, "door.vault.maglock": 2 });
+    assert.deepEqual(map, { "prop.bomb": 4, "door.vault.maglock": 2, "lock.piano-door": 3 });
     assert.equal(map["prop.off"], undefined, "a disabled channel is unresolvable, not merely unclickable");
+  });
+
+  // A cabinet maglock is not an egress door and is not gated.
+  await t.test("a lock fires without any sign-off", () => {
+    assert.equal(gated().canFire("lock.piano-door").ok, true);
+  });
+});
+
+test("resting states", async (t) => {
+  function stocked() {
+    const ctx = makeContext();
+    ctx.store.setBoard(BOARD);
+    ctx.store.addChannel({ id: "prop.bomb", channel: 4 });
+    ctx.store.addChannel({ id: "lock.piano-door", channel: 3, kind: "lock" });
+    ctx.store.addChannel({ id: "lock.spare", channel: 7, kind: "lock", enabled: false });
+    return ctx.store;
+  }
+
+  // What R4 re-asserts at game start. The board cannot be asked what state it
+  // holds, so the only way to know the cabinet is shut is to have just said so.
+  await t.test("only held channels have one, and only enabled ones", () => {
+    assert.deepEqual(stocked().restingStates(), { "lock.piano-door": "on" });
+  });
+
+  await t.test("a prop is never re-asserted - that would fire the room at game start", () => {
+    assert.equal(stocked().restingStates()["prop.bomb"], undefined);
   });
 });
 

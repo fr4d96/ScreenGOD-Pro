@@ -61,8 +61,14 @@ const KEEP_EXISTING_PASSWORD = "__SCREENGOD_KEEP_EXISTING_PASSWORD__";
 // venue's boards - see RELAY_PLAN.md Phase R2.
 const DEFAULT_PORT = 8899;
 
-const CHANNEL_KINDS = ["prop", "door"];
+// prop - momentary. Fire it, something happens, done.
+// lock - HELD. Energised continuously (a cabinet maglock), released to open.
+//        Has a restingState; the service re-asserts it at game start.
+// door  - an egress door a person passes through. Gated by canFire().
+const CHANNEL_KINDS = ["prop", "lock", "door"];
 const DEFAULT_KIND = "prop";
+
+const RESTING_STATES = ["on", "off"];
 
 const MAX_LABEL_LENGTH = 64;
 const MAX_ID_LENGTH = 64;
@@ -191,11 +197,35 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
     errors.push(`Channel kind must be one of: ${CHANNEL_KINDS.join(", ")}.`);
   }
 
-  // A channel named "door.*" may not be typed as a prop. Renaming a door to
-  // look like a prop is far likelier to be an error than an intention, and
-  // typing it as a prop is exactly what would bypass the gate in canFire().
+  // A channel named "door.*" may not be typed as anything else. Renaming a
+  // door to look like a prop is far likelier to be an error than an intention,
+  // and it is exactly what would bypass the gate in canFire().
   if (finalId.startsWith("door.") && kind !== "door") {
     errors.push(`"${finalId}" is named as a door, so its kind must be "door".`);
+  }
+  // Same idea, lower stakes: a mistyped lock does not endanger anyone, it just
+  // never gets energised at game start and the cabinet sits open all game.
+  if (finalId.startsWith("lock.") && kind !== "lock") {
+    errors.push(`"${finalId}" is named as a lock, so its kind must be "lock".`);
+  }
+
+  // The relay state this channel holds while a game is running.
+  //
+  // A prop rests off - it is momentary and has nothing to hold. A lock or a
+  // door rests ON by default, because the common wiring energises to hold, but
+  // that depends on NO/NC and so is recorded per channel rather than inferred.
+  //
+  // This is a RELAY state, not a semantic one. "on" does not mean "locked"; it
+  // means the relay is closed. Which of those equals locked is a wiring fact
+  // that belongs in the channel table in RELAY_PLAN.md.
+  const restingDefault = kind === "prop" ? "off" : "on";
+  const restingState = (asString(record.restingState) || restingDefault).toLowerCase();
+  if (!RESTING_STATES.includes(restingState)) {
+    errors.push(`Channel resting state must be one of: ${RESTING_STATES.join(", ")}.`);
+  }
+  if (kind === "prop" && restingState !== "off") {
+    // A prop that rests on is almost certainly a lock that was typed wrong.
+    errors.push(`"${finalId}" is a prop, so its resting state must be "off". A channel that is held should have kind "lock".`);
   }
 
   // The name printed in the vendor app, kept so the two can be reconciled by a
@@ -214,6 +244,7 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
       label: label || finalId,
       channel,
       kind,
+      restingState,
       enabled: record.enabled === undefined ? true : !!record.enabled,
       // Doors start unsigned. Only an explicit sign-off, recorded against the
       // safety register, flips this - and only a door consults it.
@@ -497,6 +528,25 @@ class RelayConfigStore {
       if (channel.enabled) map[channel.id] = channel.channel;
     }
     return map;
+  }
+
+  // Every enabled channel that has something to hold, as { id: "on"|"off" }.
+  //
+  // The service asserts these at game start and at reset. It has to: the
+  // protocol is write-only, so the only way to know a cabinet is locked is to
+  // have just told it to be. A power blip between games leaves a maglock open
+  // and nothing in software notices.
+  //
+  // Props are omitted - a prop has no resting state worth re-asserting, and
+  // firing every prop at game start would be a room full of noise.
+  restingStates() {
+    const states = {};
+    for (const channel of this.ensureLoaded().channels) {
+      if (!channel.enabled) continue;
+      if (channel.kind === "prop") continue;
+      states[channel.id] = channel.restingState;
+    }
+    return states;
   }
 
   // ---- the safety gate ----------------------------------------------------
