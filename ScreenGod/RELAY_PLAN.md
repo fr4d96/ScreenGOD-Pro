@@ -138,7 +138,7 @@ boards, and an LED has blinked in response to `fire`.
 transport shape (`send(frame)`, `close()`) and pass it where the TCP one goes.
 Nothing else in this plan changes. That is what the transport seam is for.
 
-### R3 - Config store
+### R3 - Config store. DONE (not yet populated)
 
 `relay/relayConfigStore.js`, modelled directly on `camera/cameraConfigStore.js`
 - same split, same reasons, same security posture.
@@ -181,6 +181,13 @@ Two things learned the hard way elsewhere in this app apply here:
 **Done when:** a room's board and channels round-trip through the store, a
 password survives a restart, and a room folder copied to another machine
 reports "needs password" instead of failing silently.
+
+All three are covered by `relay/relayConfigStore.test.js` (32 cases), along
+with the gate itself: an unsigned door refuses to fire however well configured,
+and a hand-edited door disguised as a prop is dropped when the file loads.
+
+**No room has a relay.json yet, and none should get one until R2 has run.**
+The store is ready; the channel numbers to put in it are still unknown.
 
 ### R4 - Relay service
 
