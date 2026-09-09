@@ -21,6 +21,9 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // A game is one hour, matching control_section/timer.js's `60 * 60` start
 // value. Used as the reference length for the admin page's progress bar -
 // a room that runs past this is in overtime and the bar overflows.
+// The clue file a room gets when nothing has bound one yet.
+const DEFAULT_CLUES_FILE = "clues.json";
+
 const ROOM_DURATION_SECONDS = 60 * 60;
 
 // Staff-facing documents live in the room folder, one folder per category:
@@ -237,19 +240,51 @@ class Room {
     }
   }
 
-  saveClues(clues) {
-    try {
-      const relativePath = this.loadConfig().lastOpenedFile;
-      if (!relativePath) {
-        console.error(`[room:${this.id}] No clue file loaded. Cannot save clues.`);
-        return;
+  // Guarantees the room has a clue file and that config points at it, so a
+  // room that has never had one opened through the Electron File menu is still
+  // a room you can write clues to.
+  //
+  // A fresh install had NO clue file for two of three rooms: `lastOpenedFile`
+  // was only ever set by the native "Open" menu item, which a remote operator
+  // has no access to. Every clue they added was discarded on save. Binding the
+  // file here means the first save creates it, and every client that connects
+  // afterwards - local or remote - reads and writes the same file.
+  //
+  // An existing binding is never overwritten, so a room that already opened
+  // `pirate-clues.json` keeps it.
+  ensureCluesFile() {
+    const existing = this.loadConfig().lastOpenedFile;
+    if (existing) {
+      // Bound, but the file may still be absent (deleted, or a folder copied
+      // without it). Create it empty rather than letting the write fail.
+      const absolute = this.getAbsolutePath(existing);
+      if (!fs.existsSync(absolute)) {
+        this.ensureFolder();
+        fs.writeFileSync(absolute, "[]");
+        console.log(`[room:${this.id}] Re-created missing clue file ${existing}.`);
       }
-
-      fs.writeFileSync(this.getAbsolutePath(relativePath), JSON.stringify(clues, null, 2));
-      console.log(`[room:${this.id}] All clues saved successfully.`);
-    } catch (err) {
-      console.error(`[room:${this.id}] Error saving clues to file:`, err);
+      return existing;
     }
+
+    this.ensureFolder();
+    const absolute = this.getAbsolutePath(DEFAULT_CLUES_FILE);
+    if (!fs.existsSync(absolute)) {
+      fs.writeFileSync(absolute, "[]");
+    }
+    this.updateConfig("lastOpenedFile", DEFAULT_CLUES_FILE);
+    console.log(`[room:${this.id}] No clue file was set - created and bound ${DEFAULT_CLUES_FILE}.`);
+    return DEFAULT_CLUES_FILE;
+  }
+
+  // Throws on failure. It used to swallow every error and return, which meant
+  // the caller reported success to the operator over a write that never
+  // happened - the single worst way this could fail, because the board flashed
+  // green and the work was gone.
+  saveClues(clues) {
+    const relativePath = this.ensureCluesFile();
+    fs.writeFileSync(this.getAbsolutePath(relativePath), JSON.stringify(clues, null, 2));
+    console.log(`[room:${this.id}] All clues saved successfully to ${relativePath}.`);
+    return relativePath;
   }
 
   // ---- history -----------------------------------------------------------

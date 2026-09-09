@@ -831,9 +831,18 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
 // ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
   return {
+    // Report what actually happened. This used to reply "saved successfully"
+    // unconditionally while Room.saveClues() swallowed its own errors, so a
+    // room with no clue file bound flashed the board green and threw the work
+    // away. Never acknowledge a write you did not make.
     "save-clues": (collection, ctx) => {
-      ctx.room.saveClues(collection);
-      ctx.reply("clues-saved", "Clues saved successfully!");
+      try {
+        const fileName = ctx.room.saveClues(collection);
+        ctx.reply("clues-saved", { ok: true, message: `Clues saved to ${fileName}`, fileName });
+      } catch (err) {
+        console.error(`[room:${ctx.room.id}] Saving clues failed:`, err);
+        ctx.reply("clues-saved", { ok: false, message: `Could not save clues: ${err.message}` });
+      }
     },
     // The room clock is owned by the server (server/roomTimer.js). Control
     // clients send actions; they no longer report time. The old

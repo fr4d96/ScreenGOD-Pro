@@ -78,12 +78,22 @@ document.addEventListener("keydown", (event) => {
   saveEverything("keyboard");
 });
 
-window.clueAPI.onClueSaved(() => {
-  document.body.classList.add("flash-green");
-  setTimeout(() => {
-    document.body.classList.remove("flash-green");
-  }, 500); // 500ms = half a second
-  console.log("ALL SAVED");
+// The green flash is the ONLY feedback a save gives, so it must mean the write
+// happened. The server now says which; a failure gets a red flash and a toast
+// rather than the same green as success.
+window.clueAPI.onClueSaved((result) => {
+  // Older servers replied with a plain string, which always meant success.
+  const ok = typeof result === "object" && result !== null ? result.ok !== false : true;
+  const message = (result && result.message) || (ok ? "Clues saved" : "Could not save clues");
+
+  const flash = ok ? "flash-green" : "flash-red";
+  document.body.classList.add(flash);
+  setTimeout(() => document.body.classList.remove(flash), 500);
+
+  console.log(message);
+  if (!ok && typeof window.showRoomToast === "function") {
+    window.showRoomToast(message, "error");
+  }
 });
 
 window.electronAPI.onLoadFileAfterReload(async () => {

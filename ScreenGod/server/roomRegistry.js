@@ -139,6 +139,17 @@ function loadRoomFromDisk(id) {
   // A room's display name is stored in its own config so it travels with the
   // folder when a room is copied between machines.
   room.name = room.loadConfig().roomName || id;
+  // Bind a clue file up front so every client that connects - the Electron
+  // windows, a LAN browser, a remote operator over the tailnet - reads and
+  // writes the same file. Without this, only rooms whose clue file had been
+  // opened through the native File menu could be edited at all.
+  try {
+    room.ensureCluesFile();
+  } catch (err) {
+    // Discovery must not fail because one room folder is unwritable; the save
+    // path will surface the real error to whoever tries to save.
+    console.error(`[rooms] Could not bind a clue file for "${id}":`, err.message);
+  }
   rooms.set(id, room);
   return room;
 }
@@ -261,6 +272,7 @@ function createRoom(name) {
   const room = new Room({ id, name, folderPath: roomFolderPath(id) });
   room.ensureFolder();
   room.saveConfig({ roomName: name });
+  room.ensureCluesFile();
   rooms.set(id, room);
 
   console.log(`[rooms] Created room "${name}" (${id}) at ${room.folderPath}`);

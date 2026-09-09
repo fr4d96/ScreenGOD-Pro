@@ -447,3 +447,16 @@ Work happened on `integrate/multi-room-camera`, which is `main`'s camera work wi
 - A save is still all-or-nothing over the whole clue board, and two operators editing at once will overwrite each other silently — acceptable while one person edits at a time, worth revisiting if remote and local editing become simultaneous.
 
 **Open, in rough priority:** unchanged from the previous entry, except Phase 5's camera-over-tailnet question, now answered. The internet-uplink-pull verification is still outstanding.
+
+### 2026-09-10 (later) — clue files were never bound for most rooms
+
+**Done:**
+- [x] **Every room now has a clue file, bound server-side.** Flo reported that media uploaded remotely persisted but clues did not, and that no clue JSON existed anywhere. It didn't: `lastOpenedFile` was only ever written by the native **File → Open** menu item, so of four rooms only `pirate-ship` had one. `Room.saveClues()` read `lastOpenedFile`, found nothing, logged, and returned. New `Room.ensureCluesFile()` creates `clues.json` and records it in the room's config, and `roomRegistry.loadRoomFromDisk()`/`createRoom()` call it — so binding happens at discovery, not at first save, and every client that connects afterwards reads and writes the same file. An existing binding is never overwritten (`pirate-ship` keeps `pirate-clues.json`), and a bound-but-missing file is re-created rather than failing the write.
+- [x] **Stopped acknowledging writes that never happened.** The `save-clues` handler replied `"Clues saved successfully!"` unconditionally while `saveClues()` swallowed its own errors, so the board flashed green over discarded work — the reason this went unnoticed. `saveClues()` now throws, the handler replies `{ok, message, fileName}`, and the page flashes **red** with a toast on failure. `.flash-red` added to `styles/global.css`.
+
+**Verified:** on restart the three unbound rooms logged `No clue file was set - created and bound clues.json` and all four configs now point at a file that exists. Over the tailnet, a remote `role=control` client saved a clue section to `gold-heist-in-the-gold-rush` (previously unbound), the server replied `{"ok":true,...,"fileName":"clues.json"}`, and **a separate, fresh connection read the same content back** via `get-clues` — the round trip a reload depends on. 23/23 tests pass.
+
+**Notes:**
+- **Two independent bugs stacked into silent data loss**, and only the second one made it invisible. A missing binding is recoverable if you're told; a false success is not. The general rule this earns: a handler must never report an outcome it did not observe — `saveClues()` returning `undefined` on both success and failure made the lie easy to write.
+- **Same root cause as this morning's fix, one layer down.** Both were state that only the Electron native menu could establish, on a system where the menu is now the exception rather than the norm. Worth auditing the remaining menu items on that basis: anything the menu is the *only* way to set is broken for every non-Electron client. `menu.js`'s Open, Media (Wallpaper/etc.) and translation items are the candidates.
+- Uploaded media survived because the upload endpoint writes files directly and derives its path from the room folder — it never depended on config state. That asymmetry is why the failure looked selective.
