@@ -384,4 +384,35 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // The wall order, as camera ids. Array order is the order they are shown in.
     reorderCameras: (ids) => invoke("reorder-cameras", ids),
   };
+
+  // RELAY_PLAN.md R5. The LonHand relay boards - one per room.
+  //
+  // Note what is NOT here: there is no way to read a board's state, because the
+  // protocol is write-only and the board reports nothing. getStatus returns
+  // each channel's `commandedState` - a memory of what was last SENT from this
+  // machine - and never a reading. UI code must keep calling it that.
+  //
+  // There is also no way to fetch a board password. The store has no accessor
+  // for one and this shim could not reach it if it did.
+  window.relayAPI = {
+    getStatus: () => invoke("get-relay-status"),
+
+    // Settings.
+    saveBoard: (board) => invoke("save-relay-board", board),
+    saveChannel: (channel) => invoke("save-relay-channel", channel),
+    deleteChannel: (id) => invoke("delete-relay-channel", id),
+
+    // A TCP connect and nothing more. A success means a socket opened, not
+    // that the board understood anything - the reply says so itself.
+    testConnection: () => invoke("test-relay-connection"),
+
+    // Commands. `state` is "on" or "off".
+    //
+    // Neither takes an actor or an origin: the server stamps those from the
+    // connection, and anything passed here would be ignored. That is
+    // deliberate - a client must not be able to describe itself in an audit
+    // log that exists to record what clients did.
+    set: (channelId, state) => invoke("relay-set", channelId, state),
+    pulse: (channelId, ms) => invoke("relay-pulse", channelId, ms),
+  };
 })();

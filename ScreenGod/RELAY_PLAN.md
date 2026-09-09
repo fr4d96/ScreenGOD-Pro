@@ -340,7 +340,7 @@ behaviour in here fails a test rather than passing review.
 Still wired to nothing. `main.js` does not construct a RelayService - that is
 R5, along with the IPC surface that would give a renderer a way to reach it.
 
-### R5 - IPC and web parity
+### R5 - IPC and web parity. DONE (not yet exercised in the app)
 
 `ipc/relayHandlers.js`, following `ipc/cameraHandlers.js` and
 `ipc/clueHandlers.js`: export plain functions that TAKE THE SERVICE as a
@@ -365,6 +365,24 @@ room with people in it.
 
 **Done when:** the same relay call works from the Electron window and from a
 LAN control page, with the audit line distinguishing them.
+
+Covered by `ipc/relayHandlers.test.js` (27 cases), including the forging one: a
+context whose origin is anything but exactly "on-site" is recorded as remote.
+
+One finding worth keeping. The obvious provenance signal in localServer.js was
+already there - `local=1` - and it is WRONG for this. It is a query parameter,
+so any browser can set it. It is fine for its actual job (deciding where venue
+audio plays) and useless as a security signal. Relay commands use
+`auth.isLoopback(req)` on the socket's real address instead, which is why
+`isLoopback` is now exported.
+
+The two channels that switch a relay live in their own dispatch table, because
+the ordinary one calls `handler(room, ...args)` and cannot tell a handler who
+is asking. Reads and configuration stay in the ordinary table.
+
+**Not yet exercised in the running app.** The handler layer is tested; the
+localServer wiring, the webShim surface and main.js construction are not
+covered by automated tests and want a real launch.
 
 ### R6 - GM control UI
 

@@ -192,9 +192,20 @@ class RelayService {
     const built = this.driverFor(room);
     if (!built.ok) return { ok: false, error: built.error };
 
+    // Every field here lands verbatim in the audit line (the driver spreads
+    // its context into the entry). The transport layer builds this from what
+    // the SERVER knows about the connection, never from client arguments -
+    // see the note at the top of ipc/relayHandlers.js.
+    //
+    // `actor` is null in practice today: authentication is a single shared
+    // passphrase, so ScreenGod genuinely cannot say who pressed a button.
+    // Recording origin, client address and role is honest; inventing a name
+    // would not be.
     const driver = built.driver.withContext({
-      actor: context.actor,
+      actor: context.actor ?? null,
       origin: context.origin,
+      client: context.client ?? null,
+      role: context.role ?? null,
       reason: context.reason,
     });
 

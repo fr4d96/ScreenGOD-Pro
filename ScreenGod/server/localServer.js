@@ -8,6 +8,7 @@ const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
+const relayHandlers = require("../ipc/relayHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
@@ -492,8 +493,9 @@ function handleHttpRequest(req, res, { appRootPath }) {
 // Request/response style handlers (today's ipcRenderer.invoke channels).
 // Each receives the resolved Room as its final argument, so the same handler
 // serves any room without duplicating logic.
-function buildInvokeHandlers({ getHaClient, getCameraService }) {
+function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
+  const relayService = () => (getRelayService ? getRelayService() : null);
 
   return {
     "get-clues": async (room) => room.readClues(),
@@ -540,6 +542,25 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
     "get-ha-entities": async () => haHandlers.getHaEntities(getHaClient()),
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
     "get-containers": async (room) => clueHandlers.getContainers(room),
+
+    // ---- relay: reads and configuration (RELAY_PLAN.md R5) ---------------
+    //
+    // Same arrangement as the camera channels: the functions in
+    // ipc/relayHandlers.js, not a reimplementation. Behind ACCESS_TOKEN like
+    // everything else in this table.
+    //
+    // The two channels that actually SWITCH a relay are deliberately not here.
+    // They need to know where the request came from, and a handler in this
+    // table cannot - see buildRelayCommandHandlers below.
+    "get-relay-status": async (room) => relayHandlers.getRelayStatus(relayService(), room),
+    "save-relay-board": async (room, board) =>
+      relayHandlers.saveRelayBoard(relayService(), room, board),
+    "save-relay-channel": async (room, channel) =>
+      relayHandlers.saveRelayChannel(relayService(), room, channel),
+    "delete-relay-channel": async (room, id) =>
+      relayHandlers.deleteRelayChannel(relayService(), room, id),
+    "test-relay-connection": async (room) =>
+      relayHandlers.testRelayConnection(relayService(), room),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //
@@ -845,14 +866,38 @@ function buildEventHandlers() {
   };
 }
 
+// Channels that switch a physical relay.
+//
+// They take a CONNECTION CONTEXT as their first argument, which is why they
+// cannot live in buildInvokeHandlers' table: that dispatcher calls
+// handler(room, ...args) and has no way to tell a handler who is asking.
+//
+// The context is built from the socket's real remote address. It is never
+// built from anything the client sent, and in particular NOT from the existing
+// `local=1` query parameter, which any client can set. Getting a camera's
+// origin wrong mislabels a log line; getting a relay's origin wrong mislabels
+// who unlocked a door.
+function buildRelayCommandHandlers({ getRelayService }) {
+  const relayService = () => (getRelayService ? getRelayService() : null);
+
+  return {
+    "relay-set": async (ctx, room, channelId, state) =>
+      relayHandlers.setRelayChannel(relayService(), room, channelId, state, ctx),
+    "relay-pulse": async (ctx, room, channelId, ms) =>
+      relayHandlers.pulseRelayChannel(relayService(), room, channelId, ms, ctx),
+  };
+}
+
 function startLocalServer({
   port,
   host = "127.0.0.1",
   appRootPath,
   getHaClient,
   getCameraService,
+  getRelayService,
 }) {
-  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService });
+  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService, getRelayService });
+  const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
   const httpServer = http.createServer((req, res) =>
@@ -890,7 +935,21 @@ function startLocalServer({
     // Clients on the server PC itself (the Electron windows) declare local=1,
     // so venue audio can stay targeted at that machine - see
     // displayHub.toLocalControl().
+    //
+    // NOTE this is a CLIENT-SUPPLIED flag. Any browser can append local=1. It
+    // is fine for deciding where audio plays and must never be used as a
+    // security or provenance signal.
     const local = url.searchParams.get("local") === "1";
+
+    // The provenance signal that IS trustworthy: the socket's real address.
+    // Stamped onto every relay command so the audit log can say whether a door
+    // was unlocked from the venue or from somewhere else. See
+    // ipc/relayHandlers.js.
+    const relayContext = {
+      origin: auth.isLoopback(req) ? "on-site" : "remote",
+      client: (req.socket && req.socket.remoteAddress) || null,
+      role,
+    };
 
     displayHub.registerWsClient(ws, role, room, { local });
     console.log(
@@ -922,14 +981,17 @@ function startLocalServer({
       const msgRoom = msg.room ? roomRegistry.getRoom(msg.room) : room;
 
       if (msg.type === "invoke") {
+        const relayCommand = relayCommandHandlers[msg.channel];
         const handler = invokeHandlers[msg.channel];
         let ok = true;
         let result;
         let error;
         try {
-          if (!handler) throw new Error(`Unknown channel: ${msg.channel}`);
+          if (!relayCommand && !handler) throw new Error(`Unknown channel: ${msg.channel}`);
           if (!msgRoom) throw new Error(`Unknown room: ${msg.room}`);
-          result = await handler(msgRoom, ...(msg.args || []));
+          result = relayCommand
+            ? await relayCommand(relayContext, msgRoom, ...(msg.args || []))
+            : await handler(msgRoom, ...(msg.args || []));
         } catch (err) {
           ok = false;
           error = err.message;
