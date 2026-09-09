@@ -23,6 +23,24 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // a room that runs past this is in overtime and the bar overflows.
 const ROOM_DURATION_SECONDS = 60 * 60;
 
+// Staff-facing documents live in the room folder, one folder per category:
+//
+//     data/rooms/<roomId>/documents/training/...
+//     data/rooms/<roomId>/documents/reset/...
+//
+// Deliberately folders on disk rather than entries in a documents.json manifest.
+// cameras.json exists because a camera needs configuration a file cannot carry -
+// address, ports, which credential to use. A document carries its own identity:
+// the file IS the document. A manifest would add a second source of truth that
+// can desync from the folder (a file copied in by hand is invisible; an entry
+// whose file was deleted is a broken row), and the Phase 2 promise that a room
+// folder "can be copied or backed up as a self-contained unit" is strongest when
+// dropping a PDF into the folder is all it takes.
+//
+// Ordering and titles come from the FILENAME, so the same rename works in
+// Explorer and in the app - see documentTitle().
+const DOCUMENT_CATEGORIES = ["training", "reset"];
+
 // Room ids become path segments (data/rooms/<id>/ and /media/<id>/...), so
 // they must never be able to escape the rooms folder.
 function isValidRoomId(id) {
@@ -40,6 +58,17 @@ function slugifyRoomId(name) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
+}
+
+// "02-reset-checklist.pdf" -> "Reset checklist". The numeric prefix is an
+// ORDERING device for staff naming files in Explorer, so it is stripped from the
+// display title but kept for the sort. Anything without a prefix still reads
+// fine, so operators are never forced into a naming scheme.
+function documentTitle(fileName) {
+  const stem = fileName.slice(0, fileName.length - path.extname(fileName).length);
+  const withoutOrderPrefix = stem.replace(/^\s*\d+\s*[-_.)]?\s*/, "");
+  const words = (withoutOrderPrefix || stem).replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : fileName;
 }
 
 class Room {
@@ -279,6 +308,61 @@ class Room {
     return this.haLinks;
   }
 
+  // ---- documents ---------------------------------------------------------
+
+  get documentsFolder() {
+    return path.join(this.folderPath, "documents");
+  }
+
+  // Absolute path of one category folder, or null if the category is not one of
+  // ours. Callers pass a client-supplied string straight in, so this is the
+  // single place a category name becomes a path - never string concatenation at
+  // the call site.
+  documentCategoryFolder(category) {
+    if (!DOCUMENT_CATEGORIES.includes(category)) return null;
+    return path.join(this.documentsFolder, category);
+  }
+
+  ensureDocumentFolder(category) {
+    const folder = this.documentCategoryFolder(category);
+    if (!folder) return null;
+    if (!fs.existsSync(folder)) fs.mkdirSync(folder, { recursive: true });
+    return folder;
+  }
+
+  // Files in one category, sorted by filename so a numeric prefix orders them.
+  // Returns filesystem facts only: the /media/ URL is built by localServer.js,
+  // which is what owns that URL shape.
+  //
+  // `extensions` is passed in rather than defined here because the allowlist is
+  // a SECURITY control that lives with the server that serves these files.
+  listDocuments(category, extensions) {
+    const folder = this.documentCategoryFolder(category);
+    if (!folder || !fs.existsSync(folder)) return [];
+
+    try {
+      return fs
+        .readdirSync(folder, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && !entry.name.startsWith("."))
+        .filter((entry) => extensions.has(path.extname(entry.name).toLowerCase()))
+        .map((entry) => {
+          const ext = path.extname(entry.name).toLowerCase();
+          return {
+            name: entry.name,
+            title: documentTitle(entry.name),
+            category,
+            ext,
+            kind: ext === ".pdf" ? "pdf" : "image",
+            size: fs.statSync(path.join(folder, entry.name)).size,
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    } catch (error) {
+      console.error(`[room:${this.id}] Error listing ${category} documents:`, error.message);
+      return [];
+    }
+  }
+
   // ---- serialisation for the admin UI -----------------------------------
 
   toJSON() {
@@ -299,6 +383,8 @@ class Room {
 
 module.exports = {
   Room,
+  DOCUMENT_CATEGORIES,
+  documentTitle,
   isValidRoomId,
   slugifyRoomId,
   ROOM_DURATION_SECONDS,

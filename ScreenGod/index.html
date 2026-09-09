@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
     <link rel="stylesheet" href="styles/history.css" />
+    <link rel="stylesheet" href="styles/documents.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -27,6 +28,14 @@
     <div id="room-bar" class="room-bar hidden">
       <a class="room-bar-back" href="/rooms.html">&#8592; Rooms</a>
       <span class="room-bar-name" id="room-bar-name"></span>
+      <!-- The only route a browser tab has to the documents screen (Electron
+           also has Room -> Documents). Lives here rather than in the camera
+           strip because these are the ROOM's documents, and this bar is
+           already the room-scoped corner of the console. -->
+      <button class="room-bar-button" id="open-documents" type="button"
+        title="This room's training material and reset guide">
+        Documents…
+      </button>
     </div>
 
     <!-- Everything under the Menu strip.
@@ -385,6 +394,94 @@
       </div>
     </div>
     <!-- ====================================================================
+         Room documents: this room's training material and reset guide.
+         A modal for the same reason camera settings is one - window.documentsAPI
+         is identical over Electron IPC and the WS transport, so the served
+         browser page gets this screen too. Files live in the room folder under
+         documents/<category>/, so they travel with the room.
+         Behaviour lives in control_section/documents.js.
+         ==================================================================== -->
+    <div class="documents-overlay hidden" id="documents-overlay">
+      <div class="documents-panel">
+        <div class="documents-head">
+          <h2>Room documents</h2>
+          <button
+            class="documents-close"
+            id="documents-close"
+            type="button"
+            title="Close"
+          >
+            &#10005;
+          </button>
+        </div>
+
+        <div class="documents-tabs" id="documents-tabs" role="tablist">
+          <button
+            class="documents-tab active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            data-category="training"
+          >
+            Training
+          </button>
+          <button
+            class="documents-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-category="reset"
+          >
+            Room reset
+          </button>
+        </div>
+
+        <div class="documents-body">
+          <!-- LEFT: the documents in the selected category. Rows are built by
+               control_section/documents.js. -->
+          <div class="documents-sidebar">
+            <ul class="documents-list" id="documents-list"></ul>
+            <p class="documents-empty hidden" id="documents-empty"></p>
+          </div>
+
+          <!-- RIGHT: the document itself. Exactly one of the frame, the image
+               and the placeholder is visible at a time. -->
+          <div class="documents-viewer">
+            <div class="documents-viewer-head">
+              <span class="documents-viewer-title" id="documents-viewer-title"></span>
+            </div>
+            <div class="documents-viewer-stage">
+              <iframe
+                class="documents-frame hidden"
+                id="documents-frame"
+                title="Document"
+              ></iframe>
+              <img class="documents-image hidden" id="documents-image" alt="" />
+              <div class="documents-placeholder" id="documents-placeholder">
+                Select a document to read it.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="documents-foot">
+          <span class="documents-message" id="documents-message"></span>
+          <button class="documents-button" id="documents-add" type="button">
+            Add document
+          </button>
+          <button
+            class="documents-button is-danger"
+            id="documents-delete"
+            type="button"
+            disabled
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
          Camera settings (Phase C6). A modal rather than a second window on
          purpose: window.cameraAPI is the same over Electron IPC and the WS
          transport, so the served browser page gets this screen too.
@@ -559,5 +656,6 @@
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->
     <script src="control_section/history.js"></script>
+    <script src="control_section/documents.js"></script>
   </body>
 </html>

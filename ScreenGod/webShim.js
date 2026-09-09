@@ -144,9 +144,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   // browser file picker and uploads the file into the room's folder. The
   // resolved value is a path RELATIVE to the room folder - exactly what
   // Electron's dialog:openImage returns - so popup.js is unchanged.
-  async function uploadFile(file, { onExists = "rename" } = {}) {
+  async function uploadFile(file, { onExists = "rename", category = null } = {}) {
     const roomId = window.currentRoomId || (await invoke("get-room-id"));
     const query = new URLSearchParams({ name: file.name, onExists });
+    // Present only for staff documents, which land in documents/<category>/
+    // instead of the room folder proper. See handleUpload in localServer.js.
+    if (category) query.set("category", category);
 
     const response = await fetch(
       `/upload/${encodeURIComponent(roomId)}?${query.toString()}`,
@@ -263,6 +266,18 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   // loopback-only, so a page served to another machine can hold this API but
   // cannot reach the video - that, and authentication, is Phase C4's stated
   // out-of-scope work.
+  // Per-room staff documents: training material and room reset guides. Read-only
+  // for the operators who USE them during a shift - listing and viewing need
+  // nothing but the URL the server returns. Upload and delete are here so the
+  // same screen can maintain them, over either transport.
+  window.documentsAPI = {
+    listDocuments: (roomId) => invoke("list-documents", roomId),
+    deleteDocument: (roomId, category, fileName) =>
+      invoke("delete-document", roomId, category, fileName),
+    uploadDocument: (file, category, options = {}) =>
+      uploadFile(file, { ...options, category }),
+  };
+
   window.cameraAPI = {
     getCameras: () => invoke("get-cameras"),
     getCameraStatus: () => invoke("get-camera-status"),
