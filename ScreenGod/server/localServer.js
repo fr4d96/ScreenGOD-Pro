@@ -188,6 +188,25 @@ const DOCUMENT_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp",
 ]);
 
+// What each media slot in the console will accept. Narrower than
+// UPLOADABLE_EXTENSIONS on purpose: the upload endpoint takes anything a room
+// might hold, but offering a .png in the Music picker only invites a silent
+// failure on the display client.
+//
+// Only music and video are here. Wallpaper and sound are still menu-only - see
+// the menu audit in PLAN.md - and adding them is the same shape of work.
+const MEDIA_KIND_EXTENSIONS = {
+  music: new Set([".mp3", ".wav", ".ogg", ".m4a"]),
+  video: new Set([".mp4"]),
+};
+
+// The event each slot broadcasts when it changes. The display client plays the
+// file; control panels update their label.
+const MEDIA_KIND_CHANNEL = {
+  music: "music-selected",
+  video: "video-selected",
+};
+
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 // Channels that may NOT be redirected to another room by the message envelope.
@@ -213,6 +232,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "camera-ptz",
   "history-record",
   "history-clear",
+  "assign-room-media",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -272,6 +292,37 @@ function safeRoomFileName(raw, room, allowedExtensions) {
   if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
 
   // Never let an upload clobber a room's own bookkeeping.
+  if (isRoomSystemFile(name, room)) return null;
+
+  return name;
+}
+
+// Validates a name that names a file the room ALREADY holds, as opposed to one
+// a client is creating.
+//
+// The distinction matters and got this wrong once: safeRoomFileName() is an
+// upload validator, and its rules - a 120-character cap, no Windows-reserved
+// stems - exist to stop a client writing a file that is awkward or unusable
+// later. Applied to a file that is already on disk they protect nothing and
+// simply lock the operator out of it: the room's own intro video, a YouTube
+// rip with a 140-character name, was listed by the picker and then refused by
+// the assign, which is a worse failure than never offering it.
+//
+// What still has to hold is containment, which is checked here AND by the
+// caller through containedRealPath(): no directory part, no traversal, the
+// right kind of file, and never one of the room's own bookkeeping files.
+function existingRoomFileName(raw, room, allowedExtensions) {
+  if (typeof raw !== "string") return null;
+
+  const trimmed = raw.trim();
+  const name = path.basename(trimmed);
+
+  if (name !== trimmed) return null;                // carries a directory part
+  if (!name || name === "." || name === "..") return null;
+  if (name.startsWith(".")) return null;            // no hidden files
+  if (/[\/\\\0]/.test(name)) return null;
+
+  if (!allowedExtensions.has(path.extname(name).toLowerCase())) return null;
   if (isRoomSystemFile(name, room)) return null;
 
   return name;
@@ -810,6 +861,69 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
         return safeFailure(target, "Assigning the clue file", error);
       }
       return { success: true, room: target.toJSON() };
+    },
+
+    // The browser's route to the Media menu's Music and Video items.
+    //
+    // Those set config.music / config.video through a native file dialog, so a
+    // remote operator could upload a file into the room folder and then had no
+    // way to tell the room to use it - see the menu audit in PLAN.md. Files
+    // land through the existing upload endpoint; these two channels do the
+    // part the menu was the only route to.
+    "list-room-media": async (room, kind) => {
+      const extensions = MEDIA_KIND_EXTENSIONS[kind];
+      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+      try {
+        const entries = fs.readdirSync(room.folderPath, { withFileTypes: true });
+        const files = entries
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name)
+          .filter((name) => extensions.has(path.extname(name).toLowerCase()))
+          .filter((name) => !isRoomSystemFile(name, room))
+          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+
+        return { success: true, files, current: room.loadConfig()[kind] || null };
+      } catch (error) {
+        return safeFailure(room, "Listing the room's media", error);
+      }
+    },
+
+    "assign-room-media": async (room, kind, fileName) => {
+      const extensions = MEDIA_KIND_EXTENSIONS[kind];
+      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+      // Clearing a slot is a legitimate action, and must not be mistaken for a
+      // traversal attempt below.
+      if (!fileName) {
+        room.updateConfig(kind, null);
+        displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, room);
+        displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, room);
+        return { success: true, fileName: null };
+      }
+
+      const safe = existingRoomFileName(fileName, room, extensions);
+      if (!safe) return { success: false, error: `Not a usable ${kind} file name` };
+
+      const absolute = containedRealPath(room.folderPath, path.join(room.folderPath, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `No such file in the room folder: ${safe}` };
+      }
+
+      try {
+        room.updateConfig(kind, safe);
+      } catch (error) {
+        return safeFailure(room, `Setting the room's ${kind}`, error);
+      }
+
+      // Same pair of sends the menu makes: the display plays it, every control
+      // updates its label - including the one that asked, so a second console
+      // sees the change without being told twice.
+      displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], safe, room);
+      displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], safe, room);
+      console.log(`[room:${room.id}] ${kind} set to: ${safe}`);
+
+      return { success: true, fileName: safe };
     },
 
     "create-clue-file": async (room, roomId, fileName) => {

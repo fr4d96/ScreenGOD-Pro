@@ -397,8 +397,29 @@
                   </button>
                 </div>
 
-                <div class="file-label">
-                  <span id="file-label-music">No file selected</span>
+                <div class="file-label file-label-picker">
+                  <!-- PLAN.md: the browser's route to the Media menu's Music
+                       item, which needed a native file dialog on the server PC. -->
+                  <select
+                    class="media-picker"
+                    id="media-picker-music"
+                    title="Choose this room's music"
+                  ></select>
+                  <button
+                    class="media-upload-btn"
+                    id="media-upload-music"
+                    type="button"
+                    title="Upload a music file into this room"
+                  >
+                    ⬆
+                  </button>
+                  <input
+                    type="file"
+                    class="media-upload-input"
+                    id="media-upload-input-music"
+                    accept=".mp3,.wav,.ogg,.m4a,audio/*"
+                    hidden
+                  />
                 </div>
               </div>
 
@@ -467,8 +488,29 @@
                   </button>
                 </div>
 
-                <div class="file-label">
-                  <span id="file-label-video">No file selected</span>
+                <div class="file-label file-label-picker">
+                  <!-- PLAN.md: the browser's route to the Media menu's Video
+                       item, which needed a native file dialog on the server PC. -->
+                  <select
+                    class="media-picker"
+                    id="media-picker-video"
+                    title="Choose this room's video"
+                  ></select>
+                  <button
+                    class="media-upload-btn"
+                    id="media-upload-video"
+                    type="button"
+                    title="Upload a video file into this room"
+                  >
+                    ⬆
+                  </button>
+                  <input
+                    type="file"
+                    class="media-upload-input"
+                    id="media-upload-input-video"
+                    accept=".mp4,video/mp4"
+                    hidden
+                  />
                 </div>
               </div>
             </div>

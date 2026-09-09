@@ -125,3 +125,55 @@
   transform-origin: top left;
   pointer-events: none;
 }
+
+/* PLAN.md: the browser's route to the Media menu's Music and Video items.
+   Sits in the file-label row, which was previously just a name. */
+.file-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Its own full-width line. .media-row already wraps; a 100% basis is what
+   makes it wrap HERE. Sharing the line with the volume slider and the three
+   transport buttons left the dropdown about 30px wide - wide enough to show
+   "Y..." and nothing else. */
+.file-label-picker {
+  flex: 1 0 100%;
+}
+
+/* The name still shows, but the picker is the wider element - a filename is
+   worth less than being able to change it. */
+.file-label > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-picker {
+  flex: 1 1 90px;
+  min-width: 0;
+  max-width: 100%;
+  background-color: #1b1a1a;
+  color: #ddd;
+  border: 1px solid #444;
+  border-radius: 3px;
+  padding: 3px 4px;
+  font-size: 12px;
+}
+
+.media-upload-btn {
+  flex: 0 0 auto;
+  background-color: #444;
+  color: white;
+  border-radius: 3px;
+  padding: 3px 8px;
+  line-height: 1.2;
+}
+
+.media-upload-btn:hover {
+  background-color: #666;
+}

@@ -387,6 +387,11 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onSoundSelected: (callback) => on("sound-selected", callback),
     onVideoSelected: (callback) => on("video-selected", callback),
     saveVolumes: (volumes) => send("save-volumes", volumes),
+    // The browser's equivalent of the Media menu's Music and Video items.
+    // `kind` is "music" or "video"; a null fileName clears the slot.
+    listRoomMedia: (kind) => invoke("list-room-media", kind),
+    assignRoomMedia: (kind, fileName) => invoke("assign-room-media", kind, fileName),
+    uploadRoomMedia: (file, options) => uploadFile(file, options),
   };
 
   // Phase C4: the same camera API the Electron preload exposes, over the WS
