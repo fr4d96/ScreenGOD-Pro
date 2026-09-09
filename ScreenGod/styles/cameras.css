@@ -293,6 +293,27 @@
   display: none;
 }
 
+/* "< Rooms" stays blue, as it was in the floating bar it came from: it is the
+   one NAVIGATION control in a column of actions, and the colour is what says
+   so - the other two open a screen over this console, this one leaves it.
+
+   A lighter blue than the bar's #1e88e5, though. That blue sat on the bar's
+   near-black pill; on the #444 button behind it here it measures about 2.6:1,
+   which is under the 4.5:1 text minimum. This one is the same hue at ~4.3:1.
+   Hover hands it back to the shared blue background, so the text goes white
+   there or it would be blue on blue. */
+/* Qualified with .camera-btn deliberately, not left as a bare class: .camera-btn
+   sets `color: white` and is defined LATER in this file, so at equal specificity
+   it would win and this link would come out white. Two classes beats one
+   wherever the rules sit, which is sturdier than depending on source order. */
+.camera-btn.camera-steer-rooms {
+  color: #64b5f6;
+}
+
+.camera-btn.camera-steer-rooms:hover {
+  color: white;
+}
+
 .camera-steer-head .camera-expanded-bar {
   flex: 1 1 auto;
 }

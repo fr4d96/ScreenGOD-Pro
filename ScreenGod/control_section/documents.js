@@ -256,7 +256,7 @@
 
       const category = state.category;
       setBusy(true);
-      setMessage(`Uploading ${file.name}...`);
+      setMessage(`Uploading ${file.name}`);
 
       try {
         // onExists "rename" matches the image picker: an operator adding a
@@ -291,7 +291,7 @@
     if (!confirmed) return;
 
     setBusy(true);
-    setMessage(`Deleting ${doc.name}...`);
+    setMessage(`Deleting ${doc.name}`);
 
     try {
       const result = await window.documentsAPI.deleteDocument(
