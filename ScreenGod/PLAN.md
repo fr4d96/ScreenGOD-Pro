@@ -460,3 +460,33 @@ Work happened on `integrate/multi-room-camera`, which is `main`'s camera work wi
 - **Two independent bugs stacked into silent data loss**, and only the second one made it invisible. A missing binding is recoverable if you're told; a false success is not. The general rule this earns: a handler must never report an outcome it did not observe — `saveClues()` returning `undefined` on both success and failure made the lie easy to write.
 - **Same root cause as this morning's fix, one layer down.** Both were state that only the Electron native menu could establish, on a system where the menu is now the exception rather than the norm. Worth auditing the remaining menu items on that basis: anything the menu is the *only* way to set is broken for every non-Electron client. `menu.js`'s Open, Media (Wallpaper/etc.) and translation items are the candidates.
 - Uploaded media survived because the upload endpoint writes files directly and derives its path from the room folder — it never depended on config state. That asymmetry is why the failure looked selective.
+
+### 2026-09-10 (later still) — audit: what else only the native menu can do
+
+Prompted by the clue-file bug having the same shape as the morning's save bug. Every `menu.js` item was checked for whether a non-Electron client has any route to the same state. **Method:** for each item, find what it writes, then grep for a WS channel or in-page control that writes the same thing.
+
+| Menu item | What it establishes | Route for a browser? |
+| --- | --- | --- |
+| New File | `lastOpenedFile` (+ creates file) | **Yes** — `create-clue-file`, wired in `rooms.html:765` |
+| Open | `lastOpenedFile` | **Yes** — `assign-clue-file`, wired in `rooms.html:747` |
+| Save | writes the clue file | **Yes** — fixed earlier today |
+| Cameras → Camera Settings | opens a modal | **Yes** — `#camera-settings-open` in `index.html` |
+| Documents → Training / Reset | opens a modal | **Yes** — `#open-documents` in `index.html` |
+| Help | a dialog | n/a |
+| **Media → Wallpaper** | `config.wallpaper` | **No** |
+| **Media → Music** | `config.music` | **No** |
+| **Media → Sound** | `config.sound` | **No** |
+| **Media → Video** | `config.video` | **No** |
+| **Language → Select translation** | *nothing persisted* | **No** |
+| **History** | opens `history.txt` in the OS file handler | **No** |
+| **Automations → Select HA Links File** | `config.haLinksFile` | **No** |
+| Automations → Edit HA Links | opens `haAutomiser.html` | **Reachable but unlinked** |
+
+**Findings, in priority order:**
+
+1. **Media assignment is the clue-file bug again.** A browser can *upload* wallpaper/music/sound/video (admin page, `rooms.html:555`) but cannot *assign* which uploaded file a room actually uses — `control_section/media.js` only switches tabs, and `#file-label-music|sound|video` is a read-only label. Files land in the room folder and nothing points at them. Same asymmetry that made the clue loss look selective: the upload path never depended on config, the assignment path is menu-only. **This is what Flo hits next**, since remote media upload already works.
+2. **A loaded translation is never persisted, for anyone.** `Language → Select translation` reads the file and sends it with `displayHub.toControl("translation-loaded", …)`. No config key is written — grep finds no `translationFile` anywhere. So the translation is in renderer memory only and is gone on reload, **on the local PC as much as a remote one**. This is a live defect, not just a remote gap.
+3. **`config.haLinksFile` is menu-only**, and while `haAutomiser.html` is served over HTTP, **no page links to it** — a remote operator can only reach the HA linker by hand-typing the URL with `?room=<id>`.
+4. **`History` has no remote equivalent.** It `shell.openPath`s `history.txt` on the server PC's desktop. The in-page `#game-history` panel is *different data* — a live log of this game's GM actions, not the per-game `Start | End | Time` lines that `saveDateTimes()` appends. A remote operator cannot see past games at all.
+
+**Note:** the remaining `toLocalControl` callers — music/sound playback, and the Camera Settings / Documents menu items — are all correct as they stand. Audio must come from the machine wired to the speakers, and the modal items deliberately pop only on the console whose menu was used, because both screens have their own in-page button. Being unreachable remotely is a bug for state and a feature for these.
