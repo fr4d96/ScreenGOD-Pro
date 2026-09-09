@@ -1,0 +1,318 @@
+/* Per-room staff documents: training material and room reset guides.
+ *
+ * A modal over the console, for the same reason camera-settings.css is one: the
+ * screen has to work over BOTH transports, so it lives inside index.html and
+ * the served browser page gets it from the same code. See
+ * control_section/documents.js.
+ *
+ * Layout is list-left / viewer-right. The viewer is the big half on purpose -
+ * a Game Master has this open to READ a reset guide, not to browse a library,
+ * so the document itself gets the space and the list stays a fixed sidebar.
+ *
+ * As in camera-settings.css, every hideable element declares its OWN `.hidden`
+ * rule. This file is linked after popup.css / media-control.css, so a bare
+ * `display: flex` here would outrank the shared `.hidden { display: none }`.
+ */
+
+.documents-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.documents-overlay.hidden {
+  display: none;
+}
+
+.documents-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 94vw);
+  height: min(860px, 90vh);
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+/* --- head ---------------------------------------------------------------- */
+
+.documents-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+  flex: 0 0 auto;
+}
+
+.documents-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+}
+
+.documents-close {
+  background: transparent;
+  border: none;
+  color: #bbb;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.documents-close:hover {
+  background: #3a3a3a;
+  color: white;
+}
+
+/* --- tabs ---------------------------------------------------------------- */
+
+.documents-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 16px 0;
+  border-bottom: 1px solid #444;
+  flex: 0 0 auto;
+}
+
+.documents-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  color: #bbb;
+  padding: 7px 16px;
+  font-size: 0.9rem;
+  cursor: pointer;
+  border-radius: 4px 4px 0 0;
+}
+
+.documents-tab:hover {
+  color: white;
+  background: #333;
+}
+
+.documents-tab.active {
+  color: white;
+  background: #2b2b2b;
+  border-color: #444;
+  /* Sits on top of the container's border so the active tab joins the body. */
+  margin-bottom: -1px;
+  padding-bottom: 8px;
+}
+
+/* --- body: list + viewer ------------------------------------------------- */
+
+.documents-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0; /* lets the two columns scroll instead of stretching the panel */
+}
+
+.documents-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 280px;
+  border-right: 1px solid #444;
+  min-height: 0;
+}
+
+.documents-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.documents-item {
+  margin: 0 0 4px;
+}
+
+.documents-item-button {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #ddd;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.documents-item-button:hover {
+  background: #353535;
+  color: white;
+}
+
+.documents-item.selected .documents-item-button {
+  background: #3d4a5c;
+  border-color: #5a7fa8;
+  color: white;
+}
+
+.documents-item-title {
+  font-size: 0.92rem;
+  font-weight: bold;
+}
+
+.documents-item-meta {
+  font-size: 0.75rem;
+  color: #9a9a9a;
+  word-break: break-all;
+}
+
+.documents-item.selected .documents-item-meta {
+  color: #c3ccd8;
+}
+
+.documents-empty {
+  margin: 0;
+  padding: 16px 12px;
+  font-size: 0.85rem;
+  color: #999;
+  line-height: 1.5;
+}
+
+.documents-empty.hidden {
+  display: none;
+}
+
+/* --- viewer -------------------------------------------------------------- */
+
+.documents-viewer {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: #1f1f1f;
+}
+
+.documents-viewer-head {
+  display: flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid #3a3a3a;
+  flex: 0 0 auto;
+  min-height: 34px;
+}
+
+.documents-viewer-title {
+  font-size: 0.9rem;
+  font-weight: bold;
+  color: #ddd;
+}
+
+.documents-viewer-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The PDF frame fills the stage - the browser's own viewer handles paging,
+ * zoom and scrolling, so nothing here should second-guess its layout. */
+.documents-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #1f1f1f;
+}
+
+.documents-frame.hidden {
+  display: none;
+}
+
+/* Images are reset photos: shown whole, never cropped, never upscaled past
+ * their own size where they would just go soft. */
+.documents-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.documents-image.hidden {
+  display: none;
+}
+
+.documents-placeholder {
+  color: #7d7d7d;
+  font-size: 0.9rem;
+  padding: 24px;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.documents-placeholder.hidden {
+  display: none;
+}
+
+/* --- foot ---------------------------------------------------------------- */
+
+.documents-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid #444;
+  flex: 0 0 auto;
+}
+
+.documents-message {
+  flex: 1 1 auto;
+  font-size: 0.82rem;
+  color: #aaa;
+  min-height: 1em;
+}
+
+.documents-message.is-error {
+  color: #ff8a80;
+}
+
+.documents-message.is-success {
+  color: #9ad29a;
+}
+
+.documents-button {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: white;
+  padding: 7px 14px;
+  font-size: 0.85rem;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.documents-button:hover:not(:disabled) {
+  background: #474747;
+}
+
+.documents-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.documents-button.is-danger:hover:not(:disabled) {
+  background: #5c3535;
+  border-color: #7a4444;
+}

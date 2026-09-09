@@ -78,14 +78,23 @@
  * inside its own half and leaves the wall exactly where it was.
  *
  * The floor is set by the steering half: one header row (~22px, shared by the
- * section title and the expanded camera's controls), the 3x3 pad (84px) and
- * 12px of padding. The PTZ message is positioned out of flow, so it costs
- * nothing here. Below ~118px the pad starts to squash.
+ * room-name title and the expanded camera's controls), the body row, and 12px
+ * of padding plus the 4px row gap. The PTZ message is positioned out of flow,
+ * so it costs nothing here.
+ *
+ * The body row is the taller of its two halves. The 3x3 pad is 72px (3x22 plus
+ * two 3px gaps); the actions column is three ~23px buttons plus two 3px gaps,
+ * about 75px - so the column, not the pad, sets it. 22 + 4 + 75 + 12 = 113.
+ * Below ~114px the buttons start to crowd.
+ *
+ * That is 4px lower than before the actions moved in here, despite the box
+ * gaining three buttons: the pad shrank from 46x26 keys to 40x22 to pay for the
+ * column, and gave back more height than the column needed.
  */
 .camera-controls {
   grid-column: 1;
   grid-row: 2;
-  height: clamp(118px, 14vh, 150px);
+  height: clamp(114px, 13vh, 145px);
 }
 
 /* ---------------------------------------------------------------------------

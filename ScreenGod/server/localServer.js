@@ -10,6 +10,7 @@ const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
+const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 
@@ -42,6 +43,7 @@ const MIME_TYPES = {
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
+  ".pdf": "application/pdf",
 };
 
 // Only these root-level files and top-level directories are servable -
@@ -154,6 +156,32 @@ const UPLOADABLE_EXTENSIONS = new Set([
   ".json",
 ]);
 
+// Staff documents (training material, room reset guides). A SEPARATE allowlist
+// from UPLOADABLE_EXTENSIONS on purpose - this is the only place .pdf is
+// accepted, so a PDF can never be uploaded into the room folder proper and end
+// up in the media picker.
+//
+// .pdf is safe to add where .html and .docx are not. The stored-XSS risk above
+// is about a file the browser executes AS the control page's origin: an .html
+// upload becomes a same-origin document with full access to every room. A PDF
+// is handed to the browser's built-in viewer, which runs any embedded script in
+// its own isolated context with no reach into the embedding document.
+//
+// Two layers back that up: the extension check above means an .html or .js file
+// never reaches the documents folder in the first place, and serveFile sends an
+// exact Content-Type with nosniff so a browser cannot decide a stored file is
+// really something executable. Images need none of this; they are inert.
+//
+// The viewer iframe carries no `sandbox` attribute: Chromium implements the PDF
+// viewer as an internal extension that relies on scripting, so a restrictive
+// sandbox risks breaking rendering for no gain over the two layers above. That
+// tradeoff is a judgement call, not a measurement - if it is ever revisited,
+// test that PDFs still render in BOTH the Electron window and a browser tab.
+const DOCUMENT_EXTENSIONS = new Set([
+  ".pdf",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp",
+]);
+
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -226,6 +254,8 @@ const sanitiseUploadName = (raw, room) => safeRoomFileName(raw, room, UPLOADABLE
 const CLUE_FILE_EXTENSIONS = new Set([".json"]);
 const sanitiseClueFileName = (raw, room) => safeRoomFileName(raw, room, CLUE_FILE_EXTENSIONS);
 
+const sanitiseDocumentName = (raw, room) => safeRoomFileName(raw, room, DOCUMENT_EXTENSIONS);
+
 // "clue.png" -> "clue-2.png" -> "clue-3.png" ... used by the clue-image picker,
 // where an operator adding a second photo of the same name should not have to
 // stop and rename it.
@@ -243,17 +273,37 @@ function uniqueName(folder, fileName) {
 }
 
 // POST /upload/<roomId>?name=<file>&onExists=error|overwrite|rename
+//                       [&category=training|reset]
+//
+// `category` switches the destination to that room's documents folder and the
+// name to the document allowlist. The client sends a category NAME, never a
+// path: room.documentCategoryFolder() is the only thing that turns it into a
+// folder, and it accepts nothing outside DOCUMENT_CATEGORIES. That keeps the
+// rule safeRoomFileName() already enforces - a client can never contribute a
+// directory part to a path on this server.
 function handleUpload(req, res, urlPath) {
   const url = new URL(urlPath, "http://localhost");
   const roomId = decodeURIComponent(url.pathname.replace(/^\/upload\/?/, ""));
   const room = roomRegistry.getRoom(roomId);
   if (!room) return sendJson(res, 404, { success: false, error: `Unknown room: ${roomId}` });
 
-  const fileName = sanitiseUploadName(url.searchParams.get("name"), room);
+  const category = url.searchParams.get("category");
+  const isDocument = category !== null;
+
+  if (isDocument && !room.documentCategoryFolder(category)) {
+    return sendJson(res, 400, { success: false, error: `Unknown document category: ${category}` });
+  }
+
+  const fileName = isDocument
+    ? sanitiseDocumentName(url.searchParams.get("name"), room)
+    : sanitiseUploadName(url.searchParams.get("name"), room);
+
   if (!fileName) {
     return sendJson(res, 400, {
       success: false,
-      error: "Unsupported or unsafe file name. Allowed: images, audio, video, .json",
+      error: isDocument
+        ? "Unsupported or unsafe file name. Allowed: .pdf and images"
+        : "Unsupported or unsafe file name. Allowed: images, audio, video, .json",
     });
   }
 
@@ -264,20 +314,26 @@ function handleUpload(req, res, urlPath) {
 
   room.ensureFolder();
 
+  // Everything below works against targetFolder, which is inside the room
+  // folder either way, so the containment check at the end is unchanged.
+  const targetFolder = isDocument ? room.ensureDocumentFolder(category) : room.folderPath;
+  const urlFolder = isDocument ? `documents/${category}/` : "";
+
   const onExists = url.searchParams.get("onExists") || "error";
   let targetName = fileName;
 
-  if (fs.existsSync(path.join(room.folderPath, fileName))) {
-    if (onExists === "rename") targetName = uniqueName(room.folderPath, fileName);
+  if (fs.existsSync(path.join(targetFolder, fileName))) {
+    if (onExists === "rename") targetName = uniqueName(targetFolder, fileName);
     else if (onExists !== "overwrite") {
       return sendJson(res, 409, { success: false, error: `${fileName} already exists`, exists: true });
     }
   }
 
   // Write to a temp file and rename on success, so an aborted upload can never
-  // leave a half-written file that looks usable.
+  // leave a half-written file that looks usable. Same folder as the target so
+  // the rename stays on one filesystem and is therefore atomic.
   const tempPath = path.join(
-    room.folderPath,
+    targetFolder,
     `.upload-${Date.now()}-${Math.random().toString(16).slice(2)}.part`
   );
 
@@ -304,7 +360,7 @@ function handleUpload(req, res, urlPath) {
   out.on("finish", () => {
     if (failed) return;
 
-    const finalPath = path.join(room.folderPath, targetName);
+    const finalPath = path.join(targetFolder, targetName);
     try {
       fs.renameSync(tempPath, finalPath);
     } catch (error) {
@@ -317,11 +373,11 @@ function handleUpload(req, res, urlPath) {
       return fail(400, "Rejected: resolved outside the room folder");
     }
 
-    console.log(`[room:${room.id}] Uploaded ${targetName} (${received} bytes)`);
+    console.log(`[room:${room.id}] Uploaded ${urlFolder}${targetName} (${received} bytes)`);
     sendJson(res, 200, {
       success: true,
       fileName: targetName,
-      url: `/media/${room.id}/${encodeURIComponent(targetName)}`,
+      url: `/media/${room.id}/${urlFolder}${encodeURIComponent(targetName)}`,
       size: received,
     });
   });
@@ -339,7 +395,17 @@ function serveFile(res, absolutePath) {
 
     const ext = path.extname(absolutePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
-    res.writeHead(200, { "Content-Type": contentType, "Content-Length": stats.size });
+
+    // nosniff: MIME_TYPES is authoritative here, so never let a browser second-
+    // guess it. Room folders hold operator-uploaded files and are served from
+    // the same origin as the control page - content sniffing is exactly how a
+    // file that passed an extension allowlist gets re-interpreted as something
+    // executable.
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": stats.size,
+      "X-Content-Type-Options": "nosniff",
+    });
     fs.createReadStream(absolutePath).pipe(res);
   });
 }
@@ -553,6 +619,51 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
       } catch (error) {
         console.error(`[room:${target.id}] Error listing media:`, error.message);
         return [];
+      }
+    },
+
+    // Staff documents for a room: training material and reset guides. Defaults
+    // to the socket's own room, but accepts a roomId so one console can read
+    // another room's documents - the same shape as list-media.
+    "list-documents": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { roomId: null, categories: {} };
+
+      const categories = {};
+      for (const category of DOCUMENT_CATEGORIES) {
+        categories[category] = target
+          .listDocuments(category, DOCUMENT_EXTENSIONS)
+          .map((doc) => ({
+            ...doc,
+            url: `/media/${target.id}/documents/${category}/${encodeURIComponent(doc.name)}`,
+          }));
+      }
+
+      return { roomId: target.id, categories };
+    },
+
+    "delete-document": async (room, roomId, category, fileName) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const folder = target.documentCategoryFolder(category);
+      if (!folder) return { success: false, error: `Unknown document category: ${category}` };
+
+      const safe = sanitiseDocumentName(fileName, target);
+      if (!safe) return { success: false, error: "Invalid file name" };
+
+      // No in-use check, unlike delete-media: a document is never referenced by
+      // the room's config, so deleting one cannot break a running game. It is
+      // still the operator's own material, so the UI confirms first.
+      const full = containedRealPath(target.folderPath, path.join(folder, safe));
+      if (!full) return { success: false, error: `No such document: ${safe}` };
+
+      try {
+        fs.unlinkSync(full);
+        console.log(`[room:${target.id}] Deleted document ${category}/${safe}`);
+        return { success: true };
+      } catch (error) {
+        return safeFailure(target, "delete-document", error);
       }
     },
 
