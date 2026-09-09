@@ -377,5 +377,11 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getStreamInfo: (id) => invoke("get-camera-stream-info", id),
     restartService: () => invoke("restart-camera-service"),
     ptz: (id, action) => invoke("camera-ptz", id, action),
+    // Phase C11: the controls beside the pad. `value` is only meaningful for
+    // the controls that take one (volume, preset name); the rest ignore it.
+    control: (id, action, value) => invoke("camera-control", id, action, value),
+    controlState: (id) => invoke("camera-control-state", id),
+    // The wall order, as camera ids. Array order is the order they are shown in.
+    reorderCameras: (ids) => invoke("reorder-cameras", ids),
   };
 })();

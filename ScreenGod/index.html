@@ -72,6 +72,19 @@
                   >○ Connecting</span
                 >
               </div>
+
+              <!-- Camera controls live behind this rather than in the strip:
+                   the strip is ~200px wide and everything in it was cramped.
+                   Last in the row so margin-left:auto pins it to the right. -->
+              <button
+                class="camera-gear"
+                id="camera-ctl-toggle"
+                type="button"
+                title="Camera controls"
+                aria-expanded="false"
+              >
+                &#9881;
+              </button>
             </div>
 
             <!-- Body: every route OUT of this console on the left, the pad on
@@ -145,6 +158,151 @@
                 >
                   ↘
                 </button>
+              </div>
+            </div>
+
+            <!-- Camera controls, opened by the gear above.
+                 These were laid out beside the pad and paged with chevrons.
+                 The strip is only about 200px wide there, so everything was
+                 cramped and the pad had to give up width to make room. With a
+                 panel they have space - which is also why the pagination is
+                 gone: it existed only because they did not fit, and two pages
+                 of four controls is friction nobody asked for.
+
+                 The pad itself stays in the strip. It is used mid-game; none of
+                 these are. -->
+            <div class="camera-ctl-panel hidden" id="camera-ctl-panel">
+              <div class="camera-ctl-panel-head">
+                <span class="camera-ctl-panel-title">Camera Controls</span>
+                <button
+                  class="camera-ctl-panel-close"
+                  id="camera-ctl-close"
+                  type="button"
+                  title="Close"
+                >
+                  &#10005;
+                </button>
+              </div>
+
+              <div class="camera-ctl-grid">
+                <div class="camera-ctl-group">
+                  <span class="camera-ctl-label">Cruise</span>
+                  <!-- Filled from the camera: the cruise patterns are named by
+                       the device, not by us. -->
+                  <select class="camera-ctl-select" id="cruise-mode"></select>
+                  <div class="camera-ctl-buttons">
+                    <button
+                      class="camera-btn is-small"
+                      id="cruise-stop"
+                      type="button"
+                      title="Stop cruising"
+                    >
+                      &#9632;
+                    </button>
+                    <button
+                      class="camera-btn is-small"
+                      id="cruise-start"
+                      type="button"
+                      title="Start cruising"
+                    >
+                      &#9654;
+                    </button>
+                  </div>
+                </div>
+
+                <div class="camera-ctl-group">
+                  <span class="camera-ctl-label">Preset</span>
+                  <select class="camera-ctl-select" id="preset-name"></select>
+                  <!-- Electron does not give the renderer window.prompt, so
+                       naming a new preset happens in place: "+" reveals this,
+                       "+" again (or Enter) saves. -->
+                  <input
+                    class="camera-ctl-input hidden"
+                    id="preset-new-name"
+                    type="text"
+                    maxlength="32"
+                    placeholder="Preset name"
+                  />
+                  <div class="camera-ctl-buttons">
+                    <button
+                      class="camera-btn is-small"
+                      id="preset-add"
+                      type="button"
+                      title="Save where this camera is pointing now"
+                    >
+                      +
+                    </button>
+                    <button
+                      class="camera-btn is-small"
+                      id="preset-delete"
+                      type="button"
+                      title="Delete the selected preset"
+                    >
+                      &#128465;
+                    </button>
+                    <button
+                      class="camera-btn is-small"
+                      id="preset-goto"
+                      type="button"
+                      title="Point the camera at the selected preset"
+                    >
+                      &#9654;
+                    </button>
+                  </div>
+                </div>
+
+                <div class="camera-ctl-group">
+                  <span class="camera-ctl-label">Display</span>
+                  <label class="camera-ctl-check">
+                    <input type="checkbox" id="display-wdr" />
+                    <span>WDR</span>
+                  </label>
+                  <label class="camera-ctl-check">
+                    <input type="checkbox" id="display-mirror" />
+                    <span>Mirror</span>
+                  </label>
+                  <label class="camera-ctl-check">
+                    <input type="checkbox" id="display-flip" />
+                    <span>Flip</span>
+                  </label>
+                </div>
+
+                <div class="camera-ctl-group">
+                  <span class="camera-ctl-label">Night vision</span>
+                  <label class="camera-ctl-check">
+                    <input type="radio" name="night-vision" value="night-auto" />
+                    <span>Auto</span>
+                  </label>
+                  <label class="camera-ctl-check">
+                    <input type="radio" name="night-vision" value="night-on" />
+                    <span>On</span>
+                  </label>
+                  <label class="camera-ctl-check">
+                    <input type="radio" name="night-vision" value="night-off" />
+                    <span>Off</span>
+                  </label>
+                  <label class="camera-ctl-check">
+                    <input type="radio" name="night-vision" value="night-schedule" />
+                    <span>Schedule</span>
+                  </label>
+                </div>
+
+                <div class="camera-ctl-group camera-ctl-group-wide">
+                  <span class="camera-ctl-label">Device prompt tone volume</span>
+                  <div class="camera-ctl-slider">
+                    <span class="camera-ctl-icon">&#128264;</span>
+                    <input
+                      type="range"
+                      id="prompt-volume"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value="50"
+                    />
+                    <span class="camera-ctl-icon">&#128266;</span>
+                    <span class="camera-ctl-value" id="prompt-volume-value">50</span>
+                  </div>
+                </div>
               </div>
             </div>
 

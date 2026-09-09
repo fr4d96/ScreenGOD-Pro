@@ -604,6 +604,17 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
     "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), room, id),
     "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), room, camera),
     "restart-camera-service": async () => cameraHandlers.restartService(cameraService()),
+    // Phase C11. These belong in THIS table for the same reason camera-ptz
+    // does: it is the one the WebSocket handshake's ACCESS_TOKEN gate covers.
+    // camera-control changes how a camera sees and where it points, which is
+    // camera administration - it must never be reachable unauthenticated once
+    // the server binds the LAN.
+    "camera-control": async (room, id, action, value) =>
+      cameraHandlers.cameraControl(cameraService(), room, id, action, value),
+    "camera-control-state": async (room, id) =>
+      cameraHandlers.cameraControlState(cameraService(), room, id),
+    "reorder-cameras": async (room, ids) =>
+      cameraHandlers.reorderCameras(cameraService(), room, ids),
     "camera-ptz": async (room, id, action) =>
       cameraHandlers.ptzCommand(cameraService(), room, id, action),
 

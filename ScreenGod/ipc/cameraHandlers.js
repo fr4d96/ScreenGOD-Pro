@@ -687,11 +687,14 @@ function classifySocketError(error) {
 // testCamera uses) and hands both to the transport. Nothing it returns carries
 // a password, a ciphertext or a credentialed URL, which is the rule preload.js
 // documents for the whole camera bridge.
-async function ptzCommand(cameraService, room, id, action) {
-  if (!foscamPtz.isKnownAction(action)) {
-    return { ok: false, error: "Unknown camera control command." };
-  }
-
+// Resolves the camera and its password into the shape the CGI transport wants.
+// Returns { ok: true, device } or { ok: false, error } - callers pass the error
+// straight back, so it is already operator-facing and already redacted.
+//
+// This is the ONE place a camera address and a decrypted password meet, for
+// movement, controls and capability probing alike. `device` never leaves this
+// module: it is handed to camera/foscamPtz.js and then dropped.
+function resolveDevice(cameraService, room, id) {
   let store;
   try {
     store = cameraService && cameraService.storeFor(room);
@@ -712,17 +715,85 @@ async function ptzCommand(cameraService, room, id, action) {
   const secret = passwordFromStore(store, camera.id);
   if (!secret.ok) return { ok: false, error: safeMessage(secret.message, TEST_RESULTS.noPassword) };
 
-  const result = await foscamPtz.sendPtzCommand({
-    host: camera.host,
-    // Single-port Foscams answer CGI on the RTSP port; httpPort overrides that
-    // for anything that separates them.
-    port: camera.httpPort || camera.rtspPort || foscamPtz.DEFAULT_HTTP_PORT,
-    username: camera.username,
-    password: secret.password,
-    action,
-  });
+  return {
+    ok: true,
+    device: {
+      host: camera.host,
+      // Single-port Foscams answer CGI on the RTSP port; httpPort overrides
+      // that for anything that separates them.
+      port: camera.httpPort || camera.rtspPort || foscamPtz.DEFAULT_HTTP_PORT,
+      username: camera.username,
+      password: secret.password,
+    },
+  };
+}
+
+// Reorders one room's camera wall. The renderer sends camera IDs it already
+// has - never an index, never a position - so a list that has drifted out of
+// step with the store is rejected there rather than silently reshuffling the
+// wrong cameras.
+function reorderCameras(cameraService, room, ids) {
+  if (!cameraService) return { ok: false, errors: ["The camera service is not running."] };
+  try {
+    return cameraService.reorderCameras(room, ids);
+  } catch (error) {
+    return { ok: false, errors: [safeMessage(error.message, "The camera order could not be saved.")] };
+  }
+}
+
+async function ptzCommand(cameraService, room, id, action) {
+  if (!foscamPtz.isKnownAction(action)) {
+    return { ok: false, error: "Unknown camera control command." };
+  }
+
+  const resolved = resolveDevice(cameraService, room, id);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+
+  const result = await foscamPtz.sendPtzCommand({ ...resolved.device, action });
 
   return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
+}
+
+// Phase C11: the image, night-vision, audio and preset controls that sit beside
+// the pad. Same contract as ptzCommand - the renderer sends an action key and,
+// where the control takes one, a value whose shape camera/foscamPtz.js declares
+// and checks. Neither reaches the device as free text.
+async function cameraControl(cameraService, room, id, action, value) {
+  if (!foscamPtz.isKnownControl(action)) {
+    return { ok: false, error: "Unknown camera control command." };
+  }
+
+  const resolved = resolveDevice(cameraService, room, id);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+
+  const result = await foscamPtz.sendControlCommand({ ...resolved.device, action, value });
+  if (result.ok) return { ok: true };
+
+  return {
+    ok: false,
+    unsupported: !!result.unsupported,
+    error: safeMessage(result.error, "The camera refused the command."),
+  };
+}
+
+// Asks one camera what controls it has and how they are currently set, so the
+// console can render its real state instead of a guess.
+//
+// CAMERA_PLAN.md is explicit that Foscam models differ, and these controls vary
+// far more between models than pan/tilt does - so the console probes rather
+// than assumes, and a control this camera does not have arrives switched off.
+//
+// Every field it returns is a setting, never a credential.
+async function cameraControlState(cameraService, room, id) {
+  const resolved = resolveDevice(cameraService, room, id);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+
+  try {
+    const state = await foscamPtz.readControlState(resolved.device);
+    return { ok: true, ...state };
+  } catch (error) {
+    return { ok: false, error: safeMessage(error.message, "Could not read the camera's settings.") };
+  }
 }
 
 function asStringId(value) {
@@ -730,8 +801,8 @@ function asStringId(value) {
 }
 
 // There is deliberately no register(ipcMain, ...) here any more. PLAN.md Phase 3
-// retired the Electron IPC path along with preload.js, so the eight camera
-// channels are registered in exactly one place: buildInvokeHandlers() in
+// retired the Electron IPC path along with preload.js, so every camera
+// channel is registered in exactly one place: buildInvokeHandlers() in
 // server/localServer.js, behind the ACCESS_TOKEN gate. A second registration
 // site would be a way to reach camera administration without that gate.
 
@@ -744,6 +815,9 @@ module.exports = {
   testCamera,
   restartService,
   ptzCommand,
+  reorderCameras,
+  cameraControl,
+  cameraControlState,
   // Exported for tests and for the web transport's channel table.
   RENDERER_CAMERA_STATES,
   TEST_RESULTS,

@@ -515,6 +515,12 @@
   /* Visibly not-live, while still readable. */
   filter: grayscale(0.55) brightness(0.62);
   z-index: 2;
+  /* The held frame is a picture, not a surface. Without this it covers the
+     whole tile at z-index 2 and swallows every pointer event - which breaks
+     drag-to-steer AND the older click-to-select, on exactly the tiles an
+     operator is most likely to be poking at (the ones that just dropped).
+     The age badge below already does this; the canvas was missed. */
+  pointer-events: none;
 }
 
 .camera-frozen.hidden {
@@ -537,4 +543,305 @@
 
 .camera-frozen-age.hidden {
   display: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Camera controls (Phase C11)
+
+   A gear in the box header opens a panel. The controls were originally laid out
+   beside the pad and paged with chevrons, but the strip is only ~200px wide -
+   everything was cramped and the pad had to give up key width to make room. The
+   pad stays in the strip because it is used mid-game; these are not.
+   --------------------------------------------------------------------------- */
+
+/* Sits at the right end of the header row. Quiet until hovered, like the page
+   chevrons it replaces - the room name is the header's content, this is not. */
+.camera-gear {
+  appearance: none;
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  background: #2a2a2a;
+  color: #999;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.camera-gear:hover {
+  background: #333;
+  color: #ddd;
+}
+
+.camera-gear:focus-visible {
+  outline: 2px solid #5a9;
+  outline-offset: 1px;
+}
+
+/* Open state, so it is obvious which control the panel belongs to. */
+.camera-gear.is-open {
+  background: #3a3a3a;
+  color: #fff;
+  border-color: #5a9;
+}
+
+/* The panel opens UPWARD out of the box: this strip sits at the bottom of the
+   left panel, so a panel hanging below it would be off-screen. .camera-steer is
+   already position:relative (see the note above it), so this anchors to the box
+   rather than to the viewport and travels with it. */
+.camera-ctl-panel {
+  position: absolute;
+  /* Anchored to the box's LEFT edge, not the gear's right edge.
+     This strip is the leftmost thing on screen, so growing rightward from its
+     left edge is always on screen; right-anchoring put the panel at -44px at
+     the app's 1024px minimum, where the box (246px) is narrower than the panel
+     (300px). The gear is at the other end of the header, which is a small
+     disconnect - worth it for a panel that cannot leave the window. */
+  left: 0;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  padding: 8px;
+  background: #262626;
+  border: 1px solid #3f3f3f;
+  border-radius: 4px;
+  /* Over the camera wall, so it needs to read as a layer rather than as part
+     of the picture behind it. */
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+.camera-ctl-panel.hidden {
+  display: none;
+}
+
+.camera-ctl-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #3a3a3a;
+}
+
+.camera-ctl-panel-title {
+  color: #ddd;
+  font-size: 0.72rem;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.camera-ctl-panel-close {
+  appearance: none;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #888;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.camera-ctl-panel-close:hover {
+  background: #3a3a3a;
+  color: #ddd;
+}
+
+/* Two columns of groups, with the volume slider spanning both - it is the only
+   control here that is a horizontal thing rather than a stack. */
+.camera-ctl-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+
+.camera-ctl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.camera-ctl-group-wide {
+  grid-column: 1 / -1;
+}
+
+/* --- individual controls -------------------------------------------------- */
+
+.camera-ctl-label {
+  color: #999;
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.camera-ctl-select {
+  appearance: none;
+  width: 100%;
+  box-sizing: border-box;
+  background: #2a2a2a;
+  color: #ddd;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  padding: 3px 4px;
+  font-size: 0.72rem;
+  min-width: 0;
+}
+
+/* Shares the select's box so revealing it does not shift the row. */
+.camera-ctl-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: #2a2a2a;
+  color: #ddd;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  padding: 3px 4px;
+  font-size: 0.72rem;
+  min-width: 0;
+}
+
+.camera-ctl-input:focus {
+  outline: 1px solid #5a9;
+  outline-offset: 0;
+}
+
+.camera-ctl-input.hidden {
+  display: none;
+}
+
+.camera-ctl-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.camera-ctl-buttons .camera-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 2px 0;
+  line-height: 1.3;
+}
+
+/* Checkbox and radio rows. The control and its word are one hit target, which
+   matters on a touch-screen console. */
+.camera-ctl-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #ddd;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.camera-ctl-check input {
+  margin: 0;
+  cursor: pointer;
+}
+
+.camera-ctl-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.camera-ctl-slider input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: #5a9;
+  cursor: pointer;
+}
+
+.camera-ctl-icon {
+  font-size: 0.68rem;
+  color: #888;
+  line-height: 1;
+}
+
+.camera-ctl-value {
+  color: #ddd;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.5ch;
+  text-align: right;
+}
+
+/* A control this camera does not have. It stays on screen rather than
+   disappearing - a control that vanishes reads as a bug, and its title carries
+   the camera's own reason. */
+.camera-ctl-check.is-unsupported,
+.camera-ctl-row.is-unsupported,
+.camera-ctl-group.is-unsupported {
+  opacity: 0.4;
+}
+
+.camera-ctl-check input:disabled,
+.camera-ctl-select:disabled,
+.camera-ctl-slider input:disabled {
+  cursor: not-allowed;
+}
+
+/* --- drag a tile to move it on the wall ----------------------------------- */
+
+/* The tile is draggable, so it says so on hover. `grabbing` only appears once a
+   drag has actually passed the threshold - under it the gesture is still a
+   click that selects the camera, and showing the closed hand before that would
+   promise a move that is not happening. */
+.camera-tile {
+  cursor: grab;
+}
+
+.camera-tile.is-dragging {
+  cursor: grabbing;
+  /* Lifted and faded, so it reads as "in hand" rather than "still placed". */
+  opacity: 0.55;
+  outline: 2px solid #5a9;
+  outline-offset: -2px;
+}
+
+/* Where it will land. Deliberately a different treatment from .is-dragging:
+   during a drag both are on screen at once and they must not be confused. */
+.camera-tile.is-drop-target {
+  outline: 2px dashed #7cc;
+  outline-offset: -2px;
+}
+
+.camera-tile.is-drop-target::after {
+  content: "Swap";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  padding: 3px 10px;
+  border-radius: 3px;
+  background: rgba(20, 60, 60, 0.88);
+  color: #cfe;
+  font: 11px/1.3 Arial, Helvetica, sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+/* --- drag to steer (expanded view only) ----------------------------------- */
+
+/* On the wall a drag MOVES THE TILE, so steering by drag lives only here, where
+   there is nothing to reorder and the picture fills the panel. */
+.camera-expanded-stage video {
+  cursor: grab;
+}
+
+.camera-expanded-stage.is-steering video {
+  cursor: grabbing;
 }
