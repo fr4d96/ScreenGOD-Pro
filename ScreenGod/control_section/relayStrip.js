@@ -119,40 +119,51 @@
     label.textContent = channel.label || channel.id;
     chip.appendChild(label);
 
-    chip.addEventListener("click", () => toggle(channel));
+    // By id, not by the object: the chip is rebuilt on every refresh, and a
+    // captured object goes stale the moment one happens.
+    chip.addEventListener("click", () => toggle(channel.id));
     return chip;
   }
 
-  // Press to flip. A channel whose state is unknown LOCKS rather than
-  // releases: with nothing known, the safe reading of a press is "put it back
-  // where it belongs", and releasing something by accident is the worse of the
-  // two mistakes.
-  async function toggle(channel) {
-    if (state.busy.has(channel.id)) return;
+  // Press to flip.
+  //
+  // REFRESHES FIRST, on Fred's instruction, and it is the right call for a
+  // reason worth writing down: this is the only control in the feature that
+  // decides a DIRECTION rather than sending a fixed state. It works out which
+  // way to go from what it believes the current state is - so if another
+  // control PC, the Relays panel, or the load sweep changed a channel since
+  // this chip was drawn, a press computed from the stale value sends exactly
+  // the wrong command. Re-reading first costs a few milliseconds and removes
+  // that whole class of mistake.
+  //
+  // A channel whose state is unknown LOCKS rather than releases: with nothing
+  // established, "put it back where it belongs" is the safer reading of a
+  // press, and releasing something by accident is the worse of the two.
+  async function toggle(channelId) {
+    if (state.busy.has(channelId)) return;
     const relay = api();
     if (!relay) return;
 
-    if (channel.kind === "prop") {
-      state.busy.add(channel.id);
-      try {
-        await relay.pulse(channel.id);
-      } finally {
-        state.busy.delete(channel.id);
-        refresh();
-      }
-      return;
-    }
-
-    const resting = channel.restingState === "off" ? "off" : "on";
-    const released = resting === "on" ? "off" : "on";
-    const currentlyLocked = channel.commandedState === resting;
-    const wanted = currentlyLocked ? released : resting;
-
-    state.busy.add(channel.id);
+    state.busy.add(channelId);
     try {
-      await relay.set(channel.id, wanted);
+      // Fresh state before deciding anything.
+      await refresh();
+
+      const channel = state.channels.find((c) => c.id === channelId);
+      if (!channel) return; // deleted from config while the strip was open
+      if (fmt().blockedReason(channel)) return;
+
+      if (channel.kind === "prop") {
+        await relay.pulse(channel.id);
+        return;
+      }
+
+      const resting = channel.restingState === "off" ? "off" : "on";
+      const released = resting === "on" ? "off" : "on";
+      const currentlyLocked = channel.commandedState === resting;
+      await relay.set(channel.id, currentlyLocked ? released : resting);
     } finally {
-      state.busy.delete(channel.id);
+      state.busy.delete(channelId);
       refresh();
     }
   }

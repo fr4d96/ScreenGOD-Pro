@@ -256,12 +256,9 @@
 
 /* ---- doors ------------------------------------------------------------- */
 
-/* A door is not a prop with a different label. It gets a visual weight nothing
- * else here has, so a GM reaching for a prop never lands on one by accident. */
-.relay-row.is-door {
-  border-color: #7a5b1e;
-  background: #37301f;
-}
+/* Doors look like every other row. See the note on .relay-chip.is-door: colour
+ * in this feature carries one meaning, and a door is identified by its name and
+ * its group heading, not by a highlight competing with the lock state. */
 
 .relay-row.is-blocked {
   opacity: 0.75;
@@ -669,13 +666,13 @@
 .relay-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px 4px 5px;
+  gap: 8px;
+  padding: 7px 12px 7px 9px;
   background: #323232;
   border: 1px solid #444;
   border-radius: 4px;
   color: #ddd;
-  font-size: 11px;
+  font-size: 12.5px;
   cursor: pointer;
   white-space: nowrap;
   flex: 0 0 auto;
@@ -691,30 +688,33 @@
   cursor: default;
 }
 
-/* A door carries the same weight it has everywhere else in this feature. */
-.relay-chip.is-door {
-  border-color: #7a5b1e;
-  background: #37301f;
-}
-
-.relay-chip.is-door:hover:not(:disabled) {
-  background: #423824;
-}
+/* Doors deliberately look like everything else.
+ *
+ * They used to carry an amber border so a GM could not reach for a prop and
+ * land on a door. Fred's call to drop it: colour on this strip now carries ONE
+ * meaning and only one - whether the lock is holding - and a second use of the
+ * same colour for "this is a door" made the first ambiguous. What a channel IS
+ * lives in its name; what it is DOING lives in its colour. */
 
 .relay-chip-icon {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
   flex: 0 0 auto;
 }
 
-/* Locked - energised, holding. The bright state, because it is the resting
-   state and the one a GM should see most of the time. */
+/* LOCKED - energised, holding. Yellow, and yellow means only this.
+   It is the state a GM should be able to read across the room. */
 .relay-chip.is-locked .relay-chip-icon {
-  color: #8fb8e0;
+  color: #e8c33a;
 }
 
-/* Released - de-energised, open. Dimmed rather than coloured: an open cabinet
-   is not an alarm, it is a puzzle that has been solved. */
+.relay-chip.is-locked {
+  border-color: #6b5a1e;
+}
+
+/* Released - de-energised, open. No colour at all: an open cabinet is not an
+   alarm, it is a puzzle that has been solved. The absence of yellow IS the
+   signal. */
 .relay-chip.is-released .relay-chip-icon {
   color: #6a6a6a;
 }
@@ -723,16 +723,24 @@
   color: #9a9a9a;
 }
 
-/* Unknown - nothing sent since ScreenGod started. The only state worth the
-   eye, because it is the only one where the icon is not telling you anything. */
+/* Unknown - nothing sent since ScreenGod started, so we genuinely do not know.
+   It must not be yellow, because yellow now means "locked" and that would be a
+   claim. It must not look like "released" either, because that is a different
+   claim. So: no colour, and a dashed edge saying the state is not established. */
 .relay-chip.is-unknown .relay-chip-icon {
-  color: #c9a227;
+  color: #7a7a7a;
+}
+
+.relay-chip.is-unknown {
+  border-style: dashed;
+  border-color: #5a5a5a;
+  color: #9a9a9a;
 }
 
 .relay-chip-label {
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 130px;
+  max-width: 150px;
 }
 
 /* The strip's refresh control. Small, because it is a read: it re-reads what
