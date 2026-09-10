@@ -153,6 +153,66 @@ That is worth noting as a hazard of probing at all: a protocol experiment
 changes real hardware, and the record of what changed lives outside the system
 that is meant to know.
 
+### Channel map: Gold Heist
+
+Read off the vendor app's Output column, 2026-09-10, and configured into
+`data/rooms/default/relay.json` - Gold Heist is the `default` room.
+
+Board: **192.168.178.123**, MAC **D8-B0-4C-B3-67-EB**, answers "OK" to the
+handshake. Port 8899 open, 30000 closed, port 80 the same Ralink config page.
+
+| Ch | Vendor label | Configured as | kind | Notes |
+|---:|---|---|---|---|
+| 1 | ChestTop | `lock.chest-top` | lock | |
+| 2 | Vault Door | `door.vault` | door | gated |
+| 3 | *(shows only "3")* | `unknown.channel-3` | door, **disabled** | never named by whoever set the board up |
+| 4 | Desk drawer | `lock.desk-drawer` | lock | |
+| 5 | Keys box | `lock.keys-box` | lock | |
+| 6 | Bookshelf | `lock.bookshelf` | lock | **see below** |
+| 7 | ChestSide | `lock.chest-side` | lock | |
+| 8 | Exit | `door.exit` | door | gated. Almost certainly the egress door |
+
+The five locks were asserted and **confirmed by the board**. The three gated
+channels were skipped, as designed.
+
+#### Channel 3 has no name
+
+The vendor app shows "3" where every other row has a label, so nobody ever
+named it. It is configured **disabled AND typed as a door**, which means two
+separate deliberate acts are needed before it can be driven: enable it, then
+sign it off. That is the right amount of friction for a channel whose purpose
+nobody knows - it may be unused, or it may be wired to something that was never
+written down.
+
+#### Bookshelf is the row to check
+
+Classified `lock`, because "Bookshelf" names furniture rather than a passage.
+But a bookshelf that swings open into another room is a standard escape-room
+build, and if this one does, it is a door and belongs behind the gate. Worth
+thirty seconds of looking.
+
+The same reasoning put Vault Door and Exit behind the gate: both name something
+a person goes through.
+
+#### The MAC was misread from the photograph. Again.
+
+Transcribed as D8-B0-4C-B3-67-**E8**; ARP says D8-B0-4C-B3-67-**EB**. That is
+**two out of two** boards where the photograph's last byte was wrong - Jackpot
+was ...78-94 for ...78-97.
+
+**PoW Room 2's D8-B0-4C-C6-8E-60 should now be treated as wrong until ARP says
+otherwise.** Two for two is not a coincidence; it is a legible limit of reading
+hex off a photographed screen. Get that one from the LonHand app directly, or
+from `scripts/relay-bench.js arp` once the board has been talked to.
+
+#### Channel numbers are still inferred
+
+Nothing on this board has been fired to confirm which physical channel a label
+sits on. The order is taken from the vendor app's list, and on Jackpot that
+order proved right for channel 1 - the only row anywhere that has been
+confirmed by watching something move. Everything else, on both boards, is a
+well-supported inference.
+
 ### Channel map: Jackpot Room 3
 
 Read off the vendor app's Output column, 2026-09-10, and configured into

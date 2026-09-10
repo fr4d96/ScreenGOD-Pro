@@ -49,7 +49,9 @@ const { createTcpRelayTransport } = require("../relay/lonhandTcp.js");
 // Read off the vendor app's device list, 2026-09-09. Lets `arp` name a board
 // instead of printing an anonymous address.
 const KNOWN_BOARDS = [
-  { name: "Gold Heist", mac: "D8-B0-4C-B3-67-E8" },
+  // Confirmed by ARP at 192.168.178.123, 2026-09-10. Transcribed from the
+  // photograph as ...67-E8, which was wrong - the last byte is EB.
+  { name: "Gold Heist", mac: "D8-B0-4C-B3-67-EB" },
   { name: "PoW Room 2", mac: "D8-B0-4C-C6-8E-60" },
   // Confirmed by Fred, 2026-09-10, and by ARP: reachable at 192.168.178.48.
   // Transcribed from the photograph as ...78-94 first time round, which was
