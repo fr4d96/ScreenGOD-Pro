@@ -24,9 +24,30 @@ const { encodeRelayHandshake } = require("./lonhandProtocol.js");
 
 const DEFAULT_TIMEOUT_MS = 2000;
 
-// options: { host, port, password, connectTimeoutMs? }
+// How long to wait for the board to object after the frame is written.
+//
+// The boards DO reply - see below. A rejection comes back promptly, so this
+// only has to be long enough to catch one, not long enough to prove silence.
+const DEFAULT_REPLY_GRACE_MS = 400;
+
+// What a board sends when it refuses a command: ASCII "NO", 0x4e 0x4f.
+//
+// Observed on Jackpot Room 3 (192.168.178.48) on 2026-09-10 in response to
+// EVERY input tried - a well-formed frame, a frame with a corrupt checksum,
+// a bare header, a single 0x00 byte, and the text "hello". Connecting and
+// sending nothing drew no reply at all, so this is a response to input rather
+// than a banner.
+//
+// A blanket "NO" to everything, including a valid frame, points at
+// authentication: the vendor app showed "Unlogged", and the board's web UI
+// wants HTTP Basic credentials. What a board sends when it ACCEPTS a command
+// is still unknown, and cannot be learned without the password.
+const REFUSAL = "NO";
+
+// options: { host, port, password, connectTimeoutMs?, replyGraceMs? }
 function createTcpRelayTransport(options) {
   const timeout = options.connectTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const replyGrace = options.replyGraceMs ?? DEFAULT_REPLY_GRACE_MS;
 
   return {
     async send(frame) {
@@ -50,10 +71,40 @@ function createTcpRelayTransport(options) {
           );
         });
         socket.on("error", finish);
+
+        // READ THE REPLY. This is not optional politeness.
+        //
+        // This transport used to resolve the moment the write completed and
+        // never look at the socket again - so a board actively answering "NO"
+        // was reported to the operator as a successful send. That is precisely
+        // the false confidence the rest of this feature is built to avoid, and
+        // it sat in the one file that talks to the hardware.
+        let replied = Buffer.alloc(0);
+        socket.on("data", (chunk) => {
+          replied = Buffer.concat([replied, chunk]);
+          if (replied.toString("utf8").trim().startsWith(REFUSAL)) {
+            finish(
+              new Error(
+                `Relay board ${options.host}:${options.port} refused the command ("${REFUSAL}"). ` +
+                  `The board rejects every command until it is authenticated - check the board password.`,
+              ),
+            );
+          }
+        });
+
         socket.on("connect", () => {
-          socket.write(encodeRelayHandshake(options.password));
+          // Only send a handshake when there is actually a password. An empty
+          // one wrote a bare CRLF, which is two junk bytes ahead of every
+          // frame - harmless if the board parses commands, actively wrong if
+          // 8899 is a transparent serial bridge, which a Ralink module's
+          // usually is.
+          if (options.password) {
+            socket.write(encodeRelayHandshake(options.password));
+          }
           socket.write(frame, (err) => {
-            finish(err ?? undefined);
+            if (err) return finish(err);
+            // Give the board a moment to object before calling this a success.
+            setTimeout(() => finish(undefined), replyGrace);
           });
         });
       });

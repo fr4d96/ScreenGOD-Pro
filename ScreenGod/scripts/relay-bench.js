@@ -357,9 +357,16 @@ function makeDriver(host, port, password) {
   const driver = new LonhandOutputDriver({
     transport: createTcpRelayTransport({ host, port: Number(port), password }),
     channels: {},
+    // The driver emits TWO entries per frame - "pending" before the transport
+    // runs, then "sent" or "failed". Print only the resolution, or the bench
+    // output shows every frame twice and reads like a retry.
     audit: (e) => {
       audit.push(e);
-      console.log(`      -> ch${String(e.physicalChannel).padEnd(2)} ${e.state.toUpperCase().padEnd(3)}  ${e.frameHex}`);
+      if (e.outcome === "pending") return;
+      const outcome = e.outcome === "failed" ? `FAILED  ${e.error || ""}` : "sent";
+      console.log(
+        `      -> ch${String(e.physicalChannel).padEnd(2)} ${e.state.toUpperCase().padEnd(3)}  ${e.frameHex}  ${outcome}`,
+      );
     },
   });
   return { driver, audit };

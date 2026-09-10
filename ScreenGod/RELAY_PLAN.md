@@ -82,6 +82,60 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### THE BOARDS ARE NOT WRITE-ONLY. They answer. 2026-09-10
+
+The single most important thing learned so far, and it contradicts a premise
+written into every file in `relay/`.
+
+Fred fired channel 1 on Jackpot Room 3. Nothing clicked. The bench tool
+reported success, because our transport wrote the frame and never looked at the
+socket again. It turns out the board had been answering all along:
+
+    connect, send NOTHING            -> (no reply)
+    plain text "hello"               -> 4e 4f   "NO"
+    a single 0x00 byte               -> 4e 4f   "NO"
+    a well-formed frame for ch1      -> 4e 4f   "NO"
+    a frame with a corrupt checksum  -> 4e 4f   "NO"
+    only the 5-byte header           -> 4e 4f   "NO"
+
+**Every input draws "NO". Connecting silently draws nothing**, so this is a
+response to input, not a banner.
+
+#### What follows
+
+**1. The transport was lying.** `relay/lonhandTcp.js` resolved as soon as the
+write completed and never read the socket, so a board actively refusing every
+command was reported to the operator as a successful send. That is exactly the
+false confidence the rest of this feature exists to prevent, sitting in the one
+file that touches hardware. Fixed: it now reads the reply and treats "NO" as a
+failure with an actionable message.
+
+**2. "Write-only" is wrong, and it is written everywhere.** Comments in
+`lonhandProtocol.js`, `lonhandDriver.js`, `relayService.js`, `relayHandlers.js`
+and the panel all state that the board never acknowledges anything. That was
+inherited from openHAB's notes and is false for these boards. The UI rules it
+justified are still right for a different reason - a reply proves the board
+ACCEPTED a command, never that a relay physically moved or that a door opened -
+but the stated reason has to change, and honestly.
+
+**3. A blanket refusal points at authentication.** The vendor app showed
+"Unlogged"; the board's web UI wants HTTP Basic credentials; and the board
+refuses a perfectly well-formed frame exactly as it refuses the text "hello".
+The likeliest reading is that nothing is accepted until the board is
+authenticated. **The board password is now the blocking unknown.**
+
+**4. An empty password was actively harmful.** `encodeRelayHandshake("")`
+produces a bare CRLF - two junk bytes written ahead of every frame. Harmless if
+the board parses commands, actively wrong if 8899 is a transparent serial
+bridge, which a Ralink module's usually is. The transport now sends no
+handshake at all when there is no password.
+
+**5. Still unknown: what acceptance looks like.** "NO" is a refusal. Whether a
+board that accepts a command replies "OK", replies nothing, or something else
+cannot be learned without the password. Until then, treating "no refusal within
+the grace window" as success is the best available reading, and the code says
+so rather than pretending it is confirmation.
+
 ### A board answered. 192.168.178.48, 2026-09-10
 
 The first contact with real hardware. Fred supplied the address; everything
