@@ -56,7 +56,8 @@
 .camera-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  /* head / wall / control strip. Only the wall flexes. */
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 4px;
   min-width: 0;
   min-height: 0;
@@ -67,7 +68,7 @@
 .camera-grid,
 .camera-expanded {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 2;
 }
 
 /* A DEFINITE height, not auto.
@@ -95,6 +96,9 @@
   grid-column: 1;
   grid-row: 2;
   height: clamp(114px, 13vh, 145px);
+  /* Row 3 since the header bar took row 1 - the wall is row 2. */
+  grid-row: 3;
+  height: clamp(118px, 14vh, 150px);
 }
 
 /* ---------------------------------------------------------------------------
@@ -319,6 +323,77 @@
 
   .command-column .timer-section {
     height: clamp(110px, 18dvh, 180px);
+ * Collapsing the camera panel (2026-09-02)
+ *
+ * The wall is shown by default; `.cameras-collapsed` on .app-section hides it
+ * and gives the whole width to the console. The rail replaces the panel as the
+ * first grid item rather than overlaying it, so the console genuinely reflows
+ * instead of being covered.
+ *
+ * NOTE: collapsing HIDES the tiles, it does not tear their streams down. The
+ * <video> elements keep their WebRTC readers, so re-expanding is instant and
+ * the session count MediaMTX sees is unchanged. The cost is that a collapsed
+ * wall still pulls its cameras. If that ever matters more than instant
+ * re-expand, the place to change it is cameras.js, not here.
+ * ------------------------------------------------------------------------ */
+
+.camera-rail.hidden,
+.app-section:not(.cameras-collapsed) .camera-rail {
+  display: none;
+}
+
+/* Rail first, console takes everything else. Matches the collapsed state at
+   every width, including inside the <=1279px block below. */
+.app-section.cameras-collapsed {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.app-section.cameras-collapsed .camera-panel {
+  display: none;
+}
+
+/* A spine, not a button-shaped button: 28px wide, full height, label rotated
+   so it reads bottom-to-top like the drawer tabs it is imitating. */
+.camera-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 28px;
+  padding: 8px 0;
+  border: 1px solid #333;
+  border-radius: 6px;
+  background: #1b1b1b;
+  color: #aaa;
+  cursor: pointer;
+  min-height: 0;
+}
+
+.camera-rail:hover {
+  background: #242424;
+  color: #ddd;
+}
+
+.camera-rail-chevron {
+  flex: 0 0 auto;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.camera-rail-label {
+  flex: 0 0 auto;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+@media (max-width: 1279px) {
+  /* The even split above must not win over the collapsed layout. */
+  .app-section.cameras-collapsed {
+    grid-template-columns: auto minmax(0, 1fr);
   }
 }
 
@@ -347,4 +422,80 @@
   .btn-plus {
     min-height: 44px;
   }
+ * The camera panel's header bar (2026-09-02)
+ *
+ * Costs the wall ~24px of height, which this layout has otherwise defended
+ * hard. Bought deliberately: the collapse control was previously a small
+ * button in the bottom control strip, sharing a row with "Cameras…", and the
+ * operator could not find it. A panel's own name and its hide control belong
+ * at the top of the panel.
+ * ------------------------------------------------------------------------ */
+
+.camera-panel-head {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  min-width: 0;
+}
+
+.camera-panel-title {
+  color: #aaa;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Deliberately not a .camera-btn: this one should read as a panel control
+   rather than another camera action, and it is the control the operator has to
+   be able to find without hunting. */
+.camera-collapse {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  background: #262626;
+  color: #ddd;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.camera-collapse:hover {
+  background: #333;
+  border-color: #4a4a4a;
+  color: #fff;
+}
+
+.camera-collapse-chevron {
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+/* ---------------------------------------------------------------------------
+ * Player display: keep its shape when the console widens (2026-09-02)
+ *
+ * #screen-video carries an inline `object-fit: cover`, so the picture is
+ * cropped to whatever box it is given. .console-top has a DEFINITE height
+ * (clamp above), so collapsing the camera panel made column A far wider
+ * without making it taller - the box went wide-and-short, and cover cropped
+ * the top and bottom off the player's view. It read as "zoomed in".
+ *
+ * Fixing it by switching to `contain` would letterbox the display in the
+ * normal layout too. Instead the box keeps 16:9: its height is still set by
+ * the flex row, and its width now follows from that height rather than from
+ * however much room the column happens to have. max-width keeps it inside a
+ * narrow column, where it is the width that binds and the old behaviour is
+ * unchanged.
+ * ------------------------------------------------------------------------ */
+
+.display-column .virtual-screen-section {
+  aspect-ratio: 16 / 9;
+  max-width: 100%;
+  margin-inline: auto;
 }

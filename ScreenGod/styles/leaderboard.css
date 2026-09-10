@@ -1,0 +1,518 @@
+/* Stage 6 (LEADERBOARD_PLAN.md): the Leaderboard + Analytics modal.
+ *
+ * Built on the same overlay/panel/head/body/foot skeleton as
+ * styles/game-setup.css and styles/game-finish.css - this is the third modal in
+ * that family, not a new one - so only the differences live here:
+ *
+ *   - `.is-leaderboard` widens the panel, because this one holds tables rather
+ *     than a two-column form;
+ *   - a tab strip and a filter row between the head and the body;
+ *   - a data table and a stat grid, taking their look from styles/history.css
+ *     (the plan names it as the reference for a data panel): uppercase
+ *     letter-spaced headings, #222 panel over the #2b2b2b modal, and the same
+ *     custom scrollbar.
+ *
+ * As in game-setup.css, every hideable element declares its OWN `.hidden` rule.
+ * This file is linked after popup.css / media-control.css, so a bare
+ * `display: grid` here would otherwise outrank the shared
+ * `.hidden { display: none }` and the element would never hide.
+ *
+ * THE BUTTON. `.game-history-leaderboard` sits in the game-history header in
+ * the LEFT panel, deliberately nowhere near Start / Stop / Reset or the timer
+ * buttons in the right-hand command column. It borrows `.game-history-clear`'s
+ * geometry so the two read as one pair of panel-header actions.
+ */
+
+/* --- the button ---------------------------------------------------------- */
+
+.game-history-leaderboard {
+  flex: 0 0 auto;
+  background: #3a3a3a;
+  border: none;
+  border-radius: 3px;
+  color: #ffd479;
+  font-family: Arial, sans-serif;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.game-history-leaderboard:hover {
+  background: #5a4a1c;
+  color: #ffe9b0;
+}
+
+/* --- the panel ----------------------------------------------------------- */
+
+/* Wider than the Start/Finish dialogs: eight columns of ranking have to fit
+   without the table needing to scroll on a normal console. */
+.game-setup-panel.is-leaderboard {
+  width: min(1040px, 96vw);
+  max-height: 90vh;
+}
+
+/* --- tabs + filters ------------------------------------------------------ */
+
+/* One strip between the head and the body. The filters are OUTSIDE the tab
+   panels on purpose - one filter set drives both tabs. */
+.leaderboard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #444;
+  background: #262626;
+}
+
+.leaderboard-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.leaderboard-tab {
+  background: #333;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #bbb;
+  font-family: Arial, sans-serif;
+  font-size: 0.85rem;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.leaderboard-tab:hover {
+  background: #3d3d3d;
+  color: white;
+}
+
+.leaderboard-tab.is-active {
+  background: #007bff;
+  border-color: #007bff;
+  color: white;
+}
+
+.leaderboard-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-left: auto;
+}
+
+.leaderboard-filters label {
+  color: #999;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.leaderboard-filters select {
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.82rem;
+  padding: 4px 6px;
+  max-width: 160px;
+}
+
+.leaderboard-filters select:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+.leaderboard-filters select:disabled {
+  opacity: 0.55;
+}
+
+/* --- body ---------------------------------------------------------------- */
+
+.leaderboard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 240px;
+}
+
+.leaderboard-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.leaderboard-panel.hidden {
+  display: none;
+}
+
+.leaderboard-subhead {
+  margin: 6px 0 0;
+  color: #aaa;
+  font-size: 0.78rem;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* --- tables -------------------------------------------------------------- */
+
+/* THE HORIZONTAL SCROLL LIVES HERE, not on the modal. A 60-character team name
+   or a long clue sentence must scroll inside its own box; it must never be able
+   to make the whole modal scroll sideways. */
+.leaderboard-table-scroll {
+  overflow-x: auto;
+  min-width: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  background: #222;
+  border-radius: 3px;
+  padding: 4px 8px 8px;
+}
+
+.leaderboard-table-scroll.hidden {
+  display: none;
+}
+
+.leaderboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.leaderboard-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 6px 8px;
+  background: #222;
+  color: #aaa;
+  font-size: 0.72rem;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid #444;
+  white-space: nowrap;
+}
+
+.leaderboard-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #2c2c2c;
+  color: #ddd;
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leaderboard-table tbody tr:hover td {
+  background: #2d2d2d;
+}
+
+/* Times, hint counts and percentages: tabular figures so the columns stay
+   straight as the digits change, the same rule .history-clock follows. */
+.leaderboard-table .is-num,
+.leaderboard-table th.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-table .is-rank,
+.leaderboard-table th.is-rank {
+  width: 52px;
+  text-align: right;
+  color: #888;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-table .is-team {
+  font-weight: bold;
+  color: white;
+}
+
+/* Overtime is the one number on the ranking that is bad news. */
+.leaderboard-table .is-overtime {
+  color: #ff9f43;
+}
+
+.leaderboard-table .is-clue {
+  max-width: 460px;
+  white-space: normal;
+}
+
+/* The podium. Colour only - the rank number still carries the meaning, so this
+   is not the only signal. */
+.leaderboard-table tr.is-rank-1 .is-rank,
+.leaderboard-table tr.is-rank-1 .is-team {
+  color: #ffd479;
+}
+
+.leaderboard-table tr.is-rank-2 .is-rank,
+.leaderboard-table tr.is-rank-2 .is-team {
+  color: #d8d8d8;
+}
+
+.leaderboard-table tr.is-rank-3 .is-rank,
+.leaderboard-table tr.is-rank-3 .is-team {
+  color: #d2a172;
+}
+
+/* --- expandable hint breakdown -------------------------------------------- */
+
+/* The hint count is a button when there is something behind it. Styled as a
+   number that happens to be clickable rather than as a button that happens to
+   contain a number - the column still has to read as a column of figures. */
+.leaderboard-hint-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: #6aa9ff;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-style: dotted;
+}
+
+.leaderboard-hint-toggle:hover {
+  color: #9cc6ff;
+}
+
+.leaderboard-hint-toggle.is-open {
+  color: #ffd479;
+}
+
+/* The row that slides in underneath. Recessed so it reads as belonging to the
+   row above rather than as another game. */
+.leaderboard-hint-detail > td {
+  background: #202020;
+  border-left: 3px solid #3a6ea5;
+  padding: 10px 14px 12px;
+}
+
+.leaderboard-hint-detail-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8a8a8a;
+  margin-bottom: 8px;
+}
+
+.leaderboard-hint-list {
+  margin: 0;
+  padding-left: 22px;
+  color: #ccc;
+}
+
+.leaderboard-hint-list li {
+  padding: 2px 0;
+}
+
+/* Elapsed time first and monospaced, so the times line up into a column the
+   eye can scan for the gaps between hints. */
+.leaderboard-hint-when {
+  display: inline-block;
+  min-width: 60px;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: #8fb8e0;
+}
+
+.leaderboard-hint-what {
+  color: #ddd;
+}
+
+.leaderboard-hint-tag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #3a3a3a;
+  color: #aaa;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Date plus time is wider than a bare date; keep it on one line. */
+.leaderboard-table .is-when {
+  white-space: nowrap;
+}
+
+/* --- recent game history -------------------------------------------------- */
+
+/* The result is the column a GM scans first, so it carries weight as well as
+   colour - colour alone would fail anyone who cannot separate green from red,
+   and the word itself is always there to read. */
+.leaderboard-table .is-result {
+  font-weight: bold;
+}
+
+.leaderboard-table tr.is-result-escaped .is-result {
+  color: #6bcf7f;
+}
+
+.leaderboard-table tr.is-result-failed .is-result {
+  color: #e57373;
+}
+
+/* An abort is not a loss - it is a game that did not count. Muted rather than
+   red, so it does not read as a failure at a glance. */
+.leaderboard-table tr.is-result-aborted .is-result {
+  color: #9a9a9a;
+}
+
+/* An escape the GM excluded from the leaderboard: training, a test run, a
+   restart. Still recorded, still visible, just visibly set apart. */
+.leaderboard-table tr.is-ineligible .is-team {
+  color: #9a9a9a;
+  font-style: italic;
+}
+
+/* Notes and abort reasons are free text and can be long. Let the column take
+   the slack instead of stretching the row. */
+.leaderboard-table .is-notes {
+  max-width: 260px;
+  color: #a8a8a8;
+}
+
+/* --- stat tiles ---------------------------------------------------------- */
+
+.leaderboard-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.leaderboard-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: #222;
+  border-radius: 3px;
+}
+
+.leaderboard-stat-label {
+  color: #aaa;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.leaderboard-stat-value {
+  color: white;
+  font-size: 1.35rem;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+/* The population the number above was computed over. Every tile has one,
+   because the populations genuinely differ (aborts are out of the escape-rate
+   denominator; timing figures are over ranked escapes only). */
+.leaderboard-stat-note {
+  color: #808080;
+  font-size: 0.72rem;
+  line-height: 1.3;
+}
+
+/* --- scrollbars (same treatment as .game-history-list) -------------------- */
+
+.leaderboard-table-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.leaderboard-table-scroll::-webkit-scrollbar-track {
+  background: #1e1e1e;
+}
+
+.leaderboard-table-scroll::-webkit-scrollbar-thumb {
+  background-color: #555;
+  border-radius: 5px;
+  border: 2px solid #1e1e1e;
+}
+
+.leaderboard-table-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #888;
+}
+
+/* =========================================================================
+ * Stage 7 (LEADERBOARD_PLAN.md): the stale-workbook warning strip.
+ *
+ * Shown ONLY when an export has failed. It is the visible half of the plan's
+ * promise that a locked workbook is a recoverable export failure and never
+ * data loss: the invisible half (nothing is lost) is structural, and this is
+ * how the GM finds out that the spreadsheet has fallen behind.
+ *
+ * Fixed to the top of the console rather than inserted into the layout, so it
+ * cannot reflow the clue grid or the timer the moment it appears - which may
+ * well be a second after a game ends, with the GM's hand already moving. It is
+ * amber, not red: nothing is broken and no game is at risk.
+ *
+ * `pointer-events` stays default so the two buttons work, but the strip is
+ * narrow and centred, well clear of Start / Stop / Reset.
+ * ========================================================================= */
+
+.workbook-status {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  max-width: min(900px, calc(100vw - 40px));
+  padding: 9px 12px;
+
+  background: #3a2f16;
+  border: 1px solid #b8860b;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+
+  color: #f0dfae;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+/* Own `.hidden` rule - see the note at the top of this file about specificity
+   against the shared `.hidden { display: none }`. */
+.workbook-status.hidden {
+  display: none;
+}
+
+.workbook-status-icon {
+  flex: 0 0 auto;
+  color: #ffc74d;
+  font-size: 1.05rem;
+}
+
+.workbook-status-text {
+  flex: 1 1 auto;
+}
+
+.workbook-status .camera-btn {
+  flex: 0 0 auto;
+}
+
+.workbook-status-dismiss {
+  flex: 0 0 auto;
+  background: transparent;
+  border: none;
+  color: #c8b688;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.workbook-status-dismiss:hover {
+  color: #fff;
+}

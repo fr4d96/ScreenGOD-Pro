@@ -9,6 +9,7 @@ const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
+const sessionHandlers = require("../ipc/sessionHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
@@ -700,11 +701,33 @@ function broadcastPendingCount(room) {
   displayHub.toControl("pending-count", { count: pendingChanges.count(room) }, room);
 }
 
+// The leaderboard's session channels predate rooms: their handlers take
+// (...args), where this router calls handler(room, ...args). Adapting here
+// rather than rewriting them keeps ONE definition of each channel - which is
+// the entire reason the map is spread instead of reimplemented.
+//
+// KNOWN GAP, deliberately not fixed in a merge resolution: the session service
+// still keeps ONE live session for the whole process. With three rooms played
+// at once, a second room's Start would supersede the first room's game. Room-
+// scoping it is follow-up work, not conflict resolution.
+function roomAgnostic(map) {
+  return Object.fromEntries(
+    Object.entries(map).map(([channel, fn]) => [
+      channel,
+      (_room, ...args) => fn(...args),
+    ])
+  );
+}
+
 function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
   const relayService = () => (getRelayService ? getRelayService() : null);
 
   return {
+    // The leaderboard's session, staff, analytics and workbook channels,
+    // spread rather than reimplemented so there is one definition of each.
+    ...roomAgnostic(sessionHandlers.invokeHandlers),
+
     "get-clues": async (room) => room.readClues(),
 
     // Room-scoped media base. Renderer code that joins this with a relative
@@ -1271,6 +1294,10 @@ function buildEventHandlers() {
       room.clearHistory();
       displayHub.toControl("history-updated", room.gameHistory, room);
     },
+    // The authoritative-clock notifications plus `hint-sent`. Their (data)
+    // signature already matches this router's handler(data, ctx).
+    ...sessionHandlers.eventHandlers,
+
     "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
       ctx.room.updateConfig("volume_music", volume_music);

@@ -14,6 +14,8 @@ const { createMenu } = require("./menu.js"); // Import the createMenu function f
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const { startLocalServer } = require("./server/localServer.js");
+const sessionStore = require("./storage/sessionStore.js");
+const { ensureConfigDefaults } = require("./fileManager.js");
 const { CameraService } = require("./camera/cameraService.js");
 const { RelayService } = require("./relay/relayService.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
@@ -308,6 +310,26 @@ app.whenReady().then(async () => {
   // PLAN.md Phase 3: the local HTTP+WS server is no longer "additive" - it now
   // serves the Electron windows their pages too, so nothing below may load
   // until it is actually listening.
+  // LEADERBOARD_PLAN.md Stage 1: create sessions.json / hint-events.json /
+  // staff.json and data/backups/ if missing, and seed officialDurationSeconds.
+  //
+  // The journals stay at the DATA ROOT, not inside a room folder: analytics is
+  // cross-room by design, and a leaderboard sharded per room could never rank
+  // two rooms against each other. ensureConfigDefaults() does write to the
+  // ACTIVE room's config, which is right - the duration is per room.
+  //
+  // Failing here must never stop the app booting: a game that cannot be
+  // recorded is still a game that has to run.
+  try {
+    const created = await sessionStore.init();
+    if (created.created.length > 0) {
+      console.log("[sessions] Created:", created.created.join(", "));
+    }
+    ensureConfigDefaults();
+  } catch (error) {
+    console.error("[sessions] Failed to initialize session storage:", error);
+  }
+
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
     host: LOCAL_SERVER_HOST,
