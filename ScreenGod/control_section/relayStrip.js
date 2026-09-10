@@ -156,10 +156,40 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  // Lock everything on load, not only when the Relays panel opens. Fred's
+  // call, twice over.
+  //
+  // What this means in practice, written down because it is the consequence
+  // rather than the intent: after a ScreenGod restart the service's memory of
+  // what it commanded is empty, so every held channel reads unknown and every
+  // one of them is locked - including the venue's main entrance/exit. If that
+  // restart happens mid-game, a team's opened cabinets close again.
+  //
+  // The onlyUnknown guard still does real work here. It makes this idempotent
+  // across clients: the first page to load locks the unknowns, and every other
+  // control PC, Electron window and browser tab that loads afterwards finds
+  // nothing unknown left and sends nothing. Without it, four clients loading
+  // would mean four rounds of relay commands.
+  async function prepareOnLoad() {
+    const relay = api();
+    if (!relay || !relay.prepare) return;
+    try {
+      await relay.prepare();
+    } catch {
+      // The panel is where errors are reported. A strip that cannot reach the
+      // board simply keeps showing unknown, which is the truth.
+    } finally {
+      refresh();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", async () => {
     if (!els().strip) return;
-    refresh();
+    // Paint what we already know first - prepare() talks to a board and takes
+    // a moment, and an empty bar while it does looks broken.
+    await refresh();
     if (!state.timer) state.timer = setInterval(refresh, REFRESH_INTERVAL_MS);
+    await prepareOnLoad();
   });
 
   window.relayStrip = { refresh };

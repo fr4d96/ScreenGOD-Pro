@@ -728,11 +728,25 @@ press, and releasing something by accident is the worse of the two mistakes.
 It shares `relayFormat.js` with the Relays panel, so the two cannot drift on
 what a state is called or which way a lock rests.
 
-**Open question:** the strip does not run the screen-open lock sweep - only the
-Relays panel does. So after a restart every chip reads unknown until the panel
-is opened or something is pressed. Running it on page load would be app-start
-behaviour, which is the thing that relocks a team's cabinets mid-game, so it
-was deliberately not done.
+**The strip runs the lock sweep on page load too.** Fred's call, made twice -
+first for the Relays panel, then for load. So a console that has just started
+brings the board to a known state without anyone pressing anything.
+
+The consequence, recorded because it is the consequence rather than the
+intent: after a ScreenGod restart the service's memory of what it commanded is
+empty, so every held channel reads unknown and every one of them is locked -
+the venue's main entrance/exit included. A restart mid-game closes a team's
+opened cabinets again.
+
+The `onlyUnknown` guard still does real work. It makes the sweep idempotent
+across clients: the first page to load locks the unknowns, and every other
+control PC, Electron window and browser tab that loads afterwards finds nothing
+unknown left and sends nothing. Without it, four clients loading would mean
+four rounds of relay commands to the same board.
+
+If that restart-mid-game behaviour ever bites, the fix is not to remove the
+sweep but to give the service a durable memory of what it commanded - at which
+point "unknown" stops meaning "we restarted" and starts meaning what it says.
 
 ### R7 - Game logic and automation
 
