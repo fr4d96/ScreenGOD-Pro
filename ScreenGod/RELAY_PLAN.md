@@ -82,6 +82,62 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### A board answered. 192.168.178.48, 2026-09-10
+
+The first contact with real hardware. Fred supplied the address; everything
+below was measured from this Mac, read-only. Nothing has been switched.
+
+| Fact | Value |
+|---|---|
+| Address | 192.168.178.48 |
+| MAC (from ARP) | D8-B0-4C-B3-78-97 |
+| TCP 80 | OPEN - `Server: Ralink HTTPD`, HTTP Basic auth, realm "DEVICE" |
+| TCP 8899 | **OPEN** |
+| TCP 30000 | closed (ECONNREFUSED) |
+| Web page | `/indexen.html`, 401 without credentials |
+| Board clock | reports 2017-05-10 - no NTP, so its own timestamps are useless |
+
+**Port 8899 being open is the first real support for the whole protocol
+assumption.** It is the port openHAB's USR-R16-T reverse-engineering names, and
+something is listening on it. That is not proof it speaks our 8-byte frames -
+only a fire test on an LED settles that - but the alternative worry, that these
+boards are UDP-only and the TCP transport is useless, is now much less likely.
+30000 being closed also settles which of the two candidate ports to use.
+
+**The board is on the CAMERA subnet.** 192.168.178.x is where the Foscams live
+(.40, .41, .42). Worth knowing for the LAN work: relay control and camera video
+share a network segment.
+
+**The web UI is a separate management interface, not the control path.** Ralink
+HTTPD with Basic auth is the vendor's configuration page. Do not build against
+it: it is unauthenticated-by-password only, it is not what the LonHand app uses
+for switching, and driving a relay by scraping an HTML form would be a worse
+dependency than the documented frame format.
+
+#### The MAC does not match any board in the photo
+
+    Gold Heist       D8-B0-4C-B3-67-E8
+    PoW Room 2       D8-B0-4C-C6-8E-60
+    Jackpot Room 3   D8-B0-4C-B3-78-94
+    192.168.178.48   D8-B0-4C-B3-78-97   <- same batch as Jackpot, one byte off
+
+Same vendor prefix, and the last byte differs from Jackpot Room 3 by three.
+Two readings, and they need different responses:
+
+  1. **A fourth board** nobody has written down. The vendor app's device list
+     may simply have scrolled.
+  2. **A transcription error** - the MACs above were read off a photograph of a
+     screen, and 94 versus 97 is exactly the kind of thing that survives a
+     photo badly.
+
+Settle it before configuring anything: open the LonHand app and read the MAC
+for each device from the app itself rather than from a picture of it.
+
+`scripts/relay-bench.js arp` now reports any device sharing the vendor prefix,
+not only the three it was told about. It missed this board entirely on the
+first run - reporting "none found" while the thing sat there answering on 8899
+- which is a bad failure mode for a discovery command.
+
 ### How the vendor app's power button actually behaves
 
 Described by Fred, 2026-09-10, watching the real app:

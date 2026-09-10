@@ -54,6 +54,15 @@ const KNOWN_BOARDS = [
   { name: "Jackpot Room 3", mac: "D8-B0-4C-B3-78-94" },
 ];
 
+// The vendor prefix every one of those shares.
+//
+// Matching on it as WELL as on the list above is not belt-and-braces, it is the
+// only way this command finds a board nobody has written down yet. On
+// 2026-09-10 a board answered at 192.168.178.48 with MAC d8:b0:4c:b3:78:97 -
+// same prefix, not on the list - and looking only for known MACs reported
+// "none found" while the thing sat there answering on port 8899.
+const VENDOR_MAC_PREFIX = "d8b04c";
+
 // USR-IOT's long-standing discovery handshake: broadcast this string to
 // UDP 48899 and conforming devices answer with their IP, MAC and model. The
 // presumed board model (USR-R16-T) is from that family, so it is the first
@@ -126,14 +135,35 @@ function cmdArp() {
   }
 
   let found = 0;
+  const claimed = new Set();
+
   for (const board of KNOWN_BOARDS) {
     const hit = entries.find((e) => normalizeMac(e.mac) === normalizeMac(board.mac));
     if (hit) {
       found += 1;
+      claimed.add(normalizeMac(hit.mac));
       console.log(`  ${board.name.padEnd(16)} ${board.mac}  ->  ${hit.ip}`);
     } else {
       console.log(`  ${board.name.padEnd(16)} ${board.mac}  ->  not in ARP cache`);
     }
+  }
+
+  // Anything else from the same vendor. A board that is not on the list is
+  // more interesting than one that is, not less.
+  const unlisted = entries.filter(
+    (e) => normalizeMac(e.mac).startsWith(VENDOR_MAC_PREFIX) && !claimed.has(normalizeMac(e.mac)),
+  );
+
+  if (unlisted.length > 0) {
+    found += unlisted.length;
+    console.log(`\n  Also on the network, same vendor prefix, NOT on the list above:\n`);
+    for (const entry of unlisted) {
+      console.log(`  ${"(unidentified)".padEnd(16)} ${normalizeMac(entry.mac).match(/.{2}/g).join("-").toUpperCase()}  ->  ${entry.ip}`);
+    }
+    console.log(`
+  Find out which room each of these is before configuring it. A board that is
+  not in RELAY_PLAN.md is either a board nobody wrote down or a MAC that was
+  transcribed wrong - both worth resolving before anything switches a relay.`);
   }
 
   if (found === 0) {
