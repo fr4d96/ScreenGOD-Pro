@@ -628,7 +628,13 @@ covered by automated tests and want a real launch.
     in the Escape Quest repo exists for exactly this distinction.
   * After a ScreenGod restart the commanded state is UNKNOWN, and it shows as
     unknown rather than guessing. The GM relocks or the next game start does.
-  * `door`-kind channels are visually distinct and confirm before firing.
+  * `door`-kind channels are visually distinct. They do NOT confirm before
+    firing - removed on Fred's call, 2026-09-10. The moment a GM most needs a
+    door released is the moment a dialog is worst, and a trained operator
+    pressing a labelled door control has already decided. Friction between an
+    operator and an egress door is not a safety feature. The check that stands
+    is the sign-off gate: a deliberate configuration act, made once, in front
+    of the register and after the power-cut drill.
   * The audit trail is visible to the GM, because "did that fire?" is the
     question they will actually have mid-game.
 

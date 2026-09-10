@@ -162,12 +162,12 @@ test("doors", async (t) => {
     assert.match(fmt.blockedReason(prop({ enabled: false, canFire: false })), /Disabled/);
   });
 
-  await t.test("only a door asks before it acts", () => {
+  // Removed deliberately: a dialog between a GM and a door release is friction
+  // at the worst possible moment. The sign-off gate is the check that counts.
+  await t.test("nothing asks before it acts, doors included", () => {
     assert.equal(fmt.confirmationFor(prop(), "on"), null);
     assert.equal(fmt.confirmationFor(lock(), "off"), null);
-    const question = fmt.confirmationFor(door({ signedOff: true, canFire: true }), "off");
-    assert.match(question, /RELEASE/);
-    assert.match(question, /a person walks through/);
+    assert.equal(fmt.confirmationFor(door({ signedOff: true, canFire: true }), "off"), null);
   });
 });
 

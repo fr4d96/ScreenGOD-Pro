@@ -109,11 +109,20 @@
     return "This channel cannot be driven.";
   }
 
-  // A door is the only thing here that asks before it acts.
-  function confirmationFor(channel, state) {
-    if (channel.kind !== "door") return null;
-    const action = describeHeldState(channel, state) === "Released" ? "RELEASE" : "LOCK";
-    return `${action} "${channel.label || channel.id}"?\n\nThis is a door a person walks through.`;
+  // Nothing here asks before it acts. Doors included.
+  //
+  // A door used to raise a confirmation. Fred's call, 2026-09-10, to remove it,
+  // and it is the right one: the moment a GM most needs a door released is the
+  // moment a dialog is worst, and a trained operator pressing a labelled door
+  // control has already decided. Friction between an operator and an egress
+  // door is not a safety feature.
+  //
+  // What still stands between software and a door is the SIGN-OFF gate in
+  // RelayConfigStore.canFire() - a deliberate configuration act, made once,
+  // in front of the register and after the power-cut drill. That is the check
+  // that was ever worth having; a modal in the middle of a live game was not.
+  function confirmationFor() {
+    return null;
   }
 
   // How a frame turned out, in three words that mean exactly what they say.

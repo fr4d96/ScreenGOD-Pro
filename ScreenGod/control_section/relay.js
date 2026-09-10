@@ -269,10 +269,9 @@
   // ---- commands -----------------------------------------------------------
 
   async function setChannel(channel, wanted) {
-    // A door asks first. Nothing else does - a prop that fires by accident is
-    // a moment's confusion, a door is not.
-    const question = fmt().confirmationFor(channel, wanted);
-    if (question && !window.confirm(question)) return;
+    // No confirmation, doors included - see confirmationFor() in
+    // relayFormat.js. The gate that matters is the sign-off in the store, made
+    // once in settings, not a modal in the middle of a game.
     await send(channel.id, () => api().set(channel.id, wanted));
   }
 
