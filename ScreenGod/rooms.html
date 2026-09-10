@@ -317,6 +317,104 @@
       .pending-empty {
         color: #9a8f78;
       }
+
+      /* --- Reviewing a proposed clue board ---------------------------------
+         "1 section, 2 clues" says how big a change is, not what it is. This
+         shows the clues themselves, and marks each against what is live now so
+         the approver sees what would CHANGE rather than a wall of unchanged
+         text with one edit hidden in it. */
+      .pending-detail {
+        background: #16140f;
+        border: 1px solid #3a342a;
+        border-top: none;
+        border-radius: 0 0 4px 4px;
+        padding: 10px 12px;
+        margin: -6px 0 8px;
+      }
+      .proposal-section + .proposal-section {
+        margin-top: 10px;
+      }
+      .proposal-section-name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #b9a97e;
+        font-size: 13px;
+        margin-bottom: 6px;
+      }
+      .clue-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .clue-chip {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        max-width: 170px;
+        padding: 8px;
+        border: 1px solid #3a342a;
+        border-radius: 4px;
+        background: #1a1815;
+        font-size: 12px;
+      }
+      .clue-chip img {
+        width: 100%;
+        max-height: 110px;
+        object-fit: contain;
+        background: #000;
+        border-radius: 3px;
+      }
+      .chip-text {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .chip-name {
+        color: #9a8f78;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      /* Colour AND a word: an approver should not have to know a colour code,
+         and roughly one man in twelve cannot rely on red/green anyway. */
+      .chip-badge {
+        align-self: flex-start;
+        text-transform: uppercase;
+        font-size: 10px;
+        letter-spacing: 0.04em;
+        padding: 1px 6px;
+        border-radius: 3px;
+      }
+      .clue-chip.added,
+      .chip-badge.added {
+        border-color: #2f6b48;
+      }
+      .clue-chip.added .chip-badge,
+      .chip-badge.added {
+        background: #1e3a2a;
+        color: #b7e7c8;
+      }
+      .clue-chip.changed {
+        border-color: #7a6a34;
+      }
+      .clue-chip.changed .chip-badge {
+        background: #3b3320;
+        color: #f0dfa8;
+      }
+      .clue-chip.removed {
+        border-color: #7a3b34;
+        opacity: 0.75;
+      }
+      .clue-chip.removed .chip-text,
+      .clue-chip.removed .chip-name {
+        text-decoration: line-through;
+      }
+      .clue-chip.removed .chip-badge,
+      .chip-badge.removed {
+        background: #5c211a;
+        color: #ffb3a8;
+      }
     </style>
   </head>
   <body>
@@ -1057,6 +1155,7 @@
           return;
         }
 
+        if (!status.elevated) queueSignature = null;
         unlockBtn.hidden = status.elevated;
         lockBtn.hidden = !status.elevated;
         panel.hidden = !status.elevated;
@@ -1074,9 +1173,125 @@
         await renderPending();
       }
 
+      // Percent-encode each path segment, matching server/mediaUrl.js. A clue
+      // image named "clue #3.png" otherwise produces a URL the browser cuts at
+      // the "#".
+      function mediaHref(base, relativePath) {
+        const encoded = String(relativePath)
+          .replace(/\\/g, "/")
+          .split("/")
+          .filter(Boolean)
+          .map(encodeURIComponent)
+          .join("/");
+        return `${base}/${encoded}`;
+      }
+
+      // What one clue IS, for comparing two versions of a board. Two clues with
+      // the same id but different text are a change, not a coincidence.
+      function clueFingerprint(clue) {
+        return JSON.stringify([clue.type, clue.text || null, clue.path || null, clue.value ?? null]);
+      }
+
+      function renderClueChip(target, clue, base, state, thumbnails) {
+        const chip = el("div", `clue-chip ${state}`);
+        if (state !== "same") chip.append(el("span", "chip-badge", state));
+
+        if (clue.type === "image" && clue.path) {
+          const img = document.createElement("img");
+          // The thumbnail when the server made one; the original only as a
+          // fallback, so a picture still appears if thumbnailing failed.
+          img.src = (thumbnails && thumbnails[clue.path]) || mediaHref(base, clue.path);
+          img.alt = clue.path;
+          img.loading = "lazy";
+          chip.append(img);
+          chip.append(el("span", "chip-name", clue.path.split("/").pop()));
+        } else {
+          chip.append(el("span", "chip-text", clue.text || "(empty)"));
+        }
+        target.append(chip);
+      }
+
+      // Shows the proposed board, marking what is new, gone or edited against
+      // what is live now. Unchanged clues are still shown - an approver needs
+      // the context of the section they sit in.
+      function renderProposalDetail(target, full) {
+        const { entry, current, mediaBase, thumbnails } = full;
+
+        if (entry.kind !== "clues") {
+          target.append(
+            el("div", "pending-empty", `${entry.summary} - nothing to preview for this kind of change.`)
+          );
+          return;
+        }
+
+        const proposed = Array.isArray(entry.payload) ? entry.payload : [];
+        const liveSections = new Map((current || []).map((section) => [section.uniqueID, section]));
+        const proposedIds = new Set(proposed.map((section) => section.uniqueID));
+
+        for (const section of proposed) {
+          const live = liveSections.get(section.uniqueID);
+          const block = el("div", "proposal-section");
+          const heading = el("div", "proposal-section-name");
+          heading.append(el("span", null, section.name || "(unnamed section)"));
+          if (!live) heading.append(el("span", "chip-badge added", "new section"));
+          block.append(heading);
+
+          const row = el("div", "clue-row");
+          const liveClues = new Map((live ? live.clues || [] : []).map((c) => [c.uniqueID, c]));
+          const seen = new Set();
+
+          for (const clue of section.clues || []) {
+            seen.add(clue.uniqueID);
+            const before = liveClues.get(clue.uniqueID);
+            const state = !before
+              ? "added"
+              : clueFingerprint(before) !== clueFingerprint(clue)
+              ? "changed"
+              : "same";
+            renderClueChip(row, clue, mediaBase, state, thumbnails);
+          }
+
+          // Anything live that the proposal drops - the reviewer has to see
+          // what would DISAPPEAR, which is the half a plain preview hides.
+          for (const [id, clue] of liveClues) {
+            if (!seen.has(id)) renderClueChip(row, clue, mediaBase, "removed", thumbnails);
+          }
+
+          block.append(row);
+          target.append(block);
+        }
+
+        for (const [id, section] of liveSections) {
+          if (proposedIds.has(id)) continue;
+          const block = el("div", "proposal-section");
+          const heading = el("div", "proposal-section-name");
+          heading.append(el("span", null, section.name || "(unnamed section)"));
+          heading.append(el("span", "chip-badge removed", "section removed"));
+          block.append(heading);
+
+          const row = el("div", "clue-row");
+          for (const clue of section.clues || []) renderClueChip(row, clue, mediaBase, "removed", thumbnails);
+          block.append(row);
+          target.append(block);
+        }
+      }
+
+      // Rebuilding the list throws away any Review panel the admin has open,
+      // and this runs on a timer - so an admin reading a proposal had it close
+      // under them every few seconds. Rebuild only when the QUEUE itself has
+      // changed; otherwise leave the DOM (and their open panel) alone.
+      let queueSignature = null;
+
       async function renderPending() {
         const list = document.getElementById("pending-list");
         const result = await rawInvoke("list-pending");
+
+        const signature = result.success
+          ? result.changes.map((c) => `${c.id}:${c.requestedAt}`).join(",")
+          : "error";
+        if (signature === queueSignature && list.childElementCount) return;
+        queueSignature = signature;
+
         list.textContent = "";
 
         if (!result.success) {
@@ -1113,10 +1328,36 @@
           );
           item.append(grow);
 
+          // "1 section, 2 clues" says how big the change is, not what it is.
+          // An admin approving a clue board needs to see the clues - the text,
+          // and the actual picture for an image clue.
+          const review = el("button", null, "Review");
+          const panel = el("div", "pending-detail");
+          panel.hidden = true;
+          review.onclick = guard(async () => {
+            if (!panel.hidden) {
+              panel.hidden = true;
+              review.textContent = "Review";
+              return;
+            }
+            panel.textContent = "Loading...";
+            panel.hidden = false;
+            review.textContent = "Hide";
+
+            const full = await rawInvoke("get-pending", change.roomId, change.id);
+            panel.textContent = "";
+            if (!full.success) {
+              panel.append(el("div", "pending-empty", full.error));
+              return;
+            }
+            renderProposalDetail(panel, full);
+          });
+
           const approve = el("button", "primary", "Approve");
           approve.onclick = guard(async () => {
             const res = await invoke("approve-pending", change.roomId, change.id);
             setStatus(res.success ? "Change applied." : res.error, res.success ? "ok" : "error");
+            queueSignature = null;
             await refreshAdmin();
             await render();
           });
@@ -1134,11 +1375,13 @@
             if (!sure) return;
             const res = await invoke("reject-pending", change.roomId, change.id);
             setStatus(res.success ? "Change rejected." : res.error, res.success ? "ok" : "error");
+            queueSignature = null;
             await refreshAdmin();
           });
 
-          item.append(approve, reject);
+          item.append(review, approve, reject);
           list.append(item);
+          list.append(panel);
         }
       }
 

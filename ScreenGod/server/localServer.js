@@ -248,6 +248,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "restart-camera-service",
   "save-ha-links",
   "list-pending",
+  "get-pending",
   "approve-pending",
   "reject-pending",
 ]);
@@ -1056,6 +1057,67 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
       }
       changes.sort((a, b) => a.requestedAt - b.requestedAt);
       return { success: true, changes };
+    },
+
+    // The full proposal, WITH its payload, plus the board it would replace.
+    //
+    // list-pending deliberately returns only summaries - a clue board is a
+    // whole document and the list is polled - so this is the "show me what I
+    // am actually approving" call. The current board comes back alongside it
+    // so the reviewer can be shown what CHANGED rather than just what the
+    // proposal contains, which for a clue board is nearly always the same
+    // hundred lines with one line different.
+    "get-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const entry = pendingChanges.readEntry(target, id);
+      if (!entry) return { success: false, error: "That change is no longer waiting" };
+
+      const current = entry.kind === "clues" ? target.readClues() : null;
+
+      // Thumbnails, not the originals. A room's clue images are full-size
+      // photographs - one here is 11.8 MB at 6000px - and the review panel
+      // shows them at about 170px. Sending the originals made the panel take
+      // seconds to fill on a LAN and would be far worse for an admin reviewing
+      // over the tailnet on a phone. Resolved server-side, in one call, rather
+      // than one round trip per image.
+      const thumbnails = {};
+      if (entry.kind === "clues") {
+        const paths = new Set();
+        for (const board of [entry.payload, current]) {
+          if (!Array.isArray(board)) continue;
+          for (const section of board) {
+            for (const clue of section.clues || []) {
+              if (clue.type === "image" && clue.path) paths.add(clue.path);
+            }
+          }
+        }
+
+        for (const relativePath of paths) {
+          try {
+            const absolute = mediaUrlToAbsolute(relativePath, target);
+            if (!absolute) continue;
+            const thumb = await getOrCreateThumbnail(absolute, target);
+            thumbnails[relativePath] = absoluteToMediaUrl(thumb, target);
+          } catch (error) {
+            // A missing or unreadable image must not stop the whole review;
+            // the panel falls back to the original for that one clue.
+            console.warn(`[room:${target.id}] No thumbnail for ${relativePath}:`, error.message);
+          }
+        }
+      }
+
+      return {
+        success: true,
+        entry,
+        // Only meaningful for clue proposals; a deletion has nothing to diff.
+        current,
+        thumbnails,
+        // Images are stored relative to the room folder, so the reviewer needs
+        // the room to build a URL for them.
+        mediaBase: mediaUrl(target, ""),
+      };
     },
 
     "approve-pending": async (room, roomId, id) => {

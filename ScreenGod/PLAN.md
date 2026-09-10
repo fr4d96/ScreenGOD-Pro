@@ -616,3 +616,26 @@ Supporting changes: the console's "Apply now (admin)" checks `admin-status` firs
 **Notes:**
 - **The bug was in the seam between two correct mechanisms.** Elevation-as-a-session and proposals-as-a-record are each defensible; combined without thinking about the overlap, the first silently disabled the second. Worth remembering that "am I allowed to?" and "should this be recorded?" are different questions, and answering the first does not answer the second.
 - **It was invisible, which is what made it bad.** The operator saw a normal green save. Had the console shown "admin unlocked" anywhere, this would have been obvious rather than reported as a mystery a day later. The bar after a queued save is now the only feedback path for content changes, so there is no longer a silent variant.
+
+### 2026-09-10 (later) — showing an admin what they are approving
+
+Flo: *"I added a picture and i had to appriove it which is good. however i could not see the picture, it just said which room etc."*
+
+Fair. `Gold Heist: Clue board - 2 sections, 4 clues` describes the *size* of a change, not the change. Approving something you cannot see is a rubber stamp.
+
+**Done:**
+- [x] **A Review panel per proposal, showing the clues themselves** — text as text, image clues as pictures. New admin-only `get-pending` returns the full payload; `list-pending` still returns summaries only, because a clue board is a whole document and that list is polled.
+- [x] **It is a diff, not a preview.** `get-pending` returns the board the proposal would *replace* alongside it, and each clue is marked `added` / `changed` / `removed` against what is live. Clues the proposal drops are shown struck through — **what would disappear is the half a plain preview hides**, and it is the half worth reviewing. Sections get the same treatment, including whole sections added or removed.
+- [x] **Thumbnails, resolved server-side.** One of Flo's clue images is **11.8 MB at 6000px**, rendered into a ~170px box. `get-pending` runs each image through the existing `getOrCreateThumbnail` pipeline and returns a map of path → thumbnail URL, in the one call rather than a round trip per image; the original is used only as a fallback if thumbnailing fails. Measured: **11.8 MB → 1 KB and 4.1 MB → 19 KB.**
+- [x] **Badges carry a word, not just a colour** — an approver should not have to learn a colour code, and roughly one man in twelve cannot rely on red/green.
+
+**Verified in a real browser** against a seeded board and a realistic edit (one text clue reworded, one image added, one clue deleted, one whole section added): the panel showed `CHANGED`, the unchanged image, `ADDED` with its picture, `REMOVED` struck through, and `NEW SECTION` — with both images served as thumbnails. 23/23 tests pass; test data restored.
+
+**Notes:**
+- **The panel closed itself every few seconds.** `renderPending()` runs on the page's 1s tick (every fifth), and rebuilding the list threw away whatever the admin had open — so a panel could not be read. It now compares a signature of the queue (`id:requestedAt` per entry) and rebuilds only when the queue has actually changed. **A poll that redraws is a poll that interrupts**; anything with expandable state on this page needs the same treatment.
+
+### Credentials (2026-09-10)
+
+Flo set both secrets to memorable values for now: the operator passphrase and the admin password. They live only in `.env`, which is gitignored. Two things follow that are easy to be caught by:
+- **Changing `ACCESS_TOKEN` invalidates every existing session cookie**, because the cookie carries `sha256("screengod:" + token)`. Every already-signed-in device - the room PCs, the tablet, the remote console - has to authenticate once with the new passphrase. That is the mechanism working, not a fault.
+- These are chosen for memorability, on a server reachable over a tailnet. Worth revisiting before the venue goes live, particularly the operator passphrase, which is the one thing between the network and live control of the rooms.
