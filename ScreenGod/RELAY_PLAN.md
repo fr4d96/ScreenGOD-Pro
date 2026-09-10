@@ -82,39 +82,62 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
-### Channel map: confirmed rows
+### Channel map: Jackpot Room 3
 
-Filled in only from something observed, never from a name or a guess.
+Read off the vendor app's Output column, 2026-09-10, and configured into
+`data/rooms/jackpot/relay.json`. That file is gitignored - it is venue runtime
+state, like camera config - so this table is the version-controlled record.
 
-| Board | Ch | What it does | Vendor-app label | kind | Confirmed |
-|---|---:|---|---|---|---|
-| Jackpot Room 3 (192.168.178.48) | 1 | 4 Disks Door - **audible click, Fred heard it** | | **UNRESOLVED** | 2026-09-10 |
+| Ch | Vendor label | Configured as | kind | Number | Kind |
+|---:|---|---|---|---|---|
+| 1 | 4 Disks Door | `door.4-disks` | door | **CONFIRMED** | **CONFIRMED** |
+| 2 | Map/Kitchen | `door.map-kitchen` | door | inferred | **GUESSED** |
+| 3 | Star/Moon | `lock.star-moon` | lock | inferred | assumed |
+| 4 | 5 Switches | `lock.5-switches` | lock | inferred | assumed |
+| 5 | Mirror | `lock.mirror` | lock | inferred | assumed |
+| 6 | Safe Room Do... | `door.safe-room` | door | inferred | from the name |
+| 7 | Safe | `lock.safe` | lock | inferred | assumed |
+| 8 | Main Ent/Exi... | `door.main-entrance-exit` | door | inferred | from the name |
 
-**Channel 1 is the first end-to-end proof this system works**: a command from
-this repo, over the real transport, acknowledged by the board, and a relay that
-actually moved. Everything before it was inference.
+#### What is actually established, and what is not
 
-#### The kind of channel 1 is not yet decided, and it matters
+**Channel 1 is the only confirmed row, in both columns.** It was fired from
+this repo and Fred heard it click, and he has confirmed it is a door.
 
-It is called "4 Disks Door". At this venue that word has already meant two
-different things - Piano Door turned out to be a cabinet maglock, not a door -
-and Fred has confirmed some maglocks DO hold doors people walk through.
+**Every other channel number is inferred from list order.** The vendor app's
+Output column is a display order, not a guarantee. It is a well-supported
+inference rather than a pure guess - channel 1 sits first in the list and is
+confirmed - but one board being reordered by whoever set it up would break the
+whole table. A sweep confirms it; nothing else does.
 
-So this row cannot be configured until somebody says which it is:
+The consequence of a wrong number differs by kind, which is why the doors being
+gated matters: a wrong number on a door cannot fire at all, while a wrong
+number on a lock releases the wrong cabinet.
 
-  * **A prop or cabinet** - a puzzle door, a hatch, a panel nobody passes
-    through. Then `kind: "lock"` (it is held, like Piano Door) and no gate
-    applies.
-  * **A door a person walks through** - then `kind: "door"`, and it does not
-    get driven from ScreenGod until its row in the door register below is
-    complete and the power-cut drill has passed.
+**Two labels were truncated in the app** - "Safe Room Do" and "Main Ent/Exi" -
+and have been expanded to the obvious readings. Confirm them.
 
-**Worth stating plainly:** channel 1 has now been switched three times from
-this machine, before any register or drill exists. Fred chose the channel and
-called it safe, which is the right way round - but if it turns out to be an
-egress door, that is exactly the situation the gate was written to prevent
-happening by accident, and the gate should be closed around it before anything
-else drives it.
+#### The classifications, and how much to trust each
+
+  * **`door.4-disks`** - Fred confirmed it is a door.
+  * **`door.main-entrance-exit`** - almost certainly the venue's egress door,
+    and therefore the single most safety-relevant channel on this board. It is
+    gated, and it should be the first row filled in below.
+  * **`door.safe-room`** - named as a door; a safe ROOM is somewhere a person
+    stands, so treated as one.
+  * **`door.map-kitchen`** - **the least confident row here.** "Map/Kitchen"
+    reads like a doorway between two areas, but Piano Door on another board
+    turned out to be a cabinet, so the word proves nothing at this venue.
+    Classified as a door DELIBERATELY, because being wrong that way costs a
+    settings edit while being wrong the other way unlocks a door with no
+    sign-off. Change it to `lock` once somebody has looked at it.
+  * **`lock.*`** - Star/Moon, 5 Switches, Mirror and Safe are assumed to be
+    held maglocks on cabinets and props, matching every other channel seen at
+    this venue. If any of them is momentary, its control should be a Fire
+    button rather than a Lock/Release toggle - a settings edit, not a bug.
+
+**Nothing on channels 2-8 has been fired.** Only channel 1 was authorised, and
+only channel 1 has been switched.
 
 ### SOLVED. The protocol works, and the board acknowledges. 2026-09-10
 
