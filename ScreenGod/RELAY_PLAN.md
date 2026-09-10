@@ -82,6 +82,77 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### Protocol probe: there is no status read. 2026-09-10
+
+Authorised by Fred, no game running, probed against Jackpot Room 3. Conclusion
+first: **the board cannot be asked what state it is in.** openHAB's note - "Any
+status-read command exists? *expected: no*" - is correct.
+
+#### The frame format, now fully understood
+
+    55 aa | LEN(2) | PAYLOAD(LEN) | SUM        request
+    aa 55 | LEN(2) | PAYLOAD(LEN) | SUM        response
+
+`SUM` is the sum of the LEN bytes and the payload. That single rule reproduces
+every known frame exactly, which is what made a systematic probe possible - the
+old "checksum of bytes 2..6" reading was a special case of it for a 3-byte
+payload, and the response's "2..7" was the same rule for a 4-byte one.
+
+The switch payload is `[00] [STATE] [CHANNEL]`, so the byte that looked like
+part of a fixed preamble is a COMMAND CODE, and `00` is "switch".
+
+#### What the probe found
+
+| Sent | Response | Reading |
+|---|---|---|
+| single-byte payload, cmd 0x01-0x08 | silence | unknown commands are ignored |
+| empty payload | silence | same |
+| cmd 0x01-0x04, switch-shaped | `...ff 00` | `0xff` is an error marker |
+| state 0x00 | `...ff 00` | invalid state, same marker |
+| **state 0x03** | switch-shaped ack, ch1 went on -> off | **almost certainly TOGGLE** |
+| **state 0x04** | `00 84 00`, IDENTICAL for all 8 channels | accepted, ignores the channel, returns a constant. Not a read |
+| state 0xff | silence | |
+| channel 0x00 | `00 00 00` | a different error shape |
+
+Two things worth keeping:
+
+**"NO" is purely an authentication rejection.** Before the handshake the board
+answers NO to everything. After it, an unrecognised command draws SILENCE
+instead. So a NO means "you are not logged in", never "that command was
+malformed" - which is the opposite of how the code first read it.
+
+**State 0x03 looks like toggle.** Deliberately NOT adopted: this system always
+knows which state it wants, and "set to on" is unambiguous where "flip it" is
+only correct if your idea of the current state is right. Toggle is the command
+for a UI that has no memory. Ours has one.
+
+#### What this means for the refresh button
+
+It stays as it is - a read of ScreenGod's own record, which since the
+acknowledgement work carries what the BOARD said when each channel was last
+commanded. There is no better available.
+
+The closest thing to a genuine read is to RE-ASSERT: send each channel the
+state you believe it is in and read the acknowledgement. That does not tell you
+what the board was doing beforehand, but it does guarantee that afterwards the
+board and ScreenGod agree - which for a maglock is the thing that actually
+matters. The lock sweep already does exactly this.
+
+Only a sensor closes the remaining gap, and that is the same reed switch the
+door rules have been waiting on since the beginning.
+
+#### Side effect, and how it was cleared
+
+The state-0x03 probe toggled channel 1 - 4 Disks Door - from locked to
+released, out of band, so ScreenGod's memory disagreed with the board. Cleared
+immediately by re-asserting every channel to its resting state through the
+app's own path, so the audit records it and the memory matches. All eight
+confirmed locked afterwards.
+
+That is worth noting as a hazard of probing at all: a protocol experiment
+changes real hardware, and the record of what changed lives outside the system
+that is meant to know.
+
 ### Channel map: Jackpot Room 3
 
 Read off the vendor app's Output column, 2026-09-10, and configured into
