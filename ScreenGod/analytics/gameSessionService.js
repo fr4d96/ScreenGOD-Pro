@@ -236,7 +236,7 @@ function getStore() {
  *
  * @returns {{roomId: string, roomName: string}}
  */
-function getRoomIdentity() {
+function getRoomIdentity(explicitRoomId) {
   try {
     if (roomOverride) {
       const room = roomOverride() || {};
@@ -245,6 +245,19 @@ function getRoomIdentity() {
         roomName: String(room.roomName || PLACEHOLDER_ROOM_NAME),
       };
     }
+    // A named room, when the caller knows which one it is asking about - a
+    // control page is bound to ITS room, not to whichever room happens to be
+    // "active" on the server. Without this every tab reported the active
+    // room's name, so a second room's console showed the first room's title
+    // and stamped it on that room's auto team names.
+    const given = typeof explicitRoomId === "string" ? explicitRoomId.trim() : "";
+    if (given) {
+      const room = require("../server/roomRegistry.js").getRoom(given);
+      if (room) {
+        return { roomId: room.id, roomName: room.name || PLACEHOLDER_ROOM_NAME };
+      }
+    }
+
     const fileManager = require("../fileManager.js");
     return {
       roomId: fileManager.getRoomId(),
@@ -265,12 +278,22 @@ function getRoomIdentity() {
  * retroactively rewrites a past game's overtime.
  * @returns {number}
  */
-function getOfficialDurationSeconds() {
+function getOfficialDurationSeconds(explicitRoomId) {
   try {
     if (durationOverride) {
       const value = Number(durationOverride());
       if (Number.isFinite(value) && value > 0) return Math.round(value);
       return DEFAULT_OFFICIAL_DURATION_SECONDS;
+    }
+    // The named room's own length, when the caller knows which room it means.
+    const given = typeof explicitRoomId === "string" ? explicitRoomId.trim() : "";
+    if (given) {
+      const room = require("../server/roomRegistry.js").getRoom(given);
+      if (room) {
+        const value = Number(room.loadConfig().officialDurationSeconds);
+        if (Number.isFinite(value) && value > 0) return Math.round(value);
+        return DEFAULT_OFFICIAL_DURATION_SECONDS;
+      }
     }
     // Lazy require: fileManager -> path.js -> electron `app`.
     return require("../fileManager.js").getOfficialDurationSeconds();
@@ -303,8 +326,57 @@ function getOfficialDurationSeconds() {
  * @property {boolean} persisted the IN_PROGRESS record reached the journal.
  */
 
-/** @type {LiveSession|null} */
-let live = null;
+// ONE LIVE SESSION PER ROOM.
+//
+// This was a single module-level `live` until the multi-room merge, which was
+// correct while one console drove one room. The venue runs three rooms at once
+// off one server: with a single slot, a second room's Start superseded the
+// first room's game and recorded it ABORTED - destroying a game that was still
+// being played, in another room, by people who were still in it.
+//
+// Keyed by roomId. Every entry point takes an optional trailing roomId and
+// falls back to the ACTIVE room, so a caller that predates rooms (and the
+// tests) keeps working unchanged against a single default room.
+//
+// Read through getLive() at the point of use rather than snapshotted at
+// function entry: resumeSession() deliberately re-checks after its only await,
+// and a snapshot would hand it a stale answer.
+
+/** @type {Map<string, LiveSession>} */
+const liveByRoom = new Map();
+
+/** The room a call is about: explicit, else whichever room is active. */
+function resolveRoomId(explicit) {
+  const given = typeof explicit === "string" ? explicit.trim() : "";
+  if (given) return given;
+  try {
+    return getRoomIdentity().roomId;
+  } catch (error) {
+    return PLACEHOLDER_ROOM_ID;
+  }
+}
+
+/** @returns {LiveSession|null} */
+function getLive(roomId) {
+  return liveByRoom.get(roomId) || null;
+}
+
+function setLive(roomId, session) {
+  liveByRoom.set(roomId, session);
+}
+
+function clearLive(roomId) {
+  liveByRoom.delete(roomId);
+}
+
+function getPending(roomId) {
+  return pendingByRoom.get(roomId) || null;
+}
+
+function setPending(roomId, value) {
+  if (value) pendingByRoom.set(roomId, value);
+  else pendingByRoom.delete(roomId);
+}
 
 /**
  * Stage 5's SECOND phase slot.
@@ -320,9 +392,11 @@ let live = null;
  * `finalizeSession()` reads the journal, so it works just as well after a
  * restart, when this slot is empty.
  *
- * @type {{sessionId: string|null, record: object}|null}
+ * Keyed by roomId, for the same reason the live sessions are.
+ *
+ * @type {Map<string, {sessionId: string|null, record: object}>}
  */
-let pendingFinish = null;
+const pendingByRoom = new Map();
 
 function isoOrNull(epochMs) {
   return typeof epochMs === "number" ? new Date(epochMs).toISOString() : null;
@@ -435,27 +509,28 @@ function buildRecord(
  *   which is exactly the Stage 2 behaviour.
  * @returns {Promise<{session: object, duplicate: boolean, supersededSessionId: (string|null)}>}
  */
-async function startGame(details) {
+async function startGame(details, explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
   const startedAt = nowFn();
   // The room is read once, here, and carried on the live session. It feeds both
   // the record's room fields and the auto team name a blank Team Name becomes
   // ("03/09/2026 11:15 - Gold Heist"), so the two can never disagree.
-  const room = getRoomIdentity();
+  const room = getRoomIdentity(roomId);
   const normalized = gameDetails.normalize(details, {
     now: new Date(startedAt),
     roomName: room.roomName,
   });
   let superseded = null;
 
-  if (live) {
-    if (live.timerStartedAt === null) {
+  if (getLive(roomId)) {
+    if (getLive(roomId).timerStartedAt === null) {
       return {
         session: getActiveSession(),
         duplicate: true,
         supersededSessionId: null,
       };
     }
-    superseded = live.sessionId;
+    superseded = getLive(roomId).sessionId;
     await stopGame({
       result: "ABORTED",
       abortReason: gameResults.SUPERSEDED_ABORT_REASON,
@@ -481,18 +556,18 @@ async function startGame(details) {
     timerStartedAt: null,
     pauseSegments: [],
     displayAdjustmentSeconds: 0,
-    officialDurationSeconds: getOfficialDurationSeconds(),
+    officialDurationSeconds: getOfficialDurationSeconds(roomId),
     persisted: false,
   };
   // Assigned BEFORE the first await: a second Start in the same tick now sees
   // a live session and takes the duplicate branch above.
-  live = session;
+  setLive(roomId, session);
 
   // A new game has begun, so the previous one can no longer be un-stopped.
   // Only the in-memory resume handle is dropped: `pendingFinish.record` stays,
   // because the Finish dialog may still be on screen waiting for a RESULT for
   // that game, and that is still a perfectly valid thing to record.
-  if (pendingFinish) pendingFinish.session = null;
+  if (getPending(roomId)) getPending(roomId).session = null;
 
   let markIdReady;
   session.idReady = new Promise((resolve) => {
@@ -505,7 +580,7 @@ async function startGame(details) {
     // The session may have been superseded or stopped while the id was being
     // allocated; if so this one is no longer the live session and must not
     // write anything.
-    if (live !== session) {
+    if (getLive(roomId) !== session) {
       return {
         session: null,
         duplicate: false,
@@ -616,11 +691,12 @@ function asTrimmed(value) {
  *                    session?: object|null, record?: object,
  *                    code?: string, error?: string}>}
  */
-async function updateSessionDetails(details) {
+async function updateSessionDetails(details, explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
   const patch = buildDetailsPatch(details);
   const changed = Object.keys(patch);
 
-  const session = live;
+  const session = getLive(roomId);
   if (session) {
     // In memory FIRST, and synchronously. Whatever the journal does below, the
     // record endGame() eventually builds from this session carries the values.
@@ -660,7 +736,7 @@ async function updateSessionDetails(details) {
   // details still belong on it.
   const sessionId =
     asTrimmed(details && details.sessionId) ||
-    (pendingFinish && pendingFinish.sessionId) ||
+    (getPending(roomId) && getPending(roomId).sessionId) ||
     null;
   if (!sessionId) {
     return {
@@ -696,9 +772,9 @@ async function updateSessionDetails(details) {
 
   try {
     const updated = await store.updateSession(sessionId, patch);
-    if (pendingFinish && pendingFinish.sessionId === sessionId) {
-      pendingFinish.record = { ...pendingFinish.record, ...patch };
-      if (pendingFinish.session) Object.assign(pendingFinish.session, patch);
+    if (getPending(roomId) && getPending(roomId).sessionId === sessionId) {
+      getPending(roomId).record = { ...getPending(roomId).record, ...patch };
+      if (getPending(roomId).session) Object.assign(getPending(roomId).session, patch);
     }
     return { ok: true, changed, persisted: true, record: updated };
   } catch (error) {
@@ -735,13 +811,14 @@ async function updateSessionDetails(details) {
  * @param {object} payload the renderer's `hintDetails.describeSend()` output.
  * @returns {Promise<object|null>} the stored row, or null if nothing was recorded.
  */
-async function recordHintSent(payload) {
-  if (!live) return null; // No game running - silently not recorded.
+async function recordHintSent(payload, explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getLive(roomId)) return null; // No game running - silently not recorded.
 
   const details = hintDetails.normalize(payload);
   if (!details) return null; // Nothing recordable in the payload.
 
-  const session = live;
+  const session = getLive(roomId);
   const at = nowFn();
   const elapsedSeconds = currentElapsedSeconds(session, at);
 
@@ -809,19 +886,20 @@ function currentElapsedSeconds(session, at) {
  * state.
  * @returns {"started"|"resumed"|"ignored"}
  */
-function notifyTimerRunning() {
-  if (!live) return "ignored";
+function notifyTimerRunning(explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getLive(roomId)) return "ignored";
   const at = nowFn();
 
-  if (live.timerStartedAt === null) {
-    live.timerStartedAt = at;
+  if (getLive(roomId).timerStartedAt === null) {
+    getLive(roomId).timerStartedAt = at;
     // Persist the moment the official clock started, so an orphaned session
     // (crash, power cut) still carries it for Stage 5 to finalize against.
-    persistPatch(live, { timerStartedAt: isoOrNull(at) });
+    persistPatch(getLive(roomId), { timerStartedAt: isoOrNull(at) });
     return "started";
   }
 
-  const open = openPause(live);
+  const open = openPause(getLive(roomId));
   if (open) {
     open.resumedAt = at;
     return "resumed";
@@ -838,11 +916,12 @@ function notifyTimerRunning() {
  * also reached from `resetTimer()`, and a paused clock cannot pause again.
  * @returns {"paused"|"ignored"}
  */
-function notifyTimerPaused() {
-  if (!live) return "ignored";
-  if (live.timerStartedAt === null) return "ignored";
-  if (openPause(live)) return "ignored";
-  live.pauseSegments.push({ pausedAt: nowFn(), resumedAt: null });
+function notifyTimerPaused(explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getLive(roomId)) return "ignored";
+  if (getLive(roomId).timerStartedAt === null) return "ignored";
+  if (openPause(getLive(roomId))) return "ignored";
+  getLive(roomId).pauseSegments.push({ pausedAt: nowFn(), resumedAt: null });
   return "paused";
 }
 
@@ -853,12 +932,13 @@ function notifyTimerPaused() {
  * @param {number} deltaSeconds normally ±60.
  * @returns {number|null} the running total, or null when there is no session.
  */
-function notifyTimerAdjusted(deltaSeconds) {
-  if (!live) return null;
+function notifyTimerAdjusted(deltaSeconds, explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getLive(roomId)) return null;
   const delta = Number(deltaSeconds);
-  if (!Number.isFinite(delta) || delta === 0) return live.displayAdjustmentSeconds;
-  live.displayAdjustmentSeconds += Math.round(delta);
-  return live.displayAdjustmentSeconds;
+  if (!Number.isFinite(delta) || delta === 0) return getLive(roomId).displayAdjustmentSeconds;
+  getLive(roomId).displayAdjustmentSeconds += Math.round(delta);
+  return getLive(roomId).displayAdjustmentSeconds;
 }
 
 /**
@@ -880,10 +960,11 @@ function notifyTimerAdjusted(deltaSeconds) {
  * @returns {Promise<object|null>} the stored record, or null if nothing was live.
  */
 async function stopGame(options = {}) {
-  if (!live) return null;
+  const roomId = resolveRoomId(options.roomId);
+  if (!getLive(roomId)) return null;
 
-  const session = live;
-  live = null; // synchronous: see the note above.
+  const session = getLive(roomId);
+  clearLive(roomId); // synchronous: see the note above.
 
   const endedAt = typeof options.endedAt === "number" ? options.endedAt : nowFn();
   const record = buildRecord(session, {
@@ -953,10 +1034,11 @@ async function stopGame(options = {}) {
  * @returns {Promise<object|null>} the frozen record, or null if nothing was live.
  */
 async function endGame(options = {}) {
-  if (!live) return null;
+  const roomId = resolveRoomId(options.roomId);
+  if (!getLive(roomId)) return null;
 
-  const session = live;
-  live = null; // synchronous, before any await — same guard as stopGame().
+  const session = getLive(roomId);
+  clearLive(roomId); // synchronous, before any await — same guard as stopGame().
 
   const endedAt = typeof options.endedAt === "number" ? options.endedAt : nowFn();
   const record = buildRecord(session, {
@@ -974,12 +1056,12 @@ async function endGame(options = {}) {
   // array they were derived from. Keeping the object itself is what makes
   // resumeSession() exact instead of approximate. They are private to this
   // module - getPendingFinish() below hands out only the record.
-  pendingFinish = {
+  setPending(roomId, {
     sessionId: record.sessionId,
     record,
     session,
     stoppedAt: endedAt,
-  };
+  });
 
   try {
     const store = getStore();
@@ -990,12 +1072,12 @@ async function endGame(options = {}) {
         new Date(session.sessionCreatedAt)
       );
       record.sessionId = session.sessionId;
-      pendingFinish.sessionId = session.sessionId;
+      getPending(roomId).sessionId = session.sessionId;
     }
     const stored = session.persisted
       ? await store.updateSession(session.sessionId, record)
       : await store.appendSession(record);
-    pendingFinish.record = stored;
+    getPending(roomId).record = stored;
     return stored;
   } catch (error) {
     logger.error?.("[session] Failed to freeze the session record:", error);
@@ -1014,9 +1096,10 @@ async function endGame(options = {}) {
  *
  * @returns {object|null}
  */
-function getPendingFinish() {
-  if (!pendingFinish) return null;
-  return { ...pendingFinish.record, resumable: Boolean(pendingFinish.session) };
+function getPendingFinish(explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getPending(roomId)) return null;
+  return { ...getPending(roomId).record, resumable: Boolean(getPending(roomId).session) };
 }
 
 /**
@@ -1047,17 +1130,18 @@ function getPendingFinish() {
  *                    error?: string, record?: object}>}
  */
 async function resumeSession(input = {}) {
+  const roomId = resolveRoomId(input.roomId);
   const requestedId = asTrimmed(input && input.sessionId) || null;
 
-  if (live) {
+  if (getLive(roomId)) {
     // The SAME game is already running - a second control client got there
     // first, or the GM double-clicked. Idempotent rather than an error: the
     // state the caller asked for is the state that holds.
-    if (!requestedId || live.sessionId === requestedId) {
+    if (!requestedId || getLive(roomId).sessionId === requestedId) {
       return {
         ok: true,
         alreadyRunning: true,
-        sessionId: live.sessionId,
+        sessionId: getLive(roomId).sessionId,
         stoppedSeconds: 0,
         session: getActiveSession(),
       };
@@ -1069,12 +1153,12 @@ async function resumeSession(input = {}) {
       code: "NOT_RESUMABLE",
       error:
         `${requestedId} cannot be resumed - a different game ` +
-        `(${live.sessionId || "not yet recorded"}) is running now.`,
+        `(${getLive(roomId).sessionId || "not yet recorded"}) is running now.`,
     };
   }
 
   const sessionId =
-    requestedId || (pendingFinish && pendingFinish.sessionId) || null;
+    requestedId || (getPending(roomId) && getPending(roomId).sessionId) || null;
   if (!sessionId) {
     return {
       ok: false,
@@ -1106,7 +1190,7 @@ async function resumeSession(input = {}) {
     };
   }
 
-  const target = pendingFinish;
+  const target = getPending(roomId);
   if (!target || target.sessionId !== sessionId || !target.session) {
     return {
       ok: false,
@@ -1119,16 +1203,16 @@ async function resumeSession(input = {}) {
 
   // The journal read above is the only await before the live session is
   // restored, so re-check what it could have raced with.
-  if (live) {
+  if (getLive(roomId)) {
     return {
       ok: true,
       alreadyRunning: true,
-      sessionId: live.sessionId,
+      sessionId: getLive(roomId).sessionId,
       stoppedSeconds: 0,
       session: getActiveSession(),
     };
   }
-  if (pendingFinish !== target) {
+  if (getPending(roomId) !== target) {
     return {
       ok: false,
       code: "NOT_RESUMABLE",
@@ -1167,8 +1251,8 @@ async function resumeSession(input = {}) {
 
   // Part 1. Synchronous, before the next await - the same rule startGame() and
   // endGame() follow, and what makes the re-checks above sufficient.
-  live = session;
-  pendingFinish = null;
+  setLive(roomId, session);
+  setPending(roomId, null);
 
   // Always the real interval, whether or not it became pause time -
   // `countedAsPause` says which, so a caller reporting it cannot imply the
@@ -1224,6 +1308,7 @@ async function resumeSession(input = {}) {
  *                    code?: string, alreadyFinalized?: boolean}>}
  */
 async function finalizeSession(input = {}) {
+  const roomId = resolveRoomId(input.roomId);
   const verdict = gameResults.validate(input);
   if (!verdict.ok) {
     return { ok: false, error: verdict.errors.join(" "), code: "INVALID" };
@@ -1231,7 +1316,7 @@ async function finalizeSession(input = {}) {
 
   const sessionId =
     (typeof input.sessionId === "string" && input.sessionId.trim()) ||
-    (pendingFinish && pendingFinish.sessionId) ||
+    (getPending(roomId) && getPending(roomId).sessionId) ||
     null;
   if (!sessionId) {
     return { ok: false, error: "There is no game waiting to be finished.", code: "NO_SESSION" };
@@ -1239,7 +1324,7 @@ async function finalizeSession(input = {}) {
 
   // A game that is still being played cannot be finished from here — Stop has
   // to happen first, because Stop is what freezes the clock.
-  if (live && live.sessionId === sessionId) {
+  if (getLive(roomId) && getLive(roomId).sessionId === sessionId) {
     return {
       ok: false,
       error: "That game is still running. Press Stop first.",
@@ -1306,8 +1391,8 @@ async function finalizeSession(input = {}) {
 
   try {
     const updated = await store.updateSession(sessionId, patch);
-    if (pendingFinish && pendingFinish.sessionId === sessionId) {
-      pendingFinish = null;
+    if (getPending(roomId) && getPending(roomId).sessionId === sessionId) {
+      setPending(roomId, null);
     }
     return { ok: true, record: updated };
   } catch (error) {
@@ -1344,14 +1429,26 @@ async function listOrphanSessions() {
     };
   }
 
-  const liveId = live ? live.sessionId : null;
+  // Deliberately ACROSS EVERY ROOM, unlike every other function here. An
+  // orphan scan runs at startup and asks "which recorded games were never
+  // finished" - a question about the journal, which is shared. Scoping it to
+  // one room would offer room 2's abandoned game to room 1's operator, and
+  // hide it from everyone once the active room changed.
+  //
+  // A game running right now in ANY room, or one whose Finish dialog is open
+  // in any room, is not an orphan.
+  const liveIds = new Set();
+  for (const session of liveByRoom.values()) {
+    if (session && session.sessionId) liveIds.add(session.sessionId);
+  }
+  for (const pending of pendingByRoom.values()) {
+    if (pending && pending.sessionId) liveIds.add(pending.sessionId);
+  }
+
   const out = [];
   for (const session of sessions) {
     if (!session || session.result !== "IN_PROGRESS") continue;
-    // A game running right now, or one whose Finish dialog is open in this
-    // same session, is not an orphan.
-    if (liveId && session.sessionId === liveId) continue;
-    if (pendingFinish && session.sessionId === pendingFinish.sessionId) continue;
+    if (liveIds.has(session.sessionId)) continue;
 
     let hintCount = session.hintCount || 0;
     try {
@@ -1383,40 +1480,41 @@ async function listOrphanSessions() {
  * control client that needs to know a game is already running.
  * @returns {object|null}
  */
-function getActiveSession() {
-  if (!live) return null;
+function getActiveSession(explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  if (!getLive(roomId)) return null;
   const at = nowFn();
   const clock = computeClock({
-    timerStartedAt: live.timerStartedAt,
-    endedAt: live.timerStartedAt === null ? null : at,
-    pauseSegments: live.pauseSegments,
-    displayAdjustmentSeconds: live.displayAdjustmentSeconds,
-    officialDurationSeconds: live.officialDurationSeconds,
+    timerStartedAt: getLive(roomId).timerStartedAt,
+    endedAt: getLive(roomId).timerStartedAt === null ? null : at,
+    pauseSegments: getLive(roomId).pauseSegments,
+    displayAdjustmentSeconds: getLive(roomId).displayAdjustmentSeconds,
+    officialDurationSeconds: getLive(roomId).officialDurationSeconds,
   });
 
   return {
-    sessionId: live.sessionId,
-    teamName: live.teamName,
-    teamSize: live.teamSize,
-    staffId: live.staffId,
-    staffName: live.staffName,
-    sessionCreatedAt: isoOrNull(live.sessionCreatedAt),
-    timerStartedAt: isoOrNull(live.timerStartedAt),
-    running: live.timerStartedAt !== null && !openPause(live),
-    paused: Boolean(openPause(live)),
-    officialDurationSeconds: live.officialDurationSeconds,
+    sessionId: getLive(roomId).sessionId,
+    teamName: getLive(roomId).teamName,
+    teamSize: getLive(roomId).teamSize,
+    staffId: getLive(roomId).staffId,
+    staffName: getLive(roomId).staffName,
+    sessionCreatedAt: isoOrNull(getLive(roomId).sessionCreatedAt),
+    timerStartedAt: isoOrNull(getLive(roomId).timerStartedAt),
+    running: getLive(roomId).timerStartedAt !== null && !openPause(getLive(roomId)),
+    paused: Boolean(openPause(getLive(roomId))),
+    officialDurationSeconds: getLive(roomId).officialDurationSeconds,
     elapsedSeconds: clock.completionSeconds,
     pauseSeconds: clock.pauseSeconds,
-    displayAdjustmentSeconds: live.displayAdjustmentSeconds,
-    hintCount: live.hintCount,
-    persisted: live.persisted,
+    displayAdjustmentSeconds: getLive(roomId).displayAdjustmentSeconds,
+    hintCount: getLive(roomId).hintCount,
+    persisted: getLive(roomId).persisted,
   };
 }
 
 /** Test/shutdown hook: drop the live session without writing anything. */
 function resetForTests() {
-  live = null;
-  pendingFinish = null;
+  liveByRoom.clear();
+  pendingByRoom.clear();
 }
 
 function openPause(session) {

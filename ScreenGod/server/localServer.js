@@ -710,11 +710,16 @@ function broadcastPendingCount(room) {
 // still keeps ONE live session for the whole process. With three rooms played
 // at once, a second room's Start would supersede the first room's game. Room-
 // scoping it is follow-up work, not conflict resolution.
-function roomAgnostic(map) {
+function adaptSessionInvokes(map) {
   return Object.fromEntries(
     Object.entries(map).map(([channel, fn]) => [
       channel,
-      (_room, ...args) => fn(...args),
+      sessionHandlers.roomScopedInvokes.has(channel)
+        ? // About ONE room: hand the handler that room's id.
+          (room, ...args) => fn(room.id, ...args)
+        : // Cross-room (staff, analytics, workbook, orphans): the id would be
+          // meaningless, so it is dropped rather than passed and ignored.
+          (_room, ...args) => fn(...args),
     ])
   );
 }
@@ -726,7 +731,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
   return {
     // The leaderboard's session, staff, analytics and workbook channels,
     // spread rather than reimplemented so there is one definition of each.
-    ...roomAgnostic(sessionHandlers.invokeHandlers),
+    ...adaptSessionInvokes(sessionHandlers.invokeHandlers),
 
     "get-clues": async (room) => room.readClues(),
 

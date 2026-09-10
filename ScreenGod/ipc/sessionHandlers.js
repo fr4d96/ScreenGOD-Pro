@@ -95,9 +95,10 @@ const eventHandlers = {
   // optional - the service normalizes whatever arrives (control_section/
   // gameDetails.js) and falls back to the Stage 2 placeholders when a caller
   // sends nothing, so no client is broken by the addition.
-  "game-started": (data) => {
+  "game-started": (data, ctx) => {
+    const roomId = ctx && ctx.room && ctx.room.id;
     gameSessionService
-      .startGame(data)
+      .startGame(data, roomId)
       .then((outcome) => {
         if (outcome.duplicate) {
           console.log("[session] Duplicate Start ignored - a game is already set up.");
@@ -124,9 +125,9 @@ const eventHandlers = {
   // official pause time (see gameSessionService's note 3). The dialog then
   // fetches the frozen numbers with `get-pending-finish`, which is ordered
   // behind this event on both transports.
-  "game-stopped": () => {
+  "game-stopped": (_d, ctx) => {
     gameSessionService
-      .endGame()
+      .endGame({ roomId: ctx?.room?.id })
       .then((record) => {
         if (!record) return; // No live session - a stray or duplicate Stop.
         console.log(
@@ -143,13 +144,13 @@ const eventHandlers = {
   // renderer cannot reliably tell a first start from a resume (a second control
   // client may have pressed the button), so the service decides from its own
   // state and the channel name is only a hint about the sender's belief.
-  "timer-started": () => gameSessionService.notifyTimerRunning(),
-  "timer-resumed": () => gameSessionService.notifyTimerRunning(),
+  "timer-started": (_d, ctx) => gameSessionService.notifyTimerRunning(ctx?.room?.id),
+  "timer-resumed": (_d, ctx) => gameSessionService.notifyTimerRunning(ctx?.room?.id),
 
-  "timer-paused": () => gameSessionService.notifyTimerPaused(),
+  "timer-paused": (_d, ctx) => gameSessionService.notifyTimerPaused(ctx?.room?.id),
 
-  "timer-adjusted": (data) =>
-    gameSessionService.notifyTimerAdjusted(data && data.deltaSeconds),
+  "timer-adjusted": (data, ctx) =>
+    gameSessionService.notifyTimerAdjusted(data && data.deltaSeconds, ctx?.room?.id),
 
   // Stage 4: a hint reached the player screen. The renderer sends only the
   // clue identity snapshot it alone can build (clue text / image filename,
@@ -158,9 +159,9 @@ const eventHandlers = {
   //
   // A hint with no live session is NOT an error - the GM may push a clue to
   // the display outside a game - so this logs nothing in that case.
-  "hint-sent": (data) => {
+  "hint-sent": (data, ctx) => {
     gameSessionService
-      .recordHintSent(data)
+      .recordHintSent(data, ctx?.room?.id)
       .then((record) => {
         if (!record) return;
         console.log(
@@ -176,12 +177,12 @@ const eventHandlers = {
 const invokeHandlers = {
   // The renderer has no filesystem access, so the official game length - which
   // replaces the five hardcoded 3600s - has to come from here.
-  "get-official-duration-seconds": async () =>
-    gameSessionService.getOfficialDurationSeconds(),
+  "get-official-duration-seconds": async (roomId) =>
+    gameSessionService.getOfficialDurationSeconds(roomId),
 
   // The room this console is running. Feeds the Room column and the auto team
   // name a blank Team Name becomes ("03/09/2026 11:15 - Gold Heist").
-  "get-room-identity": async () => gameSessionService.getRoomIdentity(),
+  "get-room-identity": async (roomId) => gameSessionService.getRoomIdentity(roomId),
 
   // Diagnostics, how a second control client discovers that a game is already
   // under way, and what drives the Start button's disabled state. Read-only.
@@ -190,7 +191,7 @@ const invokeHandlers = {
   // renderer sets when it presses Start: a control page opened or reloaded
   // mid-game has no such flag, and a second control client's flag would be its
   // own. One source of truth, in the process that owns the session.
-  "get-active-session": async () => gameSessionService.getActiveSession(),
+  "get-active-session": async (roomId) => gameSessionService.getActiveSession(roomId),
 
   /**
    * The Start Game dialog was filled in AFTER the game started.
@@ -205,8 +206,8 @@ const invokeHandlers = {
    * why the journal write is a minimal patch (`hintCount` is on the same
    * record and hints can be sent while this dialog is open).
    */
-  "update-session-details": async (payload) =>
-    gameSessionService.updateSessionDetails(payload),
+  "update-session-details": async (roomId, payload) =>
+    gameSessionService.updateSessionDetails(payload, roomId),
 
   /**
    * Resume Session: Stop was pressed by accident.
@@ -217,8 +218,8 @@ const invokeHandlers = {
    * has already been finalized, or one whose live state no longer exists (a
    * restart, or a new game since).
    */
-  "resume-session": async (payload) => {
-    const outcome = await gameSessionService.resumeSession(payload);
+  "resume-session": async (roomId, payload) => {
+    const outcome = await gameSessionService.resumeSession({ ...payload, roomId });
     if (outcome && outcome.ok && !outcome.alreadyRunning) {
       console.log(
         `[session] Resumed ${outcome.sessionId}: the ${outcome.stoppedSeconds}s ` +
@@ -244,7 +245,7 @@ const invokeHandlers = {
    * the completion time, overtime and hint count as read-only context. Null
    * when no game is waiting for a result.
    */
-  "get-pending-finish": async () => gameSessionService.getPendingFinish(),
+  "get-pending-finish": async (roomId) => gameSessionService.getPendingFinish(roomId),
 
   /**
    * The GM chose a result. Writes result / notes / abort reason / eligibility
@@ -273,8 +274,8 @@ const invokeHandlers = {
   //
   // A failed finalize skips the export entirely: there is nothing new to
   // export, and a second failure message would only obscure the first.
-  "finalize-session": async (payload) => {
-    const outcome = await gameSessionService.finalizeSession(payload);
+  "finalize-session": async (roomId, payload) => {
+    const outcome = await gameSessionService.finalizeSession({ ...payload, roomId });
     if (!outcome || !outcome.ok) return outcome;
     return { ...outcome, export: await runWorkbookExport("finalize") };
   },
@@ -390,7 +391,27 @@ function register(ipcMain) {
   }
 }
 
+// Which invoke channels are ABOUT ONE ROOM, and therefore take its id as
+// their first argument. Everything not listed is deliberately cross-room:
+// staff, the analytics report, the workbook, the orphan scan and the duration
+// all read the shared journal or the active room, and prepending an id to them
+// would be meaningless at best.
+//
+// server/localServer.js reads this to decide which adapter to wrap each
+// handler in, so the split lives beside the handlers rather than being
+// duplicated in the router.
+const roomScopedInvokes = new Set([
+  "get-room-identity",
+  "get-official-duration-seconds",
+  "get-active-session",
+  "get-pending-finish",
+  "update-session-details",
+  "resume-session",
+  "finalize-session",
+]);
+
 module.exports = {
+  roomScopedInvokes,
   register,
   eventHandlers,
   invokeHandlers,
