@@ -744,9 +744,28 @@ control PC, Electron window and browser tab that loads afterwards finds nothing
 unknown left and sends nothing. Without it, four clients loading would mean
 four rounds of relay commands to the same board.
 
-If that restart-mid-game behaviour ever bites, the fix is not to remove the
-sweep but to give the service a durable memory of what it commanded - at which
-point "unknown" stops meaning "we restarted" and starts meaning what it says.
+**That restart-mid-game behaviour is fixed.** The service now rebuilds its
+commanded memory from the audit log on first use for a room, so "unknown" means
+what it says rather than "we restarted".
+
+There is no second file to keep in step: the audit is already a durable,
+append-only record of every command and how it turned out, so replaying it IS
+the memory. Newest entry per channel wins; the board's own reported state beats
+what we asked for; and a failed or unresolved entry lands as unknown rather
+than being skipped, because skipping would leave an older and more confident
+entry standing.
+
+Proved end to end against the real board: Safe was released, ScreenGod was
+restarted, and on load the strip showed Safe still released with everything
+else locked - and the sweep sent **zero** commands, where before the fix it
+would have sent eight and re-locked the Safe.
+
+**What it still cannot survive, and no version of this could:** the board
+losing power while ScreenGod is down. Maglocks hold only while energised, so a
+blip drops them, and this memory would then report "locked" for a cabinet
+sitting open. The board has no uptime to read and no sensor to contradict us.
+The honest summary is that this remembers what WE did, not what happened - and
+the only thing that would close that gap is a reed switch.
 
 ### R7 - Game logic and automation
 

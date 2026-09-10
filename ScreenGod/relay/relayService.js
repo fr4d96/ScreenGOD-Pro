@@ -47,6 +47,11 @@ const CONNECT_TIMEOUT_MS = 2000;
 
 const AUDIT_FILENAME = "relay-audit.jsonl";
 
+// How far back to replay the audit when rebuilding a room's commanded memory.
+// One game's worth of commands is a handful of lines per channel, so this is
+// generous by a wide margin and still one small file read.
+const HYDRATE_LIMIT = 500;
+
 const MAX_MESSAGE_LENGTH = 300;
 
 // Nothing here assembles a credentialed URL, so there is far less to scrub than
@@ -104,10 +109,20 @@ class RelayService {
     this.drivers = new Map();
     // roomId -> Map(channelId -> { state, at, error? })
     //
-    // A MEMORY OF WHAT WAS SENT. Never a reading - the protocol is write-only
-    // and the board reports nothing. It is in memory only, so after a restart
-    // every channel is honestly unknown rather than confidently wrong.
+    // A MEMORY OF WHAT WAS SENT, and of what the board said back. Never a
+    // sensor reading: the board acknowledges a command and reports the state it
+    // believes a channel is in, but nothing in this system can see a relay
+    // move or a door open.
+    //
+    // Rebuilt from the audit log on first use for a room, so it survives a
+    // restart - see #commandedFor(). Before that it lived only in memory, which
+    // meant every restart made every channel unknown, and the lock sweep then
+    // re-locked cabinets a team had already opened.
     this.commanded = new Map();
+
+    // roomIds whose memory has been rebuilt from disk. Rebuilding is a file
+    // read, so it happens once per room per process, not per call.
+    this.hydrated = new Set();
   }
 
   // ---- per-room objects ---------------------------------------------------
@@ -212,14 +227,14 @@ class RelayService {
     const at = this.now().toISOString();
     try {
       await run(driver);
-      this.#remember(room.id, channelId, { state: endState, at });
+      this.#remember(room, channelId, { state: endState, at });
       return { ok: true, channel: channelId, state: endState, at };
     } catch (error) {
       // A failed send tells us nothing about what the board did with whatever
       // bytes arrived, so the remembered state becomes unknown rather than
       // staying confidently stale.
       const message = safeMessage(error, "The relay command failed.");
-      this.#remember(room.id, channelId, { state: "unknown", at, error: message });
+      this.#remember(room, channelId, { state: "unknown", at, error: message });
       return { ok: false, error: message };
     }
   }
@@ -242,7 +257,7 @@ class RelayService {
   async applyRestingStates(room, context = {}, { onlyUnknown = true } = {}) {
     const store = this.storeFor(room);
     const wanted = store.restingStates();
-    const commanded = this.commanded.get(room.id) || new Map();
+    const commanded = this.#commandedFor(room);
     const results = [];
 
     for (const [channelId, state] of Object.entries(wanted)) {
@@ -290,7 +305,7 @@ class RelayService {
   getStatus(room) {
     const store = this.storeFor(room);
     const board = store.getBoard();
-    const commanded = this.commanded.get(room.id) || new Map();
+    const commanded = this.#commandedFor(room);
 
     return {
       roomId: room.id,
@@ -370,17 +385,57 @@ class RelayService {
     for (const roomId of roomIds) await this.invalidate(roomId);
     this.stores.clear();
     this.commanded.clear();
+    this.hydrated.clear();
   }
 
   // ---- internals ----------------------------------------------------------
 
-  #remember(roomId, channelId, entry) {
-    let forRoom = this.commanded.get(roomId);
-    if (!forRoom) {
-      forRoom = new Map();
-      this.commanded.set(roomId, forRoom);
+  // This room's commanded memory, rebuilt from the audit log the first time it
+  // is asked for.
+  //
+  // The audit is already a durable, append-only record of every command and how
+  // it turned out, so there is no second file to keep in step with it - the
+  // log IS the record, and replaying it is how the memory comes back.
+  //
+  // WHAT THIS DOES NOT SURVIVE, and cannot: the board losing power while
+  // ScreenGod was down. Maglocks hold only while energised, so a blip drops
+  // them, and this memory would then report "locked" for a cabinet that is
+  // sitting open. There is no way to detect that - the board has no uptime we
+  // can read and no sensor to contradict us. The honest summary is that this
+  // remembers what WE did, not what happened.
+  #commandedFor(room) {
+    const existing = this.commanded.get(room.id);
+    if (existing && this.hydrated.has(room.id)) return existing;
+
+    const forRoom = existing || new Map();
+    this.commanded.set(room.id, forRoom);
+    this.hydrated.add(room.id);
+
+    // Oldest first, so later commands overwrite earlier ones.
+    for (const entry of this.readAudit(room, HYDRATE_LIMIT).reverse()) {
+      const channelId = entry && entry.semanticChannel;
+      if (!channelId) continue;
+
+      // An intent with no resolution says only that we stopped before finding
+      // out, and a failure says the bytes never left. Neither is evidence of a
+      // state, so both land as unknown rather than being skipped - skipping
+      // would leave an older, more confident entry standing.
+      if (entry.outcome === "pending" || entry.outcome === "failed") {
+        forRoom.set(channelId, { state: "unknown", at: entry.at, error: entry.error });
+        continue;
+      }
+
+      // boardState is what the board said; entry.state is what we asked for.
+      // Prefer the board's word where we have it.
+      const state = entry.boardState || entry.state;
+      if (state === "on" || state === "off") forRoom.set(channelId, { state, at: entry.at });
     }
-    forRoom.set(channelId, entry);
+
+    return forRoom;
+  }
+
+  #remember(room, channelId, entry) {
+    this.#commandedFor(room).set(channelId, entry);
   }
 
   // One JSON line per command, in the room's own folder beside history.txt,

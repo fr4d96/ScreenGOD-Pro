@@ -401,6 +401,105 @@ test("applying resting states", async (t) => {
   });
 });
 
+test("commanded state survives a restart", async (t) => {
+  // A second service over the same room folder is what a restart looks like:
+  // fresh process, empty memory, same audit log on disk.
+  function restart(ctx) {
+    return new RelayService({
+      userDataPath: ctx.dir,
+      safeStorage: fakeSafeStorage(),
+      createTransport: () => createRecordingTransport(),
+      probe: async () => ({ ok: true, ms: 1 }),
+    });
+  }
+
+  await t.test("a released cabinet is still released after a restart", async () => {
+    const ctx = makeContext();
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "off", {});
+
+    const after = restart(ctx);
+    const channel = after.getStatus(ctx.room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "off", "not unknown");
+  });
+
+  // The actual fix. Before this, a restart made everything unknown and the
+  // lock sweep then re-locked a cabinet the team had already opened.
+  await t.test("the lock sweep no longer re-locks what a team opened", async () => {
+    const ctx = makeContext();
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "off", {});
+
+    const after = restart(ctx);
+    const applied = await after.applyRestingStates(ctx.room, {});
+    const piano = applied.find((e) => e.channel === "lock.piano-door");
+    assert.match(piano.skipped, /already commanded/, "left alone across the restart");
+  });
+
+  await t.test("the board's own word wins over what we asked for", async () => {
+    const ctx = makeContext();
+    // A transport that acknowledges the OPPOSITE of the request. Contrived,
+    // but it proves which of the two is recorded.
+    ctx.service.createTransport = () => ({
+      async send() {
+        return { channel: 3, state: "off" };
+      },
+      async close() {},
+    });
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "on", {});
+
+    const after = restart(ctx);
+    const channel = after.getStatus(ctx.room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "off", "the board said off, so off is remembered");
+  });
+
+  await t.test("a failed command is remembered as unknown, not as its last success", async () => {
+    const ctx = makeContext();
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "on", {});
+    ctx.service.drivers.get(ctx.room.id).transport.send = async () => {
+      throw new Error("EHOSTUNREACH");
+    };
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "off", {});
+
+    const after = restart(ctx);
+    const channel = after.getStatus(ctx.room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "unknown");
+  });
+
+  await t.test("an unresolved intent is unknown too, not silently skipped", async () => {
+    const ctx = makeContext();
+    await ctx.service.setOutput(ctx.room, "lock.piano-door", "on", {});
+    // A crash between the intent and the outcome leaves a bare pending line.
+    fs.appendFileSync(
+      path.join(ctx.room.folderPath, AUDIT_FILENAME),
+      `${JSON.stringify({ id: "crash", outcome: "pending", semanticChannel: "lock.piano-door", state: "off", at: new Date().toISOString() })}\n`,
+    );
+
+    const after = restart(ctx);
+    const channel = after.getStatus(ctx.room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "unknown", "an older confident entry must not stand");
+  });
+
+  await t.test("a room with no audit yet starts honestly unknown", () => {
+    const ctx = makeContext();
+    const channel = ctx.service.getStatus(ctx.room).channels.find((c) => c.id === "lock.piano-door");
+    assert.equal(channel.commandedState, "unknown");
+  });
+
+  await t.test("the audit is read once per room, not once per call", () => {
+    const ctx = makeContext();
+    const after = restart(ctx);
+    let reads = 0;
+    const real = after.readAudit.bind(after);
+    after.readAudit = (...args) => {
+      reads += 1;
+      return real(...args);
+    };
+    after.getStatus(ctx.room);
+    after.getStatus(ctx.room);
+    after.getStatus(ctx.room);
+    assert.equal(reads, 1);
+  });
+});
+
 test("reachability is not health", async (t) => {
   await t.test("a successful probe refuses to claim more than it knows", async () => {
     const { room, service } = makeContext({ probe: async () => ({ ok: true, ms: 4 }) });
