@@ -830,6 +830,9 @@
       <div class="relay-panel">
         <div class="relay-head">
           <h2>Relays</h2>
+          <button class="relay-test" id="relay-configure" type="button" style="margin-left:auto;margin-right:10px">
+            Configure
+          </button>
           <button class="relay-close" id="relay-close" type="button" title="Close">
             &#10005;
           </button>
@@ -860,6 +863,141 @@
       </div>
     </div>
 
+
+    <!-- ====================================================================
+         Relay settings (RELAY_PLAN.md R6b). Its own modal, matching how the
+         camera wall and camera settings are separate screens.
+
+         A plaintext password may travel renderer -> main here. NOTHING comes
+         back: window.relayAPI has no accessor that returns one. A board with a
+         saved password shows a fixed mask, which is a UI token and is never
+         sent. Behaviour lives in control_section/relaySettings.js.
+         ==================================================================== -->
+    <div class="relay-settings-overlay hidden" id="relay-settings">
+      <div class="relay-settings-panel">
+        <div class="relay-head">
+          <h2>Relay settings</h2>
+          <button class="relay-close" id="relay-settings-close" type="button" title="Close">
+            &#10005;
+          </button>
+        </div>
+
+        <p class="relay-settings-message hidden" id="relay-settings-message"></p>
+
+        <div class="relay-settings-body">
+          <!-- BOARD -->
+          <div class="relay-settings-section">
+            <h3>Board</h3>
+            <p class="relay-settings-hint">
+              One LonHand board per room. Give it a static DHCP reservation - the
+              channel map below is useless if its address moves. The MAC is
+              optional but worth recording: it is what
+              <code>scripts/relay-bench.js arp</code> uses to find a board again.
+            </p>
+            <div class="relay-grid">
+              <label for="relay-field-board-name">Board name</label>
+              <input type="text" id="relay-field-board-name" autocomplete="off" />
+
+              <label for="relay-field-board-host">IP / hostname</label>
+              <input type="text" id="relay-field-board-host" autocomplete="off" />
+
+              <label for="relay-field-board-port">Port</label>
+              <input type="number" id="relay-field-board-port" min="1" max="65535" />
+
+              <label for="relay-field-board-mac">MAC (optional)</label>
+              <input type="text" id="relay-field-board-mac" autocomplete="off" />
+
+              <label for="relay-field-board-password">Password</label>
+              <input type="password" id="relay-field-board-password" autocomplete="new-password" />
+            </div>
+            <div class="relay-settings-actions">
+              <button class="relay-btn" id="relay-board-save" type="button">Save board</button>
+            </div>
+          </div>
+
+          <!-- CHANNELS -->
+          <div class="relay-settings-section">
+            <h3>Channels</h3>
+            <p class="relay-settings-hint">
+              What each relay channel is wired to. Channel numbers come from the
+              bench run at the venue - see RELAY_PLAN.md Phase R2. Names are
+              lowercase and dot-separated: <code>prop.horse-heads</code>,
+              <code>lock.piano-door</code>, <code>door.exit.maglock</code>.
+            </p>
+            <table class="relay-table">
+              <thead>
+                <tr>
+                  <th>Label</th>
+                  <th>Name</th>
+                  <th>Ch</th>
+                  <th>Kind</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <!-- Rows are built by control_section/relaySettings.js -->
+              <tbody id="relay-channel-rows"></tbody>
+            </table>
+            <p class="relay-channel-empty hidden" id="relay-channel-empty">
+              No channels yet. Add one once the bench run has told you which
+              number does what.
+            </p>
+            <div class="relay-settings-actions">
+              <button class="relay-btn" id="relay-channel-add" type="button">Add a channel</button>
+            </div>
+
+            <!-- CHANNEL FORM -->
+            <div class="relay-channel-form hidden" id="relay-channel-form">
+              <h4 id="relay-channel-form-title">Add a channel</h4>
+              <div class="relay-grid">
+                <label for="relay-field-id">Name</label>
+                <input type="text" id="relay-field-id" autocomplete="off" placeholder="prop.horse-heads" />
+
+                <label for="relay-field-label">Label</label>
+                <input type="text" id="relay-field-label" autocomplete="off" placeholder="Horse Heads" />
+
+                <label for="relay-field-channel">Channel (1-16)</label>
+                <input type="number" id="relay-field-channel" min="1" max="16" />
+
+                <label for="relay-field-kind">Kind</label>
+                <select id="relay-field-kind">
+                  <option value="">Choose a kind</option>
+                  <!-- Options are added by control_section/relaySettings.js -->
+                </select>
+              </div>
+
+              <div class="relay-grid relay-grid-row hidden" id="relay-resting-row">
+                <label for="relay-field-resting">Resting relay state</label>
+                <select id="relay-field-resting">
+                  <option value="on">On - energised holds it shut</option>
+                  <option value="off">Off - de-energised holds it shut</option>
+                </select>
+              </div>
+
+              <div class="relay-settings-actions">
+                <label class="relay-check">
+                  <input type="checkbox" id="relay-field-enabled" checked />
+                  Enabled
+                </label>
+              </div>
+
+              <div class="relay-settings-actions">
+                <label class="relay-check is-signoff hidden" id="relay-sign-off-row">
+                  <input type="checkbox" id="relay-field-signed-off" />
+                  Signed off - the door register is complete and the power-cut
+                  drill has passed
+                </label>
+              </div>
+
+              <div class="relay-settings-actions">
+                <button class="relay-btn" id="relay-channel-save" type="button">Save channel</button>
+                <button class="relay-btn is-secondary" id="relay-channel-cancel" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
     <script src="clues_section/clues.js"></script>
@@ -878,6 +1016,7 @@
     <script src="control_section/cameraSettings.js"></script>
     <script src="control_section/relayFormat.js"></script>
     <script src="control_section/relay.js"></script>
+    <script src="control_section/relaySettings.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

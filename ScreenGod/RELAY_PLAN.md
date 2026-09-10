@@ -384,7 +384,7 @@ is asking. Reads and configuration stay in the ordinary table.
 localServer wiring, the webShim surface and main.js construction are not
 covered by automated tests and want a real launch.
 
-### R6 - GM control UI. DONE (no configuration screen yet)
+### R6 - GM control UI. DONE
 
 `control_section/relay.js` and a stylesheet, alongside `cameras.js` and
 `timer.js`.
@@ -418,17 +418,50 @@ tested (26 cases) - including a test that no state string can contain "is
 open", "is locked", "OPEN" or "CLOSED". The DOM half is thin on purpose,
 because this project has no browser test runner.
 
-**NOT built: any way to add a board or a channel.** Deliberate - the channel
-numbers to put in one are unknown until R2. Until a settings screen exists, a
-channel can be added from a console with:
+#### R6b - the settings screen. DONE
 
-    await window.relayAPI.saveBoard({ name: "PoW Room 2", host: "192.168.1.50",
-                                      port: 8899, password: "..." })
-    await window.relayAPI.saveChannel({ id: "prop.horse-heads", channel: 1,
-                                        kind: "prop", label: "Horse Heads" })
+`control_section/relaySettings.js`, its own modal reached from "Configure" in
+the relay panel, matching how the camera wall and camera settings are separate
+screens. Board address and password, plus the channel map.
 
-That is the intended path for bench day. A settings screen is the obvious next
-piece of UI work, and wants the real channel numbers to exist first.
+The password follows the camera precedent exactly: a saved one shows a fixed
+mask, the mask is never sent, and leaving the field untouched omits the key
+entirely so the stored ciphertext is kept.
+
+Sign-off is here, and it is the only place a door channel can be made drivable.
+Ticking it asks a confirmation that names what must ALREADY have happened - the
+register filled in, the power-cut drill passed, a physical release that bypasses
+everything. The gate exists to force that question, not to be impossible: a gate
+nobody can open just gets worked around in a text editor, which is worse.
+
+Verified end to end against a real save, then cleaned up: identity landed in
+`data/rooms/default/relay.json` with no password anywhere in it, the ciphertext
+landed in `<userData>/relay/credentials.json` at 0600, and a MAC typed as
+`d8:b0:4c:c6:8e:60` came back normalised to `D8-B0-4C-C6-8E-60`. Every
+validation path was exercised through the form: a duplicate physical channel, a
+name with no namespace, and a door typed as a prop were each refused with the
+store's own message.
+
+### Known gap: the audit log does not record outcomes
+
+Found while testing R6b against a board that does not exist.
+
+The driver writes an audit line BEFORE handing the frame to the transport, so a
+command that never reached the board still appears in the log looking exactly
+like one that did. In the panel's "Recently sent" list, a connection that timed
+out and a frame that was delivered are indistinguishable.
+
+That undercuts the log's whole purpose, which is answering "did that fire?".
+
+It is not simply wrong - a delivered frame proves nothing either, since the
+protocol is write-only and the board never acknowledges. But there IS a real
+difference between "we could not open a socket" and "the bytes left this
+machine", and the log should carry it.
+
+The fix is small and belongs with whoever next touches the service: on failure,
+append a second entry carrying the outcome and the error, and render it
+distinctly in the panel. Deliberately not done in R6b to keep that change to
+the settings screen it was about.
 
 ### R7 - Game logic and automation
 

@@ -53,6 +53,15 @@
     // board, so two channels in flight at once is safe; what has to be stopped
     // is double-firing the SAME one.
     busy: new Set(),
+    // The message currently shown, and why it survives a refresh.
+    //
+    // Every command ends with refresh(), and refresh used to decide the error
+    // banner purely from the status reply - which meant a command's own error
+    // was painted and then wiped a few milliseconds later by the refresh it
+    // triggered. A failed click looked like a click that did nothing at all.
+    // The message is held here instead, and only a later command or a
+    // successful one clears it.
+    error: null,
   };
 
   function els() {
@@ -125,8 +134,9 @@
     const e = els();
     if (!e.body) return;
 
-    if (status && status.error) showError(status.error);
-    else hideError();
+    // A configuration-level problem outranks a stale command error.
+    if (status && status.error) state.error = status.error;
+    paintError();
 
     renderBoard(status);
     renderChannels(status);
@@ -306,16 +316,20 @@
   // ---- errors -------------------------------------------------------------
 
   function showError(message) {
-    const e = els();
-    if (!e.error) return;
-    e.error.textContent = message;
-    e.error.classList.remove("hidden");
+    state.error = message;
+    paintError();
   }
 
   function hideError() {
+    state.error = null;
+    paintError();
+  }
+
+  function paintError() {
     const e = els();
     if (!e.error) return;
-    e.error.classList.add("hidden");
+    e.error.textContent = state.error || "";
+    e.error.classList.toggle("hidden", !state.error);
   }
 
   // ---- wiring -------------------------------------------------------------
