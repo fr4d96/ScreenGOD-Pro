@@ -363,7 +363,12 @@ function makeDriver(host, port, password) {
     audit: (e) => {
       audit.push(e);
       if (e.outcome === "pending") return;
-      const outcome = e.outcome === "failed" ? `FAILED  ${e.error || ""}` : "sent";
+      const outcome =
+        e.outcome === "failed"
+          ? `FAILED  ${e.error || ""}`
+          : e.outcome === "confirmed"
+          ? `CONFIRMED by board: channel ${e.physicalChannel} is ${e.boardState}`
+          : "sent (no acknowledgement)";
       console.log(
         `      -> ch${String(e.physicalChannel).padEnd(2)} ${e.state.toUpperCase().padEnd(3)}  ${e.frameHex}  ${outcome}`,
       );
@@ -390,14 +395,17 @@ async function cmdFire() {
   try {
     await driver.pulseOutput(String(channel), ms);
     console.log(`
-  Both frames left the socket without error.
+  Both frames were acknowledged by the board.
 
-  NOW LOOK AT THE LED. The socket succeeding proves only that bytes were sent -
-  this protocol is write-only and the board never acknowledges anything.
+  That means the board RECEIVED and UNDERSTOOD the commands, and reports the
+  channel in the state it now believes it to be. It is not proof that a relay
+  physically moved, that a lock released, or that a door opened - only a sensor
+  says that, and there are none.
 
-    LED blinked   -> the encoding is CORRECT. Record it in RELAY_PLAN.md.
-    LED did not   -> the frames are wrong, or that channel is not this LED.
-                     Try \`sweep\` to find which channel it actually is.
+    Something moved  -> channel ${channel} is confirmed wired to it. Record it.
+    Nothing moved    -> the board took the command but nothing is wired to
+                        channel ${channel}, or the relay itself has failed.
+                        Try \`sweep\` to find the channel that does something.
 `);
   } catch (err) {
     fail(`send failed: ${err.message}`);

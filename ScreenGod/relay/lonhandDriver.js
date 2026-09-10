@@ -181,8 +181,9 @@ class LonhandOutputDriver {
 
     this.#audit?.({ ...record, outcome: "pending" });
 
+    let ack;
     try {
-      await this.#transport.send(frame);
+      ack = await this.#transport.send(frame);
     } catch (error) {
       // "failed" means the bytes did not leave this machine. It still does not
       // follow that "sent" means a relay moved - the protocol is write-only and
@@ -196,7 +197,33 @@ class LonhandOutputDriver {
       throw error;
     }
 
-    this.#audit?.({ ...record, at: this.#now().toISOString(), outcome: "sent" });
+    // A board that acknowledges tells us the channel it acted on and the state
+    // it believes that channel is now in. Verify the channel: an ack for a
+    // different one means the frame or the board is not what we think, and
+    // quietly accepting it would make the log actively misleading.
+    if (ack && ack.channel !== undefined && ack.channel !== physicalChannel) {
+      const mismatch = new Error(
+        `Relay board acknowledged channel ${ack.channel} for a command sent to channel ${physicalChannel}`,
+      );
+      this.#audit?.({
+        ...record,
+        at: this.#now().toISOString(),
+        outcome: "failed",
+        error: mismatch.message,
+      });
+      throw mismatch;
+    }
+
+    // "confirmed" - the board received it, understood it and reports the
+    // channel in `boardState`. Still not proof a relay physically moved, and
+    // certainly not that a door opened; a sensor is the only thing that says
+    // that. "sent" survives for a transport that returns no acknowledgement.
+    this.#audit?.({
+      ...record,
+      at: this.#now().toISOString(),
+      outcome: ack ? "confirmed" : "sent",
+      boardState: ack ? ack.state : null,
+    });
   }
 
   #enqueue(task) {

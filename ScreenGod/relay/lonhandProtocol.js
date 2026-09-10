@@ -11,19 +11,30 @@
 //                CHANNEL 1-16
 //                CHECKSUM sum of bytes 2-6
 //
-// TWO THINGS TO KNOW BEFORE DEPENDING ON THIS
+// VERIFIED against Jackpot Room 3 (192.168.178.48) on 2026-09-10. The request
+// encoding below is exactly right, and the board answers.
 //
-// 1. It is WRITE-ONLY. There is no status read. A resolved send() proves a
-//    frame left this machine's socket and nothing more. It never proves a door
-//    moved, a light came on, or that the board was even powered. Anything a
-//    human reads as device state must come from a sensor, not from here.
+// THE BOARD IS NOT WRITE-ONLY. Earlier versions of this file said it was,
+// inherited from openHAB's notes, and that was wrong. The real exchange is:
 //
-// 2. It is UNVERIFIED against the venue's boards. This encoding is the openHAB
-//    community's reverse-engineering, not vendor documentation. Worse, the
-//    vendor's own Windows app addresses boards by MAC address, which hints at a
-//    UDP layer this file knows nothing about. See RELAY_PLAN.md. Treat every
-//    constant below as a hypothesis with unit tests, not as fact, until the
-//    Phase R2 bench test says otherwise.
+//   connect
+//   -> "<password>\r\n"                     (CRLF specifically; LF alone is
+//   <- "OK" or "NO"                           refused, as is no terminator)
+//   -> 55 aa 00 03 00 [STATE] [CH] [SUM]
+//   <- aa 55 00 04 00 [0x80|STATE] [CH] [RESULTING STATE] [SUM]
+//
+// Until authenticated the board answers "NO" to absolutely everything - a valid
+// frame, a corrupt one, a bare header, the text "hello". So a refusal says
+// nothing about whether the frame was well-formed.
+//
+// WHAT AN ACKNOWLEDGEMENT DOES AND DOES NOT PROVE
+//
+// It proves the board RECEIVED the command, understood it, and believes the
+// channel is now in the reported state. That is far more than this code once
+// assumed it could know, and it is still NOT proof that a relay physically
+// moved, that a maglock released, or that a door opened. A board reporting
+// channel 3 off cannot tell you the cabinet swung open. Anything a human reads
+// as the state of a DOOR must still come from a sensor.
 
 const LOG_PREFIX = "[Relay]";
 
@@ -145,8 +156,91 @@ function formatFrameHex(frame) {
 }
 
 // The plaintext handshake the board expects immediately after connect.
+//
+// The CRLF is not decoration: verified on a real board, "nomad\n" and a bare
+// "nomad" are both answered "NO", and only "nomad\r\n" is answered "OK".
 function encodeRelayHandshake(password) {
   return new TextEncoder().encode(`${password}\r\n`);
+}
+
+// ---------------------------------------------------------------------------
+// Responses
+// ---------------------------------------------------------------------------
+
+/** What the board sends after a handshake it accepted / refused. */
+const HANDSHAKE_ACCEPTED = "OK";
+const HANDSHAKE_REFUSED = "NO";
+
+/** `AA 55` - the request header, reversed. */
+const RESPONSE_HEADER = Object.freeze([0xaa, 0x55]);
+const RESPONSE_LENGTH = 9;
+
+const RESPONSE_ECHO_OFFSET = 5;    // 0x80 | the state byte we asked for
+const RESPONSE_CHANNEL_OFFSET = 6;
+const RESPONSE_STATE_OFFSET = 7;   // 1 = closed/on, 0 = open/off
+const RESPONSE_CHECKSUM_OFFSET = 8;
+
+/** Sum of offsets 2..7 - one byte wider than the request's 2..6. */
+const RESPONSE_CHECKSUM_RANGE = Object.freeze({ start: 2, endInclusive: 7 });
+
+function responseChecksum(bytes) {
+  let sum = 0;
+  for (let i = RESPONSE_CHECKSUM_RANGE.start; i <= RESPONSE_CHECKSUM_RANGE.endInclusive; i += 1) {
+    const byte = bytes[i];
+    if (byte === undefined) {
+      throw new RelayProtocolError(
+        `Cannot checksum a response of ${bytes.length} bytes; needs at least ${RESPONSE_CHECKSUM_RANGE.endInclusive + 1}`,
+      );
+    }
+    sum += byte;
+  }
+  return sum & 0xff;
+}
+
+/**
+ * Decode the board's acknowledgement.
+ *
+ * Returns { channel, state, echoedState } where `state` is what the BOARD says
+ * the channel is now - which is the useful part, and the thing a bare "we sent
+ * some bytes" could never tell us.
+ */
+function decodeRelayResponse(frame) {
+  if (frame.length !== RESPONSE_LENGTH) {
+    throw new RelayProtocolError(
+      `Expected a ${RESPONSE_LENGTH}-byte response, received ${frame.length}`,
+    );
+  }
+  for (const [i, expected] of RESPONSE_HEADER.entries()) {
+    if (frame[i] !== expected) {
+      throw new RelayProtocolError(
+        `Bad response header at offset ${i}: expected 0x${expected.toString(16)}, got 0x${(frame[i] ?? 0).toString(16)}`,
+      );
+    }
+  }
+
+  const checksum = responseChecksum(frame);
+  if (frame[RESPONSE_CHECKSUM_OFFSET] !== checksum) {
+    throw new RelayProtocolError(
+      `Response checksum mismatch: frame says 0x${(frame[RESPONSE_CHECKSUM_OFFSET] ?? 0).toString(16)}, computed 0x${checksum.toString(16)}`,
+    );
+  }
+
+  const channel = frame[RESPONSE_CHANNEL_OFFSET] ?? -1;
+  assertRelayChannel(channel);
+
+  // The board reports the resulting state as 1 (closed) or 0 (open), not with
+  // the 0x02/0x01 bytes the request uses. Different alphabet, same idea.
+  const raw = frame[RESPONSE_STATE_OFFSET];
+  if (raw !== 0 && raw !== 1) {
+    throw new RelayProtocolError(`Unknown resulting state byte 0x${(raw ?? 0).toString(16)}`);
+  }
+
+  // Byte 5 is 0x80 | the state byte we asked for, so it says which command is
+  // being acknowledged rather than what the outcome was.
+  const echoed = (frame[RESPONSE_ECHO_OFFSET] ?? 0) & 0x7f;
+  const echoedState = Object.keys(RELAY_STATE_BYTE).find((key) => RELAY_STATE_BYTE[key] === echoed) || null;
+
+  return { channel, state: raw === 1 ? "on" : "off", echoedState };
 }
 
 module.exports = {
@@ -168,4 +262,11 @@ module.exports = {
   decodeRelayFrame,
   formatFrameHex,
   encodeRelayHandshake,
+  HANDSHAKE_ACCEPTED,
+  HANDSHAKE_REFUSED,
+  RESPONSE_HEADER,
+  RESPONSE_LENGTH,
+  RESPONSE_CHECKSUM_RANGE,
+  responseChecksum,
+  decodeRelayResponse,
 };

@@ -148,7 +148,8 @@ test("relay audit log", async (t) => {
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent"]);
     assert.equal(entries[0].id, entries[1].id, "they share an id so they fold");
 
-    const { id, outcome, ...record } = entries[1];
+    const { id, outcome, boardState, ...record } = entries[1];
+    assert.equal(boardState, null, "the recording transport acknowledges nothing");
     assert.deepEqual(record, {
       semanticChannel: "prop.piano-door",
       physicalChannel: 3,
@@ -230,9 +231,55 @@ test("relay audit log", async (t) => {
   });
 });
 
-test("write-only reality", async (t) => {
-  // If someone adds a read method, they must also confront the fact that the
-  // board cannot answer. This test is the tripwire.
+test("acknowledgements", async (t) => {
+  // A real board answers with the channel and the state it now believes it is
+  // in. The recording transport does not, which is why "sent" still exists.
+  function acking(ack) {
+    return {
+      frames: [],
+      async send(frame) {
+        this.frames.push(frame);
+        return ack;
+      },
+      async close() {},
+    };
+  }
+
+  await t.test("an acknowledged command is recorded as confirmed", async () => {
+    const entries = [];
+    const { driver } = makeDriver({
+      transport: acking({ channel: 4, state: "on" }),
+      audit: (e) => entries.push(e),
+    });
+    await driver.setOutput("prop.bomb", "on");
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "confirmed"]);
+    assert.equal(entries[1].boardState, "on");
+  });
+
+  await t.test("a transport that acknowledges nothing still reads as sent", async () => {
+    const entries = [];
+    const { driver } = makeDriver({ audit: (e) => entries.push(e) });
+    await driver.setOutput("prop.bomb", "on");
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent"]);
+    assert.equal(entries[1].boardState, null);
+  });
+
+  // An ack for a different channel means the frame or the board is not what we
+  // think, and accepting it quietly would make the log actively misleading.
+  await t.test("an acknowledgement for the wrong channel is a failure", async () => {
+    const entries = [];
+    const { driver } = makeDriver({
+      transport: acking({ channel: 9, state: "on" }),
+      audit: (e) => entries.push(e),
+    });
+    await assert.rejects(() => driver.setOutput("prop.bomb", "on"), /acknowledged channel 9/);
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "failed"]);
+  });
+});
+
+test("what an acknowledgement still does not prove", async (t) => {
+  // The board answering is not the board having a sensor. It reports what it
+  // believes it did; nothing here can know a relay moved or a door opened.
   await t.test("exposes no way to read board state", () => {
     const { driver } = makeDriver();
     for (const forbidden of ["readOutput", "getState", "getOutput", "isOn", "status"]) {

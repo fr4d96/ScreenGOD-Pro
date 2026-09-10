@@ -82,6 +82,61 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### SOLVED. The protocol works, and the board acknowledges. 2026-09-10
+
+Channel 1 on Jackpot Room 3, switched from this machine and confirmed by the
+board itself. The full exchange:
+
+    connect
+    -> "nomad\r\n"                              CRLF specifically
+    <- "OK"
+    -> 55 aa 00 03 00 02 01 06                   ch1 ON
+    <- aa 55 00 04 00 82 01 01 88                board: ch1 is on
+    -> 55 aa 00 03 00 01 01 05                   ch1 OFF
+    <- aa 55 00 04 00 81 01 00 86                board: ch1 is off
+
+**The request encoding was right all along.** openHAB's reverse-engineering,
+including the ambiguous checksum, is correct: sum of bytes 2..6, the
+zero-indexed reading. The frames this repo has been generating since the port
+are byte-for-byte what the board wants. What was missing was the handshake and,
+far more importantly, the fact that anyone was listening.
+
+#### The handshake is exact
+
+`password\r\n` and nothing else. Verified: `"nomad\n"` is answered **NO**, and a
+bare `"nomad"` is answered **NO**. Only CRLF is answered **OK**. Sending the
+password and the frame in a single write is also answered NO, so the board
+wants them as separate reads - which is the coalescing hazard this plan flagged
+after the loopback test, now confirmed as real and load-bearing.
+
+#### The response format
+
+    aa 55 00 04 00 [0x80|STATE] [CHANNEL] [RESULTING STATE] [CHECKSUM]
+
+  * `aa 55` is the request header reversed.
+  * Byte 5 is `0x80` OR'd with the state byte we asked for, so it says which
+    command is being acknowledged rather than what happened.
+  * Byte 7 is the resulting state in a DIFFERENT alphabet from the request:
+    1 = on, 0 = off, not the request's 0x02/0x01.
+  * The checksum is the sum of bytes 2..7 - one byte wider than the request's
+    2..6. Verified against both observed frames.
+
+#### What this changes
+
+**A command can now be confirmed.** The board reports the channel it acted on
+and the state it believes that channel is in. Outcomes gained a fourth value,
+`confirmed`, above `sent` - which survives for a transport that acknowledges
+nothing. An acknowledgement naming a DIFFERENT channel is treated as a failure:
+it means the frame or the board is not what we think, and accepting it quietly
+would make the log actively misleading.
+
+**It does NOT change the door rules.** An acknowledgement proves the board
+received a command, understood it, and believes a channel changed. It is not
+proof a relay physically moved, that a maglock released, or that a door opened.
+A board reporting channel 3 off cannot tell you the cabinet swung open. Every
+rule in the safety gate stands, and the reason is unchanged: there are no
+sensors.
+
 ### THE BOARDS ARE NOT WRITE-ONLY. They answer. 2026-09-10
 
 The single most important thing learned so far, and it contradicts a premise
@@ -307,7 +362,7 @@ numbers are guesses is worse than no config store at all.
 plus tests. 44 cases under `node --test`, no new dependency, no socket opened in
 any test. Drives nothing; nothing in `main.js` reaches it.
 
-### R2 - Bench and capture tool. BUILT, NOT YET RUN
+### R2 - Bench and capture tool. RUN, AND THE PROTOCOL IS PROVEN
 
 `scripts/relay-bench.js`. Runs on the venue PC with plain Node - no Electron,
 no install. Verified end to end against a fake board on loopback.

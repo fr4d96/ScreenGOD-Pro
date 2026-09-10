@@ -1,111 +1,146 @@
 // Production transport for a LonHand board. THE ONLY FILE HERE THAT TOUCHES
 // THE NETWORK.
 //
-// Ported from packages/shared/src/hardware/lonhand-tcp.ts.
+// THE EXCHANGE, as verified against Jackpot Room 3 (192.168.178.48) on
+// 2026-09-10:
 //
-// "Hit and run": one short-lived connection per command - connect, send the
-// plaintext password, send the frame, close. That is what the board's command
-// set allows, and it avoids two clients fighting over a single persistent
-// socket. A persistent connection only becomes worth the trouble if we later
-// move to Modbus firmware, which does support status reads.
+//   connect
+//   -> "<password>\r\n"                        CRLF specifically
+//   <- "OK"                                    or "NO", and then nothing works
+//   -> 55 aa 00 03 00 [STATE] [CH] [SUM]
+//   <- aa 55 00 04 00 [0x80|STATE] [CH] [RESULTING STATE] [SUM]
 //
-// Confirmed reasonable by observation, 2026-09-10: with the vendor app closed,
-// the venue's maglocks stay energised. The boards latch their own state, so
-// nothing needs to hold a connection open to keep a channel closed.
+// "Hit and run": one short-lived connection per command. That is what the
+// board's command set allows, it avoids two clients fighting over a single
+// socket, and the boards latch their own state so nothing needs holding open.
+//
+// THIS FILE USED TO LIE
+//
+// It wrote the frame, resolved as soon as the write completed, and never read
+// the socket. So a board answering "NO" to every command - which is exactly
+// what it does before authentication - was reported to the operator as a
+// successful send. Reading the reply is not politeness; it is the difference
+// between reporting what happened and reporting what we hoped.
 //
 // NOTHING IN THE TEST SUITE MAY CONSTRUCT THIS. Unit tests inject the recording
-// transport from lonhandDriver.js instead. This file exists so that the one
-// place touching the network is small, obvious and isolated - and so that if
-// the Phase R2 capture proves these boards speak UDP, exactly one file is wrong.
+// transport from lonhandDriver.js instead.
 
 const net = require("net");
 
-const { encodeRelayHandshake } = require("./lonhandProtocol.js");
+const {
+  encodeRelayHandshake,
+  decodeRelayResponse,
+  formatFrameHex,
+  HANDSHAKE_ACCEPTED,
+  HANDSHAKE_REFUSED,
+  RESPONSE_LENGTH,
+} = require("./lonhandProtocol.js");
 
 const DEFAULT_TIMEOUT_MS = 2000;
 
-// How long to wait for the board to object after the frame is written.
-//
-// The boards DO reply - see below. A rejection comes back promptly, so this
-// only has to be long enough to catch one, not long enough to prove silence.
-const DEFAULT_REPLY_GRACE_MS = 400;
+// How long to wait for each of the two replies. Both come back promptly on a
+// healthy board; this only has to be long enough to catch one.
+const DEFAULT_REPLY_TIMEOUT_MS = 1500;
 
-// What a board sends when it refuses a command: ASCII "NO", 0x4e 0x4f.
-//
-// Observed on Jackpot Room 3 (192.168.178.48) on 2026-09-10 in response to
-// EVERY input tried - a well-formed frame, a frame with a corrupt checksum,
-// a bare header, a single 0x00 byte, and the text "hello". Connecting and
-// sending nothing drew no reply at all, so this is a response to input rather
-// than a banner.
-//
-// A blanket "NO" to everything, including a valid frame, points at
-// authentication: the vendor app showed "Unlogged", and the board's web UI
-// wants HTTP Basic credentials. What a board sends when it ACCEPTS a command
-// is still unknown, and cannot be learned without the password.
-const REFUSAL = "NO";
-
-// options: { host, port, password, connectTimeoutMs?, replyGraceMs? }
+// options: { host, port, password, connectTimeoutMs?, replyTimeoutMs? }
 function createTcpRelayTransport(options) {
   const timeout = options.connectTimeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const replyGrace = options.replyGraceMs ?? DEFAULT_REPLY_GRACE_MS;
+  const replyTimeout = options.replyTimeoutMs ?? DEFAULT_REPLY_TIMEOUT_MS;
+  const where = `${options.host}:${options.port}`;
 
   return {
+    // Resolves with { channel, state } - what the BOARD says the channel is
+    // now. Rejects if it refuses, stays silent, or answers something we cannot
+    // parse. A caller that gets a resolution has an acknowledgement, not a
+    // hope.
     async send(frame) {
-      await new Promise((resolve, reject) => {
+      return new Promise((resolve, reject) => {
         const socket = net.createConnection({ host: options.host, port: options.port });
+        let buffer = Buffer.alloc(0);
         let settled = false;
+        let waiting = null; // { need, resolve, reject, timer }
 
-        const finish = (err) => {
+        const finish = (err, value) => {
           if (settled) return;
           settled = true;
+          if (waiting && waiting.timer) clearTimeout(waiting.timer);
           socket.destroy();
           if (err) reject(err);
-          else resolve();
+          else resolve(value);
         };
 
-        socket.setTimeout(timeout, () => {
-          finish(
-            new Error(
-              `Relay board ${options.host}:${options.port} timed out after ${timeout}ms`,
-            ),
-          );
-        });
-        socket.on("error", finish);
-
-        // READ THE REPLY. This is not optional politeness.
-        //
-        // This transport used to resolve the moment the write completed and
-        // never look at the socket again - so a board actively answering "NO"
-        // was reported to the operator as a successful send. That is precisely
-        // the false confidence the rest of this feature is built to avoid, and
-        // it sat in the one file that talks to the hardware.
-        let replied = Buffer.alloc(0);
-        socket.on("data", (chunk) => {
-          replied = Buffer.concat([replied, chunk]);
-          if (replied.toString("utf8").trim().startsWith(REFUSAL)) {
-            finish(
-              new Error(
-                `Relay board ${options.host}:${options.port} refused the command ("${REFUSAL}"). ` +
-                  `The board rejects every command until it is authenticated - check the board password.`,
-              ),
-            );
-          }
-        });
-
-        socket.on("connect", () => {
-          // Only send a handshake when there is actually a password. An empty
-          // one wrote a bare CRLF, which is two junk bytes ahead of every
-          // frame - harmless if the board parses commands, actively wrong if
-          // 8899 is a transparent serial bridge, which a Ralink module's
-          // usually is.
-          if (options.password) {
-            socket.write(encodeRelayHandshake(options.password));
-          }
-          socket.write(frame, (err) => {
-            if (err) return finish(err);
-            // Give the board a moment to object before calling this a success.
-            setTimeout(() => finish(undefined), replyGrace);
+        // Wait until `test(buffer)` returns a value, or give up.
+        const expect = (label, test) =>
+          new Promise((res, rej) => {
+            const attempt = () => {
+              const got = test(buffer);
+              if (got === undefined) return false;
+              clearTimeout(waiting.timer);
+              waiting = null;
+              res(got);
+              return true;
+            };
+            waiting = {
+              attempt,
+              timer: setTimeout(() => {
+                waiting = null;
+                rej(
+                  new Error(
+                    `Relay board ${where} did not answer the ${label} within ${replyTimeout}ms` +
+                      (buffer.length ? ` (got ${formatFrameHex(buffer)})` : " (silence)"),
+                  ),
+                );
+              }, replyTimeout),
+            };
+            attempt();
           });
+
+        socket.setTimeout(timeout, () => finish(new Error(`Relay board ${where} timed out after ${timeout}ms`)));
+        socket.on("error", (err) => finish(err));
+        socket.on("data", (chunk) => {
+          buffer = Buffer.concat([buffer, chunk]);
+          if (waiting) waiting.attempt();
+        });
+
+        socket.on("connect", async () => {
+          try {
+            if (options.password) {
+              socket.write(encodeRelayHandshake(options.password));
+              const verdict = await expect("handshake", (buf) => {
+                const text = buf.toString("utf8");
+                if (text.startsWith(HANDSHAKE_ACCEPTED)) return HANDSHAKE_ACCEPTED;
+                if (text.startsWith(HANDSHAKE_REFUSED)) return HANDSHAKE_REFUSED;
+                return undefined;
+              });
+              if (verdict === HANDSHAKE_REFUSED) {
+                return finish(
+                  new Error(`Relay board ${where} rejected the password. Check it in relay settings.`),
+                );
+              }
+              // Consume the verdict so the frame's reply starts clean.
+              buffer = buffer.subarray(HANDSHAKE_ACCEPTED.length);
+            }
+
+            socket.write(frame);
+
+            const raw = await expect("command", (buf) =>
+              buf.length >= RESPONSE_LENGTH ? buf.subarray(0, RESPONSE_LENGTH) : undefined,
+            );
+
+            // A board that answers "NO" here was never authenticated - the
+            // likeliest cause by far is a missing or wrong password.
+            if (raw.toString("utf8").startsWith(HANDSHAKE_REFUSED)) {
+              return finish(
+                new Error(
+                  `Relay board ${where} refused the command ("${HANDSHAKE_REFUSED}"). It refuses everything until authenticated - check the board password.`,
+                ),
+              );
+            }
+
+            finish(undefined, decodeRelayResponse(raw));
+          } catch (error) {
+            finish(error);
+          }
         });
       });
     },
@@ -116,4 +151,4 @@ function createTcpRelayTransport(options) {
   };
 }
 
-module.exports = { createTcpRelayTransport, DEFAULT_TIMEOUT_MS };
+module.exports = { createTcpRelayTransport, DEFAULT_TIMEOUT_MS, DEFAULT_REPLY_TIMEOUT_MS };
