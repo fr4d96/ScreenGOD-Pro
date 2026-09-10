@@ -200,7 +200,8 @@
   function rowFor(channel) {
     const row = document.createElement("div");
     row.className = "relay-row";
-    if (channel.kind === "door") row.classList.add("is-door");
+    // No door marker class - see the note in relayStrip.js. The Doors group
+    // heading above the row already says what it is.
 
     const reason = fmt().blockedReason(channel);
     if (reason) row.classList.add("is-blocked");

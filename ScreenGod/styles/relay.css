@@ -256,9 +256,9 @@
 
 /* ---- doors ------------------------------------------------------------- */
 
-/* Doors look like every other row. See the note on .relay-chip.is-door: colour
- * in this feature carries one meaning, and a door is identified by its name and
- * its group heading, not by a highlight competing with the lock state. */
+/* Doors look like every other row. Colour in this feature carries one meaning -
+ * whether a lock is holding - and a door is identified by its name and by the
+ * "Doors" group heading above it, not by a highlight competing with that. */
 
 .relay-row.is-blocked {
   opacity: 0.75;
@@ -510,9 +510,11 @@
   border-bottom: 1px solid #383838;
 }
 
-.relay-table tr.is-door td {
-  background: #37301f;
-}
+/* Door rows are NOT highlighted, for the same reason nothing else in this
+ * feature is: colour carries one meaning here, and "this is a door" is not it.
+ * A door is identified by its name and by the Kind column spelling it out in
+ * words - "Door, rests on, NOT signed off" - which says more than a background
+ * tint ever did, and says it unambiguously. */
 
 .relay-mono {
   font-family: monospace;

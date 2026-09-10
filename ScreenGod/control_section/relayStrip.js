@@ -94,7 +94,9 @@
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "relay-chip";
-    if (channel.kind === "door") chip.classList.add("is-door");
+    // Doors carry no marker class. Colour in this feature means exactly one
+    // thing - whether the lock is holding - and a door is identified by its
+    // name, not by competing for the same signal.
 
     const described = fmt().describeCommanded(channel);
     const held = channel.kind === "prop" ? null : fmt().describeHeldState(channel, channel.commandedState);

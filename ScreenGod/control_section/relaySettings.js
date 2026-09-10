@@ -149,7 +149,9 @@
 
     for (const channel of channels) {
       const tr = document.createElement("tr");
-      if (channel.kind === "door") tr.className = "is-door";
+      // No door highlight. The Kind column below says "Door, rests on, NOT
+      // signed off" in words, which identifies it better than a tint and does
+      // not compete with the one thing colour means in this feature.
 
       tr.appendChild(cell(channel.label || channel.id));
       tr.appendChild(cell(channel.id, "relay-mono"));
