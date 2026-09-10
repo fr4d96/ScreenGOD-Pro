@@ -11,9 +11,11 @@ const cameraHandlers = require("../ipc/cameraHandlers.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
+const { mediaUrl } = require("./mediaUrl.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
+const pendingChanges = require("./pendingChanges.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -33,6 +35,8 @@ const MIME_TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -62,8 +66,12 @@ const STATIC_ROOT_FILES = [
   "login.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
+  // PWA. sw.js must be served from the root or its scope cannot cover the
+  // whole app - a worker at /js/sw.js only controls /js/.
+  "manifest.webmanifest",
+  "sw.js",
 ];
-const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation"];
+const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation", "assets"];
 
 function resolveStaticFile(appRootPath, urlPath) {
   let rel = decodeURIComponent(urlPath.split("?")[0]);
@@ -132,8 +140,7 @@ function mediaUrlToAbsolute(mediaUrl, room) {
 }
 
 function absoluteToMediaUrl(absolutePath, room) {
-  const rel = path.relative(room.folderPath, absolutePath).replace(/\\/g, "/");
-  return `/media/${room.id}/${rel}`;
+  return mediaUrl(room, path.relative(room.folderPath, absolutePath));
 }
 
 // ---------------------------------------------------------------------------
@@ -183,7 +190,111 @@ const DOCUMENT_EXTENSIONS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".webp",
 ]);
 
+// What each media slot in the console will accept. Narrower than
+// UPLOADABLE_EXTENSIONS on purpose: the upload endpoint takes anything a room
+// might hold, but offering a .png in the Music picker only invites a silent
+// failure on the display client.
+//
+// Only music and video are here. Wallpaper and sound are still menu-only - see
+// the menu audit in PLAN.md - and adding them is the same shape of work.
+const MEDIA_KIND_EXTENSIONS = {
+  music: new Set([".mp3", ".wav", ".ogg", ".m4a"]),
+  video: new Set([".mp4"]),
+};
+
+// The event each slot broadcasts when it changes. The display client plays the
+// file; control panels update their label.
+const MEDIA_KIND_CHANNEL = {
+  music: "music-selected",
+  video: "video-selected",
+};
+
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+// Channels that may NOT be redirected to another room by the message envelope.
+//
+// A message can carry `room` to target a room the socket is not connected to -
+// the Rooms admin page needs that to administer rooms from one place. But it
+// applied to every channel, so any authenticated control client could drive any
+// room's LIVE GAME: a console connected to one room was able to take ten
+// minutes off another room's clock mid-play.
+//
+// These channels change what players are experiencing right now, or move a
+// physical camera, so they are pinned to the room the connection actually
+// belongs to. Administrative and read-only channels keep the override.
+// Changing what a room IS, as opposed to running one. Refused outright without
+// the admin password (server/auth.js) - there is no sensible "propose" for
+// creating a room or pointing a machine at a different one.
+//
+// Deliberately NOT here: everything that runs a game - timer, hints, clue
+// state, camera viewing and PTZ, history, documents, volumes. Cameras' own
+// CONFIGURATION is here because it holds credentials and is not something a
+// shift needs to touch.
+//
+// A refusal here is not a dead end. Both the Rooms page and the console turn a
+// `needsAdmin` reply into a password prompt and retry the same call, so an
+// admin standing at any console can do the thing immediately. That is the
+// difference between this list and PROPOSAL_CHANNELS below: these actions are
+// small, immediate and easily judged on the spot ("play this video tonight"),
+// so waiting on a queue would be friction for no benefit. Authoring a clue
+// board is not that, and stays a proposal.
+const ADMIN_ONLY_CHANNELS = new Set([
+  "create-room",
+  "set-active-room",
+  "create-clue-file",
+  "assign-clue-file",
+  "assign-room-media",
+  "save-camera",
+  "reorder-cameras",
+  "restart-camera-service",
+  "save-ha-links",
+  "list-pending",
+  "get-pending",
+  "approve-pending",
+  "reject-pending",
+]);
+
+// Actions an operator may START but not COMPLETE. Without the admin password
+// these become proposals (server/pendingChanges.js) rather than refusals: a
+// Game Master who spots a typo mid-shift should be able to fix it and have the
+// work kept, just not have it become the room's reality unreviewed.
+const PROPOSAL_CHANNELS = {
+  "save-clues": (room, args) => ({
+    kind: "clues",
+    summary: `Clue board for ${room.name}`,
+    payload: args[0],
+  }),
+  "delete-media": (room, args) => ({
+    kind: "delete-media",
+    summary: `Delete media "${args[1]}"`,
+    payload: { roomId: args[0], fileName: args[1] },
+  }),
+  "delete-camera": (room, args) => ({
+    kind: "delete-camera",
+    summary: `Delete camera "${args[0]}"`,
+    payload: { id: args[0] },
+  }),
+  "delete-document": (room, args) => ({
+    kind: "delete-document",
+    summary: `Delete document "${args[2]}" (${args[1]})`,
+    payload: { roomId: args[0], category: args[1], fileName: args[2] },
+  }),
+};
+
+const ROOM_LOCKED_CHANNELS = new Set([
+  // live game state
+  "timer-command",
+  "clue-state",
+  "save-clues",
+  "to-second-window",
+  "to-main-window",
+  "save-volumes",
+  // physically steers a camera in a room
+  "camera-ptz",
+  "history-record",
+  "history-clear",
+  "assign-room-media",
+]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
 // never be listed as either, assigned, uploaded over, or deleted from the
@@ -242,6 +353,37 @@ function safeRoomFileName(raw, room, allowedExtensions) {
   if (!stem || WINDOWS_RESERVED_STEM.test(stem)) return null;   // unusable on Windows
 
   // Never let an upload clobber a room's own bookkeeping.
+  if (isRoomSystemFile(name, room)) return null;
+
+  return name;
+}
+
+// Validates a name that names a file the room ALREADY holds, as opposed to one
+// a client is creating.
+//
+// The distinction matters and got this wrong once: safeRoomFileName() is an
+// upload validator, and its rules - a 120-character cap, no Windows-reserved
+// stems - exist to stop a client writing a file that is awkward or unusable
+// later. Applied to a file that is already on disk they protect nothing and
+// simply lock the operator out of it: the room's own intro video, a YouTube
+// rip with a 140-character name, was listed by the picker and then refused by
+// the assign, which is a worse failure than never offering it.
+//
+// What still has to hold is containment, which is checked here AND by the
+// caller through containedRealPath(): no directory part, no traversal, the
+// right kind of file, and never one of the room's own bookkeeping files.
+function existingRoomFileName(raw, room, allowedExtensions) {
+  if (typeof raw !== "string") return null;
+
+  const trimmed = raw.trim();
+  const name = path.basename(trimmed);
+
+  if (name !== trimmed) return null;                // carries a directory part
+  if (!name || name === "." || name === "..") return null;
+  if (name.startsWith(".")) return null;            // no hidden files
+  if (/[\/\\\0]/.test(name)) return null;
+
+  if (!allowedExtensions.has(path.extname(name).toLowerCase())) return null;
   if (isRoomSystemFile(name, room)) return null;
 
   return name;
@@ -378,7 +520,7 @@ function handleUpload(req, res, urlPath) {
     sendJson(res, 200, {
       success: true,
       fileName: targetName,
-      url: `/media/${room.id}/${urlFolder}${encodeURIComponent(targetName)}`,
+      url: mediaUrl(room, `${urlFolder}${targetName}`),
       size: received,
     });
   });
@@ -453,10 +595,20 @@ function handleHttpRequest(req, res, { appRootPath }) {
 
   if (req.method === "POST" && url.pathname === "/login") return handleLogin(req, res);
 
-  // The login page itself must stay reachable while unauthenticated.
-  const isLoginAsset = url.pathname === "/login.html";
+  // The login page itself must stay reachable while unauthenticated - and so
+  // must the handful of files a browser fetches on its own to decide whether
+  // the app is installable. It fetches the manifest with credentials omitted
+  // by spec, and the icons out of band, so behind the gate they 302 to the
+  // login page and the install option never appears. None of them says
+  // anything a caller cannot already see from login.html: an app name, an
+  // icon, and a service worker that caches nothing.
+  const isPublicAsset =
+    url.pathname === "/login.html" ||
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname === "/sw.js" ||
+    url.pathname.startsWith("/assets/icons/");
 
-  if (!isLoginAsset && !auth.isAuthorised(req, url)) {
+  if (!isPublicAsset && !auth.isAuthorised(req, url)) {
     // Uploads and other POSTs get a machine-readable refusal; a browser
     // navigating gets the login page.
     if (req.method === "POST") {
@@ -493,6 +645,61 @@ function handleHttpRequest(req, res, { appRootPath }) {
 // Request/response style handlers (today's ipcRenderer.invoke channels).
 // Each receives the resolved Room as its final argument, so the same handler
 // serves any room without duplicating logic.
+// Turns an approved proposal into the thing it proposed. One place, so the
+// approval path and the direct (already-elevated) path cannot drift apart in
+// what they actually do.
+async function applyPendingChange(room, entry, { cameraService }) {
+  switch (entry.kind) {
+    case "clues": {
+      room.saveClues(entry.payload);
+      // Every console in the room now has a stale board - same notice they get
+      // when an admin saves directly.
+      displayHub.toControl("clues-changed", { fileName: room.loadConfig().lastOpenedFile }, room);
+      return { success: true };
+    }
+    case "delete-media": {
+      const target = roomRegistry.getRoom(entry.payload.roomId) || room;
+      const safe = sanitiseUploadName(entry.payload.fileName, target);
+      if (!safe) return { success: false, error: "The proposed file name is no longer valid" };
+
+      const absolute = containedRealPath(target.folderPath, path.join(target.folderPath, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `${safe} is already gone` };
+      }
+      fs.rmSync(absolute, { force: true });
+      console.log(`[room:${target.id}] Approved deletion of ${safe}`);
+      return { success: true };
+    }
+    case "delete-camera": {
+      const service = cameraService ? cameraService() : null;
+      return cameraHandlers.deleteCamera(service, room, entry.payload.id);
+    }
+    case "delete-document": {
+      const target = roomRegistry.getRoom(entry.payload.roomId) || room;
+      const folder = target.documentCategoryFolder(entry.payload.category);
+      if (!folder) return { success: false, error: "Unknown document category" };
+
+      const safe = sanitiseDocumentName(entry.payload.fileName, target);
+      if (!safe) return { success: false, error: "The proposed file name is no longer valid" };
+
+      const absolute = containedRealPath(folder, path.join(folder, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `${safe} is already gone` };
+      }
+      fs.rmSync(absolute, { force: true });
+      return { success: true };
+    }
+    default:
+      return { success: false, error: `Cannot apply a "${entry.kind}" change` };
+  }
+}
+
+// Tell every console in the room how many changes are waiting, so the badge
+// updates without anyone polling.
+function broadcastPendingCount(room) {
+  displayHub.toControl("pending-count", { count: pendingChanges.count(room) }, room);
+}
+
 function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
   const relayService = () => (getRelayService ? getRelayService() : null);
@@ -521,7 +728,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
 
     "load-config": async (room) =>
       mediaHandlers.resolveMediaConfig(
-        (relativePath) => `/media/${room.id}/${relativePath.replace(/\\/g, "/")}`,
+        (relativePath) => mediaUrl(room, relativePath),
         room
       ),
 
@@ -794,6 +1001,182 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       return { success: true, room: target.toJSON() };
     },
 
+    // The browser's route to the Media menu's Music and Video items.
+    //
+    // Those set config.music / config.video through a native file dialog, so a
+    // remote operator could upload a file into the room folder and then had no
+    // way to tell the room to use it - see the menu audit in PLAN.md. Files
+    // land through the existing upload endpoint; these two channels do the
+    // part the menu was the only route to.
+    "list-room-media": async (room, kind) => {
+      const extensions = MEDIA_KIND_EXTENSIONS[kind];
+      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+      try {
+        const entries = fs.readdirSync(room.folderPath, { withFileTypes: true });
+        const files = entries
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name)
+          .filter((name) => extensions.has(path.extname(name).toLowerCase()))
+          .filter((name) => !isRoomSystemFile(name, room))
+          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+
+        return { success: true, files, current: room.loadConfig()[kind] || null };
+      } catch (error) {
+        return safeFailure(room, "Listing the room's media", error);
+      }
+    },
+
+    "assign-room-media": async (room, kind, fileName) => {
+      const extensions = MEDIA_KIND_EXTENSIONS[kind];
+      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+      // Clearing a slot is a legitimate action, and must not be mistaken for a
+      // traversal attempt below.
+      if (!fileName) {
+        room.updateConfig(kind, null);
+        displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, room);
+        displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, room);
+        return { success: true, fileName: null };
+      }
+
+      const safe = existingRoomFileName(fileName, room, extensions);
+      if (!safe) return { success: false, error: `Not a usable ${kind} file name` };
+
+      const absolute = containedRealPath(room.folderPath, path.join(room.folderPath, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `No such file in the room folder: ${safe}` };
+      }
+
+      try {
+        room.updateConfig(kind, safe);
+      } catch (error) {
+        return safeFailure(room, `Setting the room's ${kind}`, error);
+      }
+
+      // Same pair of sends the menu makes: the display plays it, every control
+      // updates its label - including the one that asked, so a second console
+      // sees the change without being told twice.
+      displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], safe, room);
+      displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], safe, room);
+      console.log(`[room:${room.id}] ${kind} set to: ${safe}`);
+
+      return { success: true, fileName: safe };
+    },
+
+    // --- admin elevation and the approval queue ---------------------------
+    //
+    // These take `ws` from the dispatcher rather than a room, because
+    // elevation belongs to a connection, not a room.
+
+    "list-pending": async (room) => {
+      // Every room's queue, not just this connection's: an admin reviewing
+      // work should not have to visit three consoles to find it.
+      const changes = [];
+      for (const target of roomRegistry.listRooms()) {
+        for (const entry of pendingChanges.listSummaries(target)) {
+          changes.push({ ...entry, roomName: target.name });
+        }
+      }
+      changes.sort((a, b) => a.requestedAt - b.requestedAt);
+      return { success: true, changes };
+    },
+
+    // The full proposal, WITH its payload, plus the board it would replace.
+    //
+    // list-pending deliberately returns only summaries - a clue board is a
+    // whole document and the list is polled - so this is the "show me what I
+    // am actually approving" call. The current board comes back alongside it
+    // so the reviewer can be shown what CHANGED rather than just what the
+    // proposal contains, which for a clue board is nearly always the same
+    // hundred lines with one line different.
+    "get-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const entry = pendingChanges.readEntry(target, id);
+      if (!entry) return { success: false, error: "That change is no longer waiting" };
+
+      const current = entry.kind === "clues" ? target.readClues() : null;
+
+      // Thumbnails, not the originals. A room's clue images are full-size
+      // photographs - one here is 11.8 MB at 6000px - and the review panel
+      // shows them at about 170px. Sending the originals made the panel take
+      // seconds to fill on a LAN and would be far worse for an admin reviewing
+      // over the tailnet on a phone. Resolved server-side, in one call, rather
+      // than one round trip per image.
+      const thumbnails = {};
+      if (entry.kind === "clues") {
+        const paths = new Set();
+        for (const board of [entry.payload, current]) {
+          if (!Array.isArray(board)) continue;
+          for (const section of board) {
+            for (const clue of section.clues || []) {
+              if (clue.type === "image" && clue.path) paths.add(clue.path);
+            }
+          }
+        }
+
+        for (const relativePath of paths) {
+          try {
+            const absolute = mediaUrlToAbsolute(relativePath, target);
+            if (!absolute) continue;
+            const thumb = await getOrCreateThumbnail(absolute, target);
+            thumbnails[relativePath] = absoluteToMediaUrl(thumb, target);
+          } catch (error) {
+            // A missing or unreadable image must not stop the whole review;
+            // the panel falls back to the original for that one clue.
+            console.warn(`[room:${target.id}] No thumbnail for ${relativePath}:`, error.message);
+          }
+        }
+      }
+
+      return {
+        success: true,
+        entry,
+        // Only meaningful for clue proposals; a deletion has nothing to diff.
+        current,
+        thumbnails,
+        // Images are stored relative to the room folder, so the reviewer needs
+        // the room to build a URL for them.
+        mediaBase: mediaUrl(target, ""),
+      };
+    },
+
+    "approve-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const entry = pendingChanges.readEntry(target, id);
+      if (!entry) return { success: false, error: "That change is no longer waiting" };
+
+      try {
+        const applied = await applyPendingChange(target, entry, { cameraService });
+        if (!applied.success) return applied;
+      } catch (error) {
+        return safeFailure(target, "Approving the change", error);
+      }
+
+      pendingChanges.remove(target, id);
+      broadcastPendingCount(target);
+      return { success: true, applied: entry.kind };
+    },
+
+    "reject-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      if (!pendingChanges.remove(target, id)) {
+        return { success: false, error: "That change is no longer waiting" };
+      }
+      broadcastPendingCount(target);
+      return { success: true };
+    },
+
+    // Readable by any operator: a console showing "2 changes awaiting
+    // approval" is information the person at the console needs, and it
+    // discloses only a count.
+    "pending-count": async (room) => ({ success: true, count: pendingChanges.count(room) }),
+
     "create-clue-file": async (room, roomId, fileName) => {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
@@ -831,9 +1214,24 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
 // ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
   return {
+    // Report what actually happened. This used to reply "saved successfully"
+    // unconditionally while Room.saveClues() swallowed its own errors, so a
+    // room with no clue file bound flashed the board green and threw the work
+    // away. Never acknowledge a write you did not make.
     "save-clues": (collection, ctx) => {
-      ctx.room.saveClues(collection);
-      ctx.reply("clues-saved", "Clues saved successfully!");
+      try {
+        const fileName = ctx.room.saveClues(collection);
+        ctx.reply("clues-saved", { ok: true, message: `Clues saved to ${fileName}`, fileName });
+
+        // Tell the OTHER consoles the board on disk has moved on. Deliberately
+        // a notice, not the new clues: a console with unsaved edits of its own
+        // must not have them overwritten by someone else's save, so it asks
+        // rather than reloading. The saver is excluded - it has the new board.
+        displayHub.toControlExcept("clues-changed", { fileName }, ctx.room, ctx.ws);
+      } catch (err) {
+        console.error(`[room:${ctx.room.id}] Saving clues failed:`, err);
+        ctx.reply("clues-saved", { ok: false, message: `Could not save clues: ${err.message}` });
+      }
     },
     // The room clock is owned by the server (server/roomTimer.js). Control
     // clients send actions; they no longer report time. The old
@@ -857,6 +1255,21 @@ function buildEventHandlers() {
 
       displayHub.toDisplay("display-clue", room.gameState.clue, room);
       displayHub.toControl("clue-state", room.gameState, room);
+    },
+    // Game history is room state, not page state. A console reports WHAT it
+    // observed (it has the DOM context to classify a click); the server
+    // stamps it with the authoritative clock, stores it, and mirrors the whole
+    // log to every control in the room - including the console that sent it,
+    // so there is exactly one code path that draws the list.
+    "history-record": (entry, ctx) => {
+      const room = ctx.room;
+      if (!room.recordHistory(entry || {})) return;
+      displayHub.toControl("history-updated", room.gameHistory, room);
+    },
+    "history-clear": (_data, ctx) => {
+      const room = ctx.room;
+      room.clearHistory();
+      displayHub.toControl("history-updated", room.gameHistory, room);
     },
     "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
@@ -957,6 +1370,11 @@ function startLocalServer({
     };
 
     displayHub.registerWsClient(ws, role, room, { local });
+
+    // Elevation is keyed by connection, so it must not outlive one - both
+    // because a stale entry would be a leak and because "gone on reload" is
+    // the property this whole mechanism is for.
+    ws.on("close", () => auth.dropElevation(ws));
     console.log(
       `[localServer] WS client connected (role: ${role}, room: ${room.id}${local ? ", local" : ""})`
     );
@@ -967,6 +1385,15 @@ function startLocalServer({
     roomTimer.sendCurrentState(ws, room);
     if (role === "control") {
       displayHub.sendEventToClient(ws, "clue-state", room.gameState);
+      // A console joining mid-game gets the log so far, for the same reason it
+      // gets the clock and the clue board: it should show the game in
+      // progress, not an empty panel.
+      displayHub.sendEventToClient(ws, "history-updated", room.gameHistory);
+      // And the language the room is being played in, if one is set. Without
+      // this a reload - or a remote console joining - silently reverted to the
+      // untranslated board mid-game.
+      const translation = room.activeTranslation();
+      if (translation) displayHub.sendEventToClient(ws, "translation-loaded", translation);
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
@@ -983,7 +1410,163 @@ function startLocalServer({
 
       // A message may target a different room than the socket's default -
       // the admin page uses this to act on rooms it isn't connected to.
-      const msgRoom = msg.room ? roomRegistry.getRoom(msg.room) : room;
+      // An override is honoured only for channels that are safe to aim
+      // elsewhere - see ROOM_LOCKED_CHANNELS.
+      // --- admin gate ---------------------------------------------------
+      //
+      // Enforced HERE rather than inside each handler, so a channel cannot be
+      // added later and quietly miss the check. With no ADMIN_PASSWORD set
+      // nothing is gated and the app behaves exactly as it did before - the
+      // protection is opt-in, and its absence is stated plainly in the admin
+      // area rather than faked.
+      const needsApproval = auth.adminEnabled() && !auth.isElevated(ws);
+
+      // Elevation itself. Special-cased because it is about the CONNECTION,
+      // not a room, so it never reaches the room-scoped handler tables.
+      if (msg.channel === "admin-unlock") {
+        const ok = auth.elevate(ws, msg.args && msg.args[0]);
+        if (!ok) {
+          console.warn(
+            `[localServer] Failed admin unlock from ${req.socket.remoteAddress}`
+          );
+        }
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: {
+              success: ok,
+              error: ok ? null : "Wrong admin password",
+              expiresInMs: auth.elevationRemainingMs(ws),
+            },
+          })
+        );
+      }
+
+      if (msg.channel === "admin-lock") {
+        auth.dropElevation(ws);
+        return ws.send(
+          JSON.stringify({ type: "invoke-reply", id: msg.id, ok: true, result: { success: true } })
+        );
+      }
+
+      if (msg.channel === "admin-status") {
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: {
+              success: true,
+              // "Not configured" is a different answer from "locked", and the
+              // admin area says which.
+              configured: auth.adminEnabled(),
+              elevated: auth.isElevated(ws),
+              expiresInMs: auth.elevationRemainingMs(ws),
+              idleTimeoutMs: auth.ADMIN_IDLE_MS,
+            },
+          })
+        );
+      }
+
+      if (ADMIN_ONLY_CHANNELS.has(msg.channel) && needsApproval) {
+        console.warn(`[localServer] Refused "${msg.channel}" - admin password required`);
+        if (msg.type === "invoke") {
+          return ws.send(
+            JSON.stringify({
+              type: "invoke-reply",
+              id: msg.id,
+              ok: true,
+              result: { success: false, needsAdmin: true, error: "Admin password required" },
+            })
+          );
+        }
+        return;
+      }
+
+      const wantsOtherRoom = Boolean(msg.room) && msg.room !== room.id;
+      const locked = ROOM_LOCKED_CHANNELS.has(msg.channel);
+
+      if (wantsOtherRoom && locked) {
+        console.warn(
+          `[localServer] Refused "${msg.channel}" aimed at room "${msg.room}" ` +
+            `from a client connected to "${room.id}" - live-game channels are ` +
+            `pinned to their own room.`
+        );
+      }
+
+      const msgRoom = msg.room && !locked ? roomRegistry.getRoom(msg.room) : room;
+
+      // --- proposal interception -----------------------------------------
+      //
+      // Intercepted before dispatch rather than branched inside each handler:
+      // the handler's job is to DO the thing, and it should not have to know
+      // whether it is allowed to yet. It also means the approved path runs the
+      // exact same code as the direct path (see applyPendingChange).
+      // Note the condition: `adminEnabled()`, NOT `needsApproval`.
+      //
+      // These channels propose even for a connection that is already elevated,
+      // and that is the whole point. Elevation is connection-wide and lasts 15
+      // minutes, so unlocking to change a room's intro video used to silently
+      // grant direct clue saves for the rest of that window - the change went
+      // live, reached every console, and never appeared on the admin page.
+      // Nothing had leaked and no gate was broken, but the queue had quietly
+      // stopped being a record of anything.
+      //
+      // So the rule is now: every content change is PROPOSED. An admin's
+      // approval can be instant - one click on the bar the console shows, or
+      // on the Rooms page - but it is a separate, deliberate act, and the queue
+      // is therefore a complete record of what changed and who approved it.
+      const buildProposal = PROPOSAL_CHANNELS[msg.channel];
+      if (buildProposal && auth.adminEnabled() && msgRoom) {
+        const args = msg.type === "invoke" ? msg.args || [] : [msg.data];
+        let entry;
+        try {
+          entry = pendingChanges.propose(msgRoom, {
+            ...buildProposal(msgRoom, args),
+            requestedBy: req.socket.remoteAddress || "unknown",
+          });
+        } catch (error) {
+          console.error(`[room:${msgRoom.id}] Could not record a proposal:`, error);
+          entry = null;
+        }
+
+        const message = entry
+          ? "Sent to an admin for approval - it is saved, but not live yet."
+          : "Could not record the change for approval.";
+
+        broadcastPendingCount(msgRoom);
+        console.log(
+          `[room:${msgRoom.id}] "${msg.channel}" from ${req.socket.remoteAddress} ` +
+            `queued for approval${entry ? ` as ${entry.id}` : " (FAILED)"}`
+        );
+
+        if (msg.type === "invoke") {
+          return ws.send(
+            JSON.stringify({
+              type: "invoke-reply",
+              id: msg.id,
+              ok: true,
+              result: { success: Boolean(entry), pending: Boolean(entry), error: entry ? null : message, message },
+            })
+          );
+        }
+        // Fire-and-forget channels answer on their own reply channel. Only
+        // save-clues is one today, and the console already listens there.
+        //
+        // The proposal's id goes back with it so the console can offer "unlock
+        // and apply this now" to someone who turns out to have the admin
+        // password. Approving THIS entry rather than re-saving is what stops
+        // that leaving a duplicate behind in the queue.
+        return displayHub.sendEventToClient(ws, "clues-saved", {
+          ok: Boolean(entry),
+          pending: Boolean(entry),
+          message,
+          pendingId: entry ? entry.id : null,
+          roomId: msgRoom.id,
+        });
+      }
 
       if (msg.type === "invoke") {
         const relayCommand = relayCommandHandlers[msg.channel];
@@ -1001,6 +1584,7 @@ function startLocalServer({
           ok = false;
           error = err.message;
         }
+        if (!needsApproval) auth.touchElevation(ws);
         ws.send(JSON.stringify({ type: "invoke-reply", id: msg.id, ok, result, error }));
       } else if (msg.type === "event") {
         const handler = eventHandlers[msg.channel];
@@ -1014,6 +1598,7 @@ function startLocalServer({
         }
         handler(msg.data, {
           room: msgRoom,
+          ws,
           reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data),
         });
       }

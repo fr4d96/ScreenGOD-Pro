@@ -57,6 +57,11 @@ auth.configure({
   requireAuthOnLoopback: process.env.REQUIRE_AUTH_ON_LOOPBACK === "true",
 });
 
+// The second secret: what it takes to CHANGE a room, as opposed to run one.
+// Optional - with no ADMIN_PASSWORD set, the admin area says so plainly rather
+// than pretending to be locked.
+auth.configureAdmin(process.env.ADMIN_PASSWORD);
+
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
 app.disableHardwareAcceleration();

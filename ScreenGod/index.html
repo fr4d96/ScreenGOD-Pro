@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#121111" />
+    <!-- iPadOS ignores the manifest's display mode; these are what make an
+         "Add to Home Screen" shortcut open without Safari's chrome. They work
+         over plain HTTP, unlike the service worker below. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ScreenGod" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <!-- <title>Screen Human</title> -->
     <link rel="stylesheet" href="styles/global.css" />
     <link rel="stylesheet" href="styles/clues.css" />
@@ -397,8 +406,29 @@
                   </button>
                 </div>
 
-                <div class="file-label">
-                  <span id="file-label-music">No file selected</span>
+                <div class="file-label file-label-picker">
+                  <!-- PLAN.md: the browser's route to the Media menu's Music
+                       item, which needed a native file dialog on the server PC. -->
+                  <select
+                    class="media-picker"
+                    id="media-picker-music"
+                    title="Choose this room's music"
+                  ></select>
+                  <button
+                    class="media-upload-btn"
+                    id="media-upload-music"
+                    type="button"
+                    title="Upload a music file into this room"
+                  >
+                    ⬆
+                  </button>
+                  <input
+                    type="file"
+                    class="media-upload-input"
+                    id="media-upload-input-music"
+                    accept=".mp3,.wav,.ogg,.m4a,audio/*"
+                    hidden
+                  />
                 </div>
               </div>
 
@@ -467,8 +497,29 @@
                   </button>
                 </div>
 
-                <div class="file-label">
-                  <span id="file-label-video">No file selected</span>
+                <div class="file-label file-label-picker">
+                  <!-- PLAN.md: the browser's route to the Media menu's Video
+                       item, which needed a native file dialog on the server PC. -->
+                  <select
+                    class="media-picker"
+                    id="media-picker-video"
+                    title="Choose this room's video"
+                  ></select>
+                  <button
+                    class="media-upload-btn"
+                    id="media-upload-video"
+                    type="button"
+                    title="Upload a video file into this room"
+                  >
+                    ⬆
+                  </button>
+                  <input
+                    type="file"
+                    class="media-upload-input"
+                    id="media-upload-input-video"
+                    accept=".mp4,video/mp4"
+                    hidden
+                  />
                 </div>
               </div>
             </div>
@@ -522,6 +573,13 @@
           <!-- Here are rendered the containers and clues-->
           <!-- Button to create a new clue container -->
           <button class="btn-new-clue-container">New Section</button>
+          <!-- PLAN.md Phase 5: clue edits used to be saveable ONLY from the
+               Electron File menu, which reaches just the local control client.
+               A remote operator could add and delete clues and lose every
+               change. This button is the same save, on the page itself. -->
+          <button class="btn-save-clues" id="save-clues-btn" type="button">
+            Save clues
+          </button>
         </div>
       </div>
 

@@ -118,3 +118,36 @@ textarea {
   display: none; /* or style them if you like */
 }
 
+
+/* The failed-save counterpart to .flash-green. A save that did not happen must
+   not look like one that did. */
+.flash-red {
+  border-color: rgba(238, 60, 60, 0.85);
+  animation: flash-border-red 0.6s ease-out;
+}
+
+@keyframes flash-border-red {
+  0% {
+    border-color: rgba(200, 60, 60, 0.9);
+  }
+  100% {
+    border-color: transparent;
+  }
+}
+
+/* Saved, but waiting for an admin to approve it. Deliberately neither the
+   green of a completed save nor the red of a failed one - it is a third
+   outcome and looking like either of the other two would be a lie. */
+.flash-amber {
+  border-color: rgba(230, 180, 60, 0.85);
+  animation: flash-border-amber 0.6s ease-out;
+}
+
+@keyframes flash-border-amber {
+  0% {
+    border-color: rgba(210, 160, 50, 0.9);
+  }
+  100% {
+    border-color: transparent;
+  }
+}

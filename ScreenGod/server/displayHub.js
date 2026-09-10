@@ -6,6 +6,8 @@
 // the "is this the active room?" gate, and the dual-payload media send - is
 // gone. Routing is now just "which room is this client in".
 
+const { mediaUrl } = require("./mediaUrl.js");
+
 // A client on the SERVER PC itself, i.e. one of the Electron windows. Used for
 // the few things that must play out of the venue's own machine rather than a
 // remote operator's laptop - see toLocalControl().
@@ -51,6 +53,16 @@ function toControl(channel, data, room) {
   room.controlClients.forEach((ws) => sendEvent(ws, channel, data));
 }
 
+// Every control client of `room` except one - normally the client whose action
+// caused the event, which already knows and would only be told to reload the
+// board it just saved.
+function toControlExcept(channel, data, room, exceptWs) {
+  if (!room) return;
+  room.controlClients.forEach((ws) => {
+    if (ws !== exceptWs) sendEvent(ws, channel, data);
+  });
+}
+
 // Every client of `room`, control and display alike. Used for the room clock,
 // which both sides render (server/roomTimer.js).
 function toRoom(channel, data, room) {
@@ -78,23 +90,20 @@ function toLocalControl(channel, data, room) {
 // path as stored in the room's config.json (relative to the room folder).
 function sendMediaToDisplay(channel, relativePath, room) {
   if (!room) return;
-  const normalized = String(relativePath).replace(/\\/g, "/");
-  toDisplay(channel, `/media/${room.id}/${normalized}`, room);
+  toDisplay(channel, mediaUrl(room, relativePath), room);
 }
 
 // Media selection for every control client - used for the file-name labels
 // beside the pickers, which every operator should see.
 function sendMediaToControl(channel, relativePath, room) {
   if (!room) return;
-  const normalized = String(relativePath).replace(/\\/g, "/");
-  toControl(channel, `/media/${room.id}/${normalized}`, room);
+  toControl(channel, mediaUrl(room, relativePath), room);
 }
 
 // Same, but restricted to the server PC (e.g. a label only it can act on).
 function sendMediaToLocalControl(channel, relativePath, room) {
   if (!room) return;
-  const normalized = String(relativePath).replace(/\\/g, "/");
-  toLocalControl(channel, `/media/${room.id}/${normalized}`, room);
+  toLocalControl(channel, mediaUrl(room, relativePath), room);
 }
 
 module.exports = {
@@ -102,6 +111,7 @@ module.exports = {
   sendMediaToControl,
   toDisplay,
   toControl,
+  toControlExcept,
   toRoom,
   toLocalControl,
   sendMediaToDisplay,

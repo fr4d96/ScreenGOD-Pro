@@ -14,13 +14,43 @@
 // Builds a URL for a room-folder-relative path. `dataFolderBase` is whatever
 // getDataFolderPath() resolved to - now always "/media/<roomId>". The file://
 // branch is a leftover from the Electron-IPC era and no longer reachable.
+// Each path SEGMENT is percent-encoded, mirroring server/mediaUrl.js. A clue
+// image named "clue #3.png" otherwise produced a URL the browser cut at the
+// "#" - the part after it is a fragment and never leaves the browser - so the
+// image silently 404'd. `dataFolderBase` arrives already encoded from the
+// server, so only the relative path is encoded here.
+// Register the service worker that makes the console installable on a tablet.
+//
+// Guarded on isSecureContext because service workers are refused outside one,
+// and over a tailnet the console is plain http://100.x - so this is a no-op
+// there and the registration error never reaches the console log. Chrome and
+// Android need this worker AND https before they will offer "Install";
+// iPadOS does not use it at all - "Add to Home Screen" plus the
+// apple-mobile-web-app-* meta tags is enough, and works over http today.
+//
+// To get the install prompt on Android/Chrome, serve the console over the
+// tailnet's own HTTPS name rather than its IP (Tailscale issues a real
+// certificate for it) - see PLAN.md.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch((err) => {
+      console.warn("Service worker registration failed:", err.message);
+    });
+  });
+}
+
 window.mediaUrl = function (dataFolderBase, relativePath) {
   if (!relativePath) return "";
-  const normalizedRel = String(relativePath).replace(/\\/g, "/");
+  const encodedRel = String(relativePath)
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join("/");
   if (dataFolderBase && String(dataFolderBase).startsWith("/")) {
-    return `${dataFolderBase}/${normalizedRel}`;
+    return `${dataFolderBase}/${encodedRel}`;
   }
-  return `file://${String(dataFolderBase).replace(/\\/g, "/")}/${normalizedRel}`;
+  return `file://${String(dataFolderBase).replace(/\\/g, "/")}/${encodedRel}`;
 };
 
 (function () {
@@ -182,7 +212,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     banner.style.display = "block";
   }
 
-  function invoke(channel, ...args) {
+  function rawInvoke(channel, ...args) {
     return ready.then(
       () =>
         new Promise((resolve, reject) => {
@@ -191,6 +221,36 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
           ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
         })
     );
+  }
+
+  // These must never trigger the retry below, or a wrong password would prompt
+  // for a password forever.
+  const ADMIN_SELF_CHANNELS = new Set(["admin-unlock", "admin-lock", "admin-status"]);
+
+  // Every call from a console page goes through here, so ONE place turns a
+  // server-side "needs admin" refusal into a password prompt and a single
+  // retry.
+  //
+  // This is what makes an action like "set the room's intro video" GATED
+  // without being QUEUED: the operator is asked for the admin password, and if
+  // they have it the change happens immediately. Actions worth a second pair of
+  // eyes - authoring a clue board, deleting things - are proposals instead and
+  // never reach this path. See ADMIN_ONLY_CHANNELS in server/localServer.js.
+  async function invoke(channel, ...args) {
+    const result = await rawInvoke(channel, ...args);
+    if (!result || !result.needsAdmin || ADMIN_SELF_CHANNELS.has(channel)) return result;
+
+    // Why the elevation did not happen is reported back, because "you
+    // cancelled" and "that password was wrong" deserve different words and
+    // only the caller knows what the action was. Without this the caller's own
+    // failure message simply replaced whatever was shown here.
+    const password = await askForPassword();
+    if (!password) return { ...result, adminPrompt: "cancelled" };
+
+    const unlocked = await rawInvoke("admin-unlock", password);
+    if (!unlocked.success) return { ...result, adminPrompt: "wrong-password" };
+
+    return rawInvoke(channel, ...args);
   }
 
   function send(channel, data) {
@@ -229,6 +289,79 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   }
 
   window.showRoomToast = showToast;
+
+  // In-page password prompt.
+  //
+  // Not window.prompt(): native dialogs are suppressed in embedded and kiosk
+  // contexts - exactly where these pages run - and a suppressed prompt()
+  // returns null, which is indistinguishable from the operator pressing
+  // Cancel. The action would silently never happen and nobody would know why.
+  //
+  // Built here rather than in a page's markup so every console page gets it,
+  // including ones added later. Resolves to the password, or null if cancelled.
+  //
+  // The value is handed to the caller and the field is blanked immediately -
+  // this page never holds the admin password beyond the call that uses it.
+  function askForPassword() {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.style.cssText =
+        "border:1px solid #4a4030;background:#221f19;color:#e8e2d4;border-radius:6px;" +
+        "padding:16px 18px;max-width:min(420px,92vw);font:14px Arial,Helvetica,sans-serif;";
+
+      const title = document.createElement("div");
+      title.textContent = "Admin password";
+      title.style.cssText = "font-weight:bold;font-size:16px;margin-bottom:6px;";
+
+      const body = document.createElement("div");
+      body.textContent =
+        "This changes what the room is, so it needs the admin password. " +
+        "It is not saved - you will be asked again later.";
+      body.style.cssText = "color:#b9a97e;margin-bottom:12px;line-height:1.4;";
+
+      const field = document.createElement("input");
+      field.type = "password";
+      field.autocomplete = "new-password";   // no browser offers to remember it
+      field.placeholder = "Admin password";
+      field.style.cssText =
+        "width:100%;padding:8px;border-radius:4px;border:1px solid #444;" +
+        "background:#111;color:#fff;box-sizing:border-box;";
+
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:12px;";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel";
+      cancel.style.cssText = "padding:8px 14px;border-radius:4px;background:#444;color:#fff;";
+
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.textContent = "Unlock";
+      ok.style.cssText = "padding:8px 14px;border-radius:4px;background:#2d6a4f;color:#fff;";
+
+      actions.append(cancel, ok);
+      dlg.append(title, body, field, actions);
+      document.body.appendChild(dlg);
+
+      const finish = (value) => {
+        field.value = "";
+        dlg.close();
+        dlg.remove();
+        resolve(value);
+      };
+
+      ok.onclick = () => finish(field.value.trim() || null);
+      cancel.onclick = () => finish(null);
+      field.onkeydown = (event) => {
+        if (event.key === "Enter") { event.preventDefault(); ok.click(); }
+      };
+      dlg.oncancel = () => finish(null);   // Esc
+
+      dlg.showModal();
+      field.focus();
+    });
+  }
 
   // The web transport has no native file dialog, so "Browse Image" opens a
   // browser file picker and uploads the file into the room's folder. The
@@ -309,8 +442,20 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     readClues: () => invoke("get-clues"),
     onSaveClues: (callback) => on("save-clues-request", callback),
     onClueSaved: (callback) => on("clues-saved", callback),
+    // Another console saved the clue file. Carries no clues - see the server's
+    // save-clues handler for why it is a notice rather than the new board.
+    onCluesChanged: (callback) => on("clues-changed", callback),
     getDataFolderPath: () => invoke("get-data-folder-path"),
     getThumbnailPath: (fullImagePath) => invoke("get-thumbnail-path", fullImagePath),
+  };
+
+  // Game history is server-owned room state (server/room.js), so the page
+  // reports events and renders what comes back rather than keeping its own
+  // list. Three consoles on one room therefore show the same log.
+  window.historyAPI = {
+    record: (entry) => send("history-record", entry),
+    clear: () => send("history-clear"),
+    onUpdated: (callback) => on("history-updated", callback),
   };
 
   window.electronAPI = {
@@ -338,6 +483,26 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onDoToggleContainer: (callback) => on("do-toggle-container", callback),
   };
 
+  // Admin elevation and the approval queue.
+  //
+  // There is deliberately no "remember me" here and no place to put one: the
+  // password goes straight into an invoke and is never held by this page. The
+  // server keys elevation to this WebSocket, so closing or reloading the page
+  // ends it - see server/auth.js.
+  window.adminAPI = {
+    unlock: (password) => rawInvoke("admin-unlock", password),
+    lock: () => rawInvoke("admin-lock"),
+    status: () => rawInvoke("admin-status"),
+    // Exposed so a page can ask on its own terms - the media picker uses the
+    // automatic prompt in invoke() instead.
+    askForPassword: () => askForPassword(),
+    listPending: () => invoke("list-pending"),
+    approve: (roomId, id) => invoke("approve-pending", roomId, id),
+    reject: (roomId, id) => invoke("reject-pending", roomId, id),
+    pendingCount: () => invoke("pending-count"),
+    onPendingCount: (callback) => on("pending-count", callback),
+  };
+
   window.mediaAPI = {
     getMediaConfig: () => invoke("load-config"),
     onWallpaperSelected: (callback) => on("wallpaper-selected", callback),
@@ -345,6 +510,11 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onSoundSelected: (callback) => on("sound-selected", callback),
     onVideoSelected: (callback) => on("video-selected", callback),
     saveVolumes: (volumes) => send("save-volumes", volumes),
+    // The browser's equivalent of the Media menu's Music and Video items.
+    // `kind` is "music" or "video"; a null fileName clears the slot.
+    listRoomMedia: (kind) => invoke("list-room-media", kind),
+    assignRoomMedia: (kind, fileName) => invoke("assign-room-media", kind, fileName),
+    uploadRoomMedia: (file, options) => uploadFile(file, options),
   };
 
   // Phase C4: the same camera API the Electron preload exposes, over the WS

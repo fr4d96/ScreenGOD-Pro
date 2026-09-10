@@ -321,19 +321,27 @@ const createMenu = (mainWindow, secondWindow, origin) => {
 
             if (!relativePath) return; // user canceled
 
-            const translationData =
-              fileManager.loadTranslationFile(relativePath);
+            const room = activeRoom();
+            const translationData = room.loadTranslationFile(relativePath);
 
             if (translationData) {
-              displayHub.toControl("translation-loaded", translationData, activeRoom());
+              // Record the choice on the room BEFORE broadcasting, so a
+              // console that reloads a second later gets the same answer as
+              // one that was listening. The language a team is being played
+              // in is room state, not something one renderer remembers.
+              room.setTranslationFile(relativePath);
+              displayHub.toControl("translation-loaded", translationData, room);
+              console.log(`[room:${room.id}] Translation set to:`, relativePath);
             }
           },
         },
         {
           label: "Remove translation",
           click() {
-            const translationData = null;
-            displayHub.toControl("translation-loaded", translationData, activeRoom());
+            const room = activeRoom();
+            room.setTranslationFile(null);
+            displayHub.toControl("translation-loaded", null, room);
+            console.log(`[room:${room.id}] Translation removed.`);
           },
         },
       ],

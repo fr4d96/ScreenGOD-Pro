@@ -105,26 +105,19 @@ videoSlider.addEventListener("input", (e) => {
 async function loadMedia() {
   const mediaConfig = await window.mediaAPI.getMediaConfig();
 
-  // Labels only - the display loads and plays the actual audio.
-  if (mediaConfig.music) {
-    document.getElementById("file-label-music").textContent = getFileName(
-      mediaConfig.music
-    );
-  }
-
+  // Sound still has a plain name label - it is menu-only, with no picker yet.
+  // Music and video show their name in the picker itself, refreshed below.
   if (mediaConfig.sound) {
     document.getElementById("file-label-sound").textContent = getFileName(
       mediaConfig.sound
     );
   }
 
-  if (mediaConfig.video) {
-    document.getElementById("file-label-video").textContent = getFileName(
-      mediaConfig.video
-    );
-  }
-
   loadVolumeLevels(mediaConfig);
+
+  // Populate the pickers from what the room folder actually holds. Done here
+  // rather than at script load so it happens after the room is known.
+  await Promise.all(MEDIA_PICKER_KINDS.map(refreshMediaPicker));
 }
 
 async function loadVolumeLevels(mediaConfig) {
@@ -142,15 +135,136 @@ async function loadVolumeLevels(mediaConfig) {
 
 // Helper function to extract filename from full path
 function getFileName(fullPath) {
-  return fullPath.split(/[\\/]/).pop(); // works for both Windows and POSIX paths
+  // decodeURIComponent because these arrive as /media/ URLs, whose segments
+  // are percent-encoded (server/mediaUrl.js). Without it a file with a space
+  // in its name shows up in the label as "my%20intro.mp4".
+  const name = fullPath.split(/[\\/]/).pop(); // works for both Windows and POSIX paths
+  try {
+    return decodeURIComponent(name);
+  } catch (err) {
+    return name; // a name that is not valid percent-encoding is already literal
+  }
 }
+
+// === Media pickers (music, video) ================================
+//
+// PLAN.md: config.music and config.video used to be settable ONLY through the
+// Media menu's native file dialog, which lives on the server PC. A remote
+// operator could upload a file into the room folder - that path never depended
+// on the menu - and then had no way to tell the room to use it. These two
+// controls are the missing half: choose from what the room already holds, or
+// upload and have it selected in one step.
+//
+// Wallpaper and sound deliberately still have no picker: same shape of work,
+// not asked for yet.
+const MEDIA_PICKER_KINDS = ["music", "video"];
+
+async function refreshMediaPicker(kind) {
+  const select = document.getElementById(`media-picker-${kind}`);
+  if (!select) return;
+
+  const result = await window.mediaAPI.listRoomMedia(kind);
+  if (!result || !result.success) {
+    select.innerHTML = "";
+    select.appendChild(new Option("(could not list files)", ""));
+    return;
+  }
+
+  select.innerHTML = "";
+  select.appendChild(new Option(`No ${kind} selected`, ""));
+  result.files.forEach((name) => select.appendChild(new Option(name, name)));
+
+  // A file named in config but no longer on disk would otherwise select the
+  // blank option and quietly look like nothing was ever chosen.
+  if (result.current && !result.files.includes(result.current)) {
+    select.appendChild(new Option(`${result.current} (missing)`, result.current));
+  }
+  select.value = result.current || "";
+}
+
+function wireMediaPicker(kind) {
+  const select = document.getElementById(`media-picker-${kind}`);
+  const uploadBtn = document.getElementById(`media-upload-${kind}`);
+  const input = document.getElementById(`media-upload-input-${kind}`);
+  if (!select || !uploadBtn || !input) return;
+
+  select.addEventListener("change", async () => {
+    const chosen = select.value || null;
+    const result = await window.mediaAPI.assignRoomMedia(kind, chosen);
+    if (!result || !result.success) {
+      // A needsAdmin result here means the operator cancelled the password
+      // prompt or got it wrong - webShim's invoke() has already asked. Say that
+      // plainly rather than reporting it as a failure they should retry.
+      let message;
+      if (result && result.adminPrompt === "wrong-password") {
+        message = `Wrong admin password - the ${kind} was not changed.`;
+      } else if (result && result.needsAdmin) {
+        message = `The ${kind} was not changed - that needs the admin password.`;
+      } else {
+        message = `Could not set the ${kind}: ${(result && result.error) || "unknown error"}`;
+      }
+      if (typeof window.showRoomToast === "function") {
+        window.showRoomToast(message, "error");
+      }
+      // Put the control back to what the room actually has, so the box never
+      // shows a selection the server refused.
+      await refreshMediaPicker(kind);
+    }
+  });
+
+  uploadBtn.addEventListener("click", () => input.click());
+
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.value = ""; // so picking the same file twice still fires
+    if (!file) return;
+
+    try {
+      if (typeof window.showRoomToast === "function") {
+        window.showRoomToast(`Uploading ${file.name}...`);
+      }
+      const uploaded = await window.mediaAPI.uploadRoomMedia(file);
+      await refreshMediaPicker(kind);
+
+      // Select what was just uploaded. The server may have renamed it to avoid
+      // clobbering a file of the same name, so use the name it reports back.
+      const assigned = await window.mediaAPI.assignRoomMedia(kind, uploaded.fileName);
+      if (assigned && assigned.success) {
+        select.value = uploaded.fileName;
+        if (typeof window.showRoomToast === "function") {
+          window.showRoomToast(`${kind} set to ${uploaded.fileName}`);
+        }
+      }
+    } catch (error) {
+      if (typeof window.showRoomToast === "function") {
+        window.showRoomToast(`Could not upload: ${error.message}`, "error");
+      }
+    }
+  });
+}
+
+// Point the picker at what the room now says, adding the option if this page
+// has not listed the file yet (someone else may have just uploaded it).
+function syncMediaPicker(kind, fullPath) {
+  const select = document.getElementById(`media-picker-${kind}`);
+  if (!select) return;
+
+  const name = fullPath ? getFileName(fullPath) : "";
+  if (name && !Array.from(select.options).some((option) => option.value === name)) {
+    select.appendChild(new Option(name, name));
+  }
+  select.value = name;
+}
+
+MEDIA_PICKER_KINDS.forEach(wireMediaPicker);
 
 // === Watch for media selection updates ===
 // Labels only. The same events reach the display client, which loads and plays
 // the file - see control_section/secondWindow.js.
+// Another console, or the native menu, may have made the change - so the picker
+// follows the ROOM rather than only the click that happened on this page.
 window.mediaAPI.onMusicSelected((fullPath) => {
-  document.getElementById("file-label-music").textContent =
-    getFileName(fullPath);
+  syncMediaPicker("music", fullPath);
   playBtnMusic.textContent = "▶️";
 });
 
@@ -160,8 +274,7 @@ window.mediaAPI.onSoundSelected((fullPath) => {
 });
 
 window.mediaAPI.onVideoSelected((fullPath) => {
-  document.getElementById("file-label-video").textContent =
-    getFileName(fullPath);
+  syncMediaPicker("video", fullPath);
 });
 
 // Listeners from second window

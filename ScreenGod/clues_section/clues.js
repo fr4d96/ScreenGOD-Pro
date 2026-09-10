@@ -34,8 +34,17 @@ let contextMenu;
 // Collection of translated clues objects to display if there is any
 let translatedClues = null;
 
-window.clueAPI.onSaveClues(() => {
-  console.log("Save request received from menu.");
+// Writes the clue board and the volume sliders to the room folder.
+//
+// PLAN.md Phase 5: this used to be inline in the menu handler below, which
+// made the Electron File menu the ONLY way to persist a clue edit. That menu
+// item routes through displayHub.toLocalControl(), which by design reaches
+// only the client on the server PC - so an operator working over Tailscale
+// could add and delete clues all session and never write a byte. The body is
+// extracted here so the page can save itself, from a button or Ctrl/Cmd+S,
+// with no native menu involved.
+function saveEverything(source) {
+  console.log(`Save request received from ${source}.`);
   // Get current volume values
   const volumes = {
     volume_music: parseInt(musicSlider.value, 10),
@@ -44,14 +53,164 @@ window.clueAPI.onSaveClues(() => {
   };
   saveClues(cluesCollection);
   window.mediaAPI.saveVolumes(volumes); // ✅ Pass cluesCollection to save function
+}
+
+window.clueAPI.onSaveClues(() => saveEverything("menu"));
+
+// The in-page save. Works in every client - Electron window, LAN browser,
+// remote operator over the tailnet - because it never leaves the renderer.
+function wireSaveButton() {
+  const saveBtn = document.getElementById("save-clues-btn");
+  if (saveBtn) saveBtn.addEventListener("click", () => saveEverything("save button"));
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", wireSaveButton);
+} else {
+  wireSaveButton();
+}
+
+// Ctrl+S / Cmd+S. The Electron menu owns this accelerator in the desktop
+// windows, so this is what a browser tab would otherwise give to "save page".
+document.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+  event.preventDefault();
+  saveEverything("keyboard");
 });
 
-window.clueAPI.onClueSaved(() => {
-  document.body.classList.add("flash-green");
-  setTimeout(() => {
-    document.body.classList.remove("flash-green");
-  }, 500); // 500ms = half a second
-  console.log("ALL SAVED");
+// A save that went to the approval queue, with a way out for whoever has the
+// admin password.
+//
+// Without this an admin editing clues at a console proposes to themselves and
+// then has to walk to the Rooms page to approve it. The button asks for the
+// password and APPROVES THIS PROPOSAL - rather than re-saving, which would
+// apply the same board twice and leave the original sitting in the queue.
+function showPendingSaveBar(result) {
+  const existing = document.getElementById("pending-save-bar");
+  if (existing) existing.remove();
+
+  const bar = document.createElement("div");
+  bar.id = "pending-save-bar";
+  bar.className = "clues-changed-bar";
+
+  bar.appendChild(
+    Object.assign(document.createElement("span"), {
+      textContent: "Saved, and sent to an admin for approval. Players do not see it yet.",
+    })
+  );
+
+  // Only offered when the server told us which proposal this was; without an
+  // id there is nothing to approve and a button would be a dead end.
+  if (result && result.pendingId && window.adminAPI) {
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "clues-changed-reload";
+    apply.textContent = "Apply now (admin)";
+    apply.addEventListener("click", async () => {
+      // Already unlocked? Then approving is the only act left - asking for the
+      // password again would be theatre. Every content change still goes
+      // through the queue (see the dispatcher), so this remains a deliberate,
+      // recorded approval rather than a silent direct write.
+      const status = await window.adminAPI.status();
+      if (!status.elevated) {
+        const password = await window.adminAPI.askForPassword();
+        if (!password) return;
+
+        const unlocked = await window.adminAPI.unlock(password);
+        if (!unlocked.success) {
+          window.showRoomToast("Wrong admin password - the change is still waiting.", "error");
+          return;
+        }
+      }
+
+      const approved = await window.adminAPI.approve(result.roomId, result.pendingId);
+      if (approved && approved.success) {
+        bar.remove();
+        window.showRoomToast("Applied. This is the room's clue board now.");
+      } else {
+        window.showRoomToast(
+          (approved && approved.error) || "Could not apply the change.",
+          "error"
+        );
+      }
+    });
+    bar.appendChild(apply);
+  }
+
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "clues-changed-dismiss";
+  dismiss.textContent = "OK";
+  dismiss.addEventListener("click", () => bar.remove());
+  bar.appendChild(dismiss);
+
+  document.body.appendChild(bar);
+}
+
+// The green flash is the ONLY feedback a save gives, so it must mean the write
+// happened. The server now says which; a failure gets a red flash and a toast
+// rather than the same green as success.
+window.clueAPI.onClueSaved((result) => {
+  // Older servers replied with a plain string, which always meant success.
+  const ok = typeof result === "object" && result !== null ? result.ok !== false : true;
+  const message = (result && result.message) || (ok ? "Clues saved" : "Could not save clues");
+
+  // A save that is WAITING for an admin must not look like one that landed.
+  // Green means "this is the room's clue file now"; amber means "your work is
+  // safe on the server and an admin has to approve it before players see it".
+  const pending = Boolean(result && result.pending);
+  const flash = !ok ? "flash-red" : pending ? "flash-amber" : "flash-green";
+  document.body.classList.add(flash);
+  setTimeout(() => document.body.classList.remove(flash), 500);
+
+  console.log(message);
+  if (!ok && typeof window.showRoomToast === "function") {
+    window.showRoomToast(message, "error");
+  }
+  if (pending) showPendingSaveBar(result);
+});
+
+// Another console saved the clue file. The board on screen here is now stale,
+// but this page may hold unsaved edits of its own - so it ASKS rather than
+// reloading underneath the operator. Mid-game, an unexpected board redraw is
+// worse than a slightly out-of-date one.
+//
+// An in-page bar, not confirm(): native dialogs are suppressed in embedded and
+// kiosk contexts, which is exactly where these pages run, and a swallowed
+// confirm() returns false silently - the operator would never see the prompt
+// and we would never know.
+window.clueAPI.onCluesChanged(() => {
+  let bar = document.getElementById("clues-changed-bar");
+  if (bar) return; // already asking - a second save does not stack a second bar
+
+  bar = document.createElement("div");
+  bar.id = "clues-changed-bar";
+  bar.className = "clues-changed-bar";
+
+  const text = document.createElement("span");
+  text.textContent = "Clues were changed on another console.";
+  bar.appendChild(text);
+
+  const reload = document.createElement("button");
+  reload.type = "button";
+  reload.className = "clues-changed-reload";
+  reload.textContent = "Reload clues";
+  reload.addEventListener("click", async () => {
+    bar.remove();
+    await loadClues();
+    renderClueSection();
+  });
+  bar.appendChild(reload);
+
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "clues-changed-dismiss";
+  dismiss.textContent = "Keep mine";
+  dismiss.title = "Keep the board as it is here. Saving will overwrite the other console's changes.";
+  dismiss.addEventListener("click", () => bar.remove());
+  bar.appendChild(dismiss);
+
+  document.body.appendChild(bar);
 });
 
 window.electronAPI.onLoadFileAfterReload(async () => {

@@ -188,9 +188,18 @@ The active room (the one this machine's Electron windows drive) was runtime-only
 
 ## Phase 5 — Tailscale remote access
 
-- [ ] Server also binds its tailnet interface; remote operator devices join the same tailnet and hit the server exactly like a LAN client.
-- [ ] Verify: disconnecting the server's internet entirely does not affect on-site LAN control/display.
-- [ ] Verify: a remote control session never touches, mirrors, or disrupts any in-room display PC or the server's own physical output.
+- [x] **Server binds its tailnet interface — no code was needed.** `LOCAL_SERVER_HOST=0.0.0.0` already binds *every* interface, so a tailnet address is covered the moment Tailscale is up; the same is true of MediaMTX's WebRTC listener. Remote operators therefore hit the server exactly like a LAN client, which was the requirement.
+- [ ] **Confirm over a real tailnet.** Blocked on Flo: Tailscale is installed on the dev Mac but its daemon is not running, and signing in is an account action. Decided 2026-09-10 to use the **Personal** (free) plan for now and migrate when the venue server PC exists — noting Tailscale's Personal plan is documented as non-commercial, so a paid tier applies once this is live in the venue.
+- [ ] **Verify: no internet does not affect on-site operation.** Strong evidence gathered, final test outstanding:
+  - **Zero external resource loads** in any served page. The only external URLs in the tree are comments inside vendored WebRTC code; fonts are served locally from `styles/fonts/`.
+  - **The Electron app holds only loopback connections** — every socket is `127.0.0.1`.
+  - **MediaMTX talks only to the LAN** — the nine cameras on `192.168.178.x` plus local viewers. Nothing outside private address space.
+  - What remains is the physical test: pull the site's internet uplink mid-game and confirm nothing changes. Deliberately not done from here, since it would cut the dev machine's connectivity.
+- [x] **Verify: a remote session cannot disturb an in-room display or the server's own output.** Structurally true — a remote operator is an ordinary WebSocket control client, there is no screen mirroring anywhere, and no display is ever in a remote session's data path. Tested rather than assumed, and **the test found a real hole**, now fixed:
+  - Any authenticated control client could drive **any** room by setting `room` on the message envelope. A client connected to `pirate-ship` took ten minutes off `gold-heist`'s clock mid-play.
+  - The override exists for the Rooms admin page, which legitimately administers rooms it is not connected to. It should never have extended to live game state.
+  - `ROOM_LOCKED_CHANNELS` now pins the channels that change what players are experiencing — `timer-command`, `clue-state`, `save-clues`, `to-second-window`, `to-main-window`, `save-volumes` — plus `camera-ptz`, which physically steers a camera in someone else's room. Administrative and read-only channels keep the override.
+  - **Verified from a non-loopback address:** own-room control still works, cross-room timer and clue injection are refused and logged, and the admin page's cross-room channels still function.
 
 ---
 
@@ -393,3 +402,240 @@ Ambient music and sound effects now play on the display, following the pattern *
 - **A real bug found by verifying rather than assuming:** the control panel's embedded preview is also a display page, so it received `audio-control` too - it un-muted itself on a mute toggle and echoed `audio-state {muted:false}`, overwriting the real room's state on every control panel. A preview is a mirror: it now never reports state, and is re-muted after every command whatever the command said. Anything added to the display page from here on must ask "what does the preview copy of this do?".
 - `displayHub.sendMediaToLocalControl`/`toLocalControl` still exist but are now used only for `save-clues-request` (the native Save menu item, which lives on the server PC). The `local=1` flag introduced in Phase 3 is no longer carrying the audio decision - it is worth keeping, but its original justification is gone.
 - Autoplay: the display starts audio only on an explicit command, so browser autoplay policy is not in the way. On a kiosk Pi, launch Chromium with `--autoplay-policy=no-user-gesture-required` anyway, because the intro **video** does autoplay.
+
+### 2026-09-09/10 — Claude Code sessions (camera integration meets multi-room; first real deployment)
+
+Work happened on `integrate/multi-room-camera`, which is `main`'s camera work with all of Phases 2-4 merged into it. **The rest of the multi-room work belongs on that branch, not `multi-room-web-cutover`** - see MERGE_PLAN_MULTIROOM_CAMERA.md.
+
+**The deployment was confirmed with Flo, and it reversed an assumption the camera work was built on.** One server PC holds every room's data; each room has a thin control PC; **all three rooms are played at the same time, routinely**. The camera service had been written for one console per room, streaming only the "active" room's four cameras - which would have left two of three control PCs watching a dead wall mid-game.
+
+**Done:**
+- **MediaMTX streams every room's cameras**, not the active room's. Path names became room-scoped (`cam-<roomId>-<id>-sub`): ids are only unique *within* a room, and the camera plan's own examples are "entrance"/"exit-door", so two rooms' cameras would have collided on one path with one silently overwriting the other.
+- **Camera streams reach the network** - `CAMERA_STREAM_LAN` binds WebRTC to all interfaces while the Control API and RTSP listener stay on loopback. Exposure **requires** a password, enforced inside `writeConfig()` so a network-bound config cannot reach disk without one. The renderer rebuilds WHEP URLs against the host it loaded the app from, so the same payload works locally, on the LAN and (later) over Tailscale.
+- **Camera walls are room-scoped** - `getCameraStatus()` filters by room. Ingest covers every room; a control page only ever shows its own.
+- **`cameras.json` and friends are protected** - room bookkeeping was listed as media, assignable as a clue file, and deletable. Deleting it would have silently un-defined a room's cameras.
+- **Last-frame retention** - a dropped stream holds its last frame instead of going black, visibly dimmed with an age counter.
+- **The console reconnects itself** when the server returns, reloading rather than resuming so clue lists and media config are certainly current.
+- **A second copy refuses to start** instead of running serverless - and, more importantly, no longer kills the running copy's MediaMTX.
+- **`scripts/camera-soak.js`** committed, because the C7 harness never was.
+
+**Measured (30 min, 9 cameras, 4 clients, real hardware):** ~295 KiB/s ingest, MediaMTX 9.6% CPU avg / ~70 MB, Electron 8.2% / ~195 MB, **zero camera dropouts across 120 samples**. Memory flat between halves; the sampler's least-squares slope over-reads GC churn and should not be trusted over short runs.
+
+**Notes:**
+- **Two diagnoses I got wrong, both from not checking before concluding.** I called duplicate WebRTC sessions a leak - they were Flo's three room PCs connecting for the first time, visible immediately in the client addresses. And I first captured the frozen frame at failure time, which yields nothing: the track has ended and `videoWidth` is 0. Capture while live.
+- **The instrumentation caused a bug.** `lifecycleLogger`'s `uncaughtException` handler overrode Node's default of exiting, keeping broken processes alive. An observer must not change what it observes.
+- **The tiles going offline were never a camera fault.** Zero RTSP source drops in every run; the cameras encode H.264 with B-frames, which WebRTC cannot carry, so MediaMTX kills the session and the client reconnects. **The fix is a camera setting - H.264 Baseline profile on both sub and main streams - and it is with Flo.** 8 of 9 cameras affected, 40 closures observed. If drops continue after Baseline, something else is at fault and it needs looking at again rather than assuming.
+
+**Open, in rough priority:**
+1. Set the cameras to Baseline and confirm the drops stop (Flo; I measure after).
+2. Identify `192.168.178.90` - same hardware make as the room PCs, holds an access token, streams pirate-ship.
+3. A shift-length soak on the venue PC. 30 minutes cannot separate a plateau from a slow leak, and nothing has been measured on Windows.
+4. Replace the guest-TV HDMI extenders with LAN display clients. Confirmed as passive Cat5e/6 point-to-point boxes - not addressable - but **the cable run itself is reusable as an ordinary ethernet drop**. Note the display client is now also the room's audio source.
+5. Phase 5 (Tailscale). Its two verifications are the point of the whole architecture and deserve real testing.
+6. The leaderboard merge, still gated on whether `localServer.js`, `roomTimer.js` and `clues.js` are stable.
+
+### 2026-09-10 — Claude Code session (first remote operator over Tailscale)
+
+**Done:**
+- [x] **First real remote session.** Flo joined a second PC to the `thrillzone.co.nz` tailnet and reached the console from another network. Clues, timer, preview and control all worked — and so did **camera video**, which was the part flagged as uncertain in Phase 5 (WebRTC has to negotiate a media path via ICE, and a tailnet interface is not an ordinary LAN one). It negotiated fine. That risk is now closed by observation, not by argument.
+- [x] **Clue edits were unsaveable from any browser — fixed.** The only trigger for a save was the Electron **File → Save** menu item ([menu.js:155](menu.js:155)), which routes through `displayHub.toLocalControl()` — a channel that by design reaches only clients flagged `local=1` on the server PC. A remote operator could add and delete clues all session and never write a byte to disk, with no error to say so. The menu handler's body is now extracted to `saveEverything()` in `clues_section/clues.js` and bound to three triggers: the native menu (unchanged), a new **Save clues** button under "New Section", and Ctrl/Cmd+S in the page. Nothing about the transport changed.
+
+**Verified:** a WebSocket client connected over the tailnet address as a plain `role=control` client — no `local=1` — sent `save-clues` and the server replied `Clues saved successfully!` with the write landing in `data/rooms/pirate-ship/pirate-clues.json`. So the server was always capable of this; the renderer simply had no way to ask. 23/23 tests pass.
+
+**Notes:**
+- **This was predicted in writing and not acted on.** Phase 3 recorded "**Not end-to-end tested:** `toLocalControl` routing (music/sound/save-clues-request) is only triggered by native menu actions, which cannot be driven from here… verified by construction only" (line ~153), and Phase 4 noted the same channel was now carrying `save-clues-request` alone. The gap was documented twice and still shipped, because "verified by construction" was allowed to stand in for a test. The remaining `toLocalControl` user is **music/sound playback**, which is still verified by construction only — and that one is correct by design (audio must come from the machine wired to the speakers), so it should stay local. The lesson is narrower than "test more": an untested path that a *remote* client depends on is a defect waiting; one that a remote client must be excluded from is a feature. Sort `toLocalControl`'s callers by that question, not by coverage.
+- A save is still all-or-nothing over the whole clue board, and two operators editing at once will overwrite each other silently — acceptable while one person edits at a time, worth revisiting if remote and local editing become simultaneous.
+
+**Open, in rough priority:** unchanged from the previous entry, except Phase 5's camera-over-tailnet question, now answered. The internet-uplink-pull verification is still outstanding.
+
+### 2026-09-10 (later) — clue files were never bound for most rooms
+
+**Done:**
+- [x] **Every room now has a clue file, bound server-side.** Flo reported that media uploaded remotely persisted but clues did not, and that no clue JSON existed anywhere. It didn't: `lastOpenedFile` was only ever written by the native **File → Open** menu item, so of four rooms only `pirate-ship` had one. `Room.saveClues()` read `lastOpenedFile`, found nothing, logged, and returned. New `Room.ensureCluesFile()` creates `clues.json` and records it in the room's config, and `roomRegistry.loadRoomFromDisk()`/`createRoom()` call it — so binding happens at discovery, not at first save, and every client that connects afterwards reads and writes the same file. An existing binding is never overwritten (`pirate-ship` keeps `pirate-clues.json`), and a bound-but-missing file is re-created rather than failing the write.
+- [x] **Stopped acknowledging writes that never happened.** The `save-clues` handler replied `"Clues saved successfully!"` unconditionally while `saveClues()` swallowed its own errors, so the board flashed green over discarded work — the reason this went unnoticed. `saveClues()` now throws, the handler replies `{ok, message, fileName}`, and the page flashes **red** with a toast on failure. `.flash-red` added to `styles/global.css`.
+
+**Verified:** on restart the three unbound rooms logged `No clue file was set - created and bound clues.json` and all four configs now point at a file that exists. Over the tailnet, a remote `role=control` client saved a clue section to `gold-heist-in-the-gold-rush` (previously unbound), the server replied `{"ok":true,...,"fileName":"clues.json"}`, and **a separate, fresh connection read the same content back** via `get-clues` — the round trip a reload depends on. 23/23 tests pass.
+
+**Notes:**
+- **Two independent bugs stacked into silent data loss**, and only the second one made it invisible. A missing binding is recoverable if you're told; a false success is not. The general rule this earns: a handler must never report an outcome it did not observe — `saveClues()` returning `undefined` on both success and failure made the lie easy to write.
+- **Same root cause as this morning's fix, one layer down.** Both were state that only the Electron native menu could establish, on a system where the menu is now the exception rather than the norm. Worth auditing the remaining menu items on that basis: anything the menu is the *only* way to set is broken for every non-Electron client. `menu.js`'s Open, Media (Wallpaper/etc.) and translation items are the candidates.
+- Uploaded media survived because the upload endpoint writes files directly and derives its path from the room folder — it never depended on config state. That asymmetry is why the failure looked selective.
+
+### 2026-09-10 (later still) — audit: what else only the native menu can do
+
+Prompted by the clue-file bug having the same shape as the morning's save bug. Every `menu.js` item was checked for whether a non-Electron client has any route to the same state. **Method:** for each item, find what it writes, then grep for a WS channel or in-page control that writes the same thing.
+
+| Menu item | What it establishes | Route for a browser? |
+| --- | --- | --- |
+| New File | `lastOpenedFile` (+ creates file) | **Yes** — `create-clue-file`, wired in `rooms.html:765` |
+| Open | `lastOpenedFile` | **Yes** — `assign-clue-file`, wired in `rooms.html:747` |
+| Save | writes the clue file | **Yes** — fixed earlier today |
+| Cameras → Camera Settings | opens a modal | **Yes** — `#camera-settings-open` in `index.html` |
+| Documents → Training / Reset | opens a modal | **Yes** — `#open-documents` in `index.html` |
+| Help | a dialog | n/a |
+| **Media → Wallpaper** | `config.wallpaper` | **No** |
+| **Media → Music** | `config.music` | **No** |
+| **Media → Sound** | `config.sound` | **No** |
+| **Media → Video** | `config.video` | **No** |
+| **Language → Select translation** | *nothing persisted* | **No** |
+| **History** | opens `history.txt` in the OS file handler | **No** |
+| **Automations → Select HA Links File** | `config.haLinksFile` | **No** |
+| Automations → Edit HA Links | opens `haAutomiser.html` | **Reachable but unlinked** |
+
+**Findings, in priority order:**
+
+1. **Media assignment is the clue-file bug again.** A browser can *upload* wallpaper/music/sound/video (admin page, `rooms.html:555`) but cannot *assign* which uploaded file a room actually uses — `control_section/media.js` only switches tabs, and `#file-label-music|sound|video` is a read-only label. Files land in the room folder and nothing points at them. Same asymmetry that made the clue loss look selective: the upload path never depended on config, the assignment path is menu-only. **This is what Flo hits next**, since remote media upload already works.
+2. **A loaded translation is never persisted, for anyone.** `Language → Select translation` reads the file and sends it with `displayHub.toControl("translation-loaded", …)`. No config key is written — grep finds no `translationFile` anywhere. So the translation is in renderer memory only and is gone on reload, **on the local PC as much as a remote one**. This is a live defect, not just a remote gap.
+3. **`config.haLinksFile` is menu-only**, and while `haAutomiser.html` is served over HTTP, **no page links to it** — a remote operator can only reach the HA linker by hand-typing the URL with `?room=<id>`.
+4. **`History` has no remote equivalent.** It `shell.openPath`s `history.txt` on the server PC's desktop. The in-page `#game-history` panel is *different data* — a live log of this game's GM actions, not the per-game `Start | End | Time` lines that `saveDateTimes()` appends. A remote operator cannot see past games at all.
+
+**Note:** the remaining `toLocalControl` callers — music/sound playback, and the Camera Settings / Documents menu items — are all correct as they stand. Audio must come from the machine wired to the speakers, and the modal items deliberately pop only on the console whose menu was used, because both screens have their own in-page button. Being unreachable remotely is a bug for state and a feature for these.
+
+### 2026-09-10 (later still) — game history and translations move to the server
+
+Flo, after running hints from three PCs: clue *state* syncs flawlessly, but the game history does not, and translations should reach remotes and survive a reload.
+
+**Done:**
+- [x] **Game history is room state now.** It was a per-page DOM list in `control_section/history.js` — three consoles on one room each kept their own, and none of them saw the others'. `room.gameHistory` holds it, capped at 200; `history-record` and `history-clear` are new event channels (both in `ROOM_LOCKED_CHANNELS` — they describe a live game), and every change broadcasts `history-updated` to every control in the room. A control gets the log on connect, alongside the clock and the clue board. The renderer keeps its delegated listeners — they have the DOM context to classify a click — but now *reports* the event and *renders whatever comes back*, including its own, so there is one drawing path and no way for consoles to drift.
+- [x] **The clock stamp comes from the server.** `recordHistory()` stamps with `timerPayload().timeString` rather than reading `#timer` in the renderer, so all three consoles show the same time against the same event.
+- [x] **Translations persist and propagate.** `Language → Select translation` wrote nothing anywhere — it pushed parsed contents at the control pages and the choice lived in renderer memory, so it vanished on reload (**on the venue PC too**) and a console connecting later never heard about it. `config.translationFile` now records it, `room.activeTranslation()` reads it back, the menu persists before broadcasting, and a connecting control is sent the translation the same way it is sent the clue state. A configured-but-missing file warns and yields null rather than blocking the room.
+
+**Verified over the tailnet, with three real WebSocket consoles on one room:** console B rendered entries recorded by A without asking; a third console joining mid-game received both entries on connect; Clear on A emptied B. Separately, with `translationFile` set in config, a freshly connecting control received `translation-loaded` with the file's contents. Test fixtures removed afterwards. 23/23 tests pass.
+
+**Notes:**
+- **Async recording broke a subtle piece of the old design and would have double-logged.** Remove Hint de-duplicates by snapshotting the entry count before the click and logging only if nothing else did. With the list now filled by a server broadcast, that count no longer changes during the click, so the guard was always true. It counts what *this page reported* (`state.sent`), incremented synchronously, instead. Worth remembering when moving any other renderer state to the server: **a synchronous read that a handler depends on becomes a lie the moment the value round-trips.**
+- **Clue *edits* still do not propagate** — `save-clues` replies only to the sender, so another console shows the old board until it reloads. Unlike the history, this one is not a pure win to broadcast: a console with unsaved edits of its own would have them overwritten. Needs a decision (broadcast-and-clobber, or a "clues changed, reload?" prompt) before it is built.
+- Remote *selection* of a translation is still menu-only — audit item 2 is half closed. Propagation and persistence are fixed; a picker on the control page is not built.
+
+### 2026-09-10 (end of day) — clue-change prompt, and media URLs were broken by "#"
+
+**Done:**
+- [x] **Clue edits now announce themselves, and ask.** A successful `save-clues` broadcasts `clues-changed` (a notice carrying only the file name) to every control in the room **except the saver**, via the new `displayHub.toControlExcept()`. Receiving consoles show an in-page bar — *"Clues were changed on another console"* — with **Reload clues** and **Keep mine**. Deliberately a prompt, not a push of the new board: a console holding unsaved edits of its own must not have them overwritten by someone else's save, and mid-game an unexpected board redraw is worse than a slightly stale one. An in-page bar rather than `confirm()`, for the reason recorded in Phase 4: native dialogs are suppressed in embedded/kiosk contexts and a swallowed `confirm()` returns false silently.
+- [x] **Media URLs are percent-encoded per segment.** Flo's intro video failed to load. It was not the upload or the file — `Video set to: …` is in the log and the file is on disk. The URL was built as `/media/<roomId>/<relativePath>` with no encoding, and the filename (a YouTube rip) contains `#`: **the browser cuts the URL at the first `#` and never sends the rest**, so the request was for a file that does not exist. New `server/mediaUrl.js` is the single builder; `displayHub`'s three media senders, `absoluteToMediaUrl`, the upload response and `load-config` all route through it, and `window.mediaUrl` in `webShim.js` encodes the same way for clue images.
+
+**Verified:** the encoded URL fetches the real video — **HTTP 200, 1,717,859 bytes** — where the unencoded one fails outright. With two consoles on one room, a save on A produced `clues-saved` on A and `clues-changed {fileName}` on B, and **A did not receive the notice**. 23/23 tests pass.
+
+**Notes:**
+- **The bug was in the URL, not in any of the places it looked like it was.** The upload worked, the config write worked, the broadcast worked; only the string was wrong, and the failure surfaced as a video error three layers away. Worth remembering that `#`, `?` and `%` in a filename are not cosmetic — the browser acts on them before the server ever sees the request.
+- The same class of bug was already fixed once, locally, in the upload response (`encodeURIComponent(targetName)`) without the other five builders being checked. **A one-site fix for a shape of bug is a reason to grep for the shape.**
+- Filenames like this one also arrive with mojibake (`ð` where an emoji was) from whatever wrote them. Encoding makes them *work*; it does not make them readable. Not worth solving, but it will look odd in the file label.
+
+### 2026-09-10 (end of day) — tablets, and an installable console
+
+Flo tested the console on a tablet: it works but the sizing is wrong, and asked for a PWA. Also reported no prompt appearing when clues change.
+
+**The missing prompt was not a bug.** Verified in a real browser against a live save from a second console: the bar is created, rendered and on-screen (384x70 at a tablet viewport). It fires on **save**, not on edit, and only reaches controls **of the same room** — so adding a clue without pressing Save, or watching a console pointed at a different room, shows nothing. Worth knowing before chasing it again.
+
+**Done:**
+- [x] **Tablet layout.** `global.css` pinned the page to `height: 100vh; overflow: hidden; min-width: 750px` — on a portrait tablet that is three problems at once: each panel gets half of ~768px so the custom-clue textarea collapses to a few characters wide, nothing scrolls, and anything under 750px overflows sideways unreachably. Below **1024px** the two panels stack and the page scrolls; the camera wall keeps a definite `clamp(260px, 42dvh, 420px)` so the clue board stays within one short scroll. Below **600px** the console's own two columns stack as well. `dvh` throughout, because `vh` counts a mobile browser's collapsing address bar and leaves a strip of console permanently underneath it. A separate `@media (pointer: coarse)` block gives 44px touch targets — keyed off the pointer, so a touchscreen console gets it at any size and a narrow desktop window does not.
+- [x] **`.console-top` is auto-height on tablet, with columns unstretched.** On the desktop layout its definite height is what lands the media strip and Remove Hint on the same bottom edge; at tablet width the command column's own content is taller than the row, and Remove Hint was clipped. The player display takes `aspect-ratio: 16 / 9` instead — which is what the guest screen actually is.
+- [x] **Installable console.** `manifest.webmanifest`, a service worker, and icons generated with sharp (192/512/maskable-512/apple-touch). The worker **caches nothing** deliberately: the console is useless without the server — clues, clock and cameras all arrive over the WebSocket — so an offline shell would look alive and control nothing, and a cached `clues.js` would serve yesterday's code on the one machine nobody thinks to hard-refresh. It exists only because installability requires a registered worker with a fetch handler.
+- [x] **The install assets are outside the auth gate.** A browser fetches the manifest with credentials omitted *by spec*, and the icons out of band, so behind the gate they 302'd to the login page and no install option ever appeared. `manifest.webmanifest`, `sw.js` and `/assets/icons/` join `login.html` as public; each says no more than login.html already does.
+
+**Verified:** at 768x1024 there is no horizontal overflow (`scrollWidth` 753), the page scrolls vertically, and Remove Hint is no longer clipped. All six install assets return 200 with correct content types **fetched with no cookie**, while `/index.html` still 302s to login. 23/23 tests pass.
+
+**Open — the PWA is only half available today:**
+- **iPadOS works now.** "Add to Home Screen" plus the `apple-mobile-web-app-*` meta tags gives a full-screen app with no Safari chrome, over plain HTTP. It does not use the service worker at all.
+- **Android/Chrome will not offer "Install" over `http://100.x`.** Service workers require a secure context, so `webShim.js` registers the worker only when `isSecureContext` — a deliberate no-op on the tailnet IP rather than a console error. The fix would be to serve the console over the tailnet's HTTPS name (`https://<machine>.<tailnet>.ts.net`), for which Tailscale issues a real certificate: enable MagicDNS and HTTPS Certificates in the admin console, then `tailscale serve` in front of `:4173`.
+
+  **Decision (Flo, 2026-09-10): not doing this. The venue uses iOS tablets, and the extra setup is not worth it.** The code needs no change if that ever shifts — the worker registration is already gated on `isSecureContext`, so pointing the console at an HTTPS name is the whole job. Revisit only if an Android tablet appears, or if the "not secure" warning starts bothering someone.
+
+### 2026-09-10 (later) — media assignment from a browser (music and video)
+
+Closes the first and largest item from the menu audit, for the two slots Flo asked for. Wallpaper and sound are deliberately untouched — same shape of work, not requested.
+
+**Done:**
+- [x] **`list-room-media` and `assign-room-media`.** A browser could already *upload* into a room folder — that path never depended on the menu — but `config.music` / `config.video` were writable only by the Media menu's native file dialog, so a remote operator could put a file on the server and had no way to tell the room to use it. `list-room-media` returns the room's files of that kind plus what is currently selected; `assign-room-media` writes the config and makes the same pair of sends the menu does (`sendMediaToDisplay` so the guest screen plays it, `sendMediaToControl` so every console's label follows). `assign-room-media` is in `ROOM_LOCKED_CHANNELS` — it changes what players see and hear.
+- [x] **A picker per slot in the console.** A dropdown of the room's files plus an upload button, on its own full-width line in the media row. Upload and assign are one gesture: the file goes up, the list refreshes, and the newly uploaded file is selected using **the name the server reports back**, since it may have been renamed to avoid clobbering an existing one. The picker follows the *room*, not the click — `syncMediaPicker()` is driven by the same `music-selected` / `video-selected` broadcast the menu produces, so a change made on another console or from the venue PC's menu is reflected here.
+- [x] **`existingRoomFileName()`, separate from `safeRoomFileName()`.** See below.
+- [x] **`getFileName()` now decodes.** Media URLs became percent-encoded earlier today, so every file-name label was one step away from reading `my%20intro.mp4`.
+
+**Verified:** over the tailnet, `list-room-media` returned the room's videos and refused an unknown kind, a traversal, a wrong extension and a missing file. A control client's assign wrote `config.video` on disk **and the display client received `video-selected`** with a correctly encoded URL. In a real browser, driving the dropdown as a click does moved the selection between both files and back, ending on the long-named one. 23/23 tests pass. The room's own configuration was restored to what it was before testing.
+
+**Notes:**
+- **The picker offered a file the assign then refused, and the cause was reusing a validator across a boundary it was not written for.** `safeRoomFileName()` is an *upload* validator: its 120-character cap and Windows-reserved-stem rule exist to stop a client writing a file that is awkward or unusable later. Applied to a file already on disk they protect nothing and simply lock the operator out of it — the room's own intro video, a YouTube rip with a 140-character name, was listed and then rejected. `existingRoomFileName()` keeps what actually matters for a selection (no directory part, right kind, never a system file, and containment re-checked with `containedRealPath`) and drops what only makes sense at creation time. **Reaching for the nearest existing validator is how a create-time rule becomes a read-time bug.**
+- Note the same cap still applies to uploads, by design: uploading a file with a name that long is refused. Worth knowing before someone drags one onto the new upload button and reads the refusal as a bug in the picker.
+
+## Phase 6 — two tiers of access, and an approval queue
+
+Flo, after the media pickers landed: *"we probably want to protect it all a little bit more, currently it all can be changed from wherever and whenever as long as your logged in."* Asked for a password-protected admin area on the Rooms page whose password is never saved, raised Google sign-in as an option, and specified that **clue changes and deletions should need admin approval** rather than being refused.
+
+**Decision: local admin password, not Google.** Google OAuth needs an HTTPS redirect URI — the setup Flo declined a few messages earlier — and it needs the internet *at login time*, so a WAN outage would lock the venue out of its own rooms mid-shift, which is precisely what Phase 5's uplink test exists to prevent. A local password has neither problem. Google stays available later if HTTPS is ever turned on for another reason, and the local password would remain as the offline fallback regardless.
+
+**Done:**
+- [x] **A second secret with the opposite property to the first.** `ACCESS_TOKEN` says "you may operate a room" and its cookie is deliberately long-lived, so a kiosk display survives a reboot with no keyboard. That is exactly the wrong property for changing what a room *is*, so `ADMIN_PASSWORD` is never stored anywhere: elevation lives in a `Map` in `server/auth.js` keyed to the WebSocket, and ends on reload, on tab close, on server restart, or after **15 minutes** idle. **Loopback does not grant admin** — being sat at the venue PC is not the same as being an admin, unlike `ACCESS_TOKEN` where it is.
+- [x] **Refuse, or propose — chosen per action.** `ADMIN_ONLY_CHANNELS` are refused outright (create/activate a room, create or assign a clue file, camera configuration, HA links): there is no sensible half-measure for creating a room. `PROPOSAL_CHANNELS` — **saving a clue board, and every deletion** — are neither refused nor applied: the request is written to the room's `pending/` folder and an admin approves or rejects it on the Rooms page. A Game Master who spots a typo mid-shift keeps their work; it just does not become the room's reality unreviewed.
+- [x] **Enforced in the dispatcher, not in handlers.** One check before dispatch, so a channel added later cannot quietly miss it, and a handler never has to know whether it is allowed to run yet. Approving a proposal runs `applyPendingChange()`, which performs the same operation the direct path does — the two cannot drift.
+- [x] **Admin area on the Rooms page.** Locked/unlocked state, a count of what is waiting even while locked, room and queue stats (a place for the stats Flo mentioned wanting later), and each proposal shown with its room, size (`1 section, 2 clues`), the address that proposed it and when. Approve applies it; Reject discards it behind a confirmation that says the work cannot be recovered.
+- [x] **Prompt-and-retry in one place.** Every call on the Rooms page goes through an `invoke()` wrapper that turns a server-side `needsAdmin` refusal into a password prompt and one retry. Per-handler prompting would mean each new admin action had to remember to ask, and the one that forgot would just fail silently.
+- [x] **A third save outcome on the console.** A pending save flashes **amber**, not green — green means "this is the room's clue file now", and a save waiting on an admin is neither success nor failure.
+- [x] **Proposals persist, elevation does not.** Deliberately opposite trade-offs: a proposal is *work* and survives a restart, because losing twenty minutes of clue rewriting to a reboot would be indefensible. Elevation is a *key* and must not survive anything.
+
+**Verified over the tailnet with two clients:** an operator was refused `create-room` and `set-active-room` with `needsAdmin`; their clue save left the live file untouched and produced a proposal; they could read the waiting *count* but not the queue. A wrong password was refused; the right one elevated; the queue showed the room, summary, size and requester; approving wrote the board to the live clue file and dropped the count to zero. In a real browser the unlock dialog uses `type=password` with `autocomplete="new-password"`, and after unlocking there was **nothing in localStorage, sessionStorage or cookies**. 23/23 tests pass.
+
+**Notes:**
+- **The password was left sitting in the DOM.** The dialog's input kept its value after closing, so the admin password stayed readable in the page for the rest of the session — undoing the entire point of never storing it. `ask()` now blanks the field before resolving. Found by checking rather than assuming: the storage check that turned up three empty stores also turned up the one place it *was* still held.
+- **`assign-room-media` is deliberately operator-level**, though it does change what a room is. It was built two messages earlier specifically so a remote operator could set a room's intro video without help, and quietly moving it behind the admin password would have undone that. Worth revisiting if it turns out people change intro videos more often than expected.
+- **With no `ADMIN_PASSWORD` set the app behaves exactly as before**, and the admin area says so in words rather than showing a lock that is not locked. The protection is opt-in; an install that never sets it is not silently pretending to be secure.
+
+**Open:**
+- Stats in the admin area are two numbers (rooms, waiting). Flo mentioned wanting more "down the line" — game counts and times are already in each room's `history.txt`, so that is where they would come from.
+- There is no per-person identity — one shared operator passphrase — so a proposal records the *address* that made it, not a name. If "who changed this" ever needs a real answer, that needs per-user accounts, which is a much bigger change.
+- Deleting through the approval queue has had less real use than the clue path; the media-delete case is verified, camera and document deletion by construction.
+
+### 2026-09-10 (later) — gated, but not queued
+
+Flo, on the media pickers: *"something like the video i would like to have gated, but maybe instead of waiting for admin approval it can ask for an admin password to immediately approve it."*
+
+This turns out to be a third policy, and the right one for most things. The queue exists so a second pair of eyes sees *authored content* before players do. "Play this video tonight" is not that: it is small, immediate, and easily judged on the spot, so making someone wait for review is friction with no benefit.
+
+**Done:**
+- [x] **`assign-room-media` moved into `ADMIN_ONLY_CHANNELS`.** Refused by the server, then turned into a prompt by the client — the pattern the Rooms page already used, now on the console too.
+- [x] **The console can elevate.** `webShim.js` grew an in-page `<dialog>` password prompt (built in JS so every console page has it, including ones added later) and its `invoke()` now turns a `needsAdmin` reply into a prompt and one retry. Not `window.prompt()`: native dialogs are suppressed in embedded and kiosk contexts, and a suppressed prompt returns null — indistinguishable from Cancel, so the action would silently never happen.
+- [x] **"Apply now (admin)" after a queued save.** Without it, an admin editing clues at a console proposes to themselves and then has to walk to the Rooms page. The button asks for the password and **approves that specific proposal** rather than re-saving — re-saving would apply the same board twice and leave the original sitting in the queue.
+- [x] **Cancel and wrong-password are told apart.** `invoke()` returns `adminPrompt: "cancelled" | "wrong-password"` so the caller can word its own message; previously the caller's generic failure text simply overwrote webShim's.
+
+**Verified in a real browser:** the prompt appears in the console with `type=password` and `autocomplete="new-password"`; cancelling reverts the picker and changes nothing; a wrong password says so and changes nothing; the correct password applies the change **immediately**; a second change in the same session is not prompted again (still elevated). Separately, proposing a clue board and then approving it from the console wrote it to the live file and left **zero** entries in the queue. 23/23 tests pass.
+
+**Notes:**
+- **Three tiers now, and the distinction is about review, not risk.** Refuse-and-prompt is for decisions one competent person makes on the spot. Propose-and-queue is for work that should be *looked at* — a rewritten clue board, anything deleted. Ungated is for running a game. When adding a channel, the question is "would someone want to see this before players do?", not "how dangerous is it?".
+- `assign-room-media` therefore moved out of the "deliberately operator-level" exception recorded an hour ago. That call was made to avoid undoing a feature Flo had just asked for; the prompt-and-retry path resolves the tension — it is gated *and* still usable from a remote console without anyone's help.
+
+### 2026-09-10 (later) — elevation was quietly bypassing the queue
+
+Flo: *"I have now been able to add and delete hints from a second window and this has gone over to all without showing this as approval in the admin page?"*
+
+**Reproduced exactly.** Unlocking admin to change a room's intro video elevated that *connection* for 15 minutes, and elevation was connection-wide — so every clue save on that connection for the next quarter of an hour went straight to the live file, reached every console, and never appeared in the queue. Nothing leaked and no gate was broken, but the approval queue had quietly stopped being a record of anything.
+
+**The fix is one word in the dispatcher:** proposal channels now trigger on `auth.adminEnabled()` rather than `needsApproval`, so **every content change is proposed, including one made by an already-unlocked admin**. Approval can be instant — one click on the bar the console shows, or on the Rooms page — but it is always a separate, deliberate act. The queue is therefore a complete record of what changed and who approved it, which is the only thing that makes it worth having.
+
+Supporting changes: the console's "Apply now (admin)" checks `admin-status` first and skips the password prompt when already unlocked (asking again would be theatre, and the change is still recorded either way); the Rooms page's delete now reports *queued* rather than claiming a deletion that has not happened.
+
+**Verified:** replaying the exact failing sequence — unlock admin, then save clues on the same connection — now yields `pending: true`, one entry in the queue, and an empty live file until approval. Approving applies it and empties the queue. 23/23 tests pass.
+
+**Notes:**
+- **The bug was in the seam between two correct mechanisms.** Elevation-as-a-session and proposals-as-a-record are each defensible; combined without thinking about the overlap, the first silently disabled the second. Worth remembering that "am I allowed to?" and "should this be recorded?" are different questions, and answering the first does not answer the second.
+- **It was invisible, which is what made it bad.** The operator saw a normal green save. Had the console shown "admin unlocked" anywhere, this would have been obvious rather than reported as a mystery a day later. The bar after a queued save is now the only feedback path for content changes, so there is no longer a silent variant.
+
+### 2026-09-10 (later) — showing an admin what they are approving
+
+Flo: *"I added a picture and i had to appriove it which is good. however i could not see the picture, it just said which room etc."*
+
+Fair. `Gold Heist: Clue board - 2 sections, 4 clues` describes the *size* of a change, not the change. Approving something you cannot see is a rubber stamp.
+
+**Done:**
+- [x] **A Review panel per proposal, showing the clues themselves** — text as text, image clues as pictures. New admin-only `get-pending` returns the full payload; `list-pending` still returns summaries only, because a clue board is a whole document and that list is polled.
+- [x] **It is a diff, not a preview.** `get-pending` returns the board the proposal would *replace* alongside it, and each clue is marked `added` / `changed` / `removed` against what is live. Clues the proposal drops are shown struck through — **what would disappear is the half a plain preview hides**, and it is the half worth reviewing. Sections get the same treatment, including whole sections added or removed.
+- [x] **Thumbnails, resolved server-side.** One of Flo's clue images is **11.8 MB at 6000px**, rendered into a ~170px box. `get-pending` runs each image through the existing `getOrCreateThumbnail` pipeline and returns a map of path → thumbnail URL, in the one call rather than a round trip per image; the original is used only as a fallback if thumbnailing fails. Measured: **11.8 MB → 1 KB and 4.1 MB → 19 KB.**
+- [x] **Badges carry a word, not just a colour** — an approver should not have to learn a colour code, and roughly one man in twelve cannot rely on red/green.
+
+**Verified in a real browser** against a seeded board and a realistic edit (one text clue reworded, one image added, one clue deleted, one whole section added): the panel showed `CHANGED`, the unchanged image, `ADDED` with its picture, `REMOVED` struck through, and `NEW SECTION` — with both images served as thumbnails. 23/23 tests pass; test data restored.
+
+**Notes:**
+- **The panel closed itself every few seconds.** `renderPending()` runs on the page's 1s tick (every fifth), and rebuilding the list threw away whatever the admin had open — so a panel could not be read. It now compares a signature of the queue (`id:requestedAt` per entry) and rebuilds only when the queue has actually changed. **A poll that redraws is a poll that interrupts**; anything with expandable state on this page needs the same treatment.
+
+### Credentials (2026-09-10)
+
+Flo set both secrets to memorable values for now: the operator passphrase and the admin password. They live only in `.env`, which is gitignored. Two things follow that are easy to be caught by:
+- **Changing `ACCESS_TOKEN` invalidates every existing session cookie**, because the cookie carries `sha256("screengod:" + token)`. Every already-signed-in device - the room PCs, the tablet, the remote console - has to authenticate once with the new passphrase. That is the mechanism working, not a fault.
+- These are chosen for memorability, on a server reachable over a tailnet. Worth revisiting before the venue goes live, particularly the operator passphrase, which is the one thing between the network and live control of the rooms.
