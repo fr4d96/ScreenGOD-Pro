@@ -30,6 +30,7 @@
     state.els = {
       strip: document.getElementById("relay-strip"),
       items: document.getElementById("relay-strip-items"),
+      refresh: document.getElementById("relay-strip-refresh"),
     };
     return state.els;
   }
@@ -183,8 +184,26 @@
     }
   }
 
+  // A read, not a command: it re-reads what ScreenGod knows and sends nothing
+  // to the board. The spin exists because a refresh that changes nothing would
+  // otherwise look like a dead button.
+  async function manualRefresh() {
+    const e = els();
+    if (!e.refresh) return;
+    e.refresh.disabled = true;
+    e.refresh.classList.remove("is-busy");
+    void e.refresh.offsetWidth; // restart the animation
+    e.refresh.classList.add("is-busy");
+    try {
+      await refresh();
+    } finally {
+      e.refresh.disabled = false;
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", async () => {
     if (!els().strip) return;
+    if (els().refresh) els().refresh.addEventListener("click", manualRefresh);
     // Paint what we already know first - prepare() talks to a board and takes
     // a moment, and an empty bar while it does looks broken.
     await refresh();
@@ -192,5 +211,5 @@
     await prepareOnLoad();
   });
 
-  window.relayStrip = { refresh };
+  window.relayStrip = { refresh, manualRefresh };
 })();

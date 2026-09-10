@@ -734,3 +734,40 @@
   text-overflow: ellipsis;
   max-width: 130px;
 }
+
+/* The strip's refresh control. Small, because it is a read: it re-reads what
+ * ScreenGod knows and sends nothing to the board. */
+.relay-strip-refresh {
+  background: #3a3a3a;
+  border: 1px solid #4d4d4d;
+  color: #ccc;
+  border-radius: 3px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 14px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+.relay-strip-refresh:hover:not(:disabled) {
+  background: #464646;
+  color: white;
+}
+
+.relay-strip-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A brief spin so a refresh that changes nothing still looks like it happened.
+ * Without it, pressing refresh on an unchanged board looks like a dead button. */
+.relay-strip-refresh.is-busy {
+  animation: relay-spin 0.6s linear;
+}
+
+@keyframes relay-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

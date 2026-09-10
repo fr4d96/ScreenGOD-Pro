@@ -585,6 +585,14 @@
            ================================================================== -->
       <div class="relay-strip" id="relay-strip" hidden>
         <span class="relay-strip-title" id="relay-strip-title">Relays</span>
+        <button
+          class="relay-strip-refresh"
+          id="relay-strip-refresh"
+          type="button"
+          title="Re-read every channel's state"
+        >
+          &#8635;
+        </button>
         <div class="relay-strip-items" id="relay-strip-items"></div>
       </div>
 </div>
@@ -847,7 +855,16 @@
       <div class="relay-panel">
         <div class="relay-head">
           <h2>Relays</h2>
-          <button class="relay-test" id="relay-configure" type="button" style="margin-left:auto;margin-right:10px">
+          <button
+            class="relay-test"
+            id="relay-refresh"
+            type="button"
+            style="margin-left:auto;margin-right:8px"
+            title="Re-read every channel's state"
+          >
+            &#8635; Refresh
+          </button>
+          <button class="relay-test" id="relay-configure" type="button" style="margin-right:10px">
             Configure
           </button>
           <button class="relay-close" id="relay-close" type="button" title="Close">

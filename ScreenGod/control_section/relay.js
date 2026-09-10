@@ -73,6 +73,7 @@
       boardAddress: document.getElementById("relay-board-address"),
       probe: document.getElementById("relay-board-probe"),
       test: document.getElementById("relay-test"),
+      refreshButton: document.getElementById("relay-refresh"),
       body: document.getElementById("relay-body"),
       empty: document.getElementById("relay-empty"),
       error: document.getElementById("relay-error"),
@@ -361,6 +362,20 @@
 
     if (e.close) e.close.addEventListener("click", close);
     if (e.test) e.test.addEventListener("click", testConnection);
+
+    // A read. It re-reads what ScreenGod knows - including what the board said
+    // back when each channel was last commanded - and sends nothing.
+    if (e.refreshButton) {
+      e.refreshButton.addEventListener("click", async () => {
+        e.refreshButton.disabled = true;
+        try {
+          await refresh();
+          if (window.relayStrip) await window.relayStrip.refresh();
+        } finally {
+          e.refreshButton.disabled = false;
+        }
+      });
+    }
 
     e.overlay.addEventListener("click", (event) => {
       if (event.target === e.overlay) close();
