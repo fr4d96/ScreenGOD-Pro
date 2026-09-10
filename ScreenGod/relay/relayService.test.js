@@ -258,31 +258,74 @@ test("the driver is cached, so commands stay serialised", async (t) => {
 });
 
 test("the audit log", async (t) => {
-  await t.test("one line per frame, in the room's own folder", async () => {
+  await t.test("in the room's own folder, folded to one entry per frame", async () => {
     const { room, service } = requireAudit();
     await service.setOutput(room, "prop.bomb", "on", { actor: "ana", origin: "remote", reason: "team stuck" });
 
-    const lines = fs
-      .readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0].semanticChannel, "prop.bomb");
-    assert.equal(lines[0].physicalChannel, 4);
-    assert.equal(lines[0].state, "on");
-    assert.equal(lines[0].frameHex, "55 aa 00 03 00 02 04 09");
-    assert.equal(lines[0].actor, "ana");
-    assert.equal(lines[0].origin, "remote");
-    assert.equal(lines[0].reason, "team stuck");
-  });
-
-  await t.test("a pulse records both frames", async () => {
-    const { room, service } = requireAudit();
-    await service.pulseOutput(room, "prop.bomb", 10, { actor: "ana" });
+    // Two lines land on disk - the intent and the outcome...
     const raw = fs.readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8").trim().split("\n");
     assert.equal(raw.length, 2);
+
+    // ...and a reader sees one entry, carrying how it turned out.
+    const entries = service.readAudit(room);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].outcome, "sent");
+    assert.equal(entries[0].semanticChannel, "prop.bomb");
+    assert.equal(entries[0].physicalChannel, 4);
+    assert.equal(entries[0].state, "on");
+    assert.equal(entries[0].frameHex, "55 aa 00 03 00 02 04 09");
+    assert.equal(entries[0].actor, "ana");
+    assert.equal(entries[0].origin, "remote");
+    assert.equal(entries[0].reason, "team stuck");
+  });
+
+  await t.test("a pulse reads back as two frames, each resolved", async () => {
+    const { room, service } = requireAudit();
+    await service.pulseOutput(room, "prop.bomb", 10, { actor: "ana" });
+    const entries = service.readAudit(room);
+    assert.equal(entries.length, 2);
+    assert.deepEqual(entries.map((e) => e.outcome), ["sent", "sent"]);
+    // Newest first.
+    assert.deepEqual(entries.map((e) => e.state), ["off", "on"]);
+  });
+
+  // The gap this replaced. A command that never reached the board used to be
+  // indistinguishable in the log from one that did.
+  await t.test("a failed command reads back as failed, with the reason", async () => {
+    const { room, service } = requireAudit();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    service.drivers.get(room.id).transport.send = async () => {
+      throw new Error("EHOSTUNREACH");
+    };
+    await service.setOutput(room, "prop.bomb", "off", {});
+
+    const entries = service.readAudit(room);
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].outcome, "failed", "newest first");
+    assert.match(entries[0].error, /EHOSTUNREACH/);
+    assert.equal(entries[1].outcome, "sent");
+  });
+
+  // ScreenGod stopped between writing the intent and learning the outcome.
+  // Unknown is the honest reading; it must not fold away or look like success.
+  await t.test("an unresolved intent survives as pending", async () => {
+    const { room, service } = requireAudit();
+    fs.writeFileSync(
+      path.join(room.folderPath, AUDIT_FILENAME),
+      `${JSON.stringify({ id: "abc", outcome: "pending", semanticChannel: "prop.bomb", state: "on", at: new Date().toISOString() })}\n`,
+    );
+    const entries = service.readAudit(room);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].outcome, "pending");
+  });
+
+  await t.test("a half-written last line does not break the read", async () => {
+    const { room, service } = requireAudit();
+    await service.setOutput(room, "prop.bomb", "on", {});
+    fs.appendFileSync(path.join(room.folderPath, AUDIT_FILENAME), '{"id":"trunc","outc');
+    const entries = service.readAudit(room);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].outcome, "sent");
   });
 
   await t.test("the board password never reaches the log", async () => {

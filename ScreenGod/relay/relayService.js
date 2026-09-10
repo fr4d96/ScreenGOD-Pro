@@ -290,16 +290,34 @@ class RelayService {
       return [];
     }
 
-    const entries = [];
+    // Two lines are written per frame - the intent, then the outcome - sharing
+    // an id. Fold them so a caller sees ONE entry per frame carrying how it
+    // actually turned out. Map.set keeps the first insertion position, so the
+    // folded list stays in command order.
+    //
+    // A frame with only a "pending" line survives as pending: ScreenGod stopped
+    // between writing the intent and learning the outcome, and that is honestly
+    // unknown. It must never be folded away or read as success.
+    const byFrame = new Map();
+    let unkeyed = 0;
+
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
+      let entry;
       try {
-        entries.push(JSON.parse(line));
+        entry = JSON.parse(line);
       } catch {
-        // Skip it. See above.
+        // Skip it. A half-written last line is exactly what a crash mid-append
+        // leaves, and that is the moment someone most wants to read the log.
+        continue;
       }
+      // Lines from before outcomes existed have no id. Keep each on its own
+      // key so nothing collapses, and let them read as unknown.
+      const key = entry && entry.id ? entry.id : `legacy-${(unkeyed += 1)}`;
+      byFrame.set(key, entry);
     }
-    return entries.slice(-limit).reverse();
+
+    return [...byFrame.values()].slice(-limit).reverse();
   }
 
   // ---- lifecycle ----------------------------------------------------------

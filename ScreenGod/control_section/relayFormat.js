@@ -116,15 +116,35 @@
     return `${action} "${channel.label || channel.id}"?\n\nThis is a door a person walks through.`;
   }
 
+  // How a frame turned out, in three words that mean exactly what they say.
+  //
+  // "sent" means the bytes left this machine. It does NOT mean a relay moved -
+  // nothing in this system can ever know that, so no wording here may suggest
+  // it. "failed" means they did not leave. "unknown" means ScreenGod stopped
+  // between deciding to send and finding out, which is neither of the above and
+  // must not be rounded to either.
+  const OUTCOMES = {
+    sent: { label: "sent", tone: "ok" },
+    failed: { label: "FAILED", tone: "failed" },
+    pending: { label: "unknown", tone: "unknown" },
+  };
+
+  function describeOutcome(outcome) {
+    return OUTCOMES[outcome] || OUTCOMES.pending;
+  }
+
   // One line of the audit tail.
   function describeAuditLine(entry, now = new Date()) {
     const when = formatSentTime(entry.at, now) || "";
     const state = entry.state === "on" ? "ON " : "OFF";
     const origin = entry.origin === "on-site" ? "on-site" : "remote";
     const where = entry.client ? ` ${entry.client}` : "";
+    const outcome = describeOutcome(entry.outcome);
+    const why = entry.outcome === "failed" && entry.error ? ` - ${entry.error}` : "";
     return {
-      text: `${when}  ${state}  ${entry.semanticChannel} (ch${entry.physicalChannel})  ${origin}${where}`,
+      text: `${when}  ${outcome.label.padEnd(6)}  ${state}  ${entry.semanticChannel} (ch${entry.physicalChannel})  ${origin}${where}${why}`,
       isRemote: origin === "remote",
+      tone: outcome.tone,
     };
   }
 
@@ -138,5 +158,6 @@
     blockedReason,
     confirmationFor,
     describeAuditLine,
+    describeOutcome,
   };
 });

@@ -593,3 +593,20 @@
   margin: 0 0 10px;
   font-size: 13px;
 }
+
+/* Audit outcomes. "sent" means the bytes left this machine and nothing more,
+ * so it gets no colour of its own - it is the ordinary case. The two that are
+ * NOT ordinary are the ones worth the eye. */
+.relay-audit-line.is-failed {
+  color: #e08b8b;
+  /* The reason is the most useful part of a failure and the ellipsis was
+   * eating it. Ordinary lines stay on one line so the list scans; a failure
+   * is rare enough to be worth the space. */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.relay-audit-line.is-unknown {
+  color: #c9a227;
+}

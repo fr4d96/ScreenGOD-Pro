@@ -259,6 +259,8 @@
       const line = document.createElement("div");
       line.className = "relay-audit-line";
       if (described.isRemote) line.classList.add("relay-audit-remote");
+      // A frame that never reached the board must not look like one that did.
+      line.classList.add(`is-${described.tone}`);
       line.textContent = described.text;
       e.auditList.appendChild(line);
     }

@@ -200,6 +200,31 @@ test("the audit tail", async (t) => {
     client: "192.168.1.22",
   };
 
+  await t.test("a line carries its outcome, and failure carries the reason", () => {
+    assert.match(fmt.describeAuditLine({ ...entry, outcome: "sent" }, NOW).text, /sent/);
+
+    const failed = fmt.describeAuditLine(
+      { ...entry, outcome: "failed", error: "EHOSTUNREACH" },
+      NOW,
+    );
+    assert.match(failed.text, /FAILED/);
+    assert.match(failed.text, /EHOSTUNREACH/);
+    assert.equal(failed.tone, "failed");
+
+    // Neither rounds to the other.
+    const pending = fmt.describeAuditLine({ ...entry, outcome: "pending" }, NOW);
+    assert.match(pending.text, /unknown/);
+    assert.equal(pending.tone, "unknown");
+  });
+
+  // A log line from before outcomes existed has none. It is not evidence of
+  // success, so it must not read as success.
+  await t.test("an entry with no outcome reads as unknown, never as sent", () => {
+    const legacy = fmt.describeAuditLine(entry, NOW);
+    assert.equal(legacy.tone, "unknown");
+    assert.equal(/\bsent\b/.test(legacy.text), false);
+  });
+
   await t.test("a line carries channel, state, origin and where from", () => {
     const line = fmt.describeAuditLine(entry, NOW);
     assert.match(line.text, /prop\.bomb/);

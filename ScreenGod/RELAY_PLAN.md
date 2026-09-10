@@ -442,26 +442,36 @@ validation path was exercised through the form: a duplicate physical channel, a
 name with no namespace, and a door typed as a prop were each refused with the
 store's own message.
 
-### Known gap: the audit log does not record outcomes
+### Audit outcomes. FIXED
 
-Found while testing R6b against a board that does not exist.
+The gap this replaced: the driver wrote its audit line BEFORE handing the frame
+to the transport, so a command that never reached the board appeared in the log
+looking exactly like one that did.
 
-The driver writes an audit line BEFORE handing the frame to the transport, so a
-command that never reached the board still appears in the log looking exactly
-like one that did. In the panel's "Recently sent" list, a connection that timed
-out and a frame that was delivered are indistinguishable.
+Now two lines are written per frame, sharing an `id`:
 
-That undercuts the log's whole purpose, which is answering "did that fire?".
+    { id, outcome: "pending", ... }   before the transport runs
+    { id, outcome: "sent", ... }      after it succeeds
+    { id, outcome: "failed", error }  after it throws
 
-It is not simply wrong - a delivered frame proves nothing either, since the
-protocol is write-only and the board never acknowledges. But there IS a real
-difference between "we could not open a socket" and "the bytes left this
-machine", and the log should carry it.
+`RelayConfigStore` is untouched; the folding happens in
+`RelayService.readAudit()`, which collapses them to one resolved entry per
+frame - last line for an id wins, in command order.
 
-The fix is small and belongs with whoever next touches the service: on failure,
-append a second entry carrying the outcome and the error, and render it
-distinctly in the panel. Deliberately not done in R6b to keep that change to
-the settings screen it was about.
+Why two lines rather than one written afterwards: a line written only on
+success disappears entirely if the process dies mid-send, and the audit's whole
+job is the rare bad case. A "pending" with no resolution is therefore
+meaningful rather than corrupt - ScreenGod stopped between writing the intent
+and learning the outcome - and the panel renders it as `unknown`, in its own
+colour, never rounded to either of the others.
+
+**"sent" still does not mean a relay moved.** It means the bytes left this
+machine. Nothing in this system can ever know more than that, and no wording in
+the panel may suggest otherwise. What changed is only that "we could not open a
+socket" is now distinguishable from "the bytes left", which it was not before.
+
+An entry with no `outcome` at all - written before this existed - reads as
+unknown rather than as success. Tested.
 
 ### R7 - Game logic and automation
 

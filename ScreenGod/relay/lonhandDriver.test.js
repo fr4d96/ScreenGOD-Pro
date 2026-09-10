@@ -142,8 +142,14 @@ test("relay audit log", async (t) => {
       now: () => new Date("2026-09-09T18:53:19.000Z"),
     });
     await driver.setOutput("prop.piano-door", "on");
-    assert.equal(entries.length, 1);
-    assert.deepEqual(entries[0], {
+
+    // Two lines per frame: the intent, then how it turned out.
+    assert.equal(entries.length, 2);
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent"]);
+    assert.equal(entries[0].id, entries[1].id, "they share an id so they fold");
+
+    const { id, outcome, ...record } = entries[1];
+    assert.deepEqual(record, {
       semanticChannel: "prop.piano-door",
       physicalChannel: 3,
       state: "on",
@@ -152,14 +158,62 @@ test("relay audit log", async (t) => {
     });
   });
 
+  // The gap this replaced: a command that never reached the board used to look
+  // identical in the log to one that did.
+  await t.test("a failed send is recorded as failed, with the reason", async () => {
+    const entries = [];
+    const { driver } = makeDriver({
+      audit: (e) => entries.push(e),
+      transport: {
+        async send() {
+          throw new Error("EHOSTUNREACH");
+        },
+        async close() {},
+      },
+    });
+
+    await assert.rejects(() => driver.setOutput("prop.bomb", "on"));
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "failed"]);
+    assert.match(entries[1].error, /EHOSTUNREACH/);
+    assert.equal(entries[1].id, entries[0].id);
+  });
+
+  await t.test("a pulse records both frames, each with its own outcome", async () => {
+    const entries = [];
+    const { driver } = makeDriver({ audit: (e) => entries.push(e) });
+    await driver.pulseOutput("prop.bomb", 10);
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent", "pending", "sent"]);
+    assert.deepEqual(entries.map((e) => e.state), ["on", "on", "off", "off"]);
+    assert.notEqual(entries[0].id, entries[2].id, "the two frames are distinguishable");
+  });
+
+  // A crash between the two writes leaves a pending with no resolution. That
+  // is honestly unknown rather than corrupt, and must not be read as success.
+  await t.test("an interrupted send leaves only the pending line", async () => {
+    const entries = [];
+    const { driver } = makeDriver({
+      audit: (e) => entries.push(e),
+      transport: {
+        send: () => new Promise(() => {}), // never settles
+        async close() {},
+      },
+    });
+    driver.setOutput("prop.bomb", "on");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(entries.map((e) => e.outcome), ["pending"]);
+  });
+
   await t.test("stamps actor and origin from the command context", async () => {
     const entries = [];
     const { driver } = makeDriver({ audit: (e) => entries.push(e) });
     const session = driver.withContext({ actor: "ana", origin: "remote", reason: "team stuck" });
     await session.setOutput("prop.bomb", "on");
-    assert.equal(entries[0].actor, "ana");
-    assert.equal(entries[0].origin, "remote");
-    assert.equal(entries[0].reason, "team stuck");
+    // Both lines carry the context, so either one stands on its own.
+    for (const entry of entries) {
+      assert.equal(entry.actor, "ana");
+      assert.equal(entry.origin, "remote");
+      assert.equal(entry.reason, "team stuck");
+    }
   });
 
   await t.test("shares one command queue between contexts", async () => {

@@ -61,13 +61,18 @@ function makeContext() {
     probe: async () => ({ ok: true, ms: 2 }),
   });
 
-  const auditLines = () => {
+  // Folded and chronological. Two lines land on disk per frame - the intent and
+  // the outcome - and readAudit collapses them into one resolved entry each.
+  const auditLines = () => [...service.readAudit(room, 200)].reverse();
+
+  // The raw file, for the assertions that are about what actually got written.
+  const auditRaw = () => {
     const file = path.join(folderPath, AUDIT_FILENAME);
-    if (!fs.existsSync(file)) return [];
-    return fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    if (!fs.existsSync(file)) return "";
+    return fs.readFileSync(file, "utf8");
   };
 
-  return { dir, room, service, store, transports, auditLines };
+  return { dir, room, service, store, transports, auditLines, auditRaw };
 }
 
 test("commands", async (t) => {
@@ -176,7 +181,9 @@ test("origin is the server's word, not the client's", async (t) => {
     const { room, service, auditLines } = makeContext();
     await relayHandlers.setRelayChannel(service, room, "prop.bomb", "on", ON_SITE);
     await relayHandlers.setRelayChannel(service, room, "prop.bomb", "off", REMOTE);
-    assert.deepEqual(auditLines().map((e) => e.origin), ["on-site", "remote"]);
+    const entries = auditLines();
+    assert.deepEqual(entries.map((e) => e.origin), ["on-site", "remote"]);
+    assert.deepEqual(entries.map((e) => e.outcome), ["sent", "sent"]);
   });
 });
 
@@ -197,9 +204,9 @@ test("nothing that could rebuild a password travels outward", async (t) => {
   });
 
   await t.test("the audit log carries no secret", async () => {
-    const { room, service, auditLines } = makeContext();
+    const { room, service, auditRaw } = makeContext();
     await relayHandlers.setRelayChannel(service, room, "prop.bomb", "on", REMOTE);
-    assert.equal(JSON.stringify(auditLines()).includes("hunter2"), false);
+    assert.equal(auditRaw().includes("hunter2"), false);
   });
 
   await t.test("a credentialed URL in an error is scrubbed", () => {

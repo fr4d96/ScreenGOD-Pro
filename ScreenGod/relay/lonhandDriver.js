@@ -45,6 +45,36 @@ const defaultSleep = (ms) =>
 // Shape of an audit entry:
 //   { semanticChannel, physicalChannel, state, frameHex, at, actor?, origin?, reason? }
 
+// TWO audit entries per frame, sharing an `id`.
+//
+// The first is written BEFORE the transport runs, with outcome "pending". The
+// second is written after it settles, with "sent" or "failed". Both carry the
+// full record, so every line stands on its own and folding them is just "the
+// last line for an id wins".
+//
+// Why not one line written afterwards: it disappears entirely if the process
+// dies mid-send, and the audit's whole job is the rare bad case. Why not one
+// written only before: that was the original behaviour, and it made a command
+// that never reached the board look exactly like one that did, which undercut
+// the log's purpose. RELAY_PLAN.md recorded that as a known gap; this is it
+// closed.
+//
+// A "pending" with no resolution is therefore meaningful rather than corrupt:
+// ScreenGod stopped between writing the intent and learning the outcome. That
+// is honestly unknown, and the panel says so.
+//
+// Shape of an audit entry:
+//   { id, outcome, semanticChannel, physicalChannel, state, frameHex, at,
+//     actor?, origin?, reason?, error? }
+
+// Enough to distinguish frames within one log file, which is all folding needs.
+let frameCounter = 0;
+
+function nextFrameId() {
+  frameCounter += 1;
+  return `${Date.now().toString(36)}-${frameCounter.toString(36)}`;
+}
+
 class LonhandOutputDriver {
   #transport;
   #channels;
@@ -139,15 +169,34 @@ class LonhandOutputDriver {
   async #send(channel, state) {
     const physicalChannel = this.resolveChannel(channel);
     const frame = encodeRelayFrame(physicalChannel, state);
-    this.#audit?.({
+    const record = {
+      id: nextFrameId(),
       semanticChannel: channel,
       physicalChannel,
       state,
       frameHex: formatFrameHex(frame),
       at: this.#now().toISOString(),
       ...this.#context,
-    });
-    await this.#transport.send(frame);
+    };
+
+    this.#audit?.({ ...record, outcome: "pending" });
+
+    try {
+      await this.#transport.send(frame);
+    } catch (error) {
+      // "failed" means the bytes did not leave this machine. It still does not
+      // follow that "sent" means a relay moved - the protocol is write-only and
+      // nothing here can ever know that.
+      this.#audit?.({
+        ...record,
+        at: this.#now().toISOString(),
+        outcome: "failed",
+        error: String((error && error.message) || error),
+      });
+      throw error;
+    }
+
+    this.#audit?.({ ...record, at: this.#now().toISOString(), outcome: "sent" });
   }
 
   #enqueue(task) {
