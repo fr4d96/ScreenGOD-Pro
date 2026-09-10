@@ -77,6 +77,32 @@ function startInterval(room) {
   }, 1000);
 }
 
+// The authoritative clock's hooks.
+//
+// Before the multi-room merge these fired from control_section/timer.js, which
+// owned the countdown. It no longer does - the clock moved here - so without
+// this the session service would never hear about a pause or a +1, and every
+// completion time would be raw wall clock with the paused stretches still in
+// it. That is a silently WRONG number rather than a missing one, which is why
+// it is wired at the same moment the state actually changes.
+//
+// Lazily required: gameSessionService reaches fileManager -> roomRegistry ->
+// room.js, and this module is loaded from that same graph.
+//
+// `room.id` is passed through even though the service ignores it today: it
+// still keeps ONE live session for the whole process, so a second room's game
+// would supersede the first's. Room-scoping it is the other half of this work,
+// and this argument is what it will read.
+function notifySession(method, room, ...args) {
+  try {
+    const service = require("../analytics/gameSessionService.js");
+    if (typeof service[method] === "function") service[method](...args, room.id);
+  } catch (error) {
+    // A recording failure must never be able to stop a room's clock.
+    console.error(`[roomTimer] ${method} failed:`, error);
+  }
+}
+
 // Applies an operator action to the room's clock and tells everyone.
 // Unknown actions are ignored rather than throwing - a malformed message from
 // one client must never take a running game down.
@@ -87,6 +113,11 @@ function command(room, action, payload) {
   }
 
   const state = room.timerState;
+  // Compared after the switch so a redundant command - "pause" on an already
+  // stopped clock, "start" on a running one - reports nothing. The renderer's
+  // old pauseTimer() guarded the same way, and for the same reason: a spurious
+  // pause would put paused time into a game that was never running.
+  const wasRunning = state.isRunning;
 
   switch (action) {
     case "start":
@@ -121,7 +152,11 @@ function command(room, action, payload) {
         return; // nothing changed, so nothing to broadcast
       }
 
-      state.totalSeconds += action === "add" ? adjustment : -adjustment;
+      const delta = action === "add" ? adjustment : -adjustment;
+      state.totalSeconds += delta;
+      // Recorded as a display adjustment: it moves the number the players see,
+      // and must never move the official elapsed time.
+      notifySession("notifyTimerAdjusted", room, delta);
       break;
     }
   }
@@ -130,6 +165,16 @@ function command(room, action, payload) {
   // finite number. A display can never be handed NaN.
   clampClock(state);
   state.updatedAt = Date.now();
+
+  // First start vs resume is decided by the SERVICE from its own state, not
+  // here - exactly as it was when the renderer reported these. This only says
+  // "the clock is running now" or "the clock stopped".
+  if (state.isRunning && !wasRunning) {
+    notifySession("notifyTimerRunning", room);
+  } else if (!state.isRunning && wasRunning) {
+    notifySession("notifyTimerPaused", room);
+  }
+
   console.log(
     `[room:${room.id}] timer ${action} -> ${room.timerPayload().timeString}` +
       `${state.isRunning ? " (running)" : " (stopped)"}`
