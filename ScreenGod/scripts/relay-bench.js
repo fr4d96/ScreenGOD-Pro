@@ -51,7 +51,10 @@ const { createTcpRelayTransport } = require("../relay/lonhandTcp.js");
 const KNOWN_BOARDS = [
   { name: "Gold Heist", mac: "D8-B0-4C-B3-67-E8" },
   { name: "PoW Room 2", mac: "D8-B0-4C-C6-8E-60" },
-  { name: "Jackpot Room 3", mac: "D8-B0-4C-B3-78-94" },
+  // Confirmed by Fred, 2026-09-10, and by ARP: reachable at 192.168.178.48.
+  // Transcribed from the photograph as ...78-94 first time round, which was
+  // wrong - the last byte is 97.
+  { name: "Jackpot Room 3", mac: "D8-B0-4C-B3-78-97" },
 ];
 
 // The vendor prefix every one of those shares.

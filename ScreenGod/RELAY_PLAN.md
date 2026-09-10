@@ -17,7 +17,7 @@ venue PC. This supersedes the assumptions in the older Escape Quest repo's
 |---|---|---|
 | Gold Heist | D8-B0-4C-B3-67-E8 | Disconnected |
 | PoW Room 2 | D8-B0-4C-C6-8E-60 | Disconnected |
-| Jackpot Room 3 | D8-B0-4C-B3-78-94 | Disconnected |
+| Jackpot Room 3 | D8-B0-4C-B3-78-97 | Disconnected (reachable at 192.168.178.48 on 2026-09-10) |
 
 The old relay-map.md said "16 channels are shared across every room - one board
 is a single point of failure for the whole venue". That is WRONG, and wrong in
@@ -114,29 +114,27 @@ it: it is unauthenticated-by-password only, it is not what the LonHand app uses
 for switching, and driving a relay by scraping an HTML form would be a worse
 dependency than the documented frame format.
 
-#### The MAC does not match any board in the photo
+#### It is Jackpot Room 3
+
+The MAC read D8-B0-4C-B3-78-97, which did not match the ...78-94 recorded for
+Jackpot Room 3. Confirmed by Fred, 2026-09-10: **the photograph was transcribed
+wrong. The last byte is 97.** There is no fourth board; the venue has three, as
+the vendor app shows.
 
     Gold Heist       D8-B0-4C-B3-67-E8
     PoW Room 2       D8-B0-4C-C6-8E-60
-    Jackpot Room 3   D8-B0-4C-B3-78-94
-    192.168.178.48   D8-B0-4C-B3-78-97   <- same batch as Jackpot, one byte off
+    Jackpot Room 3   D8-B0-4C-B3-78-97   at 192.168.178.48
 
-Same vendor prefix, and the last byte differs from Jackpot Room 3 by three.
-Two readings, and they need different responses:
+Worth keeping in mind for the two MACs still unverified: they were read off a
+photograph of a screen, one of them was wrong, and nothing has yet confirmed
+the other two. Read them from the LonHand app itself when convenient rather
+than trusting this table.
 
-  1. **A fourth board** nobody has written down. The vendor app's device list
-     may simply have scrolled.
-  2. **A transcription error** - the MACs above were read off a photograph of a
-     screen, and 94 versus 97 is exactly the kind of thing that survives a
-     photo badly.
-
-Settle it before configuring anything: open the LonHand app and read the MAC
-for each device from the app itself rather than from a picture of it.
-
-`scripts/relay-bench.js arp` now reports any device sharing the vendor prefix,
-not only the three it was told about. It missed this board entirely on the
-first run - reporting "none found" while the thing sat there answering on 8899
-- which is a bad failure mode for a discovery command.
+The tool change stands regardless. `scripts/relay-bench.js arp` reported "none
+of the three boards is in this machine's ARP cache" while Jackpot sat there
+answering on 8899, because it could only find MACs it had already been told
+about. It now also reports anything sharing the vendor prefix. A discovery
+command that can only find what it already knows is not a discovery command.
 
 ### How the vendor app's power button actually behaves
 
