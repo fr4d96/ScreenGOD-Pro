@@ -82,6 +82,40 @@ Each output row in the vendor app carries a clock icon and a padlock icon
 alongside its power button, so the board (or at least the app) supports timed /
 momentary firing per channel. That matches `pulseOutput` in the ported driver.
 
+### Channel map: confirmed rows
+
+Filled in only from something observed, never from a name or a guess.
+
+| Board | Ch | What it does | Vendor-app label | kind | Confirmed |
+|---|---:|---|---|---|---|
+| Jackpot Room 3 (192.168.178.48) | 1 | 4 Disks Door - **audible click, Fred heard it** | | **UNRESOLVED** | 2026-09-10 |
+
+**Channel 1 is the first end-to-end proof this system works**: a command from
+this repo, over the real transport, acknowledged by the board, and a relay that
+actually moved. Everything before it was inference.
+
+#### The kind of channel 1 is not yet decided, and it matters
+
+It is called "4 Disks Door". At this venue that word has already meant two
+different things - Piano Door turned out to be a cabinet maglock, not a door -
+and Fred has confirmed some maglocks DO hold doors people walk through.
+
+So this row cannot be configured until somebody says which it is:
+
+  * **A prop or cabinet** - a puzzle door, a hatch, a panel nobody passes
+    through. Then `kind: "lock"` (it is held, like Piano Door) and no gate
+    applies.
+  * **A door a person walks through** - then `kind: "door"`, and it does not
+    get driven from ScreenGod until its row in the door register below is
+    complete and the power-cut drill has passed.
+
+**Worth stating plainly:** channel 1 has now been switched three times from
+this machine, before any register or drill exists. Fred chose the channel and
+called it safe, which is the right way round - but if it turns out to be an
+egress door, that is exactly the situation the gate was written to prevent
+happening by accident, and the gate should be closed around it before anything
+else drives it.
+
 ### SOLVED. The protocol works, and the board acknowledges. 2026-09-10
 
 Channel 1 on Jackpot Room 3, switched from this machine and confirmed by the
@@ -376,6 +410,12 @@ the three questions everything downstream depends on:
 
 **Done when:** the channel table earlier in this file is filled in for all three
 boards, and an LED has blinked in response to `fire`.
+
+**The protocol half is DONE.** 2026-09-10: channel 1 on Jackpot Room 3 clicked
+audibly in response to `fire`, and the board acknowledged both frames. The
+encoding, the checksum, the handshake and the response format are all settled -
+see below. What remains of R2 is only the mapping: which channel does what, on
+each of the three boards.
 
 **If it says UDP instead:** write `relay/lonhandUdp.js` against the same
 transport shape (`send(frame)`, `close()`) and pass it where the TCP one goes.
