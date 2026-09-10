@@ -92,13 +92,33 @@
 
   // ---- open / close -------------------------------------------------------
 
-  function open() {
+  async function open() {
     const e = els();
     if (!e.overlay) return;
     e.overlay.classList.remove("hidden");
     state.open = true;
+
+    // Show whatever we already know immediately - prepare() talks to a board
+    // and can take a moment, and an empty panel while it does looks broken.
     refresh();
     if (!state.timer) state.timer = setInterval(refresh, REFRESH_INTERVAL_MS);
+
+    // Re-authenticate, and lock every held channel still reading "unknown".
+    // Deliberately NOT everything: a channel already commanded this session is
+    // left alone, so opening this panel mid-game cannot re-lock what a team
+    // has already opened.
+    const relay = api();
+    if (!relay || !relay.prepare) return;
+    try {
+      const result = await relay.prepare();
+      if (result && result.ok === false && result.errors && result.errors.length) {
+        showError(result.errors.join(" "));
+      }
+    } catch (error) {
+      showError(error && error.message ? error.message : "Could not prepare the relay board.");
+    } finally {
+      refresh();
+    }
   }
 
   function close() {

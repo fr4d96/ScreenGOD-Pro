@@ -161,6 +161,37 @@ async function testRelayConnection(relayService, room) {
 // Commands
 // ---------------------------------------------------------------------------
 
+// What the relay screen does as it opens. Two things, both asked for by Fred:
+//
+//   1. Re-authenticate. Drops the room's cached driver so the next command
+//      rebuilds it and re-reads the stored password. Nothing is deleted - this
+//      is for a board that was power-cycled, or a password changed elsewhere.
+//   2. Lock what is not already known. Asserts the resting state of every held
+//      channel still reading "unknown", so opening the screen establishes a
+//      known board rather than a wall of question marks.
+//
+// This FIRES RELAYS as a side effect of opening a screen, which is unusual
+// enough to be worth saying out loud - so every command it sends is stamped
+// with a reason, and the audit log says why it happened.
+async function prepareRelayScreen(relayService, room, context = {}) {
+  if (!relayService) return noService();
+  try {
+    await relayService.invalidate(room.id);
+    const applied = await relayService.applyRestingStates(room, {
+      ...sanitiseContext(context),
+      reason: "relay screen opened",
+    });
+    const failed = applied.filter((entry) => entry.ok === false);
+    return {
+      ok: failed.length === 0,
+      applied,
+      errors: failed.map((entry) => safeMessage(entry.error, "A channel could not be locked.")),
+    };
+  } catch (error) {
+    return { ok: false, applied: [], errors: [safeMessage(error, "Could not prepare the relay screen.")] };
+  }
+}
+
 // `context` is built by the transport from what the SERVER knows about the
 // connection. Never from arguments a client sent - see the note at the top.
 async function setRelayChannel(relayService, room, channelId, state, context = {}) {
@@ -212,6 +243,7 @@ function sanitiseContext(context) {
 
 module.exports = {
   getRelayStatus,
+  prepareRelayScreen,
   getRelayAudit,
   saveRelayBoard,
   saveRelayChannel,

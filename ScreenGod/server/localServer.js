@@ -887,6 +887,9 @@ function buildRelayCommandHandlers({ getRelayService }) {
       relayHandlers.setRelayChannel(relayService(), room, channelId, state, ctx),
     "relay-pulse": async (ctx, room, channelId, ms) =>
       relayHandlers.pulseRelayChannel(relayService(), room, channelId, ms, ctx),
+    // Fires relays, so it belongs in THIS table: its commands are stamped with
+    // the connection's real origin like any other.
+    "relay-prepare": async (ctx, room) => relayHandlers.prepareRelayScreen(relayService(), room, ctx),
   };
 }
 

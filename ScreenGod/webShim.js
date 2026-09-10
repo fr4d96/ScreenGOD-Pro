@@ -415,6 +415,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // connection, and anything passed here would be ignored. That is
     // deliberate - a client must not be able to describe itself in an audit
     // log that exists to record what clients did.
+    // Called by the panel as it opens: re-authenticates (dropping the cached
+    // driver so the stored password is re-read) and locks every held channel
+    // still reading "unknown". Does NOT touch a channel already commanded this
+    // session, so opening the panel mid-game cannot undo a team's progress.
+    prepare: () => invoke("relay-prepare"),
+
     set: (channelId, state) => invoke("relay-set", channelId, state),
     pulse: (channelId, ms) => invoke("relay-pulse", channelId, ms),
   };

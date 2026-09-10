@@ -705,6 +705,35 @@ socket" is now distinguishable from "the bytes left", which it was not before.
 An entry with no `outcome` at all - written before this existed - reads as
 unknown rather than as success. Tested.
 
+#### R6c - the relay strip. DONE
+
+One row across the very bottom of the console, one power control per channel,
+so a GM can lock or release anything without opening a panel - the shape the
+vendor app's Output column had, in the console the GM already watches.
+
+Spans both grid columns as `.app-section`'s second row, the same shape
+`.camera-panel` already uses to pin its control strip to the bottom edge. A
+room with no board configured gets no strip at all rather than an empty bar
+stealing height from the camera wall.
+
+Three icon states, and only three: **locked** (bright), **released** (dimmed,
+because an open cabinet is a solved puzzle rather than an alarm) and
+**unknown** (amber - the only state where the icon is not telling you
+anything). The honest wording lives in the tooltip, where there is room for it.
+
+Pressing a channel whose state is unknown LOCKS it rather than releasing it.
+With nothing known, "put it back where it belongs" is the safer reading of a
+press, and releasing something by accident is the worse of the two mistakes.
+
+It shares `relayFormat.js` with the Relays panel, so the two cannot drift on
+what a state is called or which way a lock rests.
+
+**Open question:** the strip does not run the screen-open lock sweep - only the
+Relays panel does. So after a restart every chip reads unknown until the panel
+is opened or something is pressed. Running it on page load would be app-start
+behaviour, which is the thing that relocks a team's cabinets mid-game, so it
+was deliberately not done.
+
 ### R7 - Game logic and automation
 
 The first phase where the relay is allowed to act on its own, and the first

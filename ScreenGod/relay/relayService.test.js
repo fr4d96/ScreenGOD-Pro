@@ -340,6 +340,67 @@ test("the audit log", async (t) => {
   }
 });
 
+test("applying resting states", async (t) => {
+  function stocked() {
+    const ctx = makeContext({
+      channels: [
+        { id: "prop.bomb", channel: 4, kind: "prop", label: "BOMB" },
+        { id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" },
+        { id: "lock.small-box", channel: 7, kind: "lock", label: "Small Box" },
+        { id: "door.exit.maglock", channel: 2, kind: "door" },
+      ],
+    });
+    return ctx;
+  }
+
+  await t.test("locks every held channel that is still unknown", async () => {
+    const { room, service, transports } = stocked();
+    await service.applyRestingStates(room, {});
+    // ch3 and ch7 on. Nothing else.
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
+      "55 aa 00 03 00 02 03 08",
+      "55 aa 00 03 00 02 07 0c",
+    ]);
+  });
+
+  // The whole reason this is safe to run when a screen opens.
+  await t.test("leaves a channel already commanded this session alone", async () => {
+    const { room, service, transports } = stocked();
+    await service.setOutput(room, "lock.piano-door", "off", {});
+    transports.get("192.168.1.50:8899").frames.length = 0;
+
+    const applied = await service.applyRestingStates(room, {});
+    assert.deepEqual(transports.get("192.168.1.50:8899").frames, ["55 aa 00 03 00 02 07 0c"], "only the untouched one");
+    assert.match(
+      applied.find((e) => e.channel === "lock.piano-door").skipped,
+      /already commanded/,
+    );
+  });
+
+  await t.test("never fires a prop - that would set the room off", async () => {
+    const { room, service, transports } = stocked();
+    await service.applyRestingStates(room, {});
+    const channelBytes = transports.get("192.168.1.50:8899").frames.map((h) => h.split(" ")[6]);
+    assert.equal(channelBytes.includes("04"), false);
+  });
+
+  // An unsigned door cannot be driven at all, so it cannot be locked either.
+  await t.test("skips a gated door with its reason, and does not fail", async () => {
+    const { room, service } = stocked();
+    const applied = await service.applyRestingStates(room, {});
+    const door = applied.find((e) => e.channel === "door.exit.maglock");
+    assert.match(door.skipped, /signed off/);
+  });
+
+  await t.test("onlyUnknown false re-asserts everything", async () => {
+    const { room, service, transports } = stocked();
+    await service.setOutput(room, "lock.piano-door", "off", {});
+    transports.get("192.168.1.50:8899").frames.length = 0;
+    await service.applyRestingStates(room, {}, { onlyUnknown: false });
+    assert.equal(transports.get("192.168.1.50:8899").frames.length, 2);
+  });
+});
+
 test("reachability is not health", async (t) => {
   await t.test("a successful probe refuses to claim more than it knows", async () => {
     const { room, service } = makeContext({ probe: async () => ({ ok: true, ms: 4 }) });
@@ -376,21 +437,23 @@ test("the service acts only when asked", async (t) => {
     assert.equal(transports.size, 0, "a read must never build a transport or send a frame");
   });
 
-  // The resting-state machinery belongs to R7. If a future change wires it in
-  // here, this test is the thing that should stop it.
-  await t.test("it has no resting-state, timer or lifecycle behaviour", () => {
+  // The rule is NOT "no resting states" - applyRestingStates now exists,
+  // because Fred asked the relay screen to establish a known board as it
+  // opens, and a human opening a screen is a human acting.
+  //
+  // The rule is that nothing here acts on its own: no timer, no app-start
+  // hook, nothing driven by the game clock. Those are still R7's, and this is
+  // what should stop them arriving early.
+  await t.test("it has no timer or game-lifecycle behaviour", () => {
     const { service } = makeContext();
-    for (const forbidden of [
-      "assertRestingStates",
-      "applyRestingStates",
-      "onGameStart",
-      "onGameEnd",
-      "onReset",
-      "start",
-      "tick",
-    ]) {
+    for (const forbidden of ["onGameStart", "onGameEnd", "onReset", "start", "tick", "schedule"]) {
       assert.equal(typeof service[forbidden], "undefined", `${forbidden} belongs to R7, not R4`);
     }
+  });
+
+  await t.test("applyRestingStates exists, and only a caller can run it", () => {
+    const { service } = makeContext();
+    assert.equal(typeof service.applyRestingStates, "function");
   });
 
   await t.test("close releases every room's transport", async () => {

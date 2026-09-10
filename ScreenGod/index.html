@@ -570,7 +570,24 @@
           </div>
         </div>
       </div>
-    </div>
+    
+      <!-- ==================================================================
+           Relay strip (RELAY_PLAN.md R6c). One row across the very bottom of
+           the console, one power control per channel, so a GM can lock or
+           release anything without opening a panel.
+
+           Spans both grid columns as the app-section's second row - the same
+           shape .camera-panel already uses for its control strip.
+
+           Built by control_section/relayStrip.js. Every icon shows what was
+           last SENT, never a reading: the board acknowledges a command but has
+           no sensor, so nothing here can know a door actually opened.
+           ================================================================== -->
+      <div class="relay-strip" id="relay-strip" hidden>
+        <span class="relay-strip-title" id="relay-strip-title">Relays</span>
+        <div class="relay-strip-items" id="relay-strip-items"></div>
+      </div>
+</div>
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
          A modal for the same reason camera settings is one - window.documentsAPI
@@ -1017,6 +1034,7 @@
     <script src="control_section/relayFormat.js"></script>
     <script src="control_section/relay.js"></script>
     <script src="control_section/relaySettings.js"></script>
+    <script src="control_section/relayStrip.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

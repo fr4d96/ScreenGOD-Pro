@@ -224,6 +224,49 @@ class RelayService {
     }
   }
 
+  // Bring every held channel to its resting state.
+  //
+  // HUMAN-INITIATED ONLY. R4's rule that this service never acts on its own
+  // still stands: nothing here runs on a timer, at app start, or off the game
+  // clock. This runs because somebody opened the relay screen.
+  //
+  // `onlyUnknown` is the whole safety of it. A channel ScreenGod has already
+  // commanded this session is left alone, so opening the panel mid-game to
+  // release one thing cannot silently re-lock what a team has already earned.
+  // Only channels still reading "unknown" - nothing sent since startup - are
+  // asserted, which is exactly the case where "everything is locked" is a
+  // useful thing to establish and a harmless one to establish.
+  //
+  // Props are never included: restingStates() omits them, and firing every
+  // prop when a screen opens would set the whole room off.
+  async applyRestingStates(room, context = {}, { onlyUnknown = true } = {}) {
+    const store = this.storeFor(room);
+    const wanted = store.restingStates();
+    const commanded = this.commanded.get(room.id) || new Map();
+    const results = [];
+
+    for (const [channelId, state] of Object.entries(wanted)) {
+      const last = commanded.get(channelId);
+      if (onlyUnknown && last && (last.state === "on" || last.state === "off")) {
+        results.push({ channel: channelId, skipped: "already commanded this session" });
+        continue;
+      }
+
+      // A gated door is skipped, not attempted. Expected, not an error: an
+      // unsigned door cannot be driven at all, so it cannot be locked either.
+      const allowed = store.canFire(channelId);
+      if (!allowed.ok) {
+        results.push({ channel: channelId, skipped: allowed.reason });
+        continue;
+      }
+
+      const result = await this.setOutput(room, channelId, state, context);
+      results.push({ channel: channelId, state, ...result });
+    }
+
+    return results;
+  }
+
   // ---- reads --------------------------------------------------------------
 
   // A TCP connect and nothing more.

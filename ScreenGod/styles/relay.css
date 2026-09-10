@@ -610,3 +610,127 @@
 .relay-audit-line.is-unknown {
   color: #c9a227;
 }
+
+/* =========================================================================
+ * Relay strip (RELAY_PLAN.md R6c). One row across the very bottom of the
+ * console: every channel, one power control each.
+ *
+ * It spans both columns as the app-section's second grid row - the same shape
+ * .camera-panel already uses to pin its control strip to the bottom edge.
+ *
+ * Every icon shows the LAST COMMANDED state. The board acknowledges a command
+ * but has no sensor, so a lit icon means "we told it to lock and it said it
+ * did", never "the door is shut". The strip is small, so the honest wording
+ * lives in the tooltip and in the Relays panel; what the icon carries is the
+ * three-way distinction - locked, released, or unknown - and unknown is
+ * deliberately the one that catches the eye.
+ * ========================================================================= */
+
+.app-section:has(> .relay-strip:not([hidden])) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.relay-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #262626;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  min-width: 0;
+}
+
+.relay-strip[hidden] {
+  display: none !important;
+}
+
+.relay-strip-title {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+  flex: 0 0 auto;
+}
+
+/* One row, scrolling sideways rather than wrapping: the strip must not grow
+   and steal height from the camera wall. */
+.relay-strip-items {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.relay-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 5px;
+  background: #323232;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #ddd;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-family: inherit;
+}
+
+.relay-chip:hover:not(:disabled) {
+  background: #3c3c3c;
+}
+
+.relay-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A door carries the same weight it has everywhere else in this feature. */
+.relay-chip.is-door {
+  border-color: #7a5b1e;
+  background: #37301f;
+}
+
+.relay-chip.is-door:hover:not(:disabled) {
+  background: #423824;
+}
+
+.relay-chip-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+
+/* Locked - energised, holding. The bright state, because it is the resting
+   state and the one a GM should see most of the time. */
+.relay-chip.is-locked .relay-chip-icon {
+  color: #8fb8e0;
+}
+
+/* Released - de-energised, open. Dimmed rather than coloured: an open cabinet
+   is not an alarm, it is a puzzle that has been solved. */
+.relay-chip.is-released .relay-chip-icon {
+  color: #6a6a6a;
+}
+
+.relay-chip.is-released {
+  color: #9a9a9a;
+}
+
+/* Unknown - nothing sent since ScreenGod started. The only state worth the
+   eye, because it is the only one where the icon is not telling you anything. */
+.relay-chip.is-unknown .relay-chip-icon {
+  color: #c9a227;
+}
+
+.relay-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
