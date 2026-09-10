@@ -276,7 +276,7 @@ Channel 1 on Jackpot Room 3, switched from this machine and confirmed by the
 board itself. The full exchange:
 
     connect
-    -> "nomad\r\n"                              CRLF specifically
+    -> "<password>\r\n"                          CRLF specifically
     <- "OK"
     -> 55 aa 00 03 00 02 01 06                   ch1 ON
     <- aa 55 00 04 00 82 01 01 88                board: ch1 is on
@@ -291,8 +291,9 @@ far more importantly, the fact that anyone was listening.
 
 #### The handshake is exact
 
-`password\r\n` and nothing else. Verified: `"nomad\n"` is answered **NO**, and a
-bare `"nomad"` is answered **NO**. Only CRLF is answered **OK**. Sending the
+`password\r\n` and nothing else. Verified against a real board: the same
+password with a bare LF is answered **NO**, and with no terminator at all is
+answered **NO**. Only CRLF is answered **OK**. Sending the
 password and the frame in a single write is also answered NO, so the board
 wants them as separate reads - which is the coalescing hazard this plan flagged
 after the loopback test, now confirmed as real and load-bearing.

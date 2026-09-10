@@ -157,8 +157,10 @@ function formatFrameHex(frame) {
 
 // The plaintext handshake the board expects immediately after connect.
 //
-// The CRLF is not decoration: verified on a real board, "nomad\n" and a bare
-// "nomad" are both answered "NO", and only "nomad\r\n" is answered "OK".
+// The CRLF is not decoration: verified on a real board, "<password>\n" and a
+// bare "<password>" are both answered "NO", and only "<password>\r\n" is
+// answered "OK". The password itself is never written down here - it lives
+// encrypted under userData, keyed by room.
 function encodeRelayHandshake(password) {
   return new TextEncoder().encode(`${password}\r\n`);
 }
