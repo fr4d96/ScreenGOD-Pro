@@ -1378,8 +1378,22 @@ function startLocalServer({
       // the handler's job is to DO the thing, and it should not have to know
       // whether it is allowed to yet. It also means the approved path runs the
       // exact same code as the direct path (see applyPendingChange).
+      // Note the condition: `adminEnabled()`, NOT `needsApproval`.
+      //
+      // These channels propose even for a connection that is already elevated,
+      // and that is the whole point. Elevation is connection-wide and lasts 15
+      // minutes, so unlocking to change a room's intro video used to silently
+      // grant direct clue saves for the rest of that window - the change went
+      // live, reached every console, and never appeared on the admin page.
+      // Nothing had leaked and no gate was broken, but the queue had quietly
+      // stopped being a record of anything.
+      //
+      // So the rule is now: every content change is PROPOSED. An admin's
+      // approval can be instant - one click on the bar the console shows, or
+      // on the Rooms page - but it is a separate, deliberate act, and the queue
+      // is therefore a complete record of what changed and who approved it.
       const buildProposal = PROPOSAL_CHANNELS[msg.channel];
-      if (buildProposal && needsApproval && msgRoom) {
+      if (buildProposal && auth.adminEnabled() && msgRoom) {
         const args = msg.type === "invoke" ? msg.args || [] : [msg.data];
         let entry;
         try {

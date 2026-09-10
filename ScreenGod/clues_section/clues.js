@@ -107,13 +107,20 @@ function showPendingSaveBar(result) {
     apply.className = "clues-changed-reload";
     apply.textContent = "Apply now (admin)";
     apply.addEventListener("click", async () => {
-      const password = await window.adminAPI.askForPassword();
-      if (!password) return;
+      // Already unlocked? Then approving is the only act left - asking for the
+      // password again would be theatre. Every content change still goes
+      // through the queue (see the dispatcher), so this remains a deliberate,
+      // recorded approval rather than a silent direct write.
+      const status = await window.adminAPI.status();
+      if (!status.elevated) {
+        const password = await window.adminAPI.askForPassword();
+        if (!password) return;
 
-      const unlocked = await window.adminAPI.unlock(password);
-      if (!unlocked.success) {
-        window.showRoomToast("Wrong admin password - the change is still waiting.", "error");
-        return;
+        const unlocked = await window.adminAPI.unlock(password);
+        if (!unlocked.success) {
+          window.showRoomToast("Wrong admin password - the change is still waiting.", "error");
+          return;
+        }
       }
 
       const approved = await window.adminAPI.approve(result.roomId, result.pendingId);

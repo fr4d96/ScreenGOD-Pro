@@ -760,9 +760,21 @@
             if (!confirmed) return;
 
             const result = await invoke("delete-media", room.id, file.name);
-            result.success
-              ? (setStatus(`Deleted ${file.name}`, "ok"), render())
-              : setStatus(result.error, "error");
+            if (!result.success) return setStatus(result.error, "error");
+
+            // Deletions are proposals, even for an admin - the queue is meant
+            // to be a complete record. Say which happened rather than
+            // reporting a deletion that has not occurred yet.
+            if (result.pending) {
+              setStatus(
+                `${file.name} is queued for approval - approve it in the Admin area above.`,
+                "ok"
+              );
+              await refreshAdmin();
+              return;
+            }
+            setStatus(`Deleted ${file.name}`, "ok");
+            render();
           });
           row.append(del);
 

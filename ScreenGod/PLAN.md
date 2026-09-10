@@ -600,3 +600,19 @@ This turns out to be a third policy, and the right one for most things. The queu
 **Notes:**
 - **Three tiers now, and the distinction is about review, not risk.** Refuse-and-prompt is for decisions one competent person makes on the spot. Propose-and-queue is for work that should be *looked at* — a rewritten clue board, anything deleted. Ungated is for running a game. When adding a channel, the question is "would someone want to see this before players do?", not "how dangerous is it?".
 - `assign-room-media` therefore moved out of the "deliberately operator-level" exception recorded an hour ago. That call was made to avoid undoing a feature Flo had just asked for; the prompt-and-retry path resolves the tension — it is gated *and* still usable from a remote console without anyone's help.
+
+### 2026-09-10 (later) — elevation was quietly bypassing the queue
+
+Flo: *"I have now been able to add and delete hints from a second window and this has gone over to all without showing this as approval in the admin page?"*
+
+**Reproduced exactly.** Unlocking admin to change a room's intro video elevated that *connection* for 15 minutes, and elevation was connection-wide — so every clue save on that connection for the next quarter of an hour went straight to the live file, reached every console, and never appeared in the queue. Nothing leaked and no gate was broken, but the approval queue had quietly stopped being a record of anything.
+
+**The fix is one word in the dispatcher:** proposal channels now trigger on `auth.adminEnabled()` rather than `needsApproval`, so **every content change is proposed, including one made by an already-unlocked admin**. Approval can be instant — one click on the bar the console shows, or on the Rooms page — but it is always a separate, deliberate act. The queue is therefore a complete record of what changed and who approved it, which is the only thing that makes it worth having.
+
+Supporting changes: the console's "Apply now (admin)" checks `admin-status` first and skips the password prompt when already unlocked (asking again would be theatre, and the change is still recorded either way); the Rooms page's delete now reports *queued* rather than claiming a deletion that has not happened.
+
+**Verified:** replaying the exact failing sequence — unlock admin, then save clues on the same connection — now yields `pending: true`, one entry in the queue, and an empty live file until approval. Approving applies it and empties the queue. 23/23 tests pass.
+
+**Notes:**
+- **The bug was in the seam between two correct mechanisms.** Elevation-as-a-session and proposals-as-a-record are each defensible; combined without thinking about the overlap, the first silently disabled the second. Worth remembering that "am I allowed to?" and "should this be recorded?" are different questions, and answering the first does not answer the second.
+- **It was invisible, which is what made it bad.** The operator saw a normal green save. Had the console shown "admin unlocked" anywhere, this would have been obvious rather than reported as a mystery a day later. The bar after a queued save is now the only feedback path for content changes, so there is no longer a silent variant.
