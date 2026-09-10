@@ -78,6 +78,68 @@ document.addEventListener("keydown", (event) => {
   saveEverything("keyboard");
 });
 
+// A save that went to the approval queue, with a way out for whoever has the
+// admin password.
+//
+// Without this an admin editing clues at a console proposes to themselves and
+// then has to walk to the Rooms page to approve it. The button asks for the
+// password and APPROVES THIS PROPOSAL - rather than re-saving, which would
+// apply the same board twice and leave the original sitting in the queue.
+function showPendingSaveBar(result) {
+  const existing = document.getElementById("pending-save-bar");
+  if (existing) existing.remove();
+
+  const bar = document.createElement("div");
+  bar.id = "pending-save-bar";
+  bar.className = "clues-changed-bar";
+
+  bar.appendChild(
+    Object.assign(document.createElement("span"), {
+      textContent: "Saved, and sent to an admin for approval. Players do not see it yet.",
+    })
+  );
+
+  // Only offered when the server told us which proposal this was; without an
+  // id there is nothing to approve and a button would be a dead end.
+  if (result && result.pendingId && window.adminAPI) {
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "clues-changed-reload";
+    apply.textContent = "Apply now (admin)";
+    apply.addEventListener("click", async () => {
+      const password = await window.adminAPI.askForPassword();
+      if (!password) return;
+
+      const unlocked = await window.adminAPI.unlock(password);
+      if (!unlocked.success) {
+        window.showRoomToast("Wrong admin password - the change is still waiting.", "error");
+        return;
+      }
+
+      const approved = await window.adminAPI.approve(result.roomId, result.pendingId);
+      if (approved && approved.success) {
+        bar.remove();
+        window.showRoomToast("Applied. This is the room's clue board now.");
+      } else {
+        window.showRoomToast(
+          (approved && approved.error) || "Could not apply the change.",
+          "error"
+        );
+      }
+    });
+    bar.appendChild(apply);
+  }
+
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "clues-changed-dismiss";
+  dismiss.textContent = "OK";
+  dismiss.addEventListener("click", () => bar.remove());
+  bar.appendChild(dismiss);
+
+  document.body.appendChild(bar);
+}
+
 // The green flash is the ONLY feedback a save gives, so it must mean the write
 // happened. The server now says which; a failure gets a red flash and a toast
 // rather than the same green as success.
@@ -95,9 +157,10 @@ window.clueAPI.onClueSaved((result) => {
   setTimeout(() => document.body.classList.remove(flash), 500);
 
   console.log(message);
-  if ((!ok || pending) && typeof window.showRoomToast === "function") {
-    window.showRoomToast(message, ok ? "info" : "error");
+  if (!ok && typeof window.showRoomToast === "function") {
+    window.showRoomToast(message, "error");
   }
+  if (pending) showPendingSaveBar(result);
 });
 
 // Another console saved the clue file. The board on screen here is now stale,

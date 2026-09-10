@@ -225,16 +225,24 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // the admin password (server/auth.js) - there is no sensible "propose" for
 // creating a room or pointing a machine at a different one.
 //
-// Deliberately NOT here: everything that runs a game (timer, hints, clue state,
-// PTZ, history, documents, volumes) and the media pickers, which exist so a
-// remote operator can set a room's intro video without anyone's help. Cameras
-// are here because their configuration holds credentials and is not something
-// a shift needs to touch.
+// Deliberately NOT here: everything that runs a game - timer, hints, clue
+// state, camera viewing and PTZ, history, documents, volumes. Cameras' own
+// CONFIGURATION is here because it holds credentials and is not something a
+// shift needs to touch.
+//
+// A refusal here is not a dead end. Both the Rooms page and the console turn a
+// `needsAdmin` reply into a password prompt and retry the same call, so an
+// admin standing at any console can do the thing immediately. That is the
+// difference between this list and PROPOSAL_CHANNELS below: these actions are
+// small, immediate and easily judged on the spot ("play this video tonight"),
+// so waiting on a queue would be friction for no benefit. Authoring a clue
+// board is not that, and stays a proposal.
 const ADMIN_ONLY_CHANNELS = new Set([
   "create-room",
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
+  "assign-room-media",
   "save-camera",
   "reorder-cameras",
   "restart-camera-service",
@@ -1406,10 +1414,17 @@ function startLocalServer({
         }
         // Fire-and-forget channels answer on their own reply channel. Only
         // save-clues is one today, and the console already listens there.
+        //
+        // The proposal's id goes back with it so the console can offer "unlock
+        // and apply this now" to someone who turns out to have the admin
+        // password. Approving THIS entry rather than re-saving is what stops
+        // that leaving a duplicate behind in the queue.
         return displayHub.sendEventToClient(ws, "clues-saved", {
           ok: Boolean(entry),
           pending: Boolean(entry),
           message,
+          pendingId: entry ? entry.id : null,
+          roomId: msgRoom.id,
         });
       }
 

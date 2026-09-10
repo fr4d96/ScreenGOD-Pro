@@ -212,7 +212,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     banner.style.display = "block";
   }
 
-  function invoke(channel, ...args) {
+  function rawInvoke(channel, ...args) {
     return ready.then(
       () =>
         new Promise((resolve, reject) => {
@@ -221,6 +221,36 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
           ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
         })
     );
+  }
+
+  // These must never trigger the retry below, or a wrong password would prompt
+  // for a password forever.
+  const ADMIN_SELF_CHANNELS = new Set(["admin-unlock", "admin-lock", "admin-status"]);
+
+  // Every call from a console page goes through here, so ONE place turns a
+  // server-side "needs admin" refusal into a password prompt and a single
+  // retry.
+  //
+  // This is what makes an action like "set the room's intro video" GATED
+  // without being QUEUED: the operator is asked for the admin password, and if
+  // they have it the change happens immediately. Actions worth a second pair of
+  // eyes - authoring a clue board, deleting things - are proposals instead and
+  // never reach this path. See ADMIN_ONLY_CHANNELS in server/localServer.js.
+  async function invoke(channel, ...args) {
+    const result = await rawInvoke(channel, ...args);
+    if (!result || !result.needsAdmin || ADMIN_SELF_CHANNELS.has(channel)) return result;
+
+    // Why the elevation did not happen is reported back, because "you
+    // cancelled" and "that password was wrong" deserve different words and
+    // only the caller knows what the action was. Without this the caller's own
+    // failure message simply replaced whatever was shown here.
+    const password = await askForPassword();
+    if (!password) return { ...result, adminPrompt: "cancelled" };
+
+    const unlocked = await rawInvoke("admin-unlock", password);
+    if (!unlocked.success) return { ...result, adminPrompt: "wrong-password" };
+
+    return rawInvoke(channel, ...args);
   }
 
   function send(channel, data) {
@@ -259,6 +289,79 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   }
 
   window.showRoomToast = showToast;
+
+  // In-page password prompt.
+  //
+  // Not window.prompt(): native dialogs are suppressed in embedded and kiosk
+  // contexts - exactly where these pages run - and a suppressed prompt()
+  // returns null, which is indistinguishable from the operator pressing
+  // Cancel. The action would silently never happen and nobody would know why.
+  //
+  // Built here rather than in a page's markup so every console page gets it,
+  // including ones added later. Resolves to the password, or null if cancelled.
+  //
+  // The value is handed to the caller and the field is blanked immediately -
+  // this page never holds the admin password beyond the call that uses it.
+  function askForPassword() {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.style.cssText =
+        "border:1px solid #4a4030;background:#221f19;color:#e8e2d4;border-radius:6px;" +
+        "padding:16px 18px;max-width:min(420px,92vw);font:14px Arial,Helvetica,sans-serif;";
+
+      const title = document.createElement("div");
+      title.textContent = "Admin password";
+      title.style.cssText = "font-weight:bold;font-size:16px;margin-bottom:6px;";
+
+      const body = document.createElement("div");
+      body.textContent =
+        "This changes what the room is, so it needs the admin password. " +
+        "It is not saved - you will be asked again later.";
+      body.style.cssText = "color:#b9a97e;margin-bottom:12px;line-height:1.4;";
+
+      const field = document.createElement("input");
+      field.type = "password";
+      field.autocomplete = "new-password";   // no browser offers to remember it
+      field.placeholder = "Admin password";
+      field.style.cssText =
+        "width:100%;padding:8px;border-radius:4px;border:1px solid #444;" +
+        "background:#111;color:#fff;box-sizing:border-box;";
+
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:12px;";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Cancel";
+      cancel.style.cssText = "padding:8px 14px;border-radius:4px;background:#444;color:#fff;";
+
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.textContent = "Unlock";
+      ok.style.cssText = "padding:8px 14px;border-radius:4px;background:#2d6a4f;color:#fff;";
+
+      actions.append(cancel, ok);
+      dlg.append(title, body, field, actions);
+      document.body.appendChild(dlg);
+
+      const finish = (value) => {
+        field.value = "";
+        dlg.close();
+        dlg.remove();
+        resolve(value);
+      };
+
+      ok.onclick = () => finish(field.value.trim() || null);
+      cancel.onclick = () => finish(null);
+      field.onkeydown = (event) => {
+        if (event.key === "Enter") { event.preventDefault(); ok.click(); }
+      };
+      dlg.oncancel = () => finish(null);   // Esc
+
+      dlg.showModal();
+      field.focus();
+    });
+  }
 
   // The web transport has no native file dialog, so "Browse Image" opens a
   // browser file picker and uploads the file into the room's folder. The
@@ -387,9 +490,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   // server keys elevation to this WebSocket, so closing or reloading the page
   // ends it - see server/auth.js.
   window.adminAPI = {
-    unlock: (password) => invoke("admin-unlock", password),
-    lock: () => invoke("admin-lock"),
-    status: () => invoke("admin-status"),
+    unlock: (password) => rawInvoke("admin-unlock", password),
+    lock: () => rawInvoke("admin-lock"),
+    status: () => rawInvoke("admin-status"),
+    // Exposed so a page can ask on its own terms - the media picker uses the
+    // automatic prompt in invoke() instead.
+    askForPassword: () => askForPassword(),
     listPending: () => invoke("list-pending"),
     approve: (roomId, id) => invoke("approve-pending", roomId, id),
     reject: (roomId, id) => invoke("reject-pending", roomId, id),

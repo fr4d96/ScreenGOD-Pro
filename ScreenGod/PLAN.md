@@ -582,3 +582,21 @@ Flo, after the media pickers landed: *"we probably want to protect it all a litt
 - Stats in the admin area are two numbers (rooms, waiting). Flo mentioned wanting more "down the line" — game counts and times are already in each room's `history.txt`, so that is where they would come from.
 - There is no per-person identity — one shared operator passphrase — so a proposal records the *address* that made it, not a name. If "who changed this" ever needs a real answer, that needs per-user accounts, which is a much bigger change.
 - Deleting through the approval queue has had less real use than the clue path; the media-delete case is verified, camera and document deletion by construction.
+
+### 2026-09-10 (later) — gated, but not queued
+
+Flo, on the media pickers: *"something like the video i would like to have gated, but maybe instead of waiting for admin approval it can ask for an admin password to immediately approve it."*
+
+This turns out to be a third policy, and the right one for most things. The queue exists so a second pair of eyes sees *authored content* before players do. "Play this video tonight" is not that: it is small, immediate, and easily judged on the spot, so making someone wait for review is friction with no benefit.
+
+**Done:**
+- [x] **`assign-room-media` moved into `ADMIN_ONLY_CHANNELS`.** Refused by the server, then turned into a prompt by the client — the pattern the Rooms page already used, now on the console too.
+- [x] **The console can elevate.** `webShim.js` grew an in-page `<dialog>` password prompt (built in JS so every console page has it, including ones added later) and its `invoke()` now turns a `needsAdmin` reply into a prompt and one retry. Not `window.prompt()`: native dialogs are suppressed in embedded and kiosk contexts, and a suppressed prompt returns null — indistinguishable from Cancel, so the action would silently never happen.
+- [x] **"Apply now (admin)" after a queued save.** Without it, an admin editing clues at a console proposes to themselves and then has to walk to the Rooms page. The button asks for the password and **approves that specific proposal** rather than re-saving — re-saving would apply the same board twice and leave the original sitting in the queue.
+- [x] **Cancel and wrong-password are told apart.** `invoke()` returns `adminPrompt: "cancelled" | "wrong-password"` so the caller can word its own message; previously the caller's generic failure text simply overwrote webShim's.
+
+**Verified in a real browser:** the prompt appears in the console with `type=password` and `autocomplete="new-password"`; cancelling reverts the picker and changes nothing; a wrong password says so and changes nothing; the correct password applies the change **immediately**; a second change in the same session is not prompted again (still elevated). Separately, proposing a clue board and then approving it from the console wrote it to the live file and left **zero** entries in the queue. 23/23 tests pass.
+
+**Notes:**
+- **Three tiers now, and the distinction is about review, not risk.** Refuse-and-prompt is for decisions one competent person makes on the spot. Propose-and-queue is for work that should be *looked at* — a rewritten clue board, anything deleted. Ungated is for running a game. When adding a channel, the question is "would someone want to see this before players do?", not "how dangerous is it?".
+- `assign-room-media` therefore moved out of the "deliberately operator-level" exception recorded an hour ago. That call was made to avoid undoing a feature Flo had just asked for; the prompt-and-retry path resolves the tension — it is gated *and* still usable from a remote console without anyone's help.

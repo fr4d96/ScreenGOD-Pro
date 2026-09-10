@@ -192,9 +192,19 @@ function wireMediaPicker(kind) {
     const chosen = select.value || null;
     const result = await window.mediaAPI.assignRoomMedia(kind, chosen);
     if (!result || !result.success) {
-      const message = (result && result.error) || "unknown error";
+      // A needsAdmin result here means the operator cancelled the password
+      // prompt or got it wrong - webShim's invoke() has already asked. Say that
+      // plainly rather than reporting it as a failure they should retry.
+      let message;
+      if (result && result.adminPrompt === "wrong-password") {
+        message = `Wrong admin password - the ${kind} was not changed.`;
+      } else if (result && result.needsAdmin) {
+        message = `The ${kind} was not changed - that needs the admin password.`;
+      } else {
+        message = `Could not set the ${kind}: ${(result && result.error) || "unknown error"}`;
+      }
       if (typeof window.showRoomToast === "function") {
-        window.showRoomToast(`Could not set the ${kind}: ${message}`, "error");
+        window.showRoomToast(message, "error");
       }
       // Put the control back to what the room actually has, so the box never
       // shows a selection the server refused.
