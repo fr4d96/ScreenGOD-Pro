@@ -86,13 +86,17 @@ window.clueAPI.onClueSaved((result) => {
   const ok = typeof result === "object" && result !== null ? result.ok !== false : true;
   const message = (result && result.message) || (ok ? "Clues saved" : "Could not save clues");
 
-  const flash = ok ? "flash-green" : "flash-red";
+  // A save that is WAITING for an admin must not look like one that landed.
+  // Green means "this is the room's clue file now"; amber means "your work is
+  // safe on the server and an admin has to approve it before players see it".
+  const pending = Boolean(result && result.pending);
+  const flash = !ok ? "flash-red" : pending ? "flash-amber" : "flash-green";
   document.body.classList.add(flash);
   setTimeout(() => document.body.classList.remove(flash), 500);
 
   console.log(message);
-  if (!ok && typeof window.showRoomToast === "function") {
-    window.showRoomToast(message, "error");
+  if ((!ok || pending) && typeof window.showRoomToast === "function") {
+    window.showRoomToast(message, ok ? "info" : "error");
   }
 });
 

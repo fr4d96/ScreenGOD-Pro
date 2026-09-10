@@ -247,6 +247,76 @@
       }
       #status.error { color: #ff7a6b; }
       #status.ok { color: #7ddc9a; }
+
+      /* --- Admin area ------------------------------------------------------
+         Visually separate from the room list because it is a different kind of
+         thing: the list is where you go to RUN a room, this is where you change
+         what the rooms are. */
+      .admin {
+        border: 1px solid #4a4030;
+        background: #221f19;
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 0 0 14px;
+      }
+      .admin-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      #admin-state {
+        color: #b9a97e;
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .admin-h2 {
+        font-size: 15px;
+        margin: 14px 0 6px;
+      }
+      .admin-info {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .admin-stat {
+        background: #1a1815;
+        border: 1px solid #3a342a;
+        border-radius: 4px;
+        padding: 8px 10px;
+      }
+      .admin-stat .k {
+        display: block;
+        color: #9a8f78;
+        font-size: 12px;
+      }
+      .admin-stat .v {
+        font-size: 18px;
+      }
+      .pending-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        background: #1a1815;
+        border: 1px solid #3a342a;
+        border-radius: 4px;
+        padding: 8px 10px;
+        margin-bottom: 6px;
+      }
+      .pending-item .grow {
+        flex: 1 1 240px;
+        min-width: 0;
+      }
+      .pending-item .who {
+        display: block;
+        color: #9a8f78;
+        font-size: 12px;
+      }
+      .pending-empty {
+        color: #9a8f78;
+      }
     </style>
   </head>
   <body>
@@ -276,6 +346,22 @@
       The app does not appear to be running, so nothing on this page can take
       effect. Start it, then
       <button id="retry">reload this page</button>.
+    </div>
+
+    <!-- Admin area. Everything that CHANGES a room lives behind the admin
+         password; running a room does not. See server/auth.js. -->
+    <div class="admin" id="admin">
+      <div class="admin-head">
+        <strong>Admin</strong>
+        <span id="admin-state">checking...</span>
+        <button id="admin-unlock">Unlock</button>
+        <button id="admin-lock" hidden>Lock</button>
+      </div>
+      <div id="admin-panel" hidden>
+        <div class="admin-info" id="admin-info"></div>
+        <h2 class="admin-h2">Changes awaiting approval</h2>
+        <div id="pending-list"></div>
+      </div>
     </div>
 
     <div class="rooms" id="rooms"></div>
@@ -338,7 +424,7 @@
         if (banner) banner.hidden = false;
       }
 
-      function invoke(channel, ...args) {
+      function rawInvoke(channel, ...args) {
         // A closed socket must fail immediately and visibly, not queue forever.
         if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
           showOffline();
@@ -353,6 +439,22 @@
               ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
             })
         );
+      }
+
+      // The admin channels themselves must never trigger the retry below, or
+      // a wrong password would prompt for a password forever.
+      const ADMIN_SELF_CHANNELS = new Set(["admin-unlock", "admin-lock", "admin-status"]);
+
+      // Every call on this page goes through here, so ONE place turns a
+      // server-side "needs admin" refusal into a prompt-and-retry. Doing it
+      // per-handler would mean each new admin action had to remember to ask -
+      // and the one that forgot would just fail silently for the operator.
+      async function invoke(channel, ...args) {
+        const result = await rawInvoke(channel, ...args);
+        if (!result || !result.needsAdmin || ADMIN_SELF_CHANNELS.has(channel)) return result;
+
+        if (!(await promptForAdmin())) return result;
+        return rawInvoke(channel, ...args);
       }
 
       // XHR rather than fetch: fetch reports no upload progress, and a room's
@@ -410,6 +512,11 @@
 
           field.hidden = !input;
           if (input) {
+            // type=password for the admin unlock, and autocomplete="new-password"
+            // so no browser offers to remember it - the whole point of this
+            // secret is that it is never stored anywhere.
+            field.type = input.type || "text";
+            field.autocomplete = input.type === "password" ? "new-password" : "off";
             field.value = input.value || "";
             field.placeholder = input.placeholder || "";
           }
@@ -420,6 +527,11 @@
             ok.onclick = null;
             cancel.onclick = null;
             dlg.onclose = null;
+            // Blank the field before resolving. Without this the admin password
+            // sat in the DOM for the rest of the session, readable by anything
+            // that could reach the page - which would undo the whole point of
+            // never storing it.
+            field.value = "";
             dlg.close();
             resolve(value);
           };
@@ -860,6 +972,174 @@
         }
       });
 
+      // --- Admin area -----------------------------------------------------
+      //
+      // The password is passed straight to the server and never held here.
+      // There is no variable keeping it, no storage write, and the field is
+      // marked new-password so no browser offers to remember it. Elevation
+      // lives in the server, keyed to this WebSocket, so reloading this page
+      // ends it - see server/auth.js.
+
+      let adminState = { configured: false, elevated: false };
+      let adminTicks = 0;
+
+      async function promptForAdmin(reason) {
+        const password = await ask({
+          title: "Admin password",
+          paragraphs: [
+            reason || "This action changes what a room is, so it needs the admin password.",
+            "It is never saved. You will be asked again after 15 minutes, or whenever this page is reloaded.",
+          ],
+          okLabel: "Unlock",
+          input: { type: "password", placeholder: "Admin password" },
+        });
+        if (!password) return false;
+
+        const result = await rawInvoke("admin-unlock", password);
+        if (!result.success) {
+          setStatus(result.error || "Wrong admin password", "error");
+          return false;
+        }
+        setStatus("Admin unlocked.", "ok");
+        await refreshAdmin();
+        return true;
+      }
+
+      // Try an admin action; if the server says it needs the password, ask for
+      // it and try exactly once more. Asking only on refusal means an already
+      // unlocked admin is never prompted for something they can already do.
+      async function withAdmin(run, reason) {
+        let result = await run();
+        if (result && result.needsAdmin) {
+          if (!(await promptForAdmin(reason))) return result;
+          result = await run();
+        }
+        return result;
+      }
+
+      function renderAdminInfo(target, info) {
+        target.textContent = "";
+        for (const [key, value] of info) {
+          const box = el("div", "admin-stat");
+          box.append(el("span", "k", key), el("span", "v", String(value)));
+          target.append(box);
+        }
+      }
+
+      async function refreshAdmin() {
+        const status = await rawInvoke("admin-status");
+        adminState = status;
+
+        const stateEl = document.getElementById("admin-state");
+        const unlockBtn = document.getElementById("admin-unlock");
+        const lockBtn = document.getElementById("admin-lock");
+        const panel = document.getElementById("admin-panel");
+
+        if (!status.configured) {
+          // Saying so plainly beats showing a lock that is not locked.
+          stateEl.textContent =
+            "No ADMIN_PASSWORD is set, so nothing is protected. Set one in .env and restart.";
+          unlockBtn.hidden = true;
+          lockBtn.hidden = true;
+          panel.hidden = true;
+          return;
+        }
+
+        unlockBtn.hidden = status.elevated;
+        lockBtn.hidden = !status.elevated;
+        panel.hidden = !status.elevated;
+
+        if (!status.elevated) {
+          const { count } = await rawInvoke("pending-count");
+          stateEl.textContent = count
+            ? `Locked - ${count} change${count === 1 ? "" : "s"} waiting for approval in this room.`
+            : "Locked. Unlock to review changes and manage rooms.";
+          return;
+        }
+
+        const minutes = Math.round(status.expiresInMs / 60000);
+        stateEl.textContent = `Unlocked - locks itself after ${minutes} minute${minutes === 1 ? "" : "s"} idle, or on reload.`;
+        await renderPending();
+      }
+
+      async function renderPending() {
+        const list = document.getElementById("pending-list");
+        const result = await rawInvoke("list-pending");
+        list.textContent = "";
+
+        if (!result.success) {
+          list.append(el("div", "pending-empty", result.error || "Could not load the queue."));
+          return;
+        }
+        if (!result.changes.length) {
+          list.append(el("div", "pending-empty", "Nothing waiting. Changes operators propose show up here."));
+          renderAdminInfo(document.getElementById("admin-info"), [
+            ["Rooms", dynamic.size],
+            ["Awaiting approval", 0],
+          ]);
+          return;
+        }
+
+        renderAdminInfo(document.getElementById("admin-info"), [
+          ["Rooms", dynamic.size],
+          ["Awaiting approval", result.changes.length],
+        ]);
+
+        for (const change of result.changes) {
+          const item = el("div", "pending-item");
+          const grow = el("div", "grow");
+          const detail = change.detail
+            ? ` - ${change.detail.sections} section${change.detail.sections === 1 ? "" : "s"}, ${change.detail.clues} clue${change.detail.clues === 1 ? "" : "s"}`
+            : "";
+          grow.append(el("div", null, `${change.roomName}: ${change.summary}${detail}`));
+          grow.append(
+            el(
+              "span",
+              "who",
+              `from ${change.requestedBy} at ${new Date(change.requestedAt).toLocaleString()}`
+            )
+          );
+          item.append(grow);
+
+          const approve = el("button", "primary", "Approve");
+          approve.onclick = guard(async () => {
+            const res = await invoke("approve-pending", change.roomId, change.id);
+            setStatus(res.success ? "Change applied." : res.error, res.success ? "ok" : "error");
+            await refreshAdmin();
+            await render();
+          });
+
+          const reject = el("button", "danger", "Reject");
+          reject.onclick = guard(async () => {
+            const sure = await ask({
+              title: "Reject this change?",
+              paragraphs: [
+                `${change.roomName}: ${change.summary}`,
+                { text: "The proposed work is discarded. It cannot be recovered.", warn: true },
+              ],
+              okLabel: "Reject",
+            });
+            if (!sure) return;
+            const res = await invoke("reject-pending", change.roomId, change.id);
+            setStatus(res.success ? "Change rejected." : res.error, res.success ? "ok" : "error");
+            await refreshAdmin();
+          });
+
+          item.append(approve, reject);
+          list.append(item);
+        }
+      }
+
+      document.getElementById("admin-unlock").onclick = guard(() =>
+        promptForAdmin("Unlock the admin area to review changes and manage rooms.")
+      );
+
+      document.getElementById("admin-lock").onclick = guard(async () => {
+        await rawInvoke("admin-lock");
+        setStatus("Admin locked.", "ok");
+        await refreshAdmin();
+      });
+
       document.getElementById("refresh").onclick = guard(() => render());
       document.getElementById("retry").onclick = () => location.reload();
 
@@ -878,12 +1158,19 @@
             renderMeta(slot.meta, room);
             renderProgress(slot.progress, room);
           }
+
+          // Elevation can lapse on its own (15 minutes idle), and changes can
+          // arrive from another console, so the admin line is re-read rather
+          // than only being set when someone clicks something here.
+          adminTicks = (adminTicks + 1) % 5;
+          if (adminTicks === 0) await refreshAdmin();
         } catch (err) {
           /* transient - the next tick will retry */
         }
       }
 
       render()
+        .then(() => refreshAdmin())
         .then(() => setInterval(tick, 1000))
         .catch((err) => setStatus(err.message, "error"));
     </script>

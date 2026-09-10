@@ -16,6 +16,75 @@ let token = null;
 let cookieValue = null;
 let trustLoopback = true;
 
+// --- admin elevation --------------------------------------------------------
+//
+// A SECOND secret, deliberately not the one that gets a cookie.
+//
+// ACCESS_TOKEN says "you may operate a room" - run the clock, show hints, watch
+// the cameras - and its cookie is long-lived on purpose, so a kiosk display
+// survives a reboot with no keyboard attached. That is the wrong property for
+// the actions that change what a room IS, which is why those get their own
+// secret with the opposite property: it is never written down anywhere.
+//
+// Elevation lives in this map and nowhere else. Not a cookie, not localStorage,
+// not a file. It is keyed by the WebSocket connection, so it dies when the page
+// is reloaded, when the tab closes, when the server restarts, and after
+// ADMIN_IDLE_MS with no admin action. There is nothing to steal at rest and
+// nothing for a browser to offer to remember.
+const ADMIN_IDLE_MS = 15 * 60 * 1000;
+
+let adminPassword = null;
+const elevated = new Map(); // ws -> last admin action timestamp
+
+function configureAdmin(password) {
+  adminPassword = password && password.length > 0 ? password : null;
+}
+
+function adminEnabled() {
+  return adminPassword !== null;
+}
+
+// True if this connection has unlocked admin and has not gone idle.
+function isElevated(ws) {
+  if (!adminEnabled()) return false;
+  const last = elevated.get(ws);
+  if (last === undefined) return false;
+
+  if (Date.now() - last > ADMIN_IDLE_MS) {
+    elevated.delete(ws);
+    return false;
+  }
+  return true;
+}
+
+// Verifies the password and elevates this connection. Returns false without
+// elevating on a wrong password, so callers can report a failure without
+// having to know anything about how elevation is stored.
+function elevate(ws, supplied) {
+  if (!adminEnabled()) return false;
+  if (typeof supplied !== "string" || !timingSafeEqual(supplied, adminPassword)) return false;
+
+  elevated.set(ws, Date.now());
+  return true;
+}
+
+// Called after each successful admin action so an active session does not
+// expire under someone mid-task.
+function touchElevation(ws) {
+  if (elevated.has(ws)) elevated.set(ws, Date.now());
+}
+
+function dropElevation(ws) {
+  elevated.delete(ws);
+}
+
+// Seconds until this connection's elevation lapses, for the UI countdown.
+function elevationRemainingMs(ws) {
+  const last = elevated.get(ws);
+  if (last === undefined) return 0;
+  return Math.max(0, ADMIN_IDLE_MS - (Date.now() - last));
+}
+
 // The cookie carries a hash of the token, not the token itself: it survives a
 // server restart (kiosk displays must not need re-authenticating when the
 // venue PC reboots), while never putting the passphrase itself in a header.
@@ -121,6 +190,14 @@ module.exports = {
   isEnabled,
   assertSafeToBind,
   isAuthorised,
+  configureAdmin,
+  adminEnabled,
+  isElevated,
+  elevate,
+  touchElevation,
+  dropElevation,
+  elevationRemainingMs,
+  ADMIN_IDLE_MS,
   shouldIssueCookie,
   verifyToken,
   sessionCookieHeader,

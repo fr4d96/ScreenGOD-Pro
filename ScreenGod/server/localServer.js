@@ -14,6 +14,7 @@ const { mediaUrl } = require("./mediaUrl.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
+const pendingChanges = require("./pendingChanges.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -220,6 +221,56 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // These channels change what players are experiencing right now, or move a
 // physical camera, so they are pinned to the room the connection actually
 // belongs to. Administrative and read-only channels keep the override.
+// Changing what a room IS, as opposed to running one. Refused outright without
+// the admin password (server/auth.js) - there is no sensible "propose" for
+// creating a room or pointing a machine at a different one.
+//
+// Deliberately NOT here: everything that runs a game (timer, hints, clue state,
+// PTZ, history, documents, volumes) and the media pickers, which exist so a
+// remote operator can set a room's intro video without anyone's help. Cameras
+// are here because their configuration holds credentials and is not something
+// a shift needs to touch.
+const ADMIN_ONLY_CHANNELS = new Set([
+  "create-room",
+  "set-active-room",
+  "create-clue-file",
+  "assign-clue-file",
+  "save-camera",
+  "reorder-cameras",
+  "restart-camera-service",
+  "save-ha-links",
+  "list-pending",
+  "approve-pending",
+  "reject-pending",
+]);
+
+// Actions an operator may START but not COMPLETE. Without the admin password
+// these become proposals (server/pendingChanges.js) rather than refusals: a
+// Game Master who spots a typo mid-shift should be able to fix it and have the
+// work kept, just not have it become the room's reality unreviewed.
+const PROPOSAL_CHANNELS = {
+  "save-clues": (room, args) => ({
+    kind: "clues",
+    summary: `Clue board for ${room.name}`,
+    payload: args[0],
+  }),
+  "delete-media": (room, args) => ({
+    kind: "delete-media",
+    summary: `Delete media "${args[1]}"`,
+    payload: { roomId: args[0], fileName: args[1] },
+  }),
+  "delete-camera": (room, args) => ({
+    kind: "delete-camera",
+    summary: `Delete camera "${args[0]}"`,
+    payload: { id: args[0] },
+  }),
+  "delete-document": (room, args) => ({
+    kind: "delete-document",
+    summary: `Delete document "${args[2]}" (${args[1]})`,
+    payload: { roomId: args[0], category: args[1], fileName: args[2] },
+  }),
+};
+
 const ROOM_LOCKED_CHANNELS = new Set([
   // live game state
   "timer-command",
@@ -584,6 +635,61 @@ function handleHttpRequest(req, res, { appRootPath }) {
 // Request/response style handlers (today's ipcRenderer.invoke channels).
 // Each receives the resolved Room as its final argument, so the same handler
 // serves any room without duplicating logic.
+// Turns an approved proposal into the thing it proposed. One place, so the
+// approval path and the direct (already-elevated) path cannot drift apart in
+// what they actually do.
+async function applyPendingChange(room, entry, { cameraService }) {
+  switch (entry.kind) {
+    case "clues": {
+      room.saveClues(entry.payload);
+      // Every console in the room now has a stale board - same notice they get
+      // when an admin saves directly.
+      displayHub.toControl("clues-changed", { fileName: room.loadConfig().lastOpenedFile }, room);
+      return { success: true };
+    }
+    case "delete-media": {
+      const target = roomRegistry.getRoom(entry.payload.roomId) || room;
+      const safe = sanitiseUploadName(entry.payload.fileName, target);
+      if (!safe) return { success: false, error: "The proposed file name is no longer valid" };
+
+      const absolute = containedRealPath(target.folderPath, path.join(target.folderPath, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `${safe} is already gone` };
+      }
+      fs.rmSync(absolute, { force: true });
+      console.log(`[room:${target.id}] Approved deletion of ${safe}`);
+      return { success: true };
+    }
+    case "delete-camera": {
+      const service = cameraService ? cameraService() : null;
+      return cameraHandlers.deleteCamera(service, room, entry.payload.id);
+    }
+    case "delete-document": {
+      const target = roomRegistry.getRoom(entry.payload.roomId) || room;
+      const folder = target.documentCategoryFolder(entry.payload.category);
+      if (!folder) return { success: false, error: "Unknown document category" };
+
+      const safe = sanitiseDocumentName(entry.payload.fileName, target);
+      if (!safe) return { success: false, error: "The proposed file name is no longer valid" };
+
+      const absolute = containedRealPath(folder, path.join(folder, safe));
+      if (!absolute || !fs.existsSync(absolute)) {
+        return { success: false, error: `${safe} is already gone` };
+      }
+      fs.rmSync(absolute, { force: true });
+      return { success: true };
+    }
+    default:
+      return { success: false, error: `Cannot apply a "${entry.kind}" change` };
+  }
+}
+
+// Tell every console in the room how many changes are waiting, so the badge
+// updates without anyone polling.
+function broadcastPendingCount(room) {
+  displayHub.toControl("pending-count", { count: pendingChanges.count(room) }, room);
+}
+
 function buildInvokeHandlers({ getHaClient, getCameraService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
 
@@ -926,6 +1032,58 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
       return { success: true, fileName: safe };
     },
 
+    // --- admin elevation and the approval queue ---------------------------
+    //
+    // These take `ws` from the dispatcher rather than a room, because
+    // elevation belongs to a connection, not a room.
+
+    "list-pending": async (room) => {
+      // Every room's queue, not just this connection's: an admin reviewing
+      // work should not have to visit three consoles to find it.
+      const changes = [];
+      for (const target of roomRegistry.listRooms()) {
+        for (const entry of pendingChanges.listSummaries(target)) {
+          changes.push({ ...entry, roomName: target.name });
+        }
+      }
+      changes.sort((a, b) => a.requestedAt - b.requestedAt);
+      return { success: true, changes };
+    },
+
+    "approve-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const entry = pendingChanges.readEntry(target, id);
+      if (!entry) return { success: false, error: "That change is no longer waiting" };
+
+      try {
+        const applied = await applyPendingChange(target, entry, { cameraService });
+        if (!applied.success) return applied;
+      } catch (error) {
+        return safeFailure(target, "Approving the change", error);
+      }
+
+      pendingChanges.remove(target, id);
+      broadcastPendingCount(target);
+      return { success: true, applied: entry.kind };
+    },
+
+    "reject-pending": async (room, roomId, id) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      if (!pendingChanges.remove(target, id)) {
+        return { success: false, error: "That change is no longer waiting" };
+      }
+      broadcastPendingCount(target);
+      return { success: true };
+    },
+
+    // Readable by any operator: a console showing "2 changes awaiting
+    // approval" is information the person at the console needs, and it
+    // discloses only a count.
+    "pending-count": async (room) => ({ success: true, count: pendingChanges.count(room) }),
+
     "create-clue-file": async (room, roomId, fileName) => {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
@@ -1078,6 +1236,11 @@ function startLocalServer({
     const local = url.searchParams.get("local") === "1";
 
     displayHub.registerWsClient(ws, role, room, { local });
+
+    // Elevation is keyed by connection, so it must not outlive one - both
+    // because a stale entry would be a leak and because "gone on reload" is
+    // the property this whole mechanism is for.
+    ws.on("close", () => auth.dropElevation(ws));
     console.log(
       `[localServer] WS client connected (role: ${role}, room: ${room.id}${local ? ", local" : ""})`
     );
@@ -1115,6 +1278,79 @@ function startLocalServer({
       // the admin page uses this to act on rooms it isn't connected to.
       // An override is honoured only for channels that are safe to aim
       // elsewhere - see ROOM_LOCKED_CHANNELS.
+      // --- admin gate ---------------------------------------------------
+      //
+      // Enforced HERE rather than inside each handler, so a channel cannot be
+      // added later and quietly miss the check. With no ADMIN_PASSWORD set
+      // nothing is gated and the app behaves exactly as it did before - the
+      // protection is opt-in, and its absence is stated plainly in the admin
+      // area rather than faked.
+      const needsApproval = auth.adminEnabled() && !auth.isElevated(ws);
+
+      // Elevation itself. Special-cased because it is about the CONNECTION,
+      // not a room, so it never reaches the room-scoped handler tables.
+      if (msg.channel === "admin-unlock") {
+        const ok = auth.elevate(ws, msg.args && msg.args[0]);
+        if (!ok) {
+          console.warn(
+            `[localServer] Failed admin unlock from ${req.socket.remoteAddress}`
+          );
+        }
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: {
+              success: ok,
+              error: ok ? null : "Wrong admin password",
+              expiresInMs: auth.elevationRemainingMs(ws),
+            },
+          })
+        );
+      }
+
+      if (msg.channel === "admin-lock") {
+        auth.dropElevation(ws);
+        return ws.send(
+          JSON.stringify({ type: "invoke-reply", id: msg.id, ok: true, result: { success: true } })
+        );
+      }
+
+      if (msg.channel === "admin-status") {
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: {
+              success: true,
+              // "Not configured" is a different answer from "locked", and the
+              // admin area says which.
+              configured: auth.adminEnabled(),
+              elevated: auth.isElevated(ws),
+              expiresInMs: auth.elevationRemainingMs(ws),
+              idleTimeoutMs: auth.ADMIN_IDLE_MS,
+            },
+          })
+        );
+      }
+
+      if (ADMIN_ONLY_CHANNELS.has(msg.channel) && needsApproval) {
+        console.warn(`[localServer] Refused "${msg.channel}" - admin password required`);
+        if (msg.type === "invoke") {
+          return ws.send(
+            JSON.stringify({
+              type: "invoke-reply",
+              id: msg.id,
+              ok: true,
+              result: { success: false, needsAdmin: true, error: "Admin password required" },
+            })
+          );
+        }
+        return;
+      }
+
       const wantsOtherRoom = Boolean(msg.room) && msg.room !== room.id;
       const locked = ROOM_LOCKED_CHANNELS.has(msg.channel);
 
@@ -1127,6 +1363,55 @@ function startLocalServer({
       }
 
       const msgRoom = msg.room && !locked ? roomRegistry.getRoom(msg.room) : room;
+
+      // --- proposal interception -----------------------------------------
+      //
+      // Intercepted before dispatch rather than branched inside each handler:
+      // the handler's job is to DO the thing, and it should not have to know
+      // whether it is allowed to yet. It also means the approved path runs the
+      // exact same code as the direct path (see applyPendingChange).
+      const buildProposal = PROPOSAL_CHANNELS[msg.channel];
+      if (buildProposal && needsApproval && msgRoom) {
+        const args = msg.type === "invoke" ? msg.args || [] : [msg.data];
+        let entry;
+        try {
+          entry = pendingChanges.propose(msgRoom, {
+            ...buildProposal(msgRoom, args),
+            requestedBy: req.socket.remoteAddress || "unknown",
+          });
+        } catch (error) {
+          console.error(`[room:${msgRoom.id}] Could not record a proposal:`, error);
+          entry = null;
+        }
+
+        const message = entry
+          ? "Sent to an admin for approval - it is saved, but not live yet."
+          : "Could not record the change for approval.";
+
+        broadcastPendingCount(msgRoom);
+        console.log(
+          `[room:${msgRoom.id}] "${msg.channel}" from ${req.socket.remoteAddress} ` +
+            `queued for approval${entry ? ` as ${entry.id}` : " (FAILED)"}`
+        );
+
+        if (msg.type === "invoke") {
+          return ws.send(
+            JSON.stringify({
+              type: "invoke-reply",
+              id: msg.id,
+              ok: true,
+              result: { success: Boolean(entry), pending: Boolean(entry), error: entry ? null : message, message },
+            })
+          );
+        }
+        // Fire-and-forget channels answer on their own reply channel. Only
+        // save-clues is one today, and the console already listens there.
+        return displayHub.sendEventToClient(ws, "clues-saved", {
+          ok: Boolean(entry),
+          pending: Boolean(entry),
+          message,
+        });
+      }
 
       if (msg.type === "invoke") {
         const handler = invokeHandlers[msg.channel];
@@ -1141,6 +1426,7 @@ function startLocalServer({
           ok = false;
           error = err.message;
         }
+        if (!needsApproval) auth.touchElevation(ws);
         ws.send(JSON.stringify({ type: "invoke-reply", id: msg.id, ok, result, error }));
       } else if (msg.type === "event") {
         const handler = eventHandlers[msg.channel];

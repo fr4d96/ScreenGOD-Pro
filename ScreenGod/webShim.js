@@ -380,6 +380,23 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onDoToggleContainer: (callback) => on("do-toggle-container", callback),
   };
 
+  // Admin elevation and the approval queue.
+  //
+  // There is deliberately no "remember me" here and no place to put one: the
+  // password goes straight into an invoke and is never held by this page. The
+  // server keys elevation to this WebSocket, so closing or reloading the page
+  // ends it - see server/auth.js.
+  window.adminAPI = {
+    unlock: (password) => invoke("admin-unlock", password),
+    lock: () => invoke("admin-lock"),
+    status: () => invoke("admin-status"),
+    listPending: () => invoke("list-pending"),
+    approve: (roomId, id) => invoke("approve-pending", roomId, id),
+    reject: (roomId, id) => invoke("reject-pending", roomId, id),
+    pendingCount: () => invoke("pending-count"),
+    onPendingCount: (callback) => on("pending-count", callback),
+  };
+
   window.mediaAPI = {
     getMediaConfig: () => invoke("load-config"),
     onWallpaperSelected: (callback) => on("wallpaper-selected", callback),
