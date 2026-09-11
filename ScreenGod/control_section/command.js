@@ -87,6 +87,64 @@
     if (el) el.hidden = !on;
   }
 
+  // --- per-room control sockets ---------------------------------------------
+  //
+  // The read-only socket above carries an explicit `room`, which the server
+  // honours for administrative channels. It deliberately does NOT honour it for
+  // the ones that change what players are seeing - `clue-state` among them -
+  // because that lock is what stops a console for one room reaching into
+  // another (ROOM_LOCKED_CHANNELS in server/localServer.js).
+  //
+  // Clearing a hint is exactly such a channel, so this page does not ask for an
+  // exception: it opens a control connection PER WATCHED ROOM and sends each
+  // room's command down its own socket. Nothing is bypassed, and it comes with
+  // a second benefit - the server pushes `clue-state` to control clients, so
+  // the button below appears and disappears on its own rather than being
+  // polled.
+  //
+  // One socket per room on screen, closed with the panel it belongs to.
+  const roomSockets = new Map();
+
+  function openRoomSocket(roomId, onClueState) {
+    const socket = new WebSocket(
+      `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}` +
+        `/ws?role=control&room=${encodeURIComponent(roomId)}`
+    );
+
+    socket.addEventListener("message", (event) => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (msg.type === "event" && msg.channel === "clue-state") onClueState(msg.data);
+    });
+
+    const handle = {
+      socket,
+      send(channel, data) {
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: "event", channel, data }));
+        }
+      },
+      close() {
+        try {
+          socket.close();
+        } catch {
+          /* already gone */
+        }
+      },
+    };
+    roomSockets.set(roomId, handle);
+    return handle;
+  }
+
+  function closeRoomSockets() {
+    for (const handle of roomSockets.values()) handle.close();
+    roomSockets.clear();
+  }
+
   // --- state ----------------------------------------------------------------
 
   // Which rooms this screen is watching.
@@ -177,11 +235,15 @@
         onState: () => {
           stateEl.className = `cc-cam-state ${stream.state}`;
           stateEl.textContent = STATE_LABELS[stream.state] || stream.state;
-          // Hold the last frame across a reconnect. The B-frame closures these
-          // cameras produce make this the difference between a usable wall and
-          // one that blinks to black every couple of minutes.
+          // Hold the last picture across a drop, and only across a drop. The
+          // B-frame closures these cameras produce make this the difference
+          // between a usable wall and one that blinks to black every couple of
+          // minutes - but a stale frame under a "disabled" label would be
+          // actively misleading, so those are cleared instead. Same three-way
+          // choice as the console's wall; see cameras.js.
           if (stream.state === "live") frozen.live();
-          else frozen.freeze();
+          else if (["connecting", "offline", "error"].includes(stream.state)) frozen.hold();
+          else frozen.clear();
         },
       });
       stream.start();
@@ -401,6 +463,36 @@
 
       root.append(buildDisplay(room.id));
 
+      // Clearing a hint is the one thing an operator wants to do without
+      // leaving the overview: the team has read it, and leaving it up covers
+      // the screen for the rest of the game. Hidden until there is actually
+      // something on screen to remove, so it is never a button that does
+      // nothing.
+      const hintBar = el("div", "cc-hint-bar");
+      hintBar.hidden = true;
+      const hintText = el("span", "cc-hint-text");
+      const hintBtn = el("button", "cc-hint-remove", "Remove hint");
+      hintBtn.type = "button";
+      hintBtn.addEventListener("click", (event) => {
+        // The panel itself opens the room; this button must not do both.
+        event.stopPropagation();
+        const panel = state.panels.get(room.id);
+        const socket = roomSockets.get(room.id);
+        if (!socket) return;
+
+        // Exactly what the console's Remove Hint sends: the clue and the
+        // selection cleared, but shownClueIds kept - which hints a team has
+        // already had is part of the game, not part of what is on screen.
+        socket.send("clue-state", {
+          clue: null,
+          controlClue: null,
+          clickedClueId: null,
+          shownClueIds: (panel && panel.shownClueIds) || [],
+        });
+      });
+      hintBar.append(hintText, hintBtn);
+      root.append(hintBar);
+
       // The whole block, not just a camera - the grey slots and the display are
       // part of "that room" as far as anyone looking at it is concerned.
       root.title = `Open ${room.name}`;
@@ -408,9 +500,38 @@
       grid.append(root);
 
       const streams = await buildCameraTiles(room.id, cams, CAMERA_SLOTS);
-      state.panels.set(room.id, { root, timer, stateEl, streams });
+      const panel = { root, timer, stateEl, streams, hintBar, hintText, shownClueIds: [] };
+      state.panels.set(room.id, panel);
+
+      // The server sends clue-state to a control client on connect and after
+      // every change, so this follows the room without polling.
+      openRoomSocket(room.id, (clueState) => applyClueState(room.id, clueState));
     }
     paintRooms();
+  }
+
+  // What is on the guest screen right now, in a few words. A hint can be a
+  // paragraph or a picture, so this says enough to recognise it rather than
+  // reproducing it - the display beside it already shows the thing itself.
+  function describeClue(clue) {
+    if (!clue) return "";
+    if (clue.type === "image") return "Image hint on screen";
+    const text = String(clue.text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (!text) return "Hint on screen";
+    return text.length > 60 ? `${text.slice(0, 59)}\u2026` : text;
+  }
+
+  function applyClueState(roomId, clueState) {
+    const panel = state.panels.get(roomId);
+    if (!panel) return;
+
+    panel.shownClueIds = Array.isArray(clueState && clueState.shownClueIds)
+      ? [...clueState.shownClueIds]
+      : [];
+
+    const clue = clueState && clueState.clue;
+    panel.hintBar.hidden = !clue;
+    panel.hintText.textContent = describeClue(clue);
   }
 
   function destroyPanels() {
@@ -418,6 +539,9 @@
       for (const tile of panel.streams) tile.destroy();
     }
     state.panels.clear();
+    // These belong to the panels; a page that swapped views without closing
+    // them would accumulate a control client per room per swap.
+    closeRoomSockets();
   }
 
   function destroyStrip() {
@@ -573,6 +697,7 @@
   window.addEventListener("pagehide", () => {
     destroyPanels();
     destroyStrip();
+    closeRoomSockets();
   });
 
   // Read-only introspection, mirroring cameras.js - so "did this page leak a
@@ -585,6 +710,11 @@
     activeStreamCount: () => window.ScreenGodCameraKit.activeStreams.size,
     selected: () => (state.selected ? [...state.selected] : null),
     visibleCount: () => visibleRooms().length,
+    roomSocketCount: () => roomSockets.size,
+    hintVisible: (roomId) => {
+      const panel = state.panels.get(roomId);
+      return panel ? !panel.hintBar.hidden : null;
+    },
   };
 
   connect();

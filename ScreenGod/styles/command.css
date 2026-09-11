@@ -480,3 +480,39 @@ body {
   text-align: center;
   padding: 24px;
 }
+
+/* --- remove a hint without leaving the overview ---------------------------
+   Hidden unless a hint is actually on that room's screen, so it is never a
+   button that does nothing. */
+.cc-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 6px 8px;
+  background: #3b3320;
+  border: 1px solid #7a6a34;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0dfa8;
+}
+.cc-hint-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-hint-remove {
+  flex: 0 0 auto;
+  background: #7a3b34;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cc-hint-remove:hover {
+  background: #9c4b42;
+}

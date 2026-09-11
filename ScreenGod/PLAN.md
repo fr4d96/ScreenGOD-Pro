@@ -706,3 +706,20 @@ This exact lesson is already in PLAN.md from the Phase 4 audio bug - *"a preview
 The reset existed - a two-minute `setTimeout` in the control panel's renderer - so it survived exactly as long as that page. Reload the console, close the tab or let the machine sleep, and the room held "ESCAPED!" until somebody noticed. It is room state, so it now lives with the clock in `server/roomTimer.js`, at the **five minutes** Flo asked for, cancelled when a new game starts or the clock is reset. `stopGame()` sends an explicit `game-ended` rather than the server inferring it from a pause.
 
 **Verified:** a preview connecting mid-video received `video-control`; one connecting after `video-ended` did not; `game-ended` logged the five-minute schedule. **Seven new tests** in `server/roomTimer.test.js` pin the interaction that a manual check cannot reasonably hold still - that a pending reset is cancelled by `start` and by `reset`, is NOT cancelled by `pause` (stopGame pauses on its way out, which must not undo the reset it just asked for), never stacks, and is cleared by `stopAll`. 30/30 pass.
+
+### 2026-09-12 — clearing a hint from the command centre
+
+Flo: *"if there is a hint visible i want to have a button that can remove the hint from the screen."*
+
+The one thing worth doing without leaving the overview: the team has read it, and leaving it up covers their screen for the rest of the game.
+
+**Done:**
+- [x] **A bar under each room, shown only when that room actually has a hint on screen**, with what it says and a Remove hint button. Hidden otherwise, so it is never a button that does nothing.
+- [x] **One control socket per watched room, rather than an exception to the room lock.** `clue-state` is in `ROOM_LOCKED_CHANNELS` precisely so a console for one room cannot reach into another, and the command centre had no business being the reason that lock got a hole in it. It opens a control connection **per room it is watching** and sends each room's command down its own socket - nothing is bypassed. The second benefit is bigger than the first: the server already pushes `clue-state` to control clients, so the bar appears and disappears on its own instead of being polled. Sockets are closed with the panels they belong to.
+- [x] **`shownClueIds` is preserved** when the hint is cleared - which hints a team has already had is part of the game, not part of what is on screen. Same payload the console's own Remove Hint sends.
+- [x] `stopPropagation` on the button: the whole block opens the room now, and this one control inside it must not do both.
+
+**Verified in a real browser:** with a hint pushed to Pirate Ship only, that room's bar appeared with the hint's text and the other two stayed hidden; clicking Remove hint cleared the bar, **did not open the room**, and left the page on the grid. Server-side, a display connecting afterwards was told `clue: null` while `shownClueIds` still read `[11]`.
+
+**Notes:**
+- **`frozen.freeze()` did not exist.** I wrote `command.js` against an API I assumed rather than read - the real one is `live()` / `hold()` / `clear()` / `destroy()` - and because the throw happened inside a stream's state callback it aborted `buildGrid` partway, so the hint bars and room sockets were never created at all. The symptom (a feature simply absent) pointed nowhere near the cause. **Extracting a module for reuse is exactly when its API stops being obvious, and is the moment to read it rather than recall it.** The three-way live/hold/clear choice is now the same in both pages, with the same reasoning.
