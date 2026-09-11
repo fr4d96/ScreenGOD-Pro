@@ -421,10 +421,14 @@
       renderPicker();
       state.focusRoomId ? await openRoom(state.focusRoomId) : await buildGrid();
     };
-    const running = el("button", null, "Running only");
+    const running = el("button", null, "In play only");
     running.type = "button";
     running.onclick = async () => {
-      const live = state.rooms.filter((room) => room.timer && room.timer.isRunning);
+      // "In play", not "clock ticking". A room watching its intro has a team in
+      // it and is about to need watching - dropping it off the screen for the
+      // minute the video lasts is the opposite of useful, and it would
+      // reappear on its own moments later.
+      const live = state.rooms.filter((room) => roomActivity(room).inPlay);
       // Turning everything off would leave a blank screen and no way to read
       // why, so an empty result is left alone.
       if (!live.length) return;

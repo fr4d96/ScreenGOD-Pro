@@ -757,3 +757,15 @@ Literally true - the clock is not running - and exactly the wrong thing to tell 
 - [x] `videoPlaying` is kept distinct from `introPlaying` on purpose: the same video on screen means different things inside and outside a game.
 
 **Verified through a full start:** `idle` → **`intro`** while the video played → `running` the moment it ended → `idle` after a reset. 33/33 tests pass.
+
+### 2026-09-12 — "In play only" keeps a room in its intro
+
+Flo: *"when the room has intro on i want it to be visible with the running only button in the command centre."*
+
+The filter was still asking "is the clock ticking" while the rest of the page had moved on to "is this room in play". A room watching its intro would have vanished off the screen for the minute the video lasts and reappeared on its own moments later - the opposite of what a shortcut for "show me what needs watching" is for.
+
+**Done:**
+- [x] The filter now uses the same `roomActivity(room).inPlay` the state label and the running count use, so there is one definition of "in play" rather than three places deciding it separately.
+- [x] Renamed to **"In play only"**, because that is what it does and "Running only" would now be a lie.
+
+**Verified in a real browser** with gold-heist mid-intro: the shortcut kept exactly that room and dropped the three idle ones.
