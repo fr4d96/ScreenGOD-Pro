@@ -89,12 +89,50 @@
 
   // --- state ----------------------------------------------------------------
 
+  // Which rooms this screen is watching.
+  //
+  // Per DEVICE, not per venue: two operators covering from different places
+  // want different rooms up, and the server has no business holding one
+  // person's view preference. localStorage is exactly the "lightweight
+  // per-viewer convenience" case - and it can throw or come back empty (private
+  // window, cleared data), so every read and write is guarded and the page
+  // works with no stored value at all.
+  const SELECTION_KEY = "screengod.command.rooms";
+
+  function loadSelection() {
+    try {
+      const raw = window.localStorage.getItem(SELECTION_KEY);
+      if (!raw) return null;
+      const ids = JSON.parse(raw);
+      return Array.isArray(ids) ? new Set(ids) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveSelection(selected) {
+    try {
+      window.localStorage.setItem(SELECTION_KEY, JSON.stringify([...selected]));
+    } catch {
+      /* a screen that cannot remember still works for this session */
+    }
+  }
+
   const state = {
     rooms: [],          // latest list-rooms payload
-    panels: new Map(),  // roomId -> { root, timer, stateEl, camSlots, streams }
+    panels: new Map(),  // roomId -> { root, timer, stateEl, streams }
     focusRoomId: null,
     stripPanels: new Map(),
+    selected: loadSelection(),   // null until the first list-rooms decides
+    cameraCounts: new Map(),     // roomId -> how many cameras it has
   };
+
+  // The rooms actually drawn, in the server's order so the columns do not
+  // reshuffle when a room's clock changes.
+  function visibleRooms() {
+    if (!state.selected) return state.rooms;
+    return state.rooms.filter((room) => state.selected.has(room.id));
+  }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -238,12 +276,113 @@
     node.textContent = timer ? timer.timeString : "--:--";
   }
 
+  // --- which rooms are shown ------------------------------------------------
+
+  // Learn how many cameras each room has, once. Used to pick a sensible default
+  // and to tell an operator what they are turning on.
+  async function loadCameraCounts() {
+    await Promise.all(
+      state.rooms.map(async (room) => {
+        if (state.cameraCounts.has(room.id)) return;
+        try {
+          const cameras = (await invoke("get-cameras", room.id)) || [];
+          state.cameraCounts.set(room.id, cameras.length);
+        } catch {
+          state.cameraCounts.set(room.id, 0);
+        }
+      })
+    );
+  }
+
+  // First visit: show the rooms that have cameras. A room with none - the
+  // leftover "default" from the pre-multi-room migration, say - is not a room
+  // anyone is watching, and starting with it selected would mean every operator
+  // begins by turning something off.
+  function defaultSelection() {
+    const withCameras = state.rooms.filter((room) => (state.cameraCounts.get(room.id) || 0) > 0);
+    const chosen = withCameras.length ? withCameras : state.rooms;
+    return new Set(chosen.map((room) => room.id));
+  }
+
+  function renderPicker() {
+    const panel = document.getElementById("picker-panel");
+    panel.textContent = "";
+
+    for (const room of state.rooms) {
+      const row = el("label", "cc-picker-row");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = state.selected.has(room.id);
+      box.addEventListener("change", async () => {
+        if (box.checked) state.selected.add(room.id);
+        else state.selected.delete(room.id);
+        saveSelection(state.selected);
+        renderPicker();
+        // Rebuilding tears down the readers for rooms just switched off, which
+        // is the point: an unwatched room should cost nothing.
+        if (state.focusRoomId) await openRoom(state.focusRoomId);
+        else await buildGrid();
+      });
+
+      const count = state.cameraCounts.get(room.id);
+      row.append(box, el("span", "cc-picker-name", room.name));
+      row.append(
+        el(
+          "span",
+          "cc-picker-meta",
+          count === undefined ? "" : `${count} camera${count === 1 ? "" : "s"}`
+        )
+      );
+      panel.append(row);
+    }
+
+    const actions = el("div", "cc-picker-actions");
+    const all = el("button", null, "All");
+    all.type = "button";
+    all.onclick = async () => {
+      state.selected = new Set(state.rooms.map((room) => room.id));
+      saveSelection(state.selected);
+      renderPicker();
+      state.focusRoomId ? await openRoom(state.focusRoomId) : await buildGrid();
+    };
+    const running = el("button", null, "Running only");
+    running.type = "button";
+    running.onclick = async () => {
+      const live = state.rooms.filter((room) => room.timer && room.timer.isRunning);
+      // Turning everything off would leave a blank screen and no way to read
+      // why, so an empty result is left alone.
+      if (!live.length) return;
+      state.selected = new Set(live.map((room) => room.id));
+      saveSelection(state.selected);
+      renderPicker();
+      state.focusRoomId ? await openRoom(state.focusRoomId) : await buildGrid();
+    };
+    actions.append(all, running);
+    panel.append(actions);
+  }
+
+  function togglePicker(open) {
+    const panel = document.getElementById("picker-panel");
+    const toggle = document.getElementById("picker-toggle");
+    const show = open === undefined ? panel.hidden : open;
+    panel.hidden = !show;
+    toggle.setAttribute("aria-expanded", String(show));
+  }
+
   async function buildGrid() {
     const grid = document.getElementById("grid");
     destroyPanels();
     grid.textContent = "";
 
-    for (const room of state.rooms) {
+    const rooms = visibleRooms();
+    if (!rooms.length) {
+      grid.append(
+        el("div", "cc-empty", "No rooms selected. Choose some under \u201cRooms shown\u201d.")
+      );
+      return;
+    }
+
+    for (const room of rooms) {
       const root = el("div", "cc-room");
 
       const head = el("div", "cc-room-head");
@@ -283,6 +422,8 @@
   // Only the numbers change on a tick; the tiles and iframes are left alone.
   // Rebuilding them every second would restart every WebRTC reader on the page.
   function paintRooms() {
+    // Counts every room, including hidden ones: "3 running" when you are
+    // watching two is exactly the thing an operator needs to notice.
     let running = 0;
     for (const room of state.rooms) {
       if (room.timer && room.timer.isRunning) running += 1;
@@ -302,8 +443,12 @@
       }
     }
 
+    const shown = visibleRooms().length;
+    const total = state.rooms.length;
     document.getElementById("summary").textContent =
-      `${state.rooms.length} room${state.rooms.length === 1 ? "" : "s"}, ${running} running`;
+      shown === total
+        ? `${total} room${total === 1 ? "" : "s"}, ${running} running`
+        : `showing ${shown} of ${total} rooms, ${running} running`;
   }
 
   // --- focus ----------------------------------------------------------------
@@ -331,7 +476,9 @@
     strip.textContent = "";
     destroyStrip();
 
-    for (const other of state.rooms) {
+    // Only the rooms this screen is watching - the strip is peripheral vision
+    // for the selection, not a back door to every room on the server.
+    for (const other of visibleRooms()) {
       if (other.id === roomId) continue;
 
       const block = el("div", "cc-strip-room");
@@ -374,16 +521,38 @@
       const known = state.rooms.map((room) => room.id).join(",");
       state.rooms = result.rooms;
 
-      // Only a change in the SET of rooms justifies rebuilding; a timer tick
-      // does not.
-      if (ids !== known && !state.focusRoomId) await buildGrid();
-      else paintRooms();
+      if (ids !== known) {
+        await loadCameraCounts();
+
+        if (!state.selected) {
+          state.selected = defaultSelection();
+          saveSelection(state.selected);
+        } else {
+          // Drop ids for rooms that no longer exist, so a deleted room cannot
+          // keep a slot reserved forever.
+          const live = new Set(state.rooms.map((room) => room.id));
+          for (const id of [...state.selected]) if (!live.has(id)) state.selected.delete(id);
+        }
+
+        renderPicker();
+        if (!state.focusRoomId) await buildGrid();
+        else paintRooms();
+      } else {
+        paintRooms();
+      }
     } catch {
       showOffline(true);
     }
   }
 
   // --- boot -----------------------------------------------------------------
+
+  document.getElementById("picker-toggle").onclick = () => togglePicker();
+  // Click anywhere else to dismiss - a panel that only closes by its own button
+  // is one an operator leaves open over the thing they wanted to see.
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".cc-picker")) togglePicker(false);
+  });
 
   document.getElementById("focus-back").onclick = () => closeRoom();
   document.getElementById("retry").onclick = () => location.reload();
@@ -403,6 +572,8 @@
     stripCount: () => state.stripPanels.size,
     focusRoomId: () => state.focusRoomId,
     activeStreamCount: () => window.ScreenGodCameraKit.activeStreams.size,
+    selected: () => (state.selected ? [...state.selected] : null),
+    visibleCount: () => visibleRooms().length,
   };
 
   connect();

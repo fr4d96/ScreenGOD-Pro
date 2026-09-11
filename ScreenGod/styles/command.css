@@ -40,7 +40,10 @@ body {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  /* Wraps rather than pushing Refresh and the room picker off the edge: the
+     items are fixed-width and a narrow screen has nowhere to put them. */
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 8px 12px;
   background: #1a1815;
   border-bottom: 1px solid #2f2b24;
@@ -86,11 +89,19 @@ body {
 
 /* --- command centre grid -------------------------------------------------- */
 
+/* Columns come from auto-fit rather than from a count this file knows.
+ *
+ * The number of rooms being watched changes shift to shift, and so does the
+ * screen it is watched on - so neither is hard-coded. `auto-fit` with a minimum
+ * panel width answers both at once: two rooms on a laptop get half each, four on
+ * a wide monitor get a quarter each, and the same four on a tablet fall to two
+ * rows without a media query knowing how many there were. `min(100%, 340px)`
+ * keeps the minimum from overflowing a phone. */
 .cc-grid {
   flex: 1 1 auto;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  grid-auto-rows: minmax(0, 1fr);
   gap: 10px;
   padding: 10px;
   min-height: 0;
@@ -109,12 +120,10 @@ body {
  * centred so its aspect ratio sizes it from its height instead of its width. */
 @media (max-width: 1023px) {
   .cc-grid {
-    grid-auto-flow: row;
-    grid-auto-columns: auto;
     /* The grid has a definite height (it fills what the header leaves), so
-       auto rows share that height between them - four rooms got a quarter each
-       and their contents overflowed on top of one another. Stacked, the rows
-       must size to their content and the container scroll instead. */
+       `1fr` rows share that height between them - four rooms got a quarter each
+       and their contents overlapped. Once panels stack, rows must size to their
+       content and the container scroll instead. */
     grid-auto-rows: min-content;
     align-content: start;
   }
@@ -130,15 +139,7 @@ body {
     aspect-ratio: 16 / 9;
   }
 
-  /* A DEFINITE height, not max-height: aspect-ratio derives the width from it,
-     and `max-height` leaves the height indefinite - which collapsed this box to
-     4x2 pixels, since its only child is absolutely positioned and contributes
-     no size of its own. */
-  .cc-display {
-    height: 26dvh;
-    width: auto;
-    justify-self: center;
-  }
+
 }
 
 .cc-room {
@@ -272,9 +273,29 @@ body {
 
 /* --- the room's guest display --------------------------------------------- */
 
+/* Height first, width derived.
+ *
+ * With `aspect-ratio` and a full-width panel, one room on a wide screen gave
+ * itself an 890px-tall display and squeezed the cameras - which is backwards,
+ * since the cameras are the reason to be on this page. Sizing from the height
+ * makes the display a consistent slice whatever the panel width, and leaves the
+ * rest to the camera grid.
+ *
+ * A DEFINITE height, not max-height: `aspect-ratio` cannot derive a width from
+ * an indefinite one, and this box's only child is absolutely positioned, so it
+ * contributes no size of its own - it collapsed to 4x2 pixels. */
 .cc-display {
   position: relative;
   aspect-ratio: 16 / 9;
+  height: clamp(110px, 20dvh, 250px);
+  width: auto;
+  /* Sizing from the height means the width is DERIVED, and on a narrow screen
+     that derived width can exceed the panel - a 163px height asks for 289px of
+     width inside a 245px column, and it overflowed. This hands the constraint
+     back: when the cap binds, the aspect ratio drives the height from the width
+     instead, which is the correct behaviour in both directions. */
+  max-width: 100%;
+  justify-self: center;
   background: #000;
   border: 1px solid #2f2b24;
   border-radius: 4px;
@@ -374,4 +395,68 @@ body {
   .cc-strip-cams {
     grid-template-columns: repeat(4, 1fr);
   }
+}
+
+/* --- which rooms are shown ------------------------------------------------
+   Personal to this screen, not to the venue: two operators watching from
+   different places want different rooms up. Stored per device (localStorage),
+   never on the server. */
+.cc-picker {
+  position: relative;
+}
+.cc-picker-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 240px;
+  padding: 8px;
+  background: #1a1815;
+  border: 1px solid #3a342a;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+.cc-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.cc-picker-row:hover {
+  background: #232019;
+}
+.cc-picker-row input {
+  cursor: pointer;
+}
+.cc-picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-picker-meta {
+  color: #9a8f78;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cc-picker-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #3a342a;
+}
+.cc-picker-actions button {
+  flex: 1 1 auto;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.cc-empty {
+  margin: auto;
+  color: #9a8f78;
+  text-align: center;
+  padding: 24px;
 }

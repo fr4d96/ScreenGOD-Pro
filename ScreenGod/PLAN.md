@@ -656,3 +656,21 @@ Flo, with a sketch: *"The console that is loaded on a different place is only on
 - **The cameras were unreachable while this was built** - this Mac is on `192.168.178.26` but every camera times out or refuses, so the tiles show Offline. The streams, tiles, reconnect backoff and teardown are all verifiably correct; what could NOT be checked is a picture actually appearing. Worth a look on the venue LAN before trusting it.
 - **Three layout bugs, all the same shape: a box with no definite height.** `display: flex/grid` beat the `hidden` attribute so both views drew at once; stacked room panels had their rows squeezed to share a fixed grid height and their contents overlapped; and `max-height` left the display's height indefinite so `aspect-ratio` derived a 4x2px box from a child that is absolutely positioned and contributes no size. **`aspect-ratio` needs a definite length on one axis, and an auto grid row inside a definite-height container is not auto at all.**
 - Bandwidth is the open question. Twelve sub-streams at once was ~295 KiB/s on the LAN in the Phase 5 soak; over a tailnet to a laptop that is the thing most likely to make this unusable, and it has not been measured. If it bites, the first lever is showing one camera per room in the grid and all four only in focus.
+
+### 2026-09-12 — choosing which rooms the command centre shows
+
+Flo: *"how can i select which rooms i want in the command centre? as this will always be different so i want it to adjust to the screen size and the amount of rooms are being used."*
+
+**Done:**
+- [x] **A "Rooms shown" picker**, with each room's camera count beside it so an operator knows what they are switching on, plus **All** and **Running only** shortcuts. Turning a room off tears down its readers immediately - an unwatched room should cost nothing, and on a tailnet that is the difference between watchable and not.
+- [x] **The selection is per DEVICE, in localStorage.** Two operators covering from different places want different rooms up, and one person's view preference is not the server's business. Reads and writes are guarded and the page works with nothing stored; ids for rooms that no longer exist are dropped on load rather than holding a slot forever.
+- [x] **The default is rooms that have cameras.** The leftover `default` room from the pre-multi-room migration has none, and starting with it selected would mean every operator's first action is turning something off.
+- [x] **The layout derives from both variables at once.** `repeat(auto-fit, minmax(min(100%, 340px), 1fr))` rather than a column count this file knows: two rooms on a laptop get half each, four on a wide monitor get a quarter each, and the same four on a tablet fall to two rows - with no media query being told how many rooms there are. The old `grid-auto-flow: column` breakpoint is gone.
+- [x] **The running count covers every room, not just the shown ones** - "3 running" while you are watching two is exactly what an operator needs to notice.
+
+**Verified in a real browser:** a fresh device defaulted to the three camera-equipped rooms and persisted that; unchecking Jackpot took the stream count 9 → 6, the columns 3×520px → 2×785px, and survived a reload; one room selected gave the cameras 1558×632 with the display held to 338×190. At 1440px: three columns, no overflow. At 280px: stacked, no overflow, display inside its panel.
+
+**Notes:**
+- **Two more "no definite height/width" bugs, the same family as yesterday's three.** Sizing the display from its HEIGHT (so one room on a wide screen stopped giving itself an 890px-tall display and squeezing the cameras) made the WIDTH derived - and on a 280px screen a 163px height asks for 289px of width inside a 245px panel, which overflowed. `max-width: 100%` hands the constraint back so the aspect ratio drives height from width when the cap binds. **With `aspect-ratio`, constraining one axis is never enough on its own.**
+- The header now wraps; its items are fixed-width and a narrow screen has nowhere else to put them.
+- Still unverified: that a camera picture actually appears. Every camera has been unreachable from this machine for two days.
