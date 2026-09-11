@@ -329,16 +329,27 @@
 
   // --- command centre -------------------------------------------------------
 
-  function timerClass(timer, base) {
+  // A room is "in play" while its intro is running, even though the clock has
+  // not started - so the greyed-out idle treatment would be wrong there.
+  function timerClass(timer, base, inPlay) {
     if (!timer) return base;
-    if (!timer.isRunning && timer.totalSeconds === undefined) return `${base} is-idle`;
     if (timer.isRed) return `${base} is-red`;
-    return timer.isRunning ? base : `${base} is-idle`;
+    return timer.isRunning || inPlay ? base : `${base} is-idle`;
   }
 
-  function applyTimer(node, timer, base) {
-    node.className = timerClass(timer, base);
+  function applyTimer(node, timer, base, inPlay) {
+    node.className = timerClass(timer, base, inPlay);
     node.textContent = timer ? timer.timeString : "--:--";
+  }
+
+  // Three states, not two. "idle" and "running" left nowhere to put the minute
+  // or two a team spends watching their intro, which is when an operator most
+  // wants to know something is happening.
+  function roomActivity(room) {
+    if (room.timer && room.timer.isRunning) return { label: "running", inPlay: true };
+    if (room.introPlaying) return { label: "intro", inPlay: true };
+    if (room.videoPlaying) return { label: "video", inPlay: false };
+    return { label: "idle", inPlay: false };
   }
 
   // --- which rooms are shown ------------------------------------------------
@@ -555,23 +566,31 @@
   // Rebuilding them every second would restart every WebRTC reader on the page.
   function paintRooms() {
     // Counts every room, including hidden ones: "3 running" when you are
-    // watching two is exactly the thing an operator needs to notice.
+    // watching two is exactly the thing an operator needs to notice. A room in
+    // its intro counts - it has a team in it.
     let running = 0;
     for (const room of state.rooms) {
-      if (room.timer && room.timer.isRunning) running += 1;
+      const activity = roomActivity(room);
+      if (activity.inPlay) running += 1;
 
       const panel = state.panels.get(room.id);
       if (panel) {
-        applyTimer(panel.timer, room.timer, "cc-room-timer");
-        panel.stateEl.textContent = room.timer && room.timer.isRunning ? "running" : "idle";
-        panel.root.classList.toggle("is-running", Boolean(room.timer && room.timer.isRunning));
+        applyTimer(panel.timer, room.timer, "cc-room-timer", activity.inPlay);
+        panel.stateEl.textContent = activity.label;
+        panel.stateEl.className = `cc-room-state is-${activity.label}`;
+        panel.root.classList.toggle("is-running", activity.inPlay);
       }
 
       const strip = state.stripPanels.get(room.id);
-      if (strip) applyTimer(strip.timer, room.timer, "cc-strip-timer");
+      if (strip) applyTimer(strip.timer, room.timer, "cc-strip-timer", activity.inPlay);
 
       if (room.id === state.focusRoomId) {
-        applyTimer(document.getElementById("focus-timer"), room.timer, "cc-focus-timer");
+        applyTimer(
+          document.getElementById("focus-timer"),
+          room.timer,
+          "cc-focus-timer",
+          activity.inPlay
+        );
       }
     }
 

@@ -744,3 +744,16 @@ Stopping previews from reporting `video-ended` was right, but it removed a signa
 **Notes:**
 - **That is the fourth thing this week that was game state living in a renderer** - the clue board, the game history, the end-screen reset, and now this. The pattern is always the same: it works while one console stays open, and fails the moment there are several, or one reloads. **Anything a room does that outlives a single click belongs on the room.** Remaining candidates worth the same look: `startTime`/`finishTime` in `clues.js` (used for the history line, so a console closed mid-game loses the start time), and `translatedClues`, which is now persisted but still read from a renderer variable.
 - The old behaviour depended on a bug. Removing it was correct, but it means **a room with no display client connected will now never start its clock** - nothing reports the intro finishing. That is honest rather than accidental, and the command centre shows the room as idle, but it is worth knowing before a display PC is offline at the wrong moment.
+
+### 2026-09-12 — a room watching its intro is not idle
+
+Flo: *"it now does it correct, however, when the video is playing the state of that room is still on idle in the command centre."*
+
+Literally true - the clock is not running - and exactly the wrong thing to tell an operator. A team is in that room watching their intro.
+
+**Done:**
+- [x] **Three states, not two.** `running` when the clock is going, **`intro`** while a started game waits for its video, `video` when the intro is on screen outside a game (an operator checking it plays), and `idle` only when the room really is empty. The room reports `introPlaying` and `videoPlaying` alongside its clock, so the overview is not inferring a state from a stopped timer.
+- [x] **A room in its intro counts as running** in the "N running" summary, and keeps the full-strength clock and highlighted border rather than the greyed-out idle treatment. It has a team in it.
+- [x] `videoPlaying` is kept distinct from `introPlaying` on purpose: the same video on screen means different things inside and outside a game.
+
+**Verified through a full start:** `idle` → **`intro`** while the video played → `running` the moment it ended → `idle` after a reset. 33/33 tests pass.

@@ -516,3 +516,19 @@ body {
 .cc-hint-remove:hover {
   background: #9c4b42;
 }
+
+/* Room activity. "intro" is its own state because a team watching their intro
+   is not an idle room, and an operator scanning the overview should be able to
+   tell the difference at a glance rather than by reading the clock. */
+.cc-room-state.is-running {
+  color: #7fe0a0;
+}
+.cc-room-state.is-intro {
+  color: #e6c25a;
+}
+.cc-room-state.is-video {
+  color: #6aa9e0;
+}
+.cc-room-state.is-idle {
+  color: #6b6459;
+}
