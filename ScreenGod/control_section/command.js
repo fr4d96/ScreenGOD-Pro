@@ -1,0 +1,413 @@
+// Command centre. See command.html for why this page exists and how it is put
+// together; this file is the wiring.
+
+(function () {
+  "use strict";
+
+  const { CameraStream, resolveWhepUrl, attachFrozenFrame, STATE_LABELS } =
+    window.ScreenGodCameraKit;
+
+  // Four slots per room, always. A room with three cameras shows three and a
+  // grey block - Flo's sketch, and the right call: a missing camera should look
+  // missing rather than silently reflowing the grid into a different shape.
+  const CAMERA_SLOTS = 4;
+  const POLL_MS = 1000;
+
+  // The display page draws at a fixed logical size and is scaled to fit,
+  // exactly as control_section/virtualscreen.js does for the console's preview.
+  const DISPLAY_W = 1920;
+  const DISPLAY_H = 1080;
+
+  const OFFLINE_MESSAGE = "Not connected to ScreenGod.";
+
+  // --- transport ------------------------------------------------------------
+  //
+  // A small client rather than webShim.js: webShim binds one page to one room,
+  // and the whole point of this page is to be several rooms at once.
+
+  const params = new URLSearchParams(location.search);
+  const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?role=control${
+    params.get("room") ? `&room=${encodeURIComponent(params.get("room"))}` : ""
+  }`;
+
+  let ws = null;
+  let nextId = 1;
+  const pendingCalls = new Map();
+  let ready = null;
+
+  function connect() {
+    ws = new WebSocket(wsUrl);
+    ready = new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve);
+      ws.addEventListener("error", () => reject(new Error(OFFLINE_MESSAGE)));
+    });
+
+    ws.addEventListener("message", (event) => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (msg.type !== "invoke-reply") return;
+      const call = pendingCalls.get(msg.id);
+      if (!call) return;
+      pendingCalls.delete(msg.id);
+      msg.ok ? call.resolve(msg.result) : call.reject(new Error(msg.error || "failed"));
+    });
+
+    ws.addEventListener("close", (event) => {
+      // 4401 is the server's "authenticate and try again" - same code webShim
+      // acts on. Anything else is a dropped connection, and the poll below will
+      // notice; reloading on every blip would fight a flaky link.
+      if (event.code === 4401) location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
+      else showOffline(true);
+    });
+  }
+
+  // `room` is sent explicitly: this page reads several rooms over one socket.
+  // The server honours the override for everything that is not a live-game
+  // channel (ROOM_LOCKED_CHANNELS), which covers every call made here.
+  function invoke(channel, roomId, ...args) {
+    if (!ws || (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING)) {
+      return Promise.reject(new Error(OFFLINE_MESSAGE));
+    }
+    return ready.then(
+      () =>
+        new Promise((resolve, reject) => {
+          const id = `k${nextId++}`;
+          pendingCalls.set(id, { resolve, reject });
+          ws.send(JSON.stringify({ type: "invoke", id, channel, args, room: roomId }));
+        })
+    );
+  }
+
+  function showOffline(on) {
+    const el = document.getElementById("offline");
+    if (el) el.hidden = !on;
+  }
+
+  // --- state ----------------------------------------------------------------
+
+  const state = {
+    rooms: [],          // latest list-rooms payload
+    panels: new Map(),  // roomId -> { root, timer, stateEl, camSlots, streams }
+    focusRoomId: null,
+    stripPanels: new Map(),
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // --- cameras --------------------------------------------------------------
+
+  // One tile. Returns a handle so the caller can stop the stream when the tile
+  // goes away - a page that swaps views without doing this leaks a WebRTC
+  // reader per swap, which is the failure the introspection hooks in
+  // cameraStream.js exist to catch.
+  function makeCameraTile(roomId, camera, streamInfo, onOpen) {
+    const root = el("div", "cc-cam");
+    const video = document.createElement("video");
+    video.autoplay = true;
+    video.muted = true;          // a wall of rooms must not all talk at once
+    video.playsInline = true;
+    root.append(video);
+
+    root.append(el("span", "cc-cam-label", camera.name || camera.id));
+    const stateEl = el("span", "cc-cam-state connecting", STATE_LABELS.connecting);
+    root.append(stateEl);
+
+    if (typeof onOpen === "function") {
+      root.addEventListener("click", () => onOpen(roomId));
+      root.title = "Open this room's console";
+    }
+
+    const frozen = attachFrozenFrame(root, video);
+
+    let stream = null;
+    if (!camera.enabled) {
+      stateEl.className = "cc-cam-state disabled";
+      stateEl.textContent = STATE_LABELS.disabled;
+    } else if (streamInfo && streamInfo.subWhepUrl) {
+      stream = new CameraStream({
+        url: resolveWhepUrl(streamInfo.subWhepUrl, streamInfo),
+        auth: streamInfo.streamAuth,
+        video,
+        label: `${roomId}/${camera.id}`,
+        onState: () => {
+          stateEl.className = `cc-cam-state ${stream.state}`;
+          stateEl.textContent = STATE_LABELS[stream.state] || stream.state;
+          // Hold the last frame across a reconnect. The B-frame closures these
+          // cameras produce make this the difference between a usable wall and
+          // one that blinks to black every couple of minutes.
+          if (stream.state === "live") frozen.live();
+          else frozen.freeze();
+        },
+      });
+      stream.start();
+    } else {
+      stateEl.className = "cc-cam-state error";
+      stateEl.textContent = STATE_LABELS.error;
+    }
+
+    return {
+      root,
+      destroy() {
+        if (stream) stream.close();
+        frozen.destroy();
+      },
+    };
+  }
+
+  function emptySlot() {
+    return { root: el("div", "cc-cam is-empty"), destroy() {} };
+  }
+
+  // Builds a room's tiles, padded to CAMERA_SLOTS. `slots` is how many to draw;
+  // the strip in focus mode uses the same builder with a smaller number.
+  async function buildCameraTiles(roomId, container, onOpen, slots) {
+    const tiles = [];
+    let cameras = [];
+    try {
+      cameras = (await invoke("get-cameras", roomId)) || [];
+    } catch {
+      cameras = [];
+    }
+
+    const wanted = cameras.slice(0, slots);
+    const infos = await Promise.all(
+      wanted.map((camera) =>
+        invoke("get-camera-stream-info", roomId, camera.id).catch(() => null)
+      )
+    );
+
+    wanted.forEach((camera, index) => {
+      const tile = makeCameraTile(roomId, camera, infos[index], onOpen);
+      tiles.push(tile);
+      container.append(tile.root);
+    });
+
+    for (let i = wanted.length; i < slots; i += 1) {
+      const slot = emptySlot();
+      tiles.push(slot);
+      container.append(slot.root);
+    }
+    return tiles;
+  }
+
+  // --- the room's guest display --------------------------------------------
+
+  function buildDisplay(roomId) {
+    const wrap = el("div", "cc-display");
+    const iframe = document.createElement("iframe");
+    iframe.title = "Guest display";
+    iframe.scrolling = "no";
+    // `preview=1`: receives everything a display does, plays no audio, and is
+    // not counted as a real display on the admin page.
+    iframe.src = `${location.origin}/secondWindow.html?preview=1&room=${encodeURIComponent(roomId)}`;
+    iframe.width = DISPLAY_W;
+    iframe.height = DISPLAY_H;
+    wrap.append(iframe);
+
+    function fit() {
+      const scale = Math.min(wrap.clientWidth / DISPLAY_W, wrap.clientHeight / DISPLAY_H);
+      iframe.style.transform = `scale(${scale})`;
+    }
+    // The box is sized by the grid, so it changes with the window rather than
+    // only on load.
+    new ResizeObserver(fit).observe(wrap);
+    fit();
+    return wrap;
+  }
+
+  // --- command centre -------------------------------------------------------
+
+  function timerClass(timer, base) {
+    if (!timer) return base;
+    if (!timer.isRunning && timer.totalSeconds === undefined) return `${base} is-idle`;
+    if (timer.isRed) return `${base} is-red`;
+    return timer.isRunning ? base : `${base} is-idle`;
+  }
+
+  function applyTimer(node, timer, base) {
+    node.className = timerClass(timer, base);
+    node.textContent = timer ? timer.timeString : "--:--";
+  }
+
+  async function buildGrid() {
+    const grid = document.getElementById("grid");
+    destroyPanels();
+    grid.textContent = "";
+
+    for (const room of state.rooms) {
+      const root = el("div", "cc-room");
+
+      const head = el("div", "cc-room-head");
+      head.append(el("span", "cc-room-name", room.name));
+      const timer = el("span", "cc-room-timer");
+      head.append(timer);
+      const stateEl = el("span", "cc-room-state");
+      head.append(stateEl);
+      root.append(head);
+
+      const cams = el("div", "cc-cams");
+      root.append(cams);
+
+      root.append(buildDisplay(room.id));
+      grid.append(root);
+
+      const streams = await buildCameraTiles(room.id, cams, openRoom, CAMERA_SLOTS);
+      state.panels.set(room.id, { root, timer, stateEl, streams });
+    }
+    paintRooms();
+  }
+
+  function destroyPanels() {
+    for (const panel of state.panels.values()) {
+      for (const tile of panel.streams) tile.destroy();
+    }
+    state.panels.clear();
+  }
+
+  function destroyStrip() {
+    for (const panel of state.stripPanels.values()) {
+      for (const tile of panel.streams) tile.destroy();
+    }
+    state.stripPanels.clear();
+  }
+
+  // Only the numbers change on a tick; the tiles and iframes are left alone.
+  // Rebuilding them every second would restart every WebRTC reader on the page.
+  function paintRooms() {
+    let running = 0;
+    for (const room of state.rooms) {
+      if (room.timer && room.timer.isRunning) running += 1;
+
+      const panel = state.panels.get(room.id);
+      if (panel) {
+        applyTimer(panel.timer, room.timer, "cc-room-timer");
+        panel.stateEl.textContent = room.timer && room.timer.isRunning ? "running" : "idle";
+        panel.root.classList.toggle("is-running", Boolean(room.timer && room.timer.isRunning));
+      }
+
+      const strip = state.stripPanels.get(room.id);
+      if (strip) applyTimer(strip.timer, room.timer, "cc-strip-timer");
+
+      if (room.id === state.focusRoomId) {
+        applyTimer(document.getElementById("focus-timer"), room.timer, "cc-focus-timer");
+      }
+    }
+
+    document.getElementById("summary").textContent =
+      `${state.rooms.length} room${state.rooms.length === 1 ? "" : "s"}, ${running} running`;
+  }
+
+  // --- focus ----------------------------------------------------------------
+
+  async function openRoom(roomId) {
+    const room = state.rooms.find((entry) => entry.id === roomId);
+    if (!room) return;
+
+    state.focusRoomId = roomId;
+
+    // Stop the grid's readers before starting the console's. Leaving them
+    // running would double every room's stream count for as long as the
+    // operator stayed in one room - on a tailnet that is the difference
+    // between watchable and not.
+    destroyPanels();
+    document.getElementById("grid").textContent = "";
+    document.getElementById("grid").hidden = true;
+    document.getElementById("focus").hidden = false;
+
+    document.getElementById("focus-title").textContent = room.name;
+    document.getElementById("focus-frame").src =
+      `${location.origin}/index.html?room=${encodeURIComponent(roomId)}`;
+
+    const strip = document.getElementById("focus-strip");
+    strip.textContent = "";
+    destroyStrip();
+
+    for (const other of state.rooms) {
+      if (other.id === roomId) continue;
+
+      const block = el("div", "cc-strip-room");
+      const name = el("div", "cc-strip-name");
+      name.append(el("span", null, other.name));
+      const timer = el("span", "cc-strip-timer");
+      name.append(timer);
+      block.append(name);
+
+      const cams = el("div", "cc-strip-cams");
+      block.append(cams);
+      strip.append(block);
+
+      // Clicking a room in the strip switches focus to it, which is the
+      // fastest path when two rooms need attention in turn.
+      const streams = await buildCameraTiles(other.id, cams, openRoom, CAMERA_SLOTS);
+      state.stripPanels.set(other.id, { timer, streams });
+    }
+    paintRooms();
+  }
+
+  async function closeRoom() {
+    state.focusRoomId = null;
+    destroyStrip();
+    document.getElementById("focus-strip").textContent = "";
+    document.getElementById("focus-frame").src = "about:blank";
+    document.getElementById("focus").hidden = true;
+    document.getElementById("grid").hidden = false;
+    await buildGrid();
+  }
+
+  // --- poll -----------------------------------------------------------------
+
+  async function tick() {
+    try {
+      const result = await invoke("list-rooms", undefined);
+      showOffline(false);
+
+      const ids = result.rooms.map((room) => room.id).join(",");
+      const known = state.rooms.map((room) => room.id).join(",");
+      state.rooms = result.rooms;
+
+      // Only a change in the SET of rooms justifies rebuilding; a timer tick
+      // does not.
+      if (ids !== known && !state.focusRoomId) await buildGrid();
+      else paintRooms();
+    } catch {
+      showOffline(true);
+    }
+  }
+
+  // --- boot -----------------------------------------------------------------
+
+  document.getElementById("focus-back").onclick = () => closeRoom();
+  document.getElementById("retry").onclick = () => location.reload();
+  document.getElementById("refresh").onclick = () =>
+    state.focusRoomId ? closeRoom() : buildGrid();
+
+  window.addEventListener("pagehide", () => {
+    destroyPanels();
+    destroyStrip();
+  });
+
+  // Read-only introspection, mirroring cameras.js - so "did this page leak a
+  // reader when you left a room?" can be answered without a packet capture.
+  window.__screengodCommand = {
+    roomCount: () => state.rooms.length,
+    panelCount: () => state.panels.size,
+    stripCount: () => state.stripPanels.size,
+    focusRoomId: () => state.focusRoomId,
+    activeStreamCount: () => window.ScreenGodCameraKit.activeStreams.size,
+  };
+
+  connect();
+  ready
+    .then(() => tick())
+    .then(() => setInterval(tick, POLL_MS))
+    .catch(() => showOffline(true));
+})();

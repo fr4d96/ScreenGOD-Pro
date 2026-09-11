@@ -875,6 +875,9 @@
     <!-- Phase C5: MediaMTX's own WebRTC/WHEP reader, vendored from the pinned
          v1.20.1 binary. Local file, never a CDN - ScreenGod must work offline. -->
     <script src="vendor/mediamtx/reader.js"></script>
+    <!-- The stream core, shared with the command centre. Must load before
+         cameras.js, which destructures window.ScreenGodCameraKit. -->
+    <script src="control_section/cameraStream.js"></script>
     <script src="control_section/cameras.js"></script>
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->

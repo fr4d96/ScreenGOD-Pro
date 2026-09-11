@@ -63,6 +63,7 @@ const STATIC_ROOT_FILES = [
   "haAutomiser.html",
   "rooms.html",
   "login.html",
+  "command.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
   // PWA. sw.js must be served from the root or its scope cannot cover the

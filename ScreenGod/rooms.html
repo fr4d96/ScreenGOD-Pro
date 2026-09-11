@@ -318,6 +318,16 @@
         color: #9a8f78;
       }
 
+      .cc-entry {
+        margin-left: auto;
+        color: #6aa9e0;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .cc-entry:hover {
+        text-decoration: underline;
+      }
+
       /* --- Reviewing a proposed clue board ---------------------------------
          "1 section, 2 clues" says how big a change is, not what it is. This
          shows the clues themselves, and marks each against what is live now so
@@ -437,6 +447,9 @@
       <input type="text" id="new-room-name" placeholder="New room name (e.g. Pirate Ship)" />
       <button class="primary" id="create-room">Create room</button>
       <button id="refresh">Refresh</button>
+      <!-- One screen, every room at once - for an operator covering a shift
+           from somewhere else. See command.html. -->
+      <a class="cc-entry" href="/command.html">Command centre &rarr;</a>
     </div>
 
     <div class="offline" id="offline" hidden>
