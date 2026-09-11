@@ -294,6 +294,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "history-record",
   "history-clear",
   "assign-room-media",
+  "game-started",
   "game-ended",
 ]);
 
@@ -1218,6 +1219,22 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
+    // A game is starting: the intro is about to play, and the clock starts when
+    // it finishes.
+    //
+    // That intent used to be a variable in the console's renderer
+    // (`startTimerAfterVideo`), which meant it survived only as long as that
+    // page. Press Start in the command centre, go back to the overview - which
+    // destroys the console iframe - and when the intro ended there was nobody
+    // left holding the intent, so the clock never started. Reloading the
+    // console between Start and the end of the video did the same thing.
+    //
+    // It is room state, so the room holds it.
+    "game-started": (_data, ctx) => {
+      ctx.room.startTimerAfterVideo = true;
+      console.log(`[room:${ctx.room.id}] Game starting; the clock waits for the intro.`);
+    },
+
     // The game is over: hold the end screen, then put the room back to empty.
     // An explicit signal rather than inferring it from a pause or a clue - the
     // console knows it stopped a game and nothing else does.
@@ -1240,7 +1257,18 @@ function buildEventHandlers() {
     "to-main-window": ({ channel, data }, ctx) => {
       // Only the real display reports this (see secondWindow.js), so it is a
       // reliable "the intro has finished".
-      if (channel === "video-ended") ctx.room.videoPlaying = false;
+      if (channel === "video-ended") {
+        ctx.room.videoPlaying = false;
+
+        // Start the clock HERE rather than in whichever console happens to be
+        // open. This is the moment a game actually begins, and it must not
+        // depend on a page still existing.
+        if (ctx.room.startTimerAfterVideo) {
+          ctx.room.startTimerAfterVideo = false;
+          console.log(`[room:${ctx.room.id}] Intro finished - starting the clock.`);
+          roomTimer.command(ctx.room, "start");
+        }
+      }
       displayHub.toControl(channel, data, ctx.room);
     },
     // Clue state is owned by the room, not by a control page. Controls send

@@ -723,3 +723,24 @@ The one thing worth doing without leaving the overview: the team has read it, an
 
 **Notes:**
 - **`frozen.freeze()` did not exist.** I wrote `command.js` against an API I assumed rather than read - the real one is `live()` / `hold()` / `clear()` / `destroy()` - and because the throw happened inside a stream's state callback it aborted `buildGrid` partway, so the hint bars and room sockets were never created at all. The symptom (a feature simply absent) pointed nowhere near the cause. **Extracting a module for reuse is exactly when its API stops being obvious, and is the moment to read it rather than recall it.** The three-way live/hold/clear choice is now the same in both pages, with the same reasoning.
+
+### 2026-09-12 — the clock waiting for the intro is room state too
+
+Flo, straight after the last fix: *"Now when the video has ended it doesnt start the timer. It also never goes away from the idle state."*
+
+Stopping previews from reporting `video-ended` was right, but it removed a signal the working case had been leaning on by accident, and exposed the real fault underneath.
+
+**The fault:** `startTimerAfterVideo` was a variable in the control panel's renderer. The console pressed Start, armed itself, and waited to hear `video-ended`. **So the clock could only start if that exact page still existed when the intro finished** - and the command centre destroys the console iframe on the way back to the overview, which is precisely what Flo did. Reloading the console between Start and the end of the video did the same thing. Before this week, the console's own preview failed to autoplay and reported `video-ended` within milliseconds, so the flag was consumed while the page was still there and nobody noticed what it depended on.
+
+**Verified the transport first, not the guess:** a real display page dispatching `ended` did reach a control client. The message was fine; the listener was gone.
+
+**Done:**
+- [x] **`room.startTimerAfterVideo`, set by an explicit `game-started` event** from `startGame()`, sent after `resetTimer()` because a reset clears it.
+- [x] **The server starts the clock** when `video-ended` arrives and the room is armed. `timer.js` no longer starts it - the console only puts the play button back to its resting face, and the running clock reaches it as an ordinary `update-timer` broadcast.
+- [x] **`start` and `reset` clear the arming, `pause` does not.** An operator taking the clock in hand settles the question the intro was going to answer; a pause during the intro is not a decision about what happens when it ends.
+
+**Verified with the exact failing sequence:** a console starts a game, the clock stays stopped through the intro, **that console closes**, the real display reports `video-ended`, and the clock starts anyway. Three more tests pin the arming semantics. 33/33 pass.
+
+**Notes:**
+- **That is the fourth thing this week that was game state living in a renderer** - the clue board, the game history, the end-screen reset, and now this. The pattern is always the same: it works while one console stays open, and fails the moment there are several, or one reloads. **Anything a room does that outlives a single click belongs on the room.** Remaining candidates worth the same look: `startTime`/`finishTime` in `clues.js` (used for the history line, so a console closed mid-game loses the start time), and `translatedClues`, which is now persisted but still read from a renderer variable.
+- The old behaviour depended on a bug. Removing it was correct, but it means **a room with no display client connected will now never start its clock** - nothing reports the intro finishing. That is honest rather than accidental, and the command centre shows the room as idle, but it is worth knowing before a display PC is offline at the wrong moment.

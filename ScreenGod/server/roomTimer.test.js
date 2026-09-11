@@ -26,6 +26,7 @@ function fakeRoom() {
     timerState: { totalSeconds: 3600, isRunning: false, updatedAt: Date.now() },
     timerInterval: null,
     endResetTimer: null,
+    startTimerAfterVideo: false,
     gameState: { clue: { text: "ESCAPED!" }, controlClue: null, clickedClueId: null, shownClueIds: [1] },
     controlClients: new Set(),
     displayClients: new Set(),
@@ -93,6 +94,51 @@ test("scheduling twice leaves only one pending reset", () => {
 
   assert.notStrictEqual(room.endResetTimer, first, "the second call should replace the first");
   roomTimer.cancelEndReset(room);
+});
+
+// --- waiting for the intro video ------------------------------------------
+//
+// A game's clock starts when the intro finishes. That intent used to be a
+// variable in the console's renderer, so it died with the page - press Start in
+// the command centre, return to the overview (which destroys the console
+// iframe), and the clock never started. It is room state now, and these pin the
+// one thing that can go wrong with it: an operator touching the clock directly
+// must settle the question the intro was going to answer, or the clock would
+// start itself later, mid-game.
+
+test("resetting the clock clears a pending wait for the intro", () => {
+  const room = fakeRoom();
+  room.startTimerAfterVideo = true;
+
+  roomTimer.command(room, "reset");
+
+  assert.strictEqual(room.startTimerAfterVideo, false);
+});
+
+test("starting the clock by hand clears the wait", () => {
+  const room = fakeRoom();
+  room.startTimerAfterVideo = true;
+
+  roomTimer.command(room, "start");
+
+  assert.strictEqual(
+    room.startTimerAfterVideo,
+    false,
+    "the clock is already running; the intro ending must not restart it"
+  );
+  roomTimer.command(room, "pause");
+});
+
+test("pausing does NOT clear the wait", () => {
+  const room = fakeRoom();
+  room.startTimerAfterVideo = true;
+
+  roomTimer.command(room, "pause");
+
+  assert.ok(
+    room.startTimerAfterVideo,
+    "a pause during the intro is not a decision about what happens when it ends"
+  );
 });
 
 test("stopAll clears pending resets so the process can exit", () => {

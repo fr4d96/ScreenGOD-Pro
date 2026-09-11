@@ -22,8 +22,6 @@ let tooltipTimer;
 // For keeping track of start and finish time
 let startTime;
 let finishTime;
-// So the timer can know if has to auto start after video
-let startTimerAfterVideo = false;
 
 let popup;
 let containerNamePopup;
@@ -701,7 +699,6 @@ function formatDate(d) {
 }
 
 function startGame() {
-  startTimerAfterVideo = true;
   startTime = new Date();
   // The server cancels its own pending end-screen reset when a game starts
   // (see roomTimer.command), so there is nothing to clear here any more.
@@ -713,6 +710,14 @@ function startGame() {
   renderClueSection();
   //Reset timer
   resetTimer();
+
+  // Tell the SERVER the clock is waiting for the intro - after resetTimer(),
+  // which clears that intent (see roomTimer.command). Holding it on the room
+  // rather than in this page is what makes the clock start even if this
+  // console is closed, reloaded, or was an iframe the command centre threw
+  // away on the way back to the overview.
+  window.electronAPI.sendToMain("game-started", {});
+
   // Play video, timer will start after or straight if no video
   window.electronAPI.sendToSecondWindow("video-control", { action: "reset" });
   window.electronAPI.sendToSecondWindow("video-control", {

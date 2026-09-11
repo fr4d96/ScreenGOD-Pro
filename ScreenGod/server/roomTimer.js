@@ -93,6 +93,12 @@ function command(room, action, payload) {
   // fire mid-game and wipe the board.
   if (action === "start" || action === "reset") cancelEndReset(room);
 
+  // An operator taking hold of the clock directly settles the question the
+  // intro was going to answer. Without this, resetting while an intro played
+  // would leave the room armed, and the clock would start itself when the
+  // video ended.
+  if (action === "start" || action === "reset") room.startTimerAfterVideo = false;
+
   switch (action) {
     case "start":
       state.isRunning = true;

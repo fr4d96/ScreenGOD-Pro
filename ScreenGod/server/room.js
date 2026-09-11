@@ -140,6 +140,11 @@ class Room {
     // server/roomTimer.js.
     this.endResetTimer = null;
 
+    // A game has been started and its clock is waiting for the intro video to
+    // finish. Room state, not console state - the console that pressed Start
+    // may be closed before the video ends.
+    this.startTimerAfterVideo = false;
+
     // What the Game Master has done this game. Server-owned for the same
     // reason the clock and the clue state are: three consoles can drive one
     // room, and a log that lives in one renderer is a log the other two
