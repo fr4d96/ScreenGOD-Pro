@@ -8,6 +8,8 @@ const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
+const relayHandlers = require("../ipc/relayHandlers.js");
+const sessionHandlers = require("../ipc/sessionHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
@@ -294,8 +296,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "history-record",
   "history-clear",
   "assign-room-media",
-  "game-started",
-  "game-ended",
+  "hold-end-screen",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -702,10 +703,38 @@ function broadcastPendingCount(room) {
   displayHub.toControl("pending-count", { count: pendingChanges.count(room) }, room);
 }
 
-function buildInvokeHandlers({ getHaClient, getCameraService }) {
+// The leaderboard's session channels predate rooms: their handlers take
+// (...args), where this router calls handler(room, ...args). Adapting here
+// rather than rewriting them keeps ONE definition of each channel - which is
+// the entire reason the map is spread instead of reimplemented.
+//
+// KNOWN GAP, deliberately not fixed in a merge resolution: the session service
+// still keeps ONE live session for the whole process. With three rooms played
+// at once, a second room's Start would supersede the first room's game. Room-
+// scoping it is follow-up work, not conflict resolution.
+function adaptSessionInvokes(map) {
+  return Object.fromEntries(
+    Object.entries(map).map(([channel, fn]) => [
+      channel,
+      sessionHandlers.roomScopedInvokes.has(channel)
+        ? // About ONE room: hand the handler that room's id.
+          (room, ...args) => fn(room.id, ...args)
+        : // Cross-room (staff, analytics, workbook, orphans): the id would be
+          // meaningless, so it is dropped rather than passed and ignored.
+          (_room, ...args) => fn(...args),
+    ])
+  );
+}
+
+function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
+  const relayService = () => (getRelayService ? getRelayService() : null);
 
   return {
+    // The leaderboard's session, staff, analytics and workbook channels,
+    // spread rather than reimplemented so there is one definition of each.
+    ...adaptSessionInvokes(sessionHandlers.invokeHandlers),
+
     "get-clues": async (room) => room.readClues(),
 
     // Room-scoped media base. Renderer code that joins this with a relative
@@ -750,6 +779,27 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
     "get-ha-entities": async () => haHandlers.getHaEntities(getHaClient()),
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
     "get-containers": async (room) => clueHandlers.getContainers(room),
+
+    // ---- relay: reads and configuration (RELAY_PLAN.md R5) ---------------
+    //
+    // Same arrangement as the camera channels: the functions in
+    // ipc/relayHandlers.js, not a reimplementation. Behind ACCESS_TOKEN like
+    // everything else in this table.
+    //
+    // The two channels that actually SWITCH a relay are deliberately not here.
+    // They need to know where the request came from, and a handler in this
+    // table cannot - see buildRelayCommandHandlers below.
+    "get-relay-status": async (room) => relayHandlers.getRelayStatus(relayService(), room),
+    "save-relay-board": async (room, board) =>
+      relayHandlers.saveRelayBoard(relayService(), room, board),
+    "save-relay-channel": async (room, channel) =>
+      relayHandlers.saveRelayChannel(relayService(), room, channel),
+    "delete-relay-channel": async (room, id) =>
+      relayHandlers.deleteRelayChannel(relayService(), room, id),
+    "test-relay-connection": async (room) =>
+      relayHandlers.testRelayConnection(relayService(), room),
+    "get-relay-audit": async (room, limit) =>
+      relayHandlers.getRelayAudit(relayService(), room, limit),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //
@@ -1193,7 +1243,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService }) {
 // sends an event back to just the client that sent the message (mirrors
 // ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
-  return {
+  const handlers = {
     // Report what actually happened. This used to reply "saved successfully"
     // unconditionally while Room.saveClues() swallowed its own errors, so a
     // room with no clue file bound flashed the board green and threw the work
@@ -1219,26 +1269,15 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
-    // A game is starting: the intro is about to play, and the clock starts when
-    // it finishes.
+    // The end screen has been shown and the players are reading it: hold it,
+    // then put the room back to empty. Sent by applyGameFinish, not stopGame -
+    // that timing decision belongs to the session work and is kept: the wait is
+    // time the players actually spend looking at the result, and arming it at
+    // Stop could blank the display while the Finish dialog is still open.
     //
-    // That intent used to be a variable in the console's renderer
-    // (`startTimerAfterVideo`), which meant it survived only as long as that
-    // page. Press Start in the command centre, go back to the overview - which
-    // destroys the console iframe - and when the intro ended there was nobody
-    // left holding the intent, so the clock never started. Reloading the
-    // console between Start and the end of the video did the same thing.
-    //
-    // It is room state, so the room holds it.
-    "game-started": (_data, ctx) => {
-      ctx.room.startTimerAfterVideo = true;
-      console.log(`[room:${ctx.room.id}] Game starting; the clock waits for the intro.`);
-    },
-
-    // The game is over: hold the end screen, then put the room back to empty.
-    // An explicit signal rather than inferring it from a pause or a clue - the
-    // console knows it stopped a game and nothing else does.
-    "game-ended": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
+    // Named for what it does rather than joining the game-* family, which the
+    // session layer owns (ipc/sessionHandlers.js).
+    "hold-end-screen": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
 
     "to-second-window": ({ channel, data }, ctx) => {
       // Remember whether the intro video is on the guest screen, so a display
@@ -1301,6 +1340,10 @@ function buildEventHandlers() {
       room.clearHistory();
       displayHub.toControl("history-updated", room.gameHistory, room);
     },
+    // The authoritative-clock notifications plus `hint-sent`. Their (data)
+    // signature already matches this router's handler(data, ctx).
+    ...sessionHandlers.eventHandlers,
+
     "save-volumes": (volumes, ctx) => {
       const { volume_music, volume_sound, volume_video } = volumes;
       ctx.room.updateConfig("volume_music", volume_music);
@@ -1308,6 +1351,78 @@ function buildEventHandlers() {
       ctx.room.updateConfig("volume_video", volume_video);
       console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
+  };
+
+  return withIntroLatch(handlers);
+}
+
+// The room's "the clock is waiting for the intro" latch, hung on the session
+// layer's OWN lifecycle events rather than on channels of my own.
+//
+// This is the lesson of the merge. I had added `game-started` and
+// `game-stopped` handlers, not knowing the session work already owned both
+// channel names - and because its handlers are spread in after mine, mine were
+// silently replaced. Worse than not working: sending one started a real
+// analytics session. Two features had independently picked the obvious name
+// for the same moment.
+//
+// Composing is the right answer anyway, even now the collision is known. The
+// moments are identical - a game is starting, a game has stopped - so there
+// should be ONE message for each, with two consumers, not two messages that
+// have to be kept in step.
+//
+// The latch runs FIRST and synchronously: the session layer's handlers are
+// fire-and-forget promises, and whether the clock waits for the intro must not
+// depend on when one of those settles.
+function withIntroLatch(handlers) {
+  const also = (channel, extra) => {
+    const existing = handlers[channel];
+    handlers[channel] = (data, ctx) => {
+      extra(data, ctx);
+      if (existing) existing(data, ctx);
+    };
+  };
+
+  also("game-started", (_data, ctx) => {
+    ctx.room.startTimerAfterVideo = true;
+    console.log(`[room:${ctx.room.id}] Game starting; the clock waits for the intro.`);
+  });
+
+  // Stop was pressed. A room with no intro video leaves play() pending
+  // forever, and stopGame's video reset aborts it, firing a late "the intro
+  // finished" milliseconds after Stop - which restarted the clock in front of
+  // the guests until Fred tracked it down (a4b4360). His fix cleared a
+  // renderer variable; the latch lives on the room now, so it is cleared here,
+  // where it also survives the console closing.
+  also("game-stopped", (_data, ctx) => {
+    ctx.room.startTimerAfterVideo = false;
+  });
+
+  return handlers;
+}
+
+// Channels that switch a physical relay.
+//
+// They take a CONNECTION CONTEXT as their first argument, which is why they
+// cannot live in buildInvokeHandlers' table: that dispatcher calls
+// handler(room, ...args) and has no way to tell a handler who is asking.
+//
+// The context is built from the socket's real remote address. It is never
+// built from anything the client sent, and in particular NOT from the existing
+// `local=1` query parameter, which any client can set. Getting a camera's
+// origin wrong mislabels a log line; getting a relay's origin wrong mislabels
+// who unlocked a door.
+function buildRelayCommandHandlers({ getRelayService }) {
+  const relayService = () => (getRelayService ? getRelayService() : null);
+
+  return {
+    "relay-set": async (ctx, room, channelId, state) =>
+      relayHandlers.setRelayChannel(relayService(), room, channelId, state, ctx),
+    "relay-pulse": async (ctx, room, channelId, ms) =>
+      relayHandlers.pulseRelayChannel(relayService(), room, channelId, ms, ctx),
+    // Fires relays, so it belongs in THIS table: its commands are stamped with
+    // the connection's real origin like any other.
+    "relay-prepare": async (ctx, room) => relayHandlers.prepareRelayScreen(relayService(), room, ctx),
   };
 }
 
@@ -1317,8 +1432,10 @@ function startLocalServer({
   appRootPath,
   getHaClient,
   getCameraService,
+  getRelayService,
 }) {
-  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService });
+  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService, getRelayService });
+  const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
   const httpServer = http.createServer((req, res) =>
@@ -1356,7 +1473,21 @@ function startLocalServer({
     // Clients on the server PC itself (the Electron windows) declare local=1,
     // so venue audio can stay targeted at that machine - see
     // displayHub.toLocalControl().
+    //
+    // NOTE this is a CLIENT-SUPPLIED flag. Any browser can append local=1. It
+    // is fine for deciding where audio plays and must never be used as a
+    // security or provenance signal.
     const local = url.searchParams.get("local") === "1";
+
+    // The provenance signal that IS trustworthy: the socket's real address.
+    // Stamped onto every relay command so the audit log can say whether a door
+    // was unlocked from the venue or from somewhere else. See
+    // ipc/relayHandlers.js.
+    const relayContext = {
+      origin: auth.isLoopback(req) ? "on-site" : "remote",
+      client: (req.socket && req.socket.remoteAddress) || null,
+      role,
+    };
 
     displayHub.registerWsClient(ws, role, room, { local });
 
@@ -1566,14 +1697,17 @@ function startLocalServer({
       }
 
       if (msg.type === "invoke") {
+        const relayCommand = relayCommandHandlers[msg.channel];
         const handler = invokeHandlers[msg.channel];
         let ok = true;
         let result;
         let error;
         try {
-          if (!handler) throw new Error(`Unknown channel: ${msg.channel}`);
+          if (!relayCommand && !handler) throw new Error(`Unknown channel: ${msg.channel}`);
           if (!msgRoom) throw new Error(`Unknown room: ${msg.room}`);
-          result = await handler(msgRoom, ...(msg.args || []));
+          result = relayCommand
+            ? await relayCommand(relayContext, msgRoom, ...(msg.args || []))
+            : await handler(msgRoom, ...(msg.args || []));
         } catch (err) {
           ok = false;
           error = err.message;

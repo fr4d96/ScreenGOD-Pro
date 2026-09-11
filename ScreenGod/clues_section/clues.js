@@ -22,6 +22,16 @@ let tooltipTimer;
 // For keeping track of start and finish time
 let startTime;
 let finishTime;
+// The `startTime` that stopGame() consumed, kept only so Resume Session can
+// hand it back. stopGame() writes history.txt and then clears startTime so the
+// same game can never be logged twice; a game that turns out to have been
+// stopped by accident still has to log its REAL end when it is finally
+// stopped for good, so the value is parked here rather than dropped.
+let stoppedStartTime = null;
+// Stage 5: the GM clock's reading at the moment Stop was pressed, frozen so
+// that the player-screen message sent AFTER the Finish dialog still shows the
+// time the game actually ended on rather than whatever the clock says by then.
+let finishTimeText = "0:00";
 
 let popup;
 let containerNamePopup;
@@ -303,7 +313,24 @@ startAndStop.addEventListener("click", (event) => {
   const target = event.target;
 
   if (target.classList.contains("btn-start")) {
+    // START BEGINS THE GAME AT ONCE, and the dialog opens BESIDE it.
+    //
+    // Stage 3 put the Start Game dialog in FRONT of this call, so the GM had
+    // to fill a form in before anything happened. That is exactly backwards
+    // for the busiest thirty seconds of a shift: the group is in the room and
+    // the intro video should already be playing. So the order is inverted -
+    // the game starts carrying no details at all (the session takes the auto
+    // team name main stamps on it, and staff "Unknown"), and the dialog opens
+    // afterwards, non-blocking, to be filled in while the room runs. What the
+    // GM types goes to `update-session-details`, which patches the session
+    // that is already being recorded.
+    //
+    // startGame() is called FIRST and synchronously, so `game-started` is on
+    // the wire before the dialog's own `get-active-session` - which is what
+    // lets the dialog show the real session id and the real auto name instead
+    // of computing a second opinion of either.
     startGame();
+    if (window.startGameDialog) window.startGameDialog.open();
   } else if (target.classList.contains("btn-stop")) {
     stopGame();
   }
@@ -598,7 +625,35 @@ function getNextUniqueClueID() {
   return maxID + 1;
 }
 
-function sendCurrentClue() {
+/**
+ * The single funnel through which anything reaches the player screen.
+ *
+ * Stage 4 (LEADERBOARD_PLAN.md) hooks it for exactly that reason:
+ * clueBoxClicked(), the custom-hint send, Remove Hint, startGame() and
+ * stopGame() ALL route through here, so one hook records every hint that
+ * actually reached the players and nothing that did not. Instrumenting the call
+ * sites individually would be five places to keep in step.
+ *
+ * The counting rules it implements (plan "Decisions taken"):
+ *
+ *   - a non-null clue is a hint, EVERY time it is sent. Re-showing a clue that
+ *     was already used counts again - that is deliberate, not a bug.
+ *   - `currentClueObject === null` is a CLEAR (a toggled-off clue box, or
+ *     Remove Hint). It reaches the display, but it is not a hint: no row, no
+ *     count.
+ *   - a SYSTEM send is not a hint either. startGame()'s reset, stopGame()'s
+ *     "ESCAPED! Time : …" message and the 2-minute post-stop reset all pass
+ *     through here but are not something a GM gave the team, so they pass
+ *     `{ system: true }`. The ESCAPED message is the only one of the three that
+ *     is non-null, and is the reason this flag has to exist rather than relying
+ *     on the null check alone.
+ *
+ * Recording is fire-and-forget and happens AFTER the display send, so a
+ * recording problem can never delay or block a hint reaching the players.
+ *
+ * @param {{system?: boolean}} [options]
+ */
+function sendCurrentClue(options) {
   let clueToSend = currentClueObject;
 
   if (
@@ -627,6 +682,51 @@ function sendCurrentClue() {
     clickedClueId: clickedClueID || null,
     shownClueIds: previouslyClickedIDs,
   });
+
+  if (!(options && options.system)) {
+    recordHintSent(currentClueObject, clueToSend);
+  }
+}
+
+/**
+ * Report one hint to the main process, which stamps it with the session, the
+ * sequence number and the AUTHORITATIVE elapsed time. Nothing about the clock
+ * is computed here: a backgrounded control window is throttled (Stage 2 saw a
+ * display reading 01:50 against a real elapsed of 21 seconds), and a second
+ * control client would have a clock of its own.
+ *
+ * @param {object|null} clue the original clue object - the grouping identity.
+ * @param {object|null} sentClue what actually went to the display (the
+ *   translated substitute, when there is one).
+ */
+function recordHintSent(clue, sentClue) {
+  if (!clue) return; // A clear is not a hint.
+  if (!window.hintDetails || !window.gameSession) return;
+
+  try {
+    const payload = window.hintDetails.describeSend({
+      clue,
+      sentClue,
+      containerName: findContainerName(clue.container),
+    });
+    if (payload) window.gameSession.notifyHintSent(payload);
+  } catch (error) {
+    console.error("[clues] Could not record the hint that was sent:", error);
+  }
+}
+
+/**
+ * The container's name, snapshotted at send time. Containers DO have names
+ * (unlike clues, which have none), and this copy is what survives the container
+ * being renamed or deleted later. Custom hints have no container at all.
+ * @returns {string|null}
+ */
+function findContainerName(containerId) {
+  if (containerId === null || containerId === undefined) return null;
+  const container = cluesCollection.find(
+    (c) => String(c.uniqueID) === String(containerId)
+  );
+  return container ? container.name : null;
 }
 
 // Adopt room state pushed by the server - either another control page acted,
@@ -673,9 +773,17 @@ function formatTimePlayed(timerText) {
   const [minutes, seconds] = timeStr.replace("-", "").split(":").map(Number);
   const secondsLeft = minutes * 60 + seconds;
 
+  // The official duration, no longer hardcoded (LEADERBOARD_PLAN.md Stage 2).
+  // NOTE: this function is knowingly buggy - a `+1` press makes it report a
+  // negative time - and is deliberately NOT being fixed here. It feeds only
+  // the legacy data/history.txt line, which §30 says to keep writing during
+  // the transition. The leaderboard's completionSeconds is computed from real
+  // timestamps in the main process and never goes anywhere near this.
+  const officialDuration = window.gameSession.getOfficialDurationSeconds() ?? 60 * 60;
+
   let secondsPlayed = isNegative
-    ? 60 * 60 + secondsLeft
-    : 60 * 60 - secondsLeft;
+    ? officialDuration + secondsLeft
+    : officialDuration - secondsLeft;
 
   const playedMinutes = Math.floor(secondsPlayed / 60);
   const playedSeconds = secondsPlayed % 60;
@@ -698,26 +806,58 @@ function formatDate(d) {
   return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 }
 
-function startGame() {
+/**
+ * Everything a Start does, unchanged since Stage 2.
+ *
+ * Called by the Start BUTTON directly again, with no arguments. Stage 3 had
+ * the Start Game dialog call it on confirm; the dialog now opens beside it
+ * instead and sends what the GM types to `update-session-details` afterwards,
+ * so this runs the moment the button is pressed and the session it creates
+ * takes the auto team name and staff "Unknown" until then.
+ *
+ * @param {{teamName?: string, teamSize?: (number|null),
+ *          staffId?: string|null, staffName?: string}} [details] normally
+ *   absent now. Kept because a caller that already knows the details - a test,
+ *   a future booking-sheet integration - should not have to make two calls.
+ */
+function startGame(details) {
+  // Stage 2: tell the main process a game has been set up. This is
+  // `sessionCreatedAt`, NOT the start of the official clock - the countdown
+  // only begins when the intro video ends (timer.js:5-13). Sent first, before
+  // resetTimer() below, so the pause resetTimer() performs lands on the new
+  // session (where it is ignored, the countdown not having started) rather
+  // than on the previous one. Duplicate presses are guarded in the main
+  // process, not here: a second control client can press Start too.
+  //
+  // Stage 3 threaded the dialog's values through this SAME first statement.
+  // It no longer carries any - Start does not wait for the dialog any more -
+  // but it is still the first statement, for the reason above and nothing
+  // else. That property is what Stage 2 depends on, and it is independent of
+  // whether there is a payload; the details now arrive later, on
+  // `update-session-details`, which is an invoke and therefore cannot get
+  // ahead of the reset below.
+  window.gameSession.notifyGameStarted(details);
+
+  // That call is also what tells the ROOM its clock is waiting for the intro -
+  // the server hangs the latch on this same event (withIntroLatch in
+  // server/localServer.js). It used to be a `startTimerAfterVideo` variable
+  // here, which meant the clock could only start if this exact renderer still
+  // existed when the intro finished: press Start from the command centre, go
+  // back to the overview - which destroys the console iframe - and it never
+  // did.
+
   startTime = new Date();
-  // The server cancels its own pending end-screen reset when a game starts
-  // (see roomTimer.command), so there is nothing to clear here any more.
   // Reset all clues
   currentClueObject = null;
   clickedClueID = null;
   previouslyClickedIDs = [];
-  sendCurrentClue();
+  // Stage 4: a system send. It is already null (a clear records nothing), but
+  // saying so explicitly means the guard does not silently depend on the reset
+  // above staying in place.
+  sendCurrentClue({ system: true });
   renderClueSection();
   //Reset timer
   resetTimer();
-
-  // Tell the SERVER the clock is waiting for the intro - after resetTimer(),
-  // which clears that intent (see roomTimer.command). Holding it on the room
-  // rather than in this page is what makes the clock start even if this
-  // console is closed, reloaded, or was an iframe the command centre threw
-  // away on the way back to the overview.
-  window.electronAPI.sendToMain("game-started", {});
-
   // Play video, timer will start after or straight if no video
   window.electronAPI.sendToSecondWindow("video-control", { action: "reset" });
   window.electronAPI.sendToSecondWindow("video-control", {
@@ -725,9 +865,58 @@ function startGame() {
   });
   // Scroll back to top of clues section
   clueSection.scrollTo({ top: 0, behavior: "smooth" }); // or just: clueSection.scrollTop = 0;
+
+  // Stage 3: the in-console history panel used to hang off the Start BUTTON's
+  // click. Now that the click only opens a dialog, a cancelled Start would have
+  // wiped the panel for a game that never began, so the panel listens for this
+  // instead - fired once the game has actually started, which is the moment it
+  // always meant.
+  document.dispatchEvent(new CustomEvent("screengod:game-started"));
+
+  // A game is running, so Start is no longer usable. The button re-reads the
+  // real session state rather than trusting this event as a flag - a page
+  // reloaded mid-game never sees it.
+  notifySessionChanged();
 }
 
 function stopGame() {
+  // Stage 2, unchanged and load-bearing: this is still the FIRST statement.
+  // What it does changed in Stage 5 - it now freezes the clock and leaves the
+  // record open for a result instead of finalizing it as ESCAPED - but the
+  // ordering property is the same one and matters for the same reason. The
+  // toggleTimer() below pauses the clock; that pause is the game ending, not
+  // an official pause, and sending this first means the main process has
+  // already closed the live session by the time the pause notification
+  // arrives, so it is dropped.
+  //
+  // THE POINT OF THE SPLIT (LEADERBOARD_PLAN.md Stage 5). The Finish dialog
+  // that opens at the bottom of this function may sit on screen for a minute
+  // while the GM types. None of that time can be allowed into the record, so
+  // the numbers are frozen HERE, now, at the moment Stop was pressed. The
+  // dialog only ever adds the result to numbers that are already final.
+  window.gameSession.notifyGameStopped();
+
+  // Disarm the intro-video latch before the reset below.
+  //
+  // `startTimerAfterVideo` means "the next `video-ended` should start the
+  // countdown". It is armed by startGame() and normally cleared by timer.js
+  // when the intro finishes. If the intro never finished - a room with no
+  // video configured leaves secondVideo.play() pending forever, so the catch
+  // that reports `video-ended` never runs - the latch was still armed here,
+  // and the `video-control: reset` below would abort that pending play(),
+  // firing `video-ended` milliseconds later and RESTARTING the clock that
+  // stopGame() had just paused, in front of the guests.
+  //
+  // The game is over either way, so no `video-ended` arriving from this point
+  // on should ever start a countdown. Cheap and correct regardless of why one
+  // shows up late.
+  //
+  // The latch lives on the room now, and notifyGameStopped() above is what
+  // disarms it - the server hangs that on the same event rather than needing a
+  // second message. Same reasoning as Fred's original, and it matters MORE
+  // server-side: the room outlives this page, so a latch left armed would
+  // survive the console closing and fire into the next game.
+
   finishTime = new Date();
   // Stop video just in case
   window.electronAPI.sendToSecondWindow("video-control", { action: "reset" });
@@ -739,29 +928,140 @@ function stopGame() {
     toggleTimer();
   }
 
-  // Get current time from the timer element (formatted as "MM:SS")
+  // Get current time from the timer element (formatted as "MM:SS"), read once
+  // and remembered. The clock is stopped now; by the time the GM has answered
+  // the dialog the 2-minute auto-reset may even have put 60:00 back on it, so
+  // reading it again later would put the wrong time on the player screen.
   const timerText = document.getElementById("timer").textContent;
-  const formattedTime = formatTimePlayed(timerText);
+  finishTimeText = formatTimePlayed(timerText);
 
-  currentClueObject = {
-    type: "text",
-    text: `ESCAPED!<br><br> Time : ${formattedTime} `,
-  };
-
-  sendCurrentClue();
-
-  // Save the times to text file
+  // Save the times to text file. Still written at Stop, exactly as before -
+  // history.txt records when the game ran, which is known now and does not
+  // depend on what the GM says the result was (LEADERBOARD_PLAN.md §30 keeps
+  // this line during the transition).
   if (startTime) {
     const formattedStart = formatDate(startTime);
     const formattedEnd = formatDate(finishTime);
-    window.electronAPI.saveTimes(formattedStart, formattedEnd, formattedTime);
+    window.electronAPI.saveTimes(formattedStart, formattedEnd, finishTimeText);
+    // Parked, not discarded: Resume Session puts it back, so the Stop that
+    // finally ends the game still writes a line with the real start time.
+    stoppedStartTime = startTime;
     startTime = null;
   }
 
-  // Hold the end screen, then clear it - but let the SERVER hold the clock on
-  // that, not this page. As a setTimeout here it survived only as long as this
-  // renderer: reload the console or close the tab and the room sat on
-  // "ESCAPED!" until somebody noticed. See scheduleEndReset in
-  // server/roomTimer.js.
-  window.electronAPI.sendToMain("game-ended", {});
+  // NOTHING reaches the player screen here, and the 2-minute reset is NOT
+  // armed yet. Both wait for the result: the plan's "Stop behaviour" decision
+  // is that the player screen changes only after the GM picks one, and arming
+  // the reset now would let it clear the display out from under a dialog that
+  // is still open.
+  // The live session is closed, so Start is usable again. Ordered behind the
+  // `game-stopped` event above on both transports, so the re-read it triggers
+  // sees the session already gone.
+  notifySessionChanged();
+
+  if (window.finishGameDialog) {
+    window.finishGameDialog.open();
+  } else {
+    // A page without control_section/gameFinish.js (or one where it failed to
+    // initialise) must still finish a game the way it always did rather than
+    // leave the players staring at the last hint.
+    applyGameFinish({ result: "ESCAPED" });
+  }
+}
+
+/**
+ * The player screen's half of finishing a game, run once the result is known.
+ *
+ * Called by the Finish dialog on Save, by its Decide Later path (with no
+ * result, so nothing is announced), and directly by stopGame() as a fallback.
+ * Never called for an orphan being finalized from a previous launch - that game
+ * ended hours ago and its display has long since been reset.
+ *
+ * @param {{result?: string}} [finish]
+ */
+function applyGameFinish(finish) {
+  const message = window.gameResults
+    ? window.gameResults.playerMessage(finish && finish.result, {
+        formattedTime: finishTimeText,
+      })
+    : undefined;
+
+  // `undefined` = no result chosen (Decide Later, or a result this app does
+  // not announce): leave the display exactly as it is. `null` = clear it
+  // (ABORTED). A string is the message itself.
+  if (message !== undefined) {
+    currentClueObject =
+      message === null ? null : { type: "text", text: message };
+
+    // Stage 4: THE system send that actually matters. This is a non-null clue
+    // object reaching the player screen through the same funnel a hint uses,
+    // so without this flag every finished game would end with a phantom
+    // "ESCAPED! Time : 42:13" hint appended to its hint list.
+    sendCurrentClue({ system: true });
+  }
+
+  // Hold the end screen, then clear it.
+  //
+  // Armed from HERE rather than from stopGame() - that decision is kept intact
+  // from the session work: the wait is time the PLAYERS spend looking at the
+  // end-of-game message, and arming it at Stop would let it blank the display
+  // out from under a Finish dialog that is still open.
+  //
+  // What changed is where the clock for it runs. As a setTimeout in this page
+  // it survived only as long as this renderer - reload the console, close the
+  // tab, or let the machine sleep, and the room sat on the end screen until
+  // somebody noticed. The room holds it now, at the five minutes Flo asked for
+  // (it was two). See scheduleEndReset in server/roomTimer.js; the server
+  // clears the board and the clock itself, so there is nothing to do here.
+  window.electronAPI.sendToMain("hold-end-screen", {});
+
+  notifySessionChanged();
+}
+
+/**
+ * Resume Session: Stop was pressed by accident, and the game is going on.
+ *
+ * Called by control_section/gameFinish.js AFTER the main process has agreed to
+ * resume - never before. That ordering is the whole reliability story of this
+ * function: by the time it runs, the live session has been restored and the
+ * stopped interval has already been recorded as pause time, so the
+ * `timer-resumed` the toggle below fires finds no open pause and is correctly
+ * ignored rather than resurrecting the pause Stage 2 deliberately drops.
+ *
+ * Nothing is sent to the player screen. Stop sends nothing either - Stage 5
+ * moved the end-of-game message behind the GM's choice of result - so there is
+ * nothing on the display to undo, and a resume the guests can see is a resume
+ * that tells them the GM made a mistake.
+ */
+function resumeGameAfterStop() {
+  // The post-stop reset may already be armed - Decide Later, then Stop again,
+  // then Resume. A resumed game must not have its clock wiped and its display
+  // cleared minutes later. The toggle below puts the clock back into running,
+  // and roomTimer cancels a pending reset whenever a room's clock starts
+  // running again, so this is handled at the point the state actually changes
+  // rather than by remembering to cancel here.
+
+  // history.txt got its line at Stop, and startTime was cleared with it. Put
+  // it back so the Stop that finally ends this game still writes a truthful
+  // one. (The accidental Stop's line stays - it is a true record of a stop
+  // that happened, and history.txt is append-only legacy.)
+  if (!startTime && stoppedStartTime) startTime = stoppedStartTime;
+  stoppedStartTime = null;
+
+  // Resume the countdown. `isRunning` is false because stopGame() paused it;
+  // the guard is for the case where it was already paused before Stop, where
+  // toggling would pause a clock that is not running.
+  if (!isRunning) toggleTimer();
+
+  notifySessionChanged();
+}
+
+/**
+ * A game started, ended or resumed. control_section/startButton.js listens and
+ * re-reads `get-active-session`, which is the only thing that decides whether
+ * Start is usable. A DOM event rather than a direct call so the button's owner
+ * stays the only file that knows about the button.
+ */
+function notifySessionChanged() {
+  document.dispatchEvent(new CustomEvent("screengod:session-changed"));
 }

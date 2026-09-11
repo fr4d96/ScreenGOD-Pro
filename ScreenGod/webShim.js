@@ -503,6 +503,68 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onPendingCount: (callback) => on("pending-count", callback),
   };
 
+  // Stage 2: the session / authoritative-clock channels, over WS. Mirrors
+  // preload.js exactly - see the three-place rule in LEADERBOARD_PLAN.md.
+  // Without this a browser control tab would run a game that never gets
+  // recorded, with no error anywhere.
+  window.sessionAPI = {
+    // Stage 3: the Start Game dialog's values ride along on the same
+    // fire-and-forget notification.
+    notifyGameStarted: (details) => send("game-started", details),
+    notifyGameStopped: () => send("game-stopped"),
+    notifyTimerStarted: () => send("timer-started"),
+    notifyTimerResumed: () => send("timer-resumed"),
+    notifyTimerPaused: () => send("timer-paused"),
+    notifyTimerAdjusted: (deltaSeconds) => send("timer-adjusted", { deltaSeconds }),
+
+    // Stage 4: the browser half. Without this a control tab would send hints
+    // that reached the players and recorded nothing, with no error anywhere -
+    // the exact silent divergence the three-place rule exists to prevent.
+    notifyHintSent: (hint) => send("hint-sent", hint),
+    getOfficialDurationSeconds: () => invoke("get-official-duration-seconds"),
+    getRoomIdentity: () => invoke("get-room-identity"),
+    getActiveSession: () => invoke("get-active-session"),
+
+    // The browser half of the two channels the new Start/Stop flow adds.
+    // Without `update-session-details` a served control tab would collect a
+    // team name and a Game Master and silently throw them away; without
+    // `resume-session` its Resume Session button would do nothing at all.
+    updateSessionDetails: (details) => invoke("update-session-details", details),
+    resumeSession: (payload) => invoke("resume-session", payload),
+
+    // Stage 5: the Finish Game dialog's three channels. Without these a
+    // browser control tab would stop a game, freeze its clock, and then have
+    // no way to say whether the team escaped - leaving every game it ran
+    // stuck IN_PROGRESS.
+    getPendingFinish: () => invoke("get-pending-finish"),
+    finalizeSession: (finish) => invoke("finalize-session", finish),
+    getOrphanSessions: () => invoke("get-orphan-sessions"),
+
+    // Stage 6: the browser half of the leaderboard read. Without it a served
+    // control tab would open the modal to a permanently empty table with no
+    // error anywhere - the exact silent divergence the three-place rule exists
+    // to prevent, and the reason the plan calls for cross-transport checks on
+    // this stage specifically.
+    getAnalyticsReport: (filters) => invoke("get-analytics-report", filters),
+
+    // Stage 7: the browser half of the workbook export. Without it a served
+    // control tab would show an Export button that did nothing - and, worse,
+    // a game finished from that tab would get no export attempt and no
+    // stale-workbook warning either, which is precisely the silent divergence
+    // the three-place rule exists to prevent.
+    exportWorkbook: () => invoke("export-workbook"),
+    getWorkbookInfo: () => invoke("get-workbook-info"),
+
+    // Stage 3 staff manager - the browser half of the three-place rule. Without
+    // these four a served control tab would open the Start dialog to an empty
+    // Game Master dropdown and no way to fill it.
+    getStaff: () => invoke("get-staff"),
+    getActiveStaff: () => invoke("get-active-staff"),
+    addStaff: (staffName) => invoke("add-staff", { staffName }),
+    setStaffActive: (staffId, active) =>
+      invoke("set-staff-active", { staffId, active }),
+  };
+
   window.mediaAPI = {
     getMediaConfig: () => invoke("load-config"),
     onWallpaperSelected: (callback) => on("wallpaper-selected", callback),
@@ -553,5 +615,45 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     controlState: (id) => invoke("camera-control-state", id),
     // The wall order, as camera ids. Array order is the order they are shown in.
     reorderCameras: (ids) => invoke("reorder-cameras", ids),
+  };
+
+  // RELAY_PLAN.md R5. The LonHand relay boards - one per room.
+  //
+  // Note what is NOT here: there is no way to read a board's state, because the
+  // protocol is write-only and the board reports nothing. getStatus returns
+  // each channel's `commandedState` - a memory of what was last SENT from this
+  // machine - and never a reading. UI code must keep calling it that.
+  //
+  // There is also no way to fetch a board password. The store has no accessor
+  // for one and this shim could not reach it if it did.
+  window.relayAPI = {
+    getStatus: () => invoke("get-relay-status"),
+
+    // Settings.
+    saveBoard: (board) => invoke("save-relay-board", board),
+    saveChannel: (channel) => invoke("save-relay-channel", channel),
+    deleteChannel: (id) => invoke("delete-relay-channel", id),
+
+    // A TCP connect and nothing more. A success means a socket opened, not
+    // that the board understood anything - the reply says so itself.
+    testConnection: () => invoke("test-relay-connection"),
+
+    // The tail of this room's relay log, newest first. What was SENT, and when.
+    getAudit: (limit) => invoke("get-relay-audit", limit),
+
+    // Commands. `state` is "on" or "off".
+    //
+    // Neither takes an actor or an origin: the server stamps those from the
+    // connection, and anything passed here would be ignored. That is
+    // deliberate - a client must not be able to describe itself in an audit
+    // log that exists to record what clients did.
+    // Called by the panel as it opens: re-authenticates (dropping the cached
+    // driver so the stored password is re-read) and locks every held channel
+    // still reading "unknown". Does NOT touch a channel already commanded this
+    // session, so opening the panel mid-game cannot undo a team's progress.
+    prepare: () => invoke("relay-prepare"),
+
+    set: (channelId, state) => invoke("relay-set", channelId, state),
+    pulse: (channelId, ms) => invoke("relay-pulse", channelId, ms),
   };
 })();

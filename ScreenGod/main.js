@@ -14,7 +14,10 @@ const { createMenu } = require("./menu.js"); // Import the createMenu function f
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const { startLocalServer } = require("./server/localServer.js");
+const sessionStore = require("./storage/sessionStore.js");
+const { ensureConfigDefaults } = require("./fileManager.js");
 const { CameraService } = require("./camera/cameraService.js");
+const { RelayService } = require("./relay/relayService.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
@@ -78,6 +81,18 @@ let localServer;
 // `safeStorage` is handed in from here because it is only usable in the main
 // process; camera/cameraConfigStore.js is the single place that touches it, and
 // decrypted passwords never leave the main process.
+// RELAY_PLAN.md R4/R5: the LonHand relay boards, one per room.
+//
+// Constructed here for the same reason CameraService is - it needs userDataPath
+// and safeStorage, which only the main process has. Unlike CameraService it is
+// NOT started, because there is nothing to start: it opens no connection, runs
+// no timer and sends nothing until a human asks it to. Rooms are passed per
+// call rather than injected, so it needs no registry getter.
+const relayService = new RelayService({
+  userDataPath: app.getPath("userData"),
+  safeStorage,
+});
+
 const cameraService = new CameraService({
   userDataPath: app.getPath("userData"),
   appRootPath: __dirname,
@@ -295,12 +310,33 @@ app.whenReady().then(async () => {
   // PLAN.md Phase 3: the local HTTP+WS server is no longer "additive" - it now
   // serves the Electron windows their pages too, so nothing below may load
   // until it is actually listening.
+  // LEADERBOARD_PLAN.md Stage 1: create sessions.json / hint-events.json /
+  // staff.json and data/backups/ if missing, and seed officialDurationSeconds.
+  //
+  // The journals stay at the DATA ROOT, not inside a room folder: analytics is
+  // cross-room by design, and a leaderboard sharded per room could never rank
+  // two rooms against each other. ensureConfigDefaults() does write to the
+  // ACTIVE room's config, which is right - the duration is per room.
+  //
+  // Failing here must never stop the app booting: a game that cannot be
+  // recorded is still a game that has to run.
+  try {
+    const created = await sessionStore.init();
+    if (created.created.length > 0) {
+      console.log("[sessions] Created:", created.created.join(", "));
+    }
+    ensureConfigDefaults();
+  } catch (error) {
+    console.error("[sessions] Failed to initialize session storage:", error);
+  }
+
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
     host: LOCAL_SERVER_HOST,
     appRootPath: __dirname,
     getHaClient: () => haClient,
     getCameraService: () => cameraService,
+    getRelayService: () => relayService,
   });
 
   // Get the primary display (screen)
@@ -473,6 +509,9 @@ async function shutdownServices() {
   // MediaMTX first: it's the only external process, so it must not be left
   // behind if a later step misbehaves.
   await runShutdownStep("Stopping camera service", 10000, () => cameraService.stop());
+  // Closes each room's transport. Does not change a single relay: the boards
+  // latch, so a cabinet locked when ScreenGod quits stays locked.
+  await runShutdownStep("Closing relay service", 5000, () => relayService.close());
 
   if (haClient) {
     await runShutdownStep("Disconnecting from Home Assistant", 5000, () => haClient.disconnect());

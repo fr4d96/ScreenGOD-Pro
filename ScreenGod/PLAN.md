@@ -769,3 +769,27 @@ The filter was still asking "is the clock ticking" while the rest of the page ha
 - [x] Renamed to **"In play only"**, because that is what it does and "Running only" would now be a lie.
 
 **Verified in a real browser** with gold-heist mid-intro: the shortcut kept exactly that room and dropped the three idle ones.
+
+## Merging the command centre with the session/analytics work (2026-09-12)
+
+`integrate/multi-room-camera` had moved on by **58 commits** while the command centre was built: a LonHand relay integration, the leaderboard and analytics system, and a game **session service** on "an authoritative clock". Both sides had spent a week on the same thing - where a game's lifecycle lives - and arrived from different directions.
+
+Only `clues_section/clues.js` conflicted textually. The real work was the four places both sides had independently changed how a game starts and ends.
+
+**1. The channel-name collision - the important one.**
+I had added `game-started` and `game-stopped` WS event handlers. The session work already owned **both names** (`ipc/sessionHandlers.js`), and its handlers are spread into the table *after* mine, so mine were silently replaced. Not merely broken: sending `game-started` from a test began a real analytics session, and left three junk games in `data/sessions.json`. Two features had independently reached for the obvious name for the same moment.
+
+**Resolved by composing, not renaming.** `withIntroLatch()` wraps the session layer's own `game-started` / `game-stopped` so the room's intro latch rides on them. The moments are identical - a game is starting, a game has stopped - so there should be one message with two consumers, not two messages to keep in step. The latch runs first and synchronously, because the session handlers are fire-and-forget promises and whether the clock waits for an intro must not depend on when one settles. Only the end-screen hold needed a channel of its own, named **`hold-end-screen`** rather than joining the `game-*` family the session layer owns.
+
+**2. Fred's `a4b4360` and my preview guard turned out to be the same bug from two ends,** and both are needed:
+- `play()` on a `<video>` with no `src` neither resolves nor rejects in Chromium, so a room with no intro never reported one finishing - and the pending promise, aborted later by Stop's video reset, fired a late "intro finished" that **restarted the clock in front of the guests**. Fred's fix reports immediately when there is no source.
+- A *preview* has no source either. Without my guard, every command-centre tile would have announced each room's intro was over the moment a game started. Fred's no-src branch now goes through `reportVideoEnded()`, so the real display still reports it and previews stay silent.
+- His disarm-on-Stop is kept, moved to the room: it matters **more** server-side, because the room outlives the console that pressed Stop.
+
+**3. The end-screen reset: their timing, my clock.** The session work had deliberately moved the wait out of `stopGame()` and into `applyGameFinish()`, so the wait is time the players actually spend reading the result and cannot blank the display while the Finish dialog is open. That reasoning is better than mine and is kept exactly. What changed is only where the clock runs - the room, at five minutes, instead of a `setTimeout` that died with the page.
+
+**4. `reset` must not clear the intro latch.** `startGame()` calls `notifyGameStarted()` *before* `resetTimer()` - the session work depends on that order - so my "a reset settles the question" rule would have disarmed the latch the same Start had set one line earlier, and no countdown would ever begin. Removed, with the test inverted to pin the reason. Cancelling a pending **end-screen** reset on `reset` is unaffected and stays.
+
+**Verified against the merged tree:** during the intro the clock holds; the console that pressed Start is closed and the intro then ends - **the clock still starts**; after Stop a late `video-ended` does **not** restart it (Fred's case); the end screen schedules its five minutes. The server log shows both layers cooperating - `Intro finished - starting the clock` beside `[session] Clock frozen … awaiting a result`. Every page still serves, and the command centre renders panels, cameras, displays, hint bars and per-room sockets as before. **450 tests pass.** The three test sessions my probes wrote were cleared from `data/sessions.json`.
+
+**Note:** `exceljs` is a new dependency - `npm install` is required after pulling this.

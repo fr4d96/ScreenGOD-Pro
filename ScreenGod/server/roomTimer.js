@@ -77,6 +77,32 @@ function startInterval(room) {
   }, 1000);
 }
 
+// The authoritative clock's hooks.
+//
+// Before the multi-room merge these fired from control_section/timer.js, which
+// owned the countdown. It no longer does - the clock moved here - so without
+// this the session service would never hear about a pause or a +1, and every
+// completion time would be raw wall clock with the paused stretches still in
+// it. That is a silently WRONG number rather than a missing one, which is why
+// it is wired at the same moment the state actually changes.
+//
+// Lazily required: gameSessionService reaches fileManager -> roomRegistry ->
+// room.js, and this module is loaded from that same graph.
+//
+// `room.id` is passed through even though the service ignores it today: it
+// still keeps ONE live session for the whole process, so a second room's game
+// would supersede the first's. Room-scoping it is the other half of this work,
+// and this argument is what it will read.
+function notifySession(method, room, ...args) {
+  try {
+    const service = require("../analytics/gameSessionService.js");
+    if (typeof service[method] === "function") service[method](...args, room.id);
+  } catch (error) {
+    // A recording failure must never be able to stop a room's clock.
+    console.error(`[roomTimer] ${method} failed:`, error);
+  }
+}
+
 // Applies an operator action to the room's clock and tells everyone.
 // Unknown actions are ignored rather than throwing - a malformed message from
 // one client must never take a running game down.
@@ -87,17 +113,28 @@ function command(room, action, payload) {
   }
 
   const state = room.timerState;
+  // Compared after the switch so a redundant command - "pause" on an already
+  // stopped clock, "start" on a running one - reports nothing. The renderer's
+  // old pauseTimer() guarded the same way, and for the same reason: a spurious
+  // pause would put paused time into a game that was never running.
+  const wasRunning = state.isRunning;
 
   // A new game supersedes the previous one's tidy-up. Without this, starting a
   // game within five minutes of the last one ending would have the old reset
   // fire mid-game and wipe the board.
-  if (action === "start" || action === "reset") cancelEndReset(room);
-
-  // An operator taking hold of the clock directly settles the question the
-  // intro was going to answer. Without this, resetting while an intro played
-  // would leave the room armed, and the clock would start itself when the
-  // video ended.
-  if (action === "start" || action === "reset") room.startTimerAfterVideo = false;
+  // A reset is an explicit "put this room back to the start": the previous
+  // game's end-screen clear is moot, and so is any intro the clock was waiting
+  // on. Handled up front because a reset may leave the clock stopped, so the
+  // becoming-running hook below would not catch it.
+  // A reset is an explicit "put this room back to the start", so the previous
+  // game's end-screen clear is moot.
+  //
+  // It deliberately does NOT clear the intro latch. startGame() calls
+  // notifyGameStarted() BEFORE resetTimer() - the session work depends on that
+  // order - so clearing here would disarm the latch that the same Start had
+  // just set, one line earlier. Leaving it alone also matches how the renderer
+  // latch behaved before it moved here: resetTimer() never touched it either.
+  if (action === "reset") cancelEndReset(room);
 
   switch (action) {
     case "start":
@@ -132,7 +169,11 @@ function command(room, action, payload) {
         return; // nothing changed, so nothing to broadcast
       }
 
-      state.totalSeconds += action === "add" ? adjustment : -adjustment;
+      const delta = action === "add" ? adjustment : -adjustment;
+      state.totalSeconds += delta;
+      // Recorded as a display adjustment: it moves the number the players see,
+      // and must never move the official elapsed time.
+      notifySession("notifyTimerAdjusted", room, delta);
       break;
     }
   }
@@ -141,6 +182,30 @@ function command(room, action, payload) {
   // finite number. A display can never be handed NaN.
   clampClock(state);
   state.updatedAt = Date.now();
+
+  // First start vs resume is decided by the SERVICE from its own state, not
+  // here - exactly as it was when the renderer reported these. This only says
+  // "the clock is running now" or "the clock stopped".
+  if (state.isRunning && !wasRunning) {
+    // The clock is running again, by whatever route - Start, the intro
+    // finishing, or Resume Session after an accidental Stop. Two things are
+    // settled by that and are cleared HERE rather than at each call site,
+    // because this is the moment the state actually changes:
+    //
+    //   - a pending end-screen clear belongs to the game that just ended, and
+    //     must never fire into the game that has just begun. Resume is the
+    //     case that needs it: it toggles the clock rather than starting it,
+    //     so a check on the action name alone would miss it.
+    //   - the intro latch has been answered; nothing later should start the
+    //     clock a second time.
+    cancelEndReset(room);
+    room.startTimerAfterVideo = false;
+
+    notifySession("notifyTimerRunning", room);
+  } else if (!state.isRunning && wasRunning) {
+    notifySession("notifyTimerPaused", room);
+  }
+
   console.log(
     `[room:${room.id}] timer ${action} -> ${room.timerPayload().timeString}` +
       `${state.isRunning ? " (running)" : " (stopped)"}`

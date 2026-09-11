@@ -106,13 +106,18 @@ test("scheduling twice leaves only one pending reset", () => {
 // must settle the question the intro was going to answer, or the clock would
 // start itself later, mid-game.
 
-test("resetting the clock clears a pending wait for the intro", () => {
+test("resetting the clock does NOT clear a pending wait for the intro", () => {
+  // startGame() notifies the session layer - which is what arms the latch -
+  // BEFORE it resets the clock. Clearing here would disarm the latch that the
+  // same Start set one line earlier, and the countdown would never begin. It
+  // also matches how the renderer latch behaved: resetTimer() never touched
+  // it. Stop is what disarms a latch, and that is covered below.
   const room = fakeRoom();
   room.startTimerAfterVideo = true;
 
   roomTimer.command(room, "reset");
 
-  assert.strictEqual(room.startTimerAfterVideo, false);
+  assert.strictEqual(room.startTimerAfterVideo, true);
 });
 
 test("starting the clock by hand clears the wait", () => {

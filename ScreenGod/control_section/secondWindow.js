@@ -179,6 +179,28 @@ window.electronAPI.onFromMain("video-control", ({ action, value }) => {
   switch (action) {
     case "toggle-play":
       videoDisplay.classList.remove("hidden");
+      // No video configured for this room: report "ended" straight away
+      // instead of calling play() on an empty <video>.
+      //
+      // play() on an element with no source neither resolves NOR rejects in
+      // Chromium - the promise simply hangs - so the catch below never runs
+      // and `video-ended` is never sent. That left the countdown waiting for
+      // an intro that had never started, and left a pending play() that a
+      // later `video-control: reset` would abort, firing this catch at
+      // entirely the wrong moment. There is no intro to wait for here, so say
+      // so immediately: the countdown starts at once, as the comment in
+      // startGame() has always claimed it does.
+      if (!secondVideo.getAttribute("src")) {
+        videoDisplay.classList.add("hidden");
+        // Through reportVideoEnded(), so a preview stays silent here too. A
+        // preview has no src either, so without this every command-centre tile
+        // would have announced that a room's intro was over the moment a game
+        // started - the same fault the direct sends below had, arriving by a
+        // different route.
+        reportVideoEnded();
+        break;
+      }
+
       if (secondVideo.paused) {
         secondVideo.play().catch((err) => {
           console.warn("Video play failed:", err);

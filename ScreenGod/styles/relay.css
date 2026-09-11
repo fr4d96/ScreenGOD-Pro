@@ -1,0 +1,783 @@
+/* Phase R6 (RELAY_PLAN.md): the GM relay panel.
+ *
+ * A modal over the console, for the same reason camera settings is one:
+ * window.relayAPI is identical over Electron IPC and the Phase 1 HTTP/WS
+ * transport, so living inside index.html means the served browser page gets
+ * exactly this screen from exactly this code.
+ *
+ * Like styles/camera-settings.css, every hideable element declares its OWN
+ * `.hidden` rule rather than relying on the shared `.hidden { display: none }`
+ * in popup.css / media-control.css - this file is linked after those, so a
+ * bare `display: flex` here would otherwise outrank them.
+ *
+ * THE RULE THIS FILE EXISTS TO ENFORCE VISUALLY
+ *
+ * The board never reports anything. Every state shown here is a memory of what
+ * ScreenGod last SENT, so nothing may look like a reading. That is why:
+ *
+ *   - no state pill is plain green. Green reads as "confirmed" and nothing here
+ *     is confirmed. The commanded position is shown as a filled SEGMENT of a
+ *     two-part control, which reads as "this is what is selected", not "this is
+ *     what is true".
+ *   - "unknown" is a real, common, first-class state with its own look, not an
+ *     error look. After a restart every channel is unknown and that is correct.
+ *   - a time always sits beside a state. "Locked" alone is a claim; "Locked,
+ *     sent 19:42" is a fact about what we did.
+ */
+
+.relay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.relay-overlay.hidden {
+  display: none;
+}
+
+.relay-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+}
+
+.relay-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.relay-close {
+  background: none;
+  border: none;
+  color: #bbb;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.relay-close:hover {
+  color: white;
+}
+
+/* ---- board strip ------------------------------------------------------- */
+
+.relay-board {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #3a3a3a;
+  background: #262626;
+  font-size: 13px;
+}
+
+.relay-board-name {
+  font-weight: bold;
+}
+
+.relay-board-address {
+  color: #999;
+  font-family: monospace;
+}
+
+.relay-board-probe {
+  margin-left: auto;
+  color: #aaa;
+  font-size: 12px;
+  max-width: 320px;
+  text-align: right;
+}
+
+.relay-test {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: white;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.relay-test:hover:not(:disabled) {
+  background: #454545;
+}
+
+.relay-test:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- channel list ------------------------------------------------------ */
+
+.relay-body {
+  overflow-y: auto;
+  padding: 8px 16px 16px;
+  flex: 1;
+}
+
+.relay-group-title {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+
+.relay-row {
+  display: flex;
+  align-items: center;
+  /* The blocked-reason note below is flex-basis:100%, which only moves to its
+   * own line if the row is allowed to wrap. Without this it squeezes in beside
+   * the label instead and the two overlap. */
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  background: #323232;
+  margin-bottom: 6px;
+}
+
+.relay-row-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.relay-row-name {
+  display: block;
+  font-size: 14px;
+}
+
+.relay-row-meta {
+  display: block;
+  font-size: 11px;
+  color: #8a8a8a;
+  font-family: monospace;
+}
+
+/* Commanded state. Never a bare colour standing in for a fact - the text
+ * always carries the "sent" wording and a time. */
+.relay-state {
+  font-size: 11px;
+  color: #9a9a9a;
+  /* Enough for "Released, sent 11:09 AM" without forcing the label to collapse
+   * when the text is the longer "Unknown" wording. */
+  flex: 0 1 auto;
+  min-width: 132px;
+  max-width: 46%;
+  text-align: right;
+}
+
+.relay-state.is-unknown {
+  color: #c9a227;
+}
+
+/* ---- the two-segment control for a held channel ------------------------ */
+
+/* Two explicit choices rather than one flip-flop button. After a restart the
+ * commanded state is unknown, and a single toggle would have to guess which way
+ * it is pointing; two segments simply show neither as selected, and either
+ * click is an unambiguous instruction rather than a flip of something unseen. */
+.relay-segments {
+  display: flex;
+  border: 1px solid #555;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.relay-segment {
+  background: #3a3a3a;
+  border: none;
+  color: #ddd;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.relay-segment + .relay-segment {
+  border-left: 1px solid #555;
+}
+
+.relay-segment:hover:not(:disabled) {
+  background: #464646;
+}
+
+.relay-segment.is-commanded {
+  background: #5b6b7d;
+  color: white;
+  font-weight: bold;
+}
+
+.relay-segment:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- momentary props --------------------------------------------------- */
+
+.relay-fire {
+  background: #3f5a70;
+  border: 1px solid #567;
+  color: white;
+  border-radius: 4px;
+  padding: 6px 16px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.relay-fire:hover:not(:disabled) {
+  background: #4a6a85;
+}
+
+.relay-fire:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- doors ------------------------------------------------------------- */
+
+/* Doors look like every other row. Colour in this feature carries one meaning -
+ * whether a lock is holding - and a door is identified by its name and by the
+ * "Doors" group heading above it, not by a highlight competing with that. */
+
+.relay-row.is-blocked {
+  opacity: 0.75;
+}
+
+.relay-blocked-reason {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: #c9a227;
+  margin-top: 6px;
+}
+
+/* ---- empty + errors ---------------------------------------------------- */
+
+.relay-empty {
+  color: #999;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 18px 4px;
+}
+
+.relay-empty.hidden {
+  display: none;
+}
+
+.relay-error {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid #7a3030;
+  background: #3a2424;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0c0c0;
+}
+
+.relay-error.hidden {
+  display: none;
+}
+
+/* ---- audit ------------------------------------------------------------- */
+
+.relay-audit {
+  border-top: 1px solid #444;
+  padding: 10px 16px 14px;
+  background: #262626;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.relay-audit.hidden {
+  display: none;
+}
+
+.relay-audit-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+}
+
+.relay-audit-line {
+  font-family: monospace;
+  font-size: 11px;
+  color: #a8a8a8;
+  padding: 2px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.relay-audit-line .relay-audit-remote {
+  color: #c9a227;
+}
+
+.relay-audit-empty {
+  font-size: 12px;
+  color: #777;
+}
+
+/* =========================================================================
+ * Relay settings (RELAY_PLAN.md R6b). Its own modal, matching how the camera
+ * wall and camera settings are separate screens rather than two views of one.
+ *
+ * Same `.hidden` rule as above: declared per element, because this file is
+ * linked after popup.css / media-control.css and a bare display would
+ * otherwise outrank the shared one.
+ * ========================================================================= */
+
+.relay-settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.65);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.relay-settings-overlay.hidden {
+  display: none;
+}
+
+.relay-settings-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 94vw);
+  max-height: 90vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.relay-settings-body {
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+}
+
+.relay-settings-section {
+  margin-bottom: 22px;
+}
+
+.relay-settings-section h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9a9a9a;
+}
+
+.relay-settings-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: #8a8a8a;
+  line-height: 1.5;
+}
+
+/* ---- forms -------------------------------------------------------------- */
+
+.relay-grid {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 8px 12px;
+  align-items: center;
+  max-width: 560px;
+}
+
+.relay-grid label {
+  font-size: 12px;
+  color: #ccc;
+}
+
+.relay-grid input[type="text"],
+.relay-grid input[type="number"],
+.relay-grid input[type="password"],
+.relay-grid select {
+  background: #1f1f1f;
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  color: white;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-family: inherit;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.relay-grid input:focus,
+.relay-grid select:focus {
+  outline: none;
+  border-color: #6b7f93;
+}
+
+.relay-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #ccc;
+}
+
+.relay-check.hidden,
+.relay-grid-row.hidden {
+  display: none;
+}
+
+/* The sign-off control is the only thing on this screen that lets software
+ * drive a door, so it does not look like the other checkboxes. */
+.relay-check.is-signoff {
+  border: 1px solid #7a5b1e;
+  background: #37301f;
+  border-radius: 4px;
+  padding: 8px 10px;
+  color: #e8d5a8;
+}
+
+.relay-settings-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.relay-btn {
+  background: #3f5a70;
+  border: 1px solid #567;
+  color: white;
+  border-radius: 4px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.relay-btn:hover {
+  background: #4a6a85;
+}
+
+.relay-btn.is-secondary {
+  background: #3a3a3a;
+  border-color: #555;
+}
+
+.relay-btn.is-secondary:hover {
+  background: #464646;
+}
+
+/* ---- channel table ------------------------------------------------------ */
+
+.relay-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.relay-table th {
+  text-align: left;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #8a8a8a;
+  padding: 4px 8px;
+  border-bottom: 1px solid #444;
+}
+
+.relay-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #383838;
+}
+
+/* Door rows are NOT highlighted, for the same reason nothing else in this
+ * feature is: colour carries one meaning here, and "this is a door" is not it.
+ * A door is identified by its name and by the Kind column spelling it out in
+ * words - "Door, rests on, NOT signed off" - which says more than a background
+ * tint ever did, and says it unambiguously. */
+
+.relay-mono {
+  font-family: monospace;
+  color: #9a9a9a;
+  font-size: 12px;
+}
+
+.relay-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.relay-row-btn {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: #ddd;
+  border-radius: 3px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.relay-row-btn:hover {
+  background: #464646;
+}
+
+.relay-row-btn.is-danger:hover {
+  background: #5c2b2b;
+  border-color: #7a3030;
+}
+
+/* ---- messages ----------------------------------------------------------- */
+
+.relay-settings-message {
+  margin: 0 16px 12px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.relay-settings-message.hidden {
+  display: none;
+}
+
+.relay-settings-message.is-error {
+  border: 1px solid #7a3030;
+  background: #3a2424;
+  color: #f0c0c0;
+}
+
+.relay-settings-message.is-ok {
+  border: 1px solid #3d5c3d;
+  background: #24321f;
+  color: #c8e0c0;
+}
+
+.relay-channel-empty.hidden {
+  display: none;
+}
+
+.relay-channel-form.hidden {
+  display: none;
+}
+
+.relay-channel-form {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  background: #303030;
+}
+
+.relay-channel-form h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+/* Audit outcomes. "sent" means the bytes left this machine and nothing more,
+ * so it gets no colour of its own - it is the ordinary case. The two that are
+ * NOT ordinary are the ones worth the eye. */
+.relay-audit-line.is-failed {
+  color: #e08b8b;
+  /* The reason is the most useful part of a failure and the ellipsis was
+   * eating it. Ordinary lines stay on one line so the list scans; a failure
+   * is rare enough to be worth the space. */
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.relay-audit-line.is-unknown {
+  color: #c9a227;
+}
+
+/* =========================================================================
+ * Relay strip (RELAY_PLAN.md R6c). One row across the very bottom of the
+ * console: every channel, one power control each.
+ *
+ * It spans both columns as the app-section's second grid row - the same shape
+ * .camera-panel already uses to pin its control strip to the bottom edge.
+ *
+ * Every icon shows the LAST COMMANDED state. The board acknowledges a command
+ * but has no sensor, so a lit icon means "we told it to lock and it said it
+ * did", never "the door is shut". The strip is small, so the honest wording
+ * lives in the tooltip and in the Relays panel; what the icon carries is the
+ * three-way distinction - locked, released, or unknown - and unknown is
+ * deliberately the one that catches the eye.
+ * ========================================================================= */
+
+.app-section:has(> .relay-strip:not([hidden])) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.relay-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #262626;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  min-width: 0;
+}
+
+.relay-strip[hidden] {
+  display: none !important;
+}
+
+.relay-strip-title {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a8a8a;
+  flex: 0 0 auto;
+}
+
+/* One row, scrolling sideways rather than wrapping: the strip must not grow
+   and steal height from the camera wall. */
+.relay-strip-items {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.relay-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px 7px 9px;
+  background: #323232;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #ddd;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-family: inherit;
+}
+
+.relay-chip:hover:not(:disabled) {
+  background: #3c3c3c;
+}
+
+.relay-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Doors deliberately look like everything else.
+ *
+ * They used to carry an amber border so a GM could not reach for a prop and
+ * land on a door. Fred's call to drop it: colour on this strip now carries ONE
+ * meaning and only one - whether the lock is holding - and a second use of the
+ * same colour for "this is a door" made the first ambiguous. What a channel IS
+ * lives in its name; what it is DOING lives in its colour. */
+
+.relay-chip-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+}
+
+/* LOCKED - energised, holding. Yellow, and yellow means only this.
+   It is the state a GM should be able to read across the room. */
+.relay-chip.is-locked .relay-chip-icon {
+  color: #e8c33a;
+}
+
+.relay-chip.is-locked {
+  border-color: #6b5a1e;
+}
+
+/* Released - de-energised, open. No colour at all: an open cabinet is not an
+   alarm, it is a puzzle that has been solved. The absence of yellow IS the
+   signal. */
+.relay-chip.is-released .relay-chip-icon {
+  color: #6a6a6a;
+}
+
+.relay-chip.is-released {
+  color: #9a9a9a;
+}
+
+/* Unknown - nothing sent since ScreenGod started, so we genuinely do not know.
+   It must not be yellow, because yellow now means "locked" and that would be a
+   claim. It must not look like "released" either, because that is a different
+   claim. So: no colour, and a dashed edge saying the state is not established. */
+.relay-chip.is-unknown .relay-chip-icon {
+  color: #7a7a7a;
+}
+
+.relay-chip.is-unknown {
+  border-style: dashed;
+  border-color: #5a5a5a;
+  color: #9a9a9a;
+}
+
+.relay-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+/* The strip's refresh control. Small, because it is a read: it re-reads what
+ * ScreenGod knows and sends nothing to the board. */
+.relay-strip-refresh {
+  background: #3a3a3a;
+  border: 1px solid #4d4d4d;
+  color: #ccc;
+  border-radius: 3px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 14px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+.relay-strip-refresh:hover:not(:disabled) {
+  background: #464646;
+  color: white;
+}
+
+.relay-strip-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A brief spin so a refresh that changes nothing still looks like it happened.
+ * Without it, pressing refresh on an unchanged board looks like a dead button. */
+.relay-strip-refresh.is-busy {
+  animation: relay-spin 0.6s linear;
+}
+
+@keyframes relay-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

@@ -8,6 +8,8 @@
   </head>
   <body>
     <div class="timer-and-text" id="timer-and-text">
+      <!-- Optimistic default; control_section/secondWindow.js paints the real
+           officialDurationSeconds from config.json on load if it differs. -->
       <div class="timer-display" id="timer">60:00</div>
       <div class="clue-display">
         <p id="text-clue"></p>
@@ -20,6 +22,7 @@
       <video id="second-video"></video>
     </div>
     <script src="webShim.js"></script>
+    <script src="control_section/gameSession.js"></script>
     <script src="control_section/secondWindow.js"></script>
   </body>
 </html>

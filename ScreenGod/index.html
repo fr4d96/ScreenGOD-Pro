@@ -21,8 +21,12 @@
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
+    <link rel="stylesheet" href="styles/relay.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
+    <link rel="stylesheet" href="styles/game-setup.css" />
+    <link rel="stylesheet" href="styles/game-finish.css" />
+    <link rel="stylesheet" href="styles/leaderboard.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -37,7 +41,40 @@
       <!-- ==================================================================
            LEFT: cameras. Always on - there is no Display/Cameras tab any more.
            =================================================================== -->
+      <!-- Shown only while the wall is collapsed: a thin spine on the far left
+           that is the only way back. Outside .camera-panel on purpose - it has
+           to survive the panel being hidden. -->
+      <button
+        class="camera-rail hidden"
+        id="camera-rail"
+        type="button"
+        title="Show the camera wall"
+        aria-expanded="false"
+        aria-controls="camera-monitor-view"
+      >
+        <span class="camera-rail-chevron">›</span>
+        <span class="camera-rail-label">Cameras</span>
+      </button>
+
       <div class="camera-panel" id="camera-monitor-view">
+        <!-- Header bar across the top of the panel: the section's own name and
+             the control that hides it. Mirrors the collapsed rail, which
+             carries the same word, so the two states read as one control. -->
+        <div class="camera-panel-head">
+          <span class="camera-panel-title">Cameras</span>
+          <button
+            class="camera-collapse"
+            id="camera-collapse"
+            type="button"
+            title="Hide the camera panel"
+            aria-expanded="true"
+            aria-controls="camera-monitor-view"
+          >
+            <span class="camera-collapse-chevron">‹</span>
+            Hide Cameras
+          </button>
+        </div>
+
         <!-- Tiles are built by control_section/cameras.js -->
         <div class="camera-grid" id="camera-grid"></div>
 
@@ -121,6 +158,14 @@
                   title="This room's training material and reset guide"
                 >
                   Documents
+                </button>
+                <button
+                  class="camera-btn is-small camera-steer-action"
+                  id="relay-open"
+                  type="button"
+                  title="Switch this room's props, locks and doors"
+                >
+                  Relays
                 </button>
                 <!-- Hidden by roomBar.js when the page is not served over HTTP,
                      since /rooms.html does not resolve from disk. -->
@@ -321,6 +366,20 @@
           <div class="game-history" id="game-history">
             <div class="game-history-head">
               <span class="game-history-title">Game history</span>
+              <!-- Stage 6 (LEADERBOARD_PLAN.md): DELIBERATELY HERE, in the left
+                   panel under the camera wall, and NOT beside Start / Stop /
+                   Reset or the timer buttons in the right-hand command column.
+                   Those are the mid-game actions; a misfired click on any of
+                   them ends or resets a live game. This one only reads, so it
+                   is parked with the other read-only panel instead. -->
+              <button
+                class="game-history-leaderboard"
+                id="leaderboard-open"
+                type="button"
+                title="Leaderboard and analytics"
+              >
+                🏆 Leaderboard
+              </button>
               <button class="game-history-clear" id="game-history-clear">
                 Clear
               </button>
@@ -520,6 +579,10 @@
           <div class="command-column">
             <div class="timer-section" id="timer-section">
               <!-- timer will also be used on second screen -->
+              <!-- 60:00 is the optimistic default, matching config.json's own default.
+                   control_section/timer.js corrects it a few milliseconds later
+                   if the configured officialDurationSeconds differs
+                   (LEADERBOARD_PLAN.md Stage 2). -->
               <div class="timer-display" id="timer">60:00</div>
 
               <div class="timer-buttons">
@@ -619,7 +682,32 @@
           </div>
         </div>
       </div>
-    </div>
+    
+      <!-- ==================================================================
+           Relay strip (RELAY_PLAN.md R6c). One row across the very bottom of
+           the console, one power control per channel, so a GM can lock or
+           release anything without opening a panel.
+
+           Spans both grid columns as the app-section's second row - the same
+           shape .camera-panel already uses for its control strip.
+
+           Built by control_section/relayStrip.js. Every icon shows what was
+           last SENT, never a reading: the board acknowledges a command but has
+           no sensor, so nothing here can know a door actually opened.
+           ================================================================== -->
+      <div class="relay-strip" id="relay-strip" hidden>
+        <span class="relay-strip-title" id="relay-strip-title">Relays</span>
+        <button
+          class="relay-strip-refresh"
+          id="relay-strip-refresh"
+          type="button"
+          title="Re-read every channel's state"
+        >
+          &#8635;
+        </button>
+        <div class="relay-strip-items" id="relay-strip-items"></div>
+      </div>
+</div>
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
          A modal for the same reason camera settings is one - window.documentsAPI
@@ -856,6 +944,518 @@
       </div>
     </div>
 
+    <!-- ====================================================================
+         Game Details dialog + staff manager (Stage 3, LEADERBOARD_PLAN.md).
+         Modals in this page rather than BrowserWindows, for the same reason
+         the camera settings screen is one: window.sessionAPI is identical over
+         Electron IPC and the WS transport, so the served browser console gets
+         both screens from the same code.
+
+         This dialog NO LONGER GATES START. Pressing Start begins the game and
+         opens this beside it, to be filled in while the room runs; what the GM
+         types goes to `update-session-details`, which patches the session that
+         is already being recorded. Behaviour lives in
+         control_section/gameSetup.js.
+         ==================================================================== -->
+    <div class="game-setup-overlay hidden" id="start-game-dialog">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <!-- "Game Details", not "Start Game": pressing Start has already
+               started the game by the time this is on screen. -->
+          <h2>Game Details</h2>
+          <button
+            class="game-setup-close"
+            id="start-game-close"
+            type="button"
+            title="Leave the details as they are"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body game-setup-form">
+          <!-- Filled in by gameSetup.js from get-active-session: which game is
+               running, how long it has been going, and that these fields
+               update a record that is already being written. -->
+          <p class="game-setup-notice hidden" id="start-game-active-notice"></p>
+
+          <!-- Fresh install: staff.json is seeded empty, so the dropdown has
+               nothing in it. Point the GM at the staff manager rather than
+               leave them looking at an empty select. -->
+          <div class="game-setup-notice is-info hidden" id="start-game-no-staff">
+            No staff have been added yet. A game without one is recorded as
+            "Unknown".
+            <div class="game-setup-notice-actions">
+              <button
+                class="camera-btn is-small is-primary"
+                id="start-game-add-staff"
+                type="button"
+              >
+                Add Staff
+              </button>
+            </div>
+          </div>
+
+          <label for="start-game-team-name">Team Name</label>
+          <input
+            type="text"
+            id="start-game-team-name"
+            autocomplete="off"
+            maxlength="80"
+          />
+          <!-- The placeholder is filled in by gameSetup.js with the name the
+               running session ALREADY has, read back from the main process, so
+               the GM can see exactly what the record says if they leave this
+               blank. -->
+          <p class="game-setup-hint" id="start-game-team-name-hint">
+            Optional.
+          </p>
+
+          <label for="start-game-team-size">Team Size</label>
+          <input type="number" id="start-game-team-size" min="1" max="99" />
+          <p class="game-setup-hint">Optional.</p>
+
+          <label for="start-game-staff">Game Master</label>
+          <!-- Options are built by control_section/gameSetup.js from the
+               ACTIVE staff, re-read every time this dialog opens. No longer a
+               blocking requirement - the game is already running, so a missing
+               Game Master is asked about, not enforced. -->
+          <select id="start-game-staff"></select>
+          <p class="game-setup-hint hidden" id="start-game-staff-hint"></p>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="start-game-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="start-game-manage-staff" type="button">
+              Manage Staff
+            </button>
+            <!-- Not "Cancel". Nothing here can un-start the game, so this
+                 means: leave the details as they are and let it run. -->
+            <button
+              class="camera-btn"
+              id="start-game-cancel"
+              type="button"
+              title="Leave the details as they are - the game keeps running"
+            >
+              Close
+            </button>
+            <button
+              class="camera-btn is-primary"
+              id="start-game-confirm"
+              type="button"
+              title="Update the game that is already being recorded"
+            >
+              Save Details
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stage 5: the Finish Game dialog. Opened by clues.js's stopGame() AFTER
+         the clock has already been stopped and the numbers frozen, and reused
+         at launch to finish a game the app died in the middle of. Reuses the
+         Start dialog's overlay/panel/head/body/foot shell wholesale
+         (styles/game-setup.css); styles/game-finish.css only adds the result
+         picker, the read-only context block and the checkbox row. -->
+    <div class="game-setup-overlay hidden" id="finish-game-dialog">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <h2 id="finish-game-title">Finish Game</h2>
+          <button
+            class="game-setup-close"
+            id="finish-game-close"
+            type="button"
+            title="Decide later"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body">
+          <!-- Orphan recovery, and the "nothing is being recorded" case. -->
+          <p class="game-setup-notice hidden" id="finish-game-notice"></p>
+
+          <!-- Read-only. These numbers were frozen the instant Stop was
+               pressed; nothing in this dialog can change them. -->
+          <dl class="finish-game-context">
+            <dt>Team</dt>
+            <dd id="finish-game-team">-</dd>
+            <dt>Session</dt>
+            <dd id="finish-game-session">-</dd>
+            <dt>Time played</dt>
+            <dd id="finish-game-time">-</dd>
+            <dt>Overtime</dt>
+            <dd id="finish-game-overtime">-</dd>
+            <dt>Hints used</dt>
+            <dd id="finish-game-hints">-</dd>
+          </dl>
+
+          <div class="game-setup-form finish-game-form">
+            <label>Result</label>
+            <div class="finish-game-results" id="finish-game-results">
+              <label class="finish-game-choice">
+                <input
+                  type="radio"
+                  name="finish-game-result"
+                  value="ESCAPED"
+                />
+                <span>
+                  <strong>Escaped</strong>
+                  <em>The team completed the room.</em>
+                </span>
+              </label>
+              <label class="finish-game-choice">
+                <input type="radio" name="finish-game-result" value="FAILED" />
+                <span>
+                  <strong>Failed</strong>
+                  <em>The team ran out of time.</em>
+                </span>
+              </label>
+              <label class="finish-game-choice">
+                <input type="radio" name="finish-game-result" value="ABORTED" />
+                <span>
+                  <strong>Aborted</strong>
+                  <em>Stopped early; the game did not count.</em>
+                </span>
+              </label>
+            </div>
+
+            <!-- `display: contents` while shown, so the label and the input
+                 sit in the form grid exactly as if this wrapper were not
+                 here; `display: none` when hidden. Only aborts are asked. -->
+            <div class="finish-game-row hidden" id="finish-game-abort-row">
+              <label for="finish-game-abort-reason">Abort reason</label>
+              <input
+                type="text"
+                id="finish-game-abort-reason"
+                autocomplete="off"
+                maxlength="200"
+                placeholder="Why was the game stopped?"
+              />
+            </div>
+
+            <label for="finish-game-notes">Notes</label>
+            <textarea
+              id="finish-game-notes"
+              rows="3"
+              maxlength="1000"
+              placeholder="Anything worth remembering about this game."
+            ></textarea>
+
+            <label for="finish-game-eligible">Leaderboard</label>
+            <label class="finish-game-check">
+              <input type="checkbox" id="finish-game-eligible" />
+              <span>Eligible for the leaderboard</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="finish-game-message"></span>
+          <div class="game-setup-actions">
+            <!-- The accidental Stop. Hidden by default and revealed by
+                 gameFinish.js only when get-pending-finish says the main
+                 process can still un-stop this game; the main process refuses
+                 a session that has already been finalized. The stretch it was
+                 stopped for is recorded as pause time, not play time. -->
+            <button
+              class="camera-btn hidden"
+              id="finish-game-resume"
+              type="button"
+              title="Stopped by mistake - carry on playing this game"
+            >
+              Resume Session
+            </button>
+            <!-- Distinct from Resume: this accepts that the game is over and
+                 only postpones saying how it ended. Nothing is written and the
+                 session stays unfinished. -->
+            <button class="camera-btn" id="finish-game-later" type="button">
+              Decide Later
+            </button>
+            <button
+              class="camera-btn is-primary"
+              id="finish-game-save"
+              type="button"
+            >
+              Save Result
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="game-setup-overlay hidden" id="staff-manager">
+      <div class="game-setup-panel">
+        <div class="game-setup-head">
+          <h2>Staff</h2>
+          <button
+            class="game-setup-close"
+            id="staff-manager-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="game-setup-body">
+          <table class="game-setup-table" id="staff-manager-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <!-- Rows are built by control_section/gameSetup.js -->
+            <tbody id="staff-manager-rows"></tbody>
+          </table>
+          <p class="game-setup-empty hidden" id="staff-manager-empty">
+            No staff yet. Add the first Game Master below.
+          </p>
+
+          <div class="game-setup-add-row">
+            <input
+              type="text"
+              id="staff-manager-name"
+              placeholder="Staff name"
+              autocomplete="off"
+              maxlength="60"
+            />
+            <button
+              class="camera-btn is-primary"
+              id="staff-manager-add"
+              type="button"
+            >
+              Add
+            </button>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="staff-manager-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="staff-manager-done" type="button">
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+         Stage 6 (LEADERBOARD_PLAN.md): the Leaderboard + Analytics modal.
+         Third member of the same modal family as the Start dialog and the
+         Finish dialog - `.game-setup-overlay` / `.game-setup-panel` and the
+         `.hidden` toggle - widened by `.is-leaderboard` because it holds
+         tables rather than a form (styles/leaderboard.css).
+
+         A modal rather than a BrowserWindow so it works in a served browser
+         tab as well as in Electron, which is the plan's Stage 6 requirement.
+         Everything inside is READ-ONLY: no control here can touch a running
+         game, the timer, or the player screen.
+         ====================================================================== -->
+    <div class="game-setup-overlay hidden" id="leaderboard-modal">
+      <div class="game-setup-panel is-leaderboard">
+        <div class="game-setup-head">
+          <h2>🏆 Leaderboard</h2>
+          <button
+            class="game-setup-close"
+            id="leaderboard-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Tabs + filters. The filters sit OUTSIDE the tab panels on purpose:
+             one filter set applies to both tabs, so switching tabs never
+             silently changes which games you are looking at. -->
+        <div class="leaderboard-controls">
+          <div class="leaderboard-tabs" id="leaderboard-tabs" role="tablist">
+            <button
+              class="leaderboard-tab is-active"
+              data-lb-tab="leaderboard"
+              type="button"
+            >
+              🏆 Leaderboard
+            </button>
+            <button
+              class="leaderboard-tab"
+              data-lb-tab="analytics"
+              type="button"
+            >
+              📊 Analytics
+            </button>
+            <!-- The counterpart to the Leaderboard tab, which by design shows
+                 ONLY ranked escapes. Without this, a GM who records a failure
+                 or an abort gets no confirmation anywhere in the app that it
+                 was saved. -->
+            <button
+              class="leaderboard-tab"
+              data-lb-tab="history"
+              type="button"
+            >
+              🕐 History
+            </button>
+          </div>
+
+          <div class="leaderboard-filters">
+            <label for="leaderboard-room">Room</label>
+            <select id="leaderboard-room"></select>
+            <label for="leaderboard-period">Period</label>
+            <select id="leaderboard-period"></select>
+            <label for="leaderboard-staff">Staff</label>
+            <select id="leaderboard-staff"></select>
+            <button
+              class="camera-btn is-small"
+              id="leaderboard-refresh"
+              type="button"
+              title="Re-read the journal"
+            >
+              Refresh
+            </button>
+            <!-- Stage 7: the manual export. The workbook is also regenerated
+                 automatically when a game is finished; this is for the GM who
+                 wants it now (or who has just closed Excel after a locked
+                 export failed). It writes only data/ScreenGOD_Data.xlsx - it
+                 changes no game record, so it is safe to press mid-game. -->
+            <button
+              class="camera-btn is-small is-primary"
+              id="leaderboard-export"
+              type="button"
+              title="Regenerate data/ScreenGOD_Data.xlsx from the journal"
+            >
+              ⬇ Export
+            </button>
+          </div>
+        </div>
+
+        <div class="game-setup-body leaderboard-body">
+          <!-- A corrupt journal (sessionStore raises JOURNAL_CORRUPT rather
+               than resetting the file) lands here, so the modal explains
+               itself instead of rendering an empty table. -->
+          <p class="game-setup-notice hidden" id="leaderboard-error"></p>
+
+          <!-- ---- tab 1: the ranking ---------------------------------- -->
+          <div class="leaderboard-panel" id="leaderboard-tab-leaderboard">
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="is-rank">Rank</th>
+                    <th>Team</th>
+                    <th>Room</th>
+                    <th class="is-num">Time</th>
+                    <th class="is-num">Hints</th>
+                    <th class="is-num">Overtime</th>
+                    <th>Staff</th>
+                    <th>Date</th>
+                  </tr>
+                </thead>
+                <!-- Rows are built by control_section/leaderboard.js -->
+                <tbody id="leaderboard-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-empty"></p>
+          </div>
+
+          <!-- ---- tab 2: the metrics ---------------------------------- -->
+          <div
+            class="leaderboard-panel hidden"
+            id="leaderboard-tab-analytics"
+          >
+            <div class="leaderboard-stats" id="leaderboard-stats"></div>
+
+            <h3 class="leaderboard-subhead">Most Used Clues</h3>
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-clues-table">
+                <thead>
+                  <tr>
+                    <th class="is-rank">Rank</th>
+                    <th>Clue</th>
+                    <th class="is-num">Uses</th>
+                    <th class="is-num">% of Games</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-clue-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-clues-empty">
+              No hints were recorded for these games.
+            </p>
+          </div>
+
+          <!-- ---- tab 3: recent game history --------------------------- -->
+          <!-- Every finished game in the current filter, newest first,
+               whatever its result - the failures and aborts the Leaderboard
+               tab deliberately hides. -->
+          <div class="leaderboard-panel hidden" id="leaderboard-tab-history">
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-history-table">
+                <thead>
+                  <tr>
+                    <th>Result</th>
+                    <th>Team</th>
+                    <th class="is-num">Time</th>
+                    <th class="is-num">Hints</th>
+                    <th class="is-num">Overtime</th>
+                    <th>Staff</th>
+                    <th>Date</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-history-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-history-empty"></p>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="leaderboard-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="leaderboard-done" type="button">
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+         Stage 7 (LEADERBOARD_PLAN.md): the stale-workbook warning strip.
+
+         Appears ONLY when an export has failed. It is the second half of the
+         plan's promise that a locked workbook is a recoverable export failure
+         rather than data loss - the first half being that nothing is lost,
+         which is structural. A silently stale spreadsheet would be worse than
+         a loud failure, because it looks correct.
+
+         Deliberately NOT a modal and deliberately not focus-stealing: it can
+         appear a second after a game is finished, while the GM is still with
+         the team, and the failure is not urgent. Nothing in here can touch a
+         running game - the only action is "try the export again".
+         ====================================================================== -->
+    <div class="workbook-status hidden" id="workbook-status" role="status">
+      <span class="workbook-status-icon" aria-hidden="true">⚠</span>
+      <span class="workbook-status-text" id="workbook-status-text"></span>
+      <button class="camera-btn is-small" id="workbook-status-retry" type="button">
+        Retry Export
+      </button>
+      <button
+        class="workbook-status-dismiss"
+        id="workbook-status-dismiss"
+        type="button"
+        title="Dismiss"
+      >
+        ✕
+      </button>
+    </div>
+
     <!-- Context Menu -->
     <div class="clue-context-menu hidden">
       <div class="context-item edit">Edit</div>
@@ -863,8 +1463,217 @@
     </div>
     <!-- Tooltip div to display content -->
     <div id="tooltip" class="tooltip hidden"></div>
+
+    <!-- ====================================================================
+         Relay panel (RELAY_PLAN.md R6). A modal for the same reason camera
+         settings is one: window.relayAPI is identical over Electron IPC and
+         the WS transport, so the served browser page gets this screen too.
+         Behaviour lives in control_section/relay.js; the wording and grouping
+         rules - the tested half - live in control_section/relayFormat.js.
+
+         Everything shown here is what ScreenGod last SENT. The board is
+         write-only and reports nothing, so no label in this markup may say a
+         channel IS anything.
+         ==================================================================== -->
+    <div class="relay-overlay hidden" id="relay-panel">
+      <div class="relay-panel">
+        <div class="relay-head">
+          <h2>Relays</h2>
+          <button
+            class="relay-test"
+            id="relay-refresh"
+            type="button"
+            style="margin-left:auto;margin-right:8px"
+            title="Re-read every channel's state"
+          >
+            &#8635; Refresh
+          </button>
+          <button class="relay-test" id="relay-configure" type="button" style="margin-right:10px">
+            Configure
+          </button>
+          <button class="relay-close" id="relay-close" type="button" title="Close">
+            &#10005;
+          </button>
+        </div>
+
+        <div class="relay-board">
+          <span class="relay-board-name" id="relay-board-name">No board configured</span>
+          <span class="relay-board-address" id="relay-board-address"></span>
+          <button class="relay-test" id="relay-test" type="button">Test connection</button>
+          <span class="relay-board-probe" id="relay-board-probe"></span>
+        </div>
+
+        <div class="relay-body" id="relay-body">
+          <!-- Rows are built by control_section/relay.js -->
+        </div>
+
+        <p class="relay-error hidden" id="relay-error"></p>
+
+        <p class="relay-empty hidden" id="relay-empty">
+          No relay channels are configured for this room yet. Channel numbers
+          come from the bench run at the venue - see RELAY_PLAN.md Phase R2.
+        </p>
+
+        <div class="relay-audit" id="relay-audit">
+          <p class="relay-audit-title">Recent commands</p>
+          <div id="relay-audit-list"></div>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- ====================================================================
+         Relay settings (RELAY_PLAN.md R6b). Its own modal, matching how the
+         camera wall and camera settings are separate screens.
+
+         A plaintext password may travel renderer -> main here. NOTHING comes
+         back: window.relayAPI has no accessor that returns one. A board with a
+         saved password shows a fixed mask, which is a UI token and is never
+         sent. Behaviour lives in control_section/relaySettings.js.
+         ==================================================================== -->
+    <div class="relay-settings-overlay hidden" id="relay-settings">
+      <div class="relay-settings-panel">
+        <div class="relay-head">
+          <h2>Relay settings</h2>
+          <button class="relay-close" id="relay-settings-close" type="button" title="Close">
+            &#10005;
+          </button>
+        </div>
+
+        <p class="relay-settings-message hidden" id="relay-settings-message"></p>
+
+        <div class="relay-settings-body">
+          <!-- BOARD -->
+          <div class="relay-settings-section">
+            <h3>Board</h3>
+            <p class="relay-settings-hint">
+              One LonHand board per room. Give it a static DHCP reservation - the
+              channel map below is useless if its address moves. The MAC is
+              optional but worth recording: it is what
+              <code>scripts/relay-bench.js arp</code> uses to find a board again.
+            </p>
+            <div class="relay-grid">
+              <label for="relay-field-board-name">Board name</label>
+              <input type="text" id="relay-field-board-name" autocomplete="off" />
+
+              <label for="relay-field-board-host">IP / hostname</label>
+              <input type="text" id="relay-field-board-host" autocomplete="off" />
+
+              <label for="relay-field-board-port">Port</label>
+              <input type="number" id="relay-field-board-port" min="1" max="65535" />
+
+              <label for="relay-field-board-mac">MAC (optional)</label>
+              <input type="text" id="relay-field-board-mac" autocomplete="off" />
+
+              <label for="relay-field-board-password">Password</label>
+              <input type="password" id="relay-field-board-password" autocomplete="new-password" />
+            </div>
+            <div class="relay-settings-actions">
+              <button class="relay-btn" id="relay-board-save" type="button">Save board</button>
+            </div>
+          </div>
+
+          <!-- CHANNELS -->
+          <div class="relay-settings-section">
+            <h3>Channels</h3>
+            <p class="relay-settings-hint">
+              What each relay channel is wired to. Channel numbers come from the
+              bench run at the venue - see RELAY_PLAN.md Phase R2. Names are
+              lowercase and dot-separated: <code>prop.horse-heads</code>,
+              <code>lock.piano-door</code>, <code>door.exit.maglock</code>.
+            </p>
+            <table class="relay-table">
+              <thead>
+                <tr>
+                  <th>Label</th>
+                  <th>Name</th>
+                  <th>Ch</th>
+                  <th>Kind</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <!-- Rows are built by control_section/relaySettings.js -->
+              <tbody id="relay-channel-rows"></tbody>
+            </table>
+            <p class="relay-channel-empty hidden" id="relay-channel-empty">
+              No channels yet. Add one once the bench run has told you which
+              number does what.
+            </p>
+            <div class="relay-settings-actions">
+              <button class="relay-btn" id="relay-channel-add" type="button">Add a channel</button>
+            </div>
+
+            <!-- CHANNEL FORM -->
+            <div class="relay-channel-form hidden" id="relay-channel-form">
+              <h4 id="relay-channel-form-title">Add a channel</h4>
+              <div class="relay-grid">
+                <label for="relay-field-id">Name</label>
+                <input type="text" id="relay-field-id" autocomplete="off" placeholder="prop.horse-heads" />
+
+                <label for="relay-field-label">Label</label>
+                <input type="text" id="relay-field-label" autocomplete="off" placeholder="Horse Heads" />
+
+                <label for="relay-field-channel">Channel (1-16)</label>
+                <input type="number" id="relay-field-channel" min="1" max="16" />
+
+                <label for="relay-field-kind">Kind</label>
+                <select id="relay-field-kind">
+                  <option value="">Choose a kind</option>
+                  <!-- Options are added by control_section/relaySettings.js -->
+                </select>
+              </div>
+
+              <div class="relay-grid relay-grid-row hidden" id="relay-resting-row">
+                <label for="relay-field-resting">Resting relay state</label>
+                <select id="relay-field-resting">
+                  <option value="on">On - energised holds it shut</option>
+                  <option value="off">Off - de-energised holds it shut</option>
+                </select>
+              </div>
+
+              <div class="relay-settings-actions">
+                <label class="relay-check">
+                  <input type="checkbox" id="relay-field-enabled" checked />
+                  Enabled
+                </label>
+              </div>
+
+              <div class="relay-settings-actions">
+                <label class="relay-check is-signoff hidden" id="relay-sign-off-row">
+                  <input type="checkbox" id="relay-field-signed-off" />
+                  Signed off - the door register is complete and the power-cut
+                  drill has passed
+                </label>
+              </div>
+
+              <div class="relay-settings-actions">
+                <button class="relay-btn" id="relay-channel-save" type="button">Save channel</button>
+                <button class="relay-btn is-secondary" id="relay-channel-cancel" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
+    <!-- Before timer.js on purpose: timer.js asks it for the official game
+         duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->
+    <script src="control_section/gameSession.js"></script>
+    <!-- Stage 3: the shared Start-Game validation rules. Also require()d by
+         analytics/gameSessionService.js in the main process, so the dialog and
+         the record it produces can never disagree about what is valid. -->
+    <script src="control_section/gameDetails.js"></script>
+    <!-- Stage 4: clue-identity rules, shared with analytics/gameSessionService.js.
+         Must load BEFORE clues.js, which calls window.hintDetails at send time. -->
+    <script src="control_section/hintDetails.js"></script>
+    <!-- Stage 5: the three results, their player-screen messages and the
+         Finish dialog's validation. Also require()d by
+         analytics/gameSessionService.js, so the dialog and the permanent
+         record can never disagree about what a result means. Must load BEFORE
+         clues.js, which asks it for the message to send. -->
+    <script src="control_section/gameResults.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>
@@ -882,10 +1691,47 @@
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
+    <script src="control_section/relayFormat.js"></script>
+    <script src="control_section/relay.js"></script>
+    <script src="control_section/relaySettings.js"></script>
+    <script src="control_section/relayStrip.js"></script>
+    <script src="control_section/cameraCollapse.js"></script>
+    <!-- Stage 3: the Game Details dialog and the staff manager. Loaded AFTER
+         clues.js, which is what lets Start open it from there. -->
+    <script src="control_section/gameSetup.js"></script>
+    <!-- The Start button's disabled state while a game is running. AFTER
+         clues.js and gameSession.js: it listens for the
+         `screengod:session-changed` clues.js fires, and reads session state
+         through window.gameSession. Deliberately its own file - the state is
+         driven by `get-active-session`, not by a flag any of the others set,
+         so that a page reloaded mid-game and a second control client both get
+         it right. -->
+    <script src="control_section/startButton.js"></script>
+    <!-- Stage 5: the Finish Game dialog and the unfinished-game prompt. After
+         clues.js for the same reason gameSetup.js is - it calls the
+         applyGameFinish() defined there. -->
+    <!-- Stage 7: the stale-workbook strip, and the single definition of what
+         an export outcome MEANS. Loaded before gameFinish.js and
+         leaderboard.js, which both call window.workbookStatus - gameFinish.js
+         to report the export that rode back on a finalize, leaderboard.js to
+         drive the Export button and echo the same state inside the modal. -->
+    <script src="control_section/workbookStatus.js"></script>
+    <script src="control_section/gameFinish.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->
     <script src="control_section/history.js"></script>
     <script src="control_section/documents.js"></script>
+    <!-- Stage 6: the Leaderboard + Analytics modal.
+         analytics/analyticsService.js is deliberately NOT loaded here. It runs
+         in the MAIN process only (behind `get-analytics-report`), for two
+         reasons: the renderer would then hold a second implementation of the
+         eligibility gates that could drift from the one the workbook uses, and
+         server/localServer.js does not serve `analytics/` - only styles/,
+         clues_section/, control_section/ and automation/ - so a <script> tag
+         pointing at it would 404 in a browser control tab. This file formats
+         what the service already computed; the clock formatter it reuses is
+         window.gameResults.formatClock (control_section/gameResults.js). -->
+    <script src="control_section/leaderboard.js"></script>
   </body>
 </html>

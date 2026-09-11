@@ -186,6 +186,11 @@ function describe(host) {
 
 module.exports = {
   COOKIE_NAME,
+  // Exported for the relay channels (RELAY_PLAN.md R5), which must stamp every
+  // command as on-site or remote from the socket's real address. The `local=1`
+  // query parameter cannot be used for that: it is client-supplied, which is
+  // fine for choosing where venue audio plays and useless as a security signal.
+  isLoopback,
   configure,
   isEnabled,
   assertSafeToBind,

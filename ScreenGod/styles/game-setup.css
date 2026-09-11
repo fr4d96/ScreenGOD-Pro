@@ -1,0 +1,359 @@
+/* Stage 3 (LEADERBOARD_PLAN.md): the Start Game dialog and the staff manager.
+ *
+ * Same shape as styles/camera-settings.css on purpose - overlay + panel +
+ * head/body/foot, shown and hidden by toggling `.hidden`, buttons borrowed from
+ * `.camera-btn` (cameras.css) with the `is-primary` / `is-danger` / `is-small`
+ * modifiers. These are modals inside index.html rather than BrowserWindows for
+ * the same reason the camera settings screen is: a served browser tab cannot
+ * open a window, and this app deliberately runs the same console over both
+ * transports.
+ *
+ * As in camera-settings.css, every hideable element declares its own `.hidden`
+ * rule rather than trusting the shared `.hidden { display: none }` in
+ * popup.css / media-control.css: this file is linked after those, so a bare
+ * `display: flex` here would otherwise outrank them.
+ *
+ * The staff manager sits ABOVE the Start dialog (z-index 2100 vs 2000): it is
+ * opened from it, and the dialog stays behind so the GM can see they are still
+ * mid-Start.
+ */
+
+.game-setup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.game-setup-overlay.hidden {
+  display: none;
+}
+
+/* Opened from the Start dialog, so it has to sit on top of it. */
+#staff-manager.game-setup-overlay {
+  z-index: 2100;
+}
+
+.game-setup-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 92vw);
+  max-height: 88vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* --- head ---------------------------------------------------------------- */
+
+.game-setup-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+}
+
+.game-setup-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+}
+
+.game-setup-close {
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  color: #bbb;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 3px;
+}
+
+.game-setup-close:hover {
+  background: #444;
+  color: white;
+}
+
+/* --- body ---------------------------------------------------------------- */
+
+.game-setup-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.game-setup-body.hidden {
+  display: none;
+}
+
+/* Label column sized to the longest label ("Game Master"). One column list:
+   the fields are filled top to bottom in the order the GM is asked for them. */
+.game-setup-form {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.game-setup-form label {
+  font-size: 0.85rem;
+  color: #ddd;
+}
+
+.game-setup-form input[type="text"],
+.game-setup-form input[type="number"],
+.game-setup-form select {
+  width: 100%;
+  padding: 6px 8px;
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.9rem;
+}
+
+.game-setup-form input:focus,
+.game-setup-form select:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+.game-setup-form input.error,
+.game-setup-form select.error {
+  border-color: #e06c6c;
+}
+
+/* A note that belongs to the field above it, in the value column. */
+.game-setup-hint {
+  grid-column: 2;
+  margin: -2px 0 4px;
+  color: #999;
+  font-size: 0.75rem;
+}
+
+/* Full-width banners inside the form grid: the "a game is already running"
+   warning and the "no staff configured yet" guidance. */
+.game-setup-notice {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  background: #3a3320;
+  border: 1px solid #6b5a24;
+  color: #ffd479;
+}
+
+.game-setup-notice.hidden {
+  display: none;
+}
+
+.game-setup-notice.is-info {
+  background: #1f2c3a;
+  border-color: #2f5878;
+  color: #9ecbf0;
+}
+
+.game-setup-notice-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+}
+
+/* --- staff list ---------------------------------------------------------- */
+
+.game-setup-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.game-setup-table th {
+  text-align: left;
+  padding: 4px 8px 8px;
+  color: #aaa;
+  font-size: 0.75rem;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid #444;
+}
+
+.game-setup-table td {
+  padding: 8px;
+  border-bottom: 1px solid #383838;
+  vertical-align: middle;
+}
+
+.game-setup-table tbody tr:hover td {
+  background: #333;
+}
+
+.game-setup-table.hidden {
+  display: none;
+}
+
+.game-setup-staff-name {
+  font-weight: bold;
+}
+
+/* A deactivated member stays in the list (records reference them) but must not
+   read as an option. */
+.game-setup-staff-inactive .game-setup-staff-name {
+  font-weight: normal;
+  color: #888;
+}
+
+.game-setup-staff-state {
+  color: #7fc97f;
+  font-size: 0.8rem;
+}
+
+.game-setup-staff-state.is-inactive {
+  color: #999;
+}
+
+.game-setup-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.game-setup-empty {
+  margin: 0;
+  padding: 24px 8px;
+  color: #999;
+  text-align: center;
+}
+
+.game-setup-empty.hidden {
+  display: none;
+}
+
+/* The add-a-staff-member row under the list. */
+.game-setup-add-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #444;
+}
+
+.game-setup-add-row input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.9rem;
+}
+
+.game-setup-add-row input:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+.game-setup-add-row input.error {
+  border-color: #e06c6c;
+}
+
+/* --- foot ---------------------------------------------------------------- */
+
+.game-setup-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid #444;
+}
+
+/* Takes the leftover width so the buttons stay hard against the right edge and
+   a long validation message wraps inside its own box instead of growing the
+   panel. */
+.game-setup-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: #bbb;
+  max-height: 3.2em;
+  overflow-y: auto;
+}
+
+.game-setup-message.is-error {
+  color: #ff9f43;
+}
+
+.game-setup-message.is-success {
+  color: #4ce04c;
+}
+
+.game-setup-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.game-setup-actions.hidden {
+  display: none;
+}
+
+/* -------------------------------------------------------------------------
+ * MODELESS: the Game Details dialog while a game is running
+ * -------------------------------------------------------------------------
+ *
+ * The Start dialog stopped being a gate. Pressing Start begins the game and
+ * opens this beside it, to be filled in while the room runs - which only works
+ * if the console UNDERNEATH stays usable. A GM whose group asks for a hint
+ * thirty seconds in must be able to click the clue, and must be able to press
+ * Stop, without answering this form first. So for `#start-game-dialog` the
+ * overlay stops being an overlay:
+ *
+ *   - no scrim, because there is nothing to dim: the thing behind is the app,
+ *     still in use;
+ *   - `pointer-events: none` on the full-screen layer so every click passes
+ *     straight through to the console, with `auto` restored on the panel
+ *     itself so the form still works;
+ *   - anchored bottom-left rather than centred, over the camera wall instead
+ *     of over the clue list. The clue list is what a GM reaches for mid-game;
+ *     the cameras are not, and they are still visible around it.
+ *
+ * The staff manager (#staff-manager) is deliberately NOT modeless. It is a
+ * deliberate detour rather than a background task, and it is short.
+ */
+
+#start-game-dialog.game-setup-overlay {
+  background: transparent;
+  pointer-events: none;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 16px;
+}
+
+#start-game-dialog .game-setup-panel {
+  pointer-events: auto;
+  width: min(440px, 92vw);
+  max-height: min(88vh, 560px);
+  /* Stronger than the modal shadow plus a visible edge: with no scrim behind
+     it, the panel has to separate itself from a busy console on its own. */
+  border-color: #5a5a5a;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.75);
+}
