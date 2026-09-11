@@ -154,6 +154,27 @@ window.electronAPI.onFromMain("display-clue", (clueObject) => {
   }
 });
 
+// A PREVIEW MUST NEVER REPORT video-ended.
+//
+// The control panel starts the room's clock when it hears video-ended, so this
+// message is not a status update - it is a command to start the game. Any copy
+// of this page that says it has the same authority as the real display.
+//
+// That is exactly what went wrong: a preview iframe cannot always autoplay, so
+// its play() rejected, it reported video-ended, and the clock started the
+// instant Start was pressed - with the intro still running in the room. The
+// command centre made it certain rather than occasional by putting one preview
+// per room on screen at once.
+//
+// PLAN.md Phase 4 recorded this exact lesson after the audio bug ("a preview is
+// a mirror: it now never reports state... anything added to the display page
+// from here on must ask what the preview copy of this does"). video-ended was
+// never audited against it.
+function reportVideoEnded() {
+  if (IS_PREVIEW) return;
+  window.electronAPI.sendToMain("to-main-window", { channel: "video-ended", data: {} });
+}
+
 window.electronAPI.onFromMain("video-control", ({ action, value }) => {
   switch (action) {
     case "toggle-play":
@@ -161,11 +182,7 @@ window.electronAPI.onFromMain("video-control", ({ action, value }) => {
       if (secondVideo.paused) {
         secondVideo.play().catch((err) => {
           console.warn("Video play failed:", err);
-
-          window.electronAPI.sendToMain("to-main-window", {
-            channel: "video-ended",
-            data: {},
-          });
+          reportVideoEnded();
         });
       } else {
         secondVideo.pause();
@@ -230,14 +247,11 @@ window.addEventListener("DOMContentLoaded", async () => {
 secondVideo.addEventListener("ended", () => {
   videoDisplay.classList.add("hidden");
 
-  // Optional: reset video time if you want it to start from beginning next time
+  // Reset so the next game starts the intro from the beginning.
   secondVideo.currentTime = 0;
 
-  // Optional: notify main window that video ended goes back to play BTN mode !!!
-  window.electronAPI.sendToMain("to-main-window", {
-    channel: "video-ended",
-    data: {},
-  });
+  // Only the real display gets to say the intro is over - see above.
+  reportVideoEnded();
 });
 
 // This must run outside DOMContentLoaded to register immediately

@@ -131,6 +131,15 @@ class Room {
       shownClueIds: [],
     };
 
+    // Whether the room's intro video is on the guest screen right now. Kept so
+    // a display or preview connecting mid-video is shown it - see the
+    // to-second-window handler in server/localServer.js.
+    this.videoPlaying = false;
+
+    // Set while the end screen is being held after a game; see
+    // server/roomTimer.js.
+    this.endResetTimer = null;
+
     // What the Game Master has done this game. Server-owned for the same
     // reason the clock and the clue state are: three consoles can drive one
     // room, and a log that lives in one renderer is a log the other two

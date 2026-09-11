@@ -687,3 +687,22 @@ Yes, and it should have been that from the start - the grey slot and the guest d
 - [x] Hover state on the whole block, since the whole block is now the target.
 
 **Verified in a real browser:** clicking a camera tile, an empty grey slot, the guest display, and the room's name line each opened that room's console, and Back returned to the grid each time.
+
+### 2026-09-12 — the intro video, and the end screen
+
+Flo, after a real start: *"i just pressed start on 1 of the rooms, GH, it started playing the video, but the moment i went back to the command centre i could not see the video on the screen, and the timer started immediately. the timer should only start when the video is done... when the game has ended, stays on the escaped screen indefinitely, this should be reset to an empty room after 5 min like it was in the original project."*
+
+Three faults, two of them mine from this week.
+
+**1. A preview was starting the clock.**
+`video-ended` is not a status update - the control panel starts the room's clock when it hears it, so it is a command to start the game. Every copy of the display page could send it, and a preview iframe cannot always autoplay: its `play()` rejected, it reported `video-ended`, and the clock started the instant Start was pressed with the intro still running in the room. **The command centre turned this from occasional into certain** by putting one preview per room on screen. Fixed: only the real display reports it.
+
+This exact lesson is already in PLAN.md from the Phase 4 audio bug - *"a preview is a mirror: it now never reports state... anything added to the display page from here on must ask what the preview copy of this does"*. `video-ended` was never audited against it. **A rule written down after one bug is worth nothing until it is applied to the other cases of the same shape** - the remaining `sendToMain` calls in `secondWindow.js` are worth the same pass.
+
+**2. A preview opened mid-video showed nothing.**
+`video-control` is an event, and an event already sent reaches nobody who arrives afterwards - so a command centre opened after Start had blank guest screens. The room now records whether its intro is on screen, and a display or preview connecting mid-video is sent it, the same way the clock and clue board are already replayed. The position is not replayed (the server does not know it), so a late viewer sees the intro from the start: a mirror slightly behind, which beats a blank rectangle.
+
+**3. The end screen never cleared.**
+The reset existed - a two-minute `setTimeout` in the control panel's renderer - so it survived exactly as long as that page. Reload the console, close the tab or let the machine sleep, and the room held "ESCAPED!" until somebody noticed. It is room state, so it now lives with the clock in `server/roomTimer.js`, at the **five minutes** Flo asked for, cancelled when a new game starts or the clock is reset. `stopGame()` sends an explicit `game-ended` rather than the server inferring it from a pause.
+
+**Verified:** a preview connecting mid-video received `video-control`; one connecting after `video-ended` did not; `game-ended` logged the five-minute schedule. **Seven new tests** in `server/roomTimer.test.js` pin the interaction that a manual check cannot reasonably hold still - that a pending reset is cancelled by `start` and by `reset`, is NOT cancelled by `pause` (stopGame pauses on its way out, which must not undo the reset it just asked for), never stacks, and is cleared by `stopAll`. 30/30 pass.

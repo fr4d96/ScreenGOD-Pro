@@ -294,6 +294,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "history-record",
   "history-clear",
   "assign-room-media",
+  "game-ended",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -1217,8 +1218,31 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
-    "to-second-window": ({ channel, data }, ctx) => displayHub.toDisplay(channel, data, ctx.room),
-    "to-main-window": ({ channel, data }, ctx) => displayHub.toControl(channel, data, ctx.room),
+    // The game is over: hold the end screen, then put the room back to empty.
+    // An explicit signal rather than inferring it from a pause or a clue - the
+    // console knows it stopped a game and nothing else does.
+    "game-ended": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
+
+    "to-second-window": ({ channel, data }, ctx) => {
+      // Remember whether the intro video is on the guest screen, so a display
+      // or preview that connects mid-video is shown it instead of a blank
+      // rectangle. This is why the command centre showed nothing when it was
+      // opened after Start: video-control is an event, and an event that has
+      // already been sent reaches nobody who arrives afterwards.
+      if (channel === "video-control") {
+        const action = data && data.action;
+        if (action === "toggle-play") ctx.room.videoPlaying = !ctx.room.videoPlaying;
+        else if (action === "reset") ctx.room.videoPlaying = false;
+      }
+      displayHub.toDisplay(channel, data, ctx.room);
+    },
+
+    "to-main-window": ({ channel, data }, ctx) => {
+      // Only the real display reports this (see secondWindow.js), so it is a
+      // reliable "the intro has finished".
+      if (channel === "video-ended") ctx.room.videoPlaying = false;
+      displayHub.toControl(channel, data, ctx.room);
+    },
     // Clue state is owned by the room, not by a control page. Controls send
     // the whole selection; the server stores it, renders it to the displays
     // and mirrors it to every OTHER control so they stay in step.
@@ -1334,6 +1358,14 @@ function startLocalServer({
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
+
+      // And the intro, if it is running. The position is not replayed - the
+      // server does not know it - so a late viewer sees the video from the
+      // start. That is a mirror being slightly behind, which is worth far more
+      // than a blank screen while a room watches its intro.
+      if (room.videoPlaying) {
+        displayHub.sendEventToClient(ws, "video-control", { action: "toggle-play" });
+      }
     }
 
     ws.on("message", async (raw) => {

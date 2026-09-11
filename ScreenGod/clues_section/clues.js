@@ -17,7 +17,6 @@ let clickedClueID = null;
 // Prebiously clicked clue boxes ID
 let previouslyClickedIDs = [];
 // For keeping track of 5 min
-let endTimerTimeout;
 // For keeping track of one second tooltip
 let tooltipTimer;
 // For keeping track of start and finish time
@@ -704,9 +703,8 @@ function formatDate(d) {
 function startGame() {
   startTimerAfterVideo = true;
   startTime = new Date();
-  // ❌ Cancel 2-minute timeout if it was still running from stopGame
-  clearTimeout(endTimerTimeout);
-  endTimerTimeout = null;
+  // The server cancels its own pending end-screen reset when a game starts
+  // (see roomTimer.command), so there is nothing to clear here any more.
   // Reset all clues
   currentClueObject = null;
   clickedClueID = null;
@@ -755,11 +753,10 @@ function stopGame() {
     startTime = null;
   }
 
-  // Leave for 2 minutes and then reset timer...
-  clearTimeout(endTimerTimeout);
-  endTimerTimeout = setTimeout(() => {
-    resetTimer();
-    currentClueObject = null;
-    sendCurrentClue();
-  }, 2 * 60 * 1000); // 2 min
+  // Hold the end screen, then clear it - but let the SERVER hold the clock on
+  // that, not this page. As a setTimeout here it survived only as long as this
+  // renderer: reload the console or close the tab and the room sat on
+  // "ESCAPED!" until somebody noticed. See scheduleEndReset in
+  // server/roomTimer.js.
+  window.electronAPI.sendToMain("game-ended", {});
 }
