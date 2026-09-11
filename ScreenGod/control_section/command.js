@@ -147,7 +147,10 @@
   // goes away - a page that swaps views without doing this leaks a WebRTC
   // reader per swap, which is the failure the introspection hooks in
   // cameraStream.js exist to catch.
-  function makeCameraTile(roomId, camera, streamInfo, onOpen) {
+  //
+  // No click handler of its own: the whole room block opens the room, so a tile
+  // that also handled clicks would call openRoom twice for one click.
+  function makeCameraTile(roomId, camera, streamInfo) {
     const root = el("div", "cc-cam");
     const video = document.createElement("video");
     video.autoplay = true;
@@ -158,11 +161,6 @@
     root.append(el("span", "cc-cam-label", camera.name || camera.id));
     const stateEl = el("span", "cc-cam-state connecting", STATE_LABELS.connecting);
     root.append(stateEl);
-
-    if (typeof onOpen === "function") {
-      root.addEventListener("click", () => onOpen(roomId));
-      root.title = "Open this room's console";
-    }
 
     const frozen = attachFrozenFrame(root, video);
 
@@ -207,7 +205,7 @@
 
   // Builds a room's tiles, padded to CAMERA_SLOTS. `slots` is how many to draw;
   // the strip in focus mode uses the same builder with a smaller number.
-  async function buildCameraTiles(roomId, container, onOpen, slots) {
+  async function buildCameraTiles(roomId, container, slots) {
     const tiles = [];
     let cameras = [];
     try {
@@ -224,7 +222,7 @@
     );
 
     wanted.forEach((camera, index) => {
-      const tile = makeCameraTile(roomId, camera, infos[index], onOpen);
+      const tile = makeCameraTile(roomId, camera, infos[index]);
       tiles.push(tile);
       container.append(tile.root);
     });
@@ -241,6 +239,11 @@
 
   function buildDisplay(roomId) {
     const wrap = el("div", "cc-display");
+    // A click inside an iframe does not reach this document, so the display
+    // would be the one dead patch on an otherwise clickable block. A
+    // transparent catcher over it puts the click back where the operator
+    // expects it. Safe to swallow: the preview is a mirror, not a control.
+    wrap.append(el("div", "cc-display-catch"));
     const iframe = document.createElement("iframe");
     iframe.title = "Guest display";
     iframe.scrolling = "no";
@@ -397,9 +400,14 @@
       root.append(cams);
 
       root.append(buildDisplay(room.id));
+
+      // The whole block, not just a camera - the grey slots and the display are
+      // part of "that room" as far as anyone looking at it is concerned.
+      root.title = `Open ${room.name}`;
+      root.addEventListener("click", () => openRoom(room.id));
       grid.append(root);
 
-      const streams = await buildCameraTiles(room.id, cams, openRoom, CAMERA_SLOTS);
+      const streams = await buildCameraTiles(room.id, cams, CAMERA_SLOTS);
       state.panels.set(room.id, { root, timer, stateEl, streams });
     }
     paintRooms();
@@ -490,11 +498,14 @@
 
       const cams = el("div", "cc-strip-cams");
       block.append(cams);
+
+      block.title = `Switch to ${other.name}`;
+      block.addEventListener("click", () => openRoom(other.id));
       strip.append(block);
 
       // Clicking a room in the strip switches focus to it, which is the
       // fastest path when two rooms need attention in turn.
-      const streams = await buildCameraTiles(other.id, cams, openRoom, CAMERA_SLOTS);
+      const streams = await buildCameraTiles(other.id, cams, CAMERA_SLOTS);
       state.stripPanels.set(other.id, { timer, streams });
     }
     paintRooms();

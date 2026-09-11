@@ -674,3 +674,16 @@ Flo: *"how can i select which rooms i want in the command centre? as this will a
 - **Two more "no definite height/width" bugs, the same family as yesterday's three.** Sizing the display from its HEIGHT (so one room on a wide screen stopped giving itself an 890px-tall display and squeezing the cameras) made the WIDTH derived - and on a 280px screen a 163px height asks for 289px of width inside a 245px panel, which overflowed. `max-width: 100%` hands the constraint back so the aspect ratio drives height from width when the cap binds. **With `aspect-ratio`, constraining one axis is never enough on its own.**
 - The header now wraps; its items are fixed-width and a narrow screen has nowhere else to put them.
 - Still unverified: that a camera picture actually appears. Every camera has been unreachable from this machine for two days.
+
+### 2026-09-12 — the whole room block opens the room
+
+Flo: *"it only goes to the room if i click on a camera feed, can it be when i click anywhere on that block?"*
+
+Yes, and it should have been that from the start - the grey slot and the guest display are part of "that room" to anyone looking at it, and only the camera tiles being live made the target arbitrary.
+
+**Done:**
+- [x] **The click handler moved from each camera tile to the room block**, and to each block in the focus-mode strip. Moved rather than added: a tile that also handled clicks would have called `openRoom` twice for one click, since the tile's event bubbles to the block.
+- [x] **A transparent catcher over the guest display.** A click inside an iframe never reaches this document, so the display would have been the one dead patch on an otherwise clickable block. Safe to swallow the click: the preview is a mirror, not a control.
+- [x] Hover state on the whole block, since the whole block is now the target.
+
+**Verified in a real browser:** clicking a camera tile, an empty grey slot, the guest display, and the room's name line each opened that room's console, and Back returned to the grid each time.

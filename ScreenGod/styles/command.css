@@ -143,6 +143,7 @@ body {
 }
 
 .cc-room {
+  cursor: pointer;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 8px;
@@ -155,6 +156,19 @@ body {
 }
 .cc-room.is-running {
   border-color: #2f6b48;
+}
+
+/* The whole block is the target, so it should look like one. */
+.cc-room:hover {
+  border-color: #6aa9e0;
+}
+.cc-strip-room {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 4px;
+}
+.cc-strip-room:hover {
+  background: #232019;
 }
 
 .cc-room-head {
@@ -204,7 +218,6 @@ body {
   border-radius: 4px;
   overflow: hidden;
   min-height: 0;
-  cursor: pointer;
 }
 .cc-cam video,
 .cc-cam canvas {
@@ -251,7 +264,14 @@ body {
 .cc-cam.is-empty {
   background: #232019;
   border-style: dashed;
-  cursor: default;
+}
+
+/* Sits over the guest display's iframe so a click there reaches this page.
+   See buildDisplay() in control_section/command.js. */
+.cc-display-catch {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
 }
 
 /* The frozen-frame canvas and badge from control_section/cameraStream.js. */
