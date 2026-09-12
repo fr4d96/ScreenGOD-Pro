@@ -180,6 +180,42 @@
   cursor: default;
 }
 
+/* Substream <-> main stream, per tile.
+
+   It reads as a STATUS first and a button second: at a glance across a wall of
+   tiles the operator needs to know which pictures are costing main-stream
+   bandwidth, and only then that the label is clickable. So HD is lit and SD is
+   quiet, rather than both being equally loud. */
+.camera-quality-btn {
+  flex: 0 0 auto;
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 3px;
+  color: #bbb;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.camera-quality-btn:hover:not(:disabled) {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.7);
+}
+
+.camera-quality-btn.is-main {
+  color: #7fd1ff;
+  border-color: #7fd1ff;
+}
+
+.camera-quality-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 /* Digital zoom badge - only visible while a tile is actually zoomed. */
 .camera-zoom {
   flex: 0 0 auto;

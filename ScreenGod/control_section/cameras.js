@@ -137,6 +137,49 @@
   }
 
   // -------------------------------------------------------------------------
+  // Stream quality (substream vs main stream)
+  // -------------------------------------------------------------------------
+  //
+  // Every Foscam publishes the same picture twice: a small `videoSub` and a
+  // full-resolution `videoMain`. The wall runs on the substream because a
+  // screenful of simultaneous main streams is exactly the CPU and network load
+  // the camera architecture exists to avoid (CAMERA_PLAN.md) - but "small"
+  // costs real detail, and the digital zoom above magnifies whatever it is
+  // given. So the choice is the operator's, per camera, one tile at a time.
+  //
+  // This is a per-DEVICE preference, not a per-venue one: a room PC on a thin
+  // link and the GM console on the switch want different answers, and the
+  // camera record has no business holding either. Same reasoning, and the same
+  // guarded localStorage handling, as the command centre's room selection
+  // (control_section/command.js).
+  //
+  // Leaving a camera on SD costs nothing: MediaMTX pulls `cam-<room>-<id>-main`
+  // with sourceOnDemand: true, so the main stream is only pulled off the camera
+  // while a tile is actually watching it.
+  const QUALITY_KEY = "screengod.cameras.quality";
+  const QUALITY_SUB = "sub";
+  const QUALITY_MAIN = "main";
+
+  function loadQuality() {
+    try {
+      const raw = window.localStorage.getItem(QUALITY_KEY);
+      if (!raw) return {};
+      const stored = JSON.parse(raw);
+      return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveQuality(quality) {
+    try {
+      window.localStorage.setItem(QUALITY_KEY, JSON.stringify(quality));
+    } catch {
+      /* a console that cannot remember still switches for this session */
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // View controller
   // -------------------------------------------------------------------------
 
@@ -148,6 +191,7 @@
     audibleId: null,
     statusTimer: null,
     signature: "",
+    quality: loadQuality(), // camera id -> "sub" | "main"
     rebuildToken: 0,
     els: null,
     ptz: {
@@ -178,6 +222,86 @@ controlsOpen: false,
 
 
   // --- grid ---------------------------------------------------------------
+
+  // What this camera should be showing. A camera with no main stream
+  // configured has no choice to make, so it always answers "sub" - the same
+  // fallback openExpanded() uses.
+  function qualityFor(id, streamInfo) {
+    if (!streamInfo || !streamInfo.mainWhepUrl) return QUALITY_SUB;
+    return view.quality[id] === QUALITY_MAIN ? QUALITY_MAIN : QUALITY_SUB;
+  }
+
+  function whepUrlFor(streamInfo, quality) {
+    if (!streamInfo) return null;
+    return quality === QUALITY_MAIN ? streamInfo.mainWhepUrl : streamInfo.subWhepUrl;
+  }
+
+  // The button shows what the tile is showing NOW; its tooltip says what a
+  // click would do. A camera with no main stream configured has nothing to
+  // switch to, so it arrives visibly disabled with the reason on it rather
+  // than as a button that silently does nothing - the same rule the Phase C11
+  // camera controls follow.
+  function renderTileQuality(tile) {
+    const btn = tile.qualityBtn;
+    if (!btn) return;
+
+    const hasMain = !!(tile.streamInfo && tile.streamInfo.mainWhepUrl);
+    const main = tile.quality === QUALITY_MAIN;
+
+    btn.textContent = main ? "HD" : "SD";
+    btn.classList.toggle("is-main", main);
+    btn.disabled = !hasMain || !tile.camera.enabled;
+    btn.title = !tile.camera.enabled
+      ? "This camera is disabled"
+      : !hasMain
+        ? "No main stream is configured for this camera"
+        : main
+          ? "Showing the main stream - click for the substream"
+          : "Showing the substream - click for the full-resolution main stream";
+  }
+
+  // Switching quality means a different MediaMTX path, so it means a different
+  // reader. CameraStream.close() is terminal by design - it fences every
+  // in-flight callback behind its generation counter - so the tile gets a NEW
+  // stream rather than having its URL swapped underneath it. That is what keeps
+  // the one-reader-per-CameraStream rule this file exists to enforce.
+  function setTileQuality(tile, quality) {
+    const streamInfo = tile.streamInfo;
+    const next =
+      quality === QUALITY_MAIN && streamInfo && streamInfo.mainWhepUrl
+        ? QUALITY_MAIN
+        : QUALITY_SUB;
+    if (next === tile.quality) return;
+
+    tile.quality = next;
+    view.quality[tile.id] = next;
+    saveQuality(view.quality);
+
+    // Nothing is streaming, so there is nothing to restart - just repaint the
+    // button so the stored choice is still visible.
+    if (!tile.camera.enabled || !streamInfo || !streamInfo.subWhepUrl) {
+      renderTileQuality(tile);
+      return;
+    }
+
+    // The held frame belongs to the OLD stream. Keeping it would sit a dimmed
+    // "reconnecting - frozen 3s ago" badge over a switch the operator just
+    // asked for, which reads as a fault rather than as the thing they did.
+    if (tile.frozen) tile.frozen.clear();
+
+    tile.stream.close();
+    tile.stream = new CameraStream({
+      url: resolveWhepUrl(whepUrlFor(streamInfo, next), streamInfo),
+      auth: streamInfo.streamAuth,
+      video: tile.video,
+      label: `${tile.id}:${next}`,
+      onState: () => renderTileState(tile),
+    });
+    // A tile that was the audible one stays audible across the switch.
+    tile.stream.setMuted(view.audibleId !== tile.id);
+    tile.stream.start();
+    renderTileState(tile);
+  }
 
   function renderTileZoom(tile, level) {
     if (!tile.zoomEl) return;
@@ -228,6 +352,14 @@ controlsOpen: false,
     audioBtn.disabled = true;
     bar.appendChild(audioBtn);
 
+    // Substream <-> main stream, per tile. It sits beside the audio button
+    // because it is the same kind of control: a property of this one picture,
+    // not something that replaces the whole wall the way expanding does.
+    const qualityBtn = document.createElement("button");
+    qualityBtn.className = "camera-quality-btn";
+    qualityBtn.type = "button";
+    bar.appendChild(qualityBtn);
+
     const stateEl = document.createElement("span");
     stateEl.className = "camera-state state-connecting";
     stateEl.textContent = labelFor("connecting");
@@ -257,8 +389,13 @@ controlsOpen: false,
       video,
       stateEl,
       audioBtn,
+      qualityBtn,
       fullscreenBtn,
       zoomEl,
+      // Held on the tile so the quality button can answer "is there even a
+      // main stream for this camera?" without going back to the API.
+      streamInfo,
+      quality: QUALITY_SUB,
       zoom: null,
       dragReorder: null,
       stream: null,
@@ -267,17 +404,28 @@ controlsOpen: false,
 
     const enabled = camera.enabled && streamInfo && streamInfo.subWhepUrl;
 
+    // The operator's stored choice for this camera, re-applied on every grid
+    // rebuild so a configuration change does not quietly drop a tile back to
+    // the substream.
+    tile.quality = qualityFor(camera.id, streamInfo);
+
     tile.stream = new CameraStream({
-      url: enabled ? resolveWhepUrl(streamInfo.subWhepUrl, streamInfo) : null,
+      url: enabled ? resolveWhepUrl(whepUrlFor(streamInfo, tile.quality), streamInfo) : null,
       auth: enabled && streamInfo ? streamInfo.streamAuth : null,
       video,
-      label: camera.id,
+      label: `${camera.id}:${tile.quality}`,
       onState: () => renderTileState(tile),
     });
 
     audioBtn.addEventListener("click", (event) => {
       event.stopPropagation();
       setAudible(view.audibleId === camera.id ? null : camera.id);
+    });
+
+    qualityBtn.addEventListener("click", (event) => {
+      // Without this the click also lands on the tile and re-selects it.
+      event.stopPropagation();
+      setTileQuality(tile, tile.quality === QUALITY_MAIN ? QUALITY_SUB : QUALITY_MAIN);
     });
 
     tile.zoom = attachZoom(root, video, (level) => renderTileZoom(tile, level));
@@ -331,6 +479,8 @@ controlsOpen: false,
     tile.audioBtn.disabled = !tile.stream.hasAudio || tile.stream.state !== "live";
     tile.audioBtn.textContent = audible ? "🔊" : "🔇";
     tile.audioBtn.title = audible ? "Mute" : "Unmute";
+
+    renderTileQuality(tile);
 
   }
 
