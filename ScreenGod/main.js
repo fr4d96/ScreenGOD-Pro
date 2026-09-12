@@ -23,6 +23,7 @@ const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
+const updater = require("./server/updater.js");
 
 // Diagnostics for the recurring unattended self-close. Started before
 // app.whenReady() so process-level events are covered from the very start.
@@ -339,6 +340,16 @@ app.whenReady().then(async () => {
     getRelayService: () => relayService,
   });
 
+  // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at
+  // any time - it reads the GitHub API and writes nothing. Applying one is not
+  // built yet, and when it is it will not live here: the swap belongs to the
+  // launcher, which runs when this process does not.
+  //
+  // app.getVersion() rather than package.json: in a packaged build it is the
+  // version that was actually shipped.
+  updater.configure({ currentVersion: app.getVersion() });
+  updater.start();
+
   // Get the primary display (screen)
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenWidth, height: screenHeight } =
@@ -516,6 +527,7 @@ async function shutdownServices() {
   if (haClient) {
     await runShutdownStep("Disconnecting from Home Assistant", 5000, () => haClient.disconnect());
   }
+  updater.stop();
   if (localServer) {
     await runShutdownStep("Stopping local server", 5000, () => localServer.stop());
   }

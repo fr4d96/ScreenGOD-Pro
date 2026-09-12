@@ -17,6 +17,7 @@ const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 const pendingChanges = require("./pendingChanges.js");
+const updater = require("./updater.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -254,6 +255,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "get-pending",
   "approve-pending",
   "reject-pending",
+  // Reporting only, and still admin-only: it names the release repo and the
+  // exact build this venue runs, and it is read beside the button that will
+  // one day restart the place.
+  "update-status",
+  "update-check",
 ]);
 
 // Actions an operator may START but not COMPLETE. Without the admin password
@@ -697,6 +703,10 @@ async function applyPendingChange(room, entry, { cameraService }) {
   }
 }
 
+function roomsForUpdater() {
+  return roomRegistry.listRooms().map((room) => room.toJSON());
+}
+
 // Tell every console in the room how many changes are waiting, so the badge
 // updates without anyone polling.
 function broadcastPendingCount(room) {
@@ -976,6 +986,21 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       activeRoomId: roomRegistry.getActiveRoom().id,
       rooms: roomRegistry.listRooms().map((room) => room.toJSON()),
     }),
+
+    // ---- software update (PLAN.md Phase 8a) ------------------------------
+    //
+    // Read-only in this build: updater.js has no download and no way to
+    // restart anything. The rooms are passed IN rather than read inside the
+    // updater, so "is this room busy" is answered from the same toJSON() the
+    // admin page and the command centre already read - one definition, not a
+    // second one that can drift from what an operator is looking at.
+    "update-status": async () => updater.getStatus(roomsForUpdater()),
+
+    // An admin asking now rather than waiting out UPDATE_POLL_MINUTES.
+    "update-check": async () => {
+      await updater.checkNow();
+      return updater.getStatus(roomsForUpdater());
+    },
 
     "create-room": async (room, name) => {
       try {

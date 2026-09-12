@@ -318,6 +318,77 @@
         color: #9a8f78;
       }
 
+      /* --- Software update (PLAN.md Phase 8a) ------------------------------
+         Reporting only for now. The card is deliberately blunt about what it
+         cannot do: a version number with no way to act on it, and no
+         explanation, reads as a broken button. */
+      .update-card {
+        background: #1a1815;
+        border: 1px solid #3a342a;
+        border-radius: 4px;
+        padding: 10px 12px;
+      }
+      .update-line {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .update-version {
+        font-size: 18px;
+      }
+      .update-tag {
+        border-radius: 3px;
+        padding: 1px 7px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .update-tag.available {
+        background: #3a3212;
+        border: 1px solid #7a6a24;
+        color: #e8d48a;
+      }
+      .update-tag.current {
+        background: #16241a;
+        border: 1px solid #2f5c3a;
+        color: #8fd0a0;
+      }
+      .update-note {
+        color: #9a8f78;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      .update-error {
+        color: #e0a0a0;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      .update-notes {
+        white-space: pre-wrap;
+        background: #16140f;
+        border: 1px solid #3a342a;
+        border-radius: 4px;
+        padding: 8px 10px;
+        margin-top: 8px;
+        max-height: 160px;
+        overflow: auto;
+        font-size: 13px;
+      }
+      .update-gate {
+        margin-top: 10px;
+        border-top: 1px solid #3a342a;
+        padding-top: 8px;
+      }
+      .update-gate.clear {
+        color: #8fd0a0;
+      }
+      .update-blocker {
+        color: #d9bb7a;
+      }
+      .update-blocker .room {
+        color: #e8e2d4;
+      }
+
       .cc-entry {
         margin-left: auto;
         color: #6aa9e0;
@@ -472,6 +543,15 @@
         <div class="admin-info" id="admin-info"></div>
         <h2 class="admin-h2">Changes awaiting approval</h2>
         <div id="pending-list"></div>
+
+        <!-- PLAN.md Phase 8a. Reports what release is out there and whether
+             the venue could take it right now. It cannot download or apply
+             anything - that is deliberate and the card says so. -->
+        <h2 class="admin-h2">
+          Software update
+          <button id="update-check">Check now</button>
+        </h2>
+        <div id="update-card" class="update-card"></div>
       </div>
     </div>
 
@@ -1184,6 +1264,111 @@
         const minutes = Math.round(status.expiresInMs / 60000);
         stateEl.textContent = `Unlocked - locks itself after ${minutes} minute${minutes === 1 ? "" : "s"} idle, or on reload.`;
         await renderPending();
+        await renderUpdate();
+      }
+
+      // --- software update (PLAN.md Phase 8a) -----------------------------
+
+      function ago(timestamp) {
+        if (!timestamp) return "never";
+        const seconds = Math.round((Date.now() - timestamp) / 1000);
+        if (seconds < 60) return "just now";
+        if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+        return `${Math.round(seconds / 3600)} h ago`;
+      }
+
+      function renderUpdateGate(target, safety) {
+        const gate = el("div", "update-gate");
+
+        if (safety.safe) {
+          gate.className = "update-gate clear";
+          gate.append(el("div", null, "All rooms are clear - the venue could be restarted now."));
+          target.append(gate);
+          return;
+        }
+
+        // Naming the room and the reason, rather than a count. "2 rooms busy"
+        // tells an admin to come back later; "Gold Heist - a game is paused"
+        // tells them what to wait for.
+        gate.append(
+          el(
+            "div",
+            null,
+            `Not safe to restart - ${safety.blockers.length} room${
+              safety.blockers.length === 1 ? " is" : "s are"
+            } in play:`
+          )
+        );
+        for (const blocker of safety.blockers) {
+          const line = el("div", "update-blocker");
+          line.append(el("span", "room", blocker.roomName || blocker.roomId), document.createTextNode(` - ${blocker.reason}`));
+          gate.append(line);
+        }
+        target.append(gate);
+      }
+
+      async function renderUpdate() {
+        const card = document.getElementById("update-card");
+        if (!card) return;
+
+        const status = await invoke("update-status");
+        card.textContent = "";
+
+        if (!status.configured) {
+          // The same distinction the admin lock makes: "not configured" is a
+          // different answer from "nothing waiting", and only one of them
+          // means somebody should go and set something up.
+          card.append(
+            el("div", null, `Running version ${status.currentVersion}.`),
+            el(
+              "div",
+              "update-note",
+              "Update checking is off. Set UPDATE_REPO (and UPDATE_TOKEN while the repo is private) in .env and restart."
+            )
+          );
+          renderUpdateGate(card, status.safety);
+          return;
+        }
+
+        const line = el("div", "update-line");
+        line.append(el("span", "update-version", `Running ${status.currentVersion}`));
+
+        if (status.updateAvailable) {
+          line.append(el("span", "update-tag available", `${status.latest.version} available`));
+        } else if (status.latest) {
+          line.append(el("span", "update-tag current", "Up to date"));
+        }
+        card.append(line);
+
+        const checked = `Checked ${ago(status.lastCheckedAt)}, every ${status.pollMinutes} min, from ${status.repo}.`;
+        card.append(el("div", "update-note", checked));
+
+        if (status.lastError) {
+          // Shown BESIDE the last known answer, never instead of it - a venue
+          // that has lost its uplink still knows what it last saw.
+          card.append(el("div", "update-error", `Last check failed: ${status.lastError}`));
+        }
+
+        if (status.updateAvailable) {
+          const released = status.latest.releasedAt
+            ? new Date(status.latest.releasedAt).toLocaleString()
+            : "unknown date";
+          card.append(
+            el(
+              "div",
+              "update-note",
+              `${status.latest.assetName} - ${humanSize(status.latest.assetSize)}, released ${released}.` +
+                (status.latest.hasChecksums ? "" : " No SHA256SUMS published for this release.")
+            )
+          );
+          if (status.latest.notes) card.append(el("div", "update-notes", status.latest.notes));
+        }
+
+        renderUpdateGate(card, status.safety);
+
+        if (!status.canApply) {
+          card.append(el("div", "update-note", status.applyUnavailableReason));
+        }
       }
 
       // Percent-encode each path segment, matching server/mediaUrl.js. A clue
@@ -1406,6 +1591,21 @@
         await rawInvoke("admin-lock");
         setStatus("Admin locked.", "ok");
         await refreshAdmin();
+      });
+
+      // Asks the server to hit the GitHub API now instead of waiting out the
+      // poll. Still only reads.
+      document.getElementById("update-check").onclick = guard(async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        button.textContent = "Checking...";
+        try {
+          await invoke("update-check");
+          await renderUpdate();
+        } finally {
+          button.disabled = false;
+          button.textContent = "Check now";
+        }
       });
 
       document.getElementById("refresh").onclick = guard(() => render());
