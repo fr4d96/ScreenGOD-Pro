@@ -1025,3 +1025,18 @@ The first Phase 8 slice, deliberately toothless: it can tell you a newer build e
 - **`npm test` runs before the build** for one reason: it is the last cheap moment to notice. A venue finding out is the expensive one.
 - **Unverified, and it cannot be verified from here:** no CI run has happened, because that needs a push to `release` on the real repo. Two things are worth watching on the first run - whether electron-builder rebuilds `sharp` for the Electron ABI on a clean Windows runner the way it does on Flo's machine, and whether the 55 MB `vendor/mediamtx/win-x64/mediamtx.exe` checkout behaves. **The first CI-built exe should be smoke-tested on the venue PC before anything is pointed at it**; a build that packages is not yet a build that runs.
 - Builds are **unsigned**. SmartScreen will warn on first run, and a staged download can be trusted only as far as the published SHA-256.
+
+### 2026-09-12 (later still) — the first CI run failed, on a real bug in a fixture
+
+The release workflow's first run failed at **Run the tests**: 468 passed, 2 failed, and the build step never ran.
+
+Both failures were `test/startStopFlow.test.js` asserting the auto team name `03/09/2026 22:00 - Gold Heist` while a UTC runner produced `10:00`. The fixture's clock was a **UTC** instant (`Date.parse("2026-09-03T10:00:00.000Z")`) but `autoTeamName()` renders from **local-time** getters - correctly, because it stamps the operator's clock. So the expected string was only ever true in New Zealand. `test/gameSetup.test.js:96` already had this right, writing its fixtures without the `Z`.
+
+**Done:**
+- [x] The fixture is a local instant (`"2026-09-03T14:00:00"`, no `Z`), mid-afternoon so that advancing the clock inside a test cannot roll the date over in one timezone and not another. **470 tests pass under local, `UTC`, `America/Los_Angeles` and `Pacific/Auckland`.**
+
+**Notes:**
+- **The production code was never wrong** - a venue's game record should be stamped in the venue's time. Only the test's expectation was timezone-bound, which is why it survived every local run.
+- **Deliberately not "fixed" by setting `TZ=Pacific/Auckland` in CI.** That would have made the suite pass by making the runner lie about where it is, and hidden this whole class of bug from every future run. A test that only holds in one timezone should say so or stop depending on it.
+- **Other suites carry the same latent shape** - `gameSessionService`, `gameFinish`, `gameSetup` and `hintEvents` all base their clocks on UTC instants. They pass today because none of them asserts a locally-rendered string. Left alone: rewriting passing tests on suspicion is how a fixture gets broken for real.
+- **The build step is still unproven.** The run failed before it. `npm ci` and the Node setup worked on `windows-latest`; whether electron-builder rebuilds `sharp` for the Electron ABI there, and how the 55 MB vendored MediaMTX behaves, is what the next run answers.
