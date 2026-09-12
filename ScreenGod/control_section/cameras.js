@@ -43,6 +43,10 @@
     attachFrozenFrame,
     STATE_LABELS,
     activeStreams,
+    QUALITY_SUB,
+    QUALITY_MAIN,
+    whepUrlFor,
+    createQualityStore,
   } = window.ScreenGodCameraKit;
 
   // How often the Cameras view re-asks the main process for camera status.
@@ -136,48 +140,11 @@
     return state;
   }
 
-  // -------------------------------------------------------------------------
-  // Stream quality (substream vs main stream)
-  // -------------------------------------------------------------------------
-  //
-  // Every Foscam publishes the same picture twice: a small `videoSub` and a
-  // full-resolution `videoMain`. The wall runs on the substream because a
-  // screenful of simultaneous main streams is exactly the CPU and network load
-  // the camera architecture exists to avoid (CAMERA_PLAN.md) - but "small"
-  // costs real detail, and the digital zoom above magnifies whatever it is
-  // given. So the choice is the operator's, per camera, one tile at a time.
-  //
-  // This is a per-DEVICE preference, not a per-venue one: a room PC on a thin
-  // link and the GM console on the switch want different answers, and the
-  // camera record has no business holding either. Same reasoning, and the same
-  // guarded localStorage handling, as the command centre's room selection
-  // (control_section/command.js).
-  //
-  // Leaving a camera on SD costs nothing: MediaMTX pulls `cam-<room>-<id>-main`
-  // with sourceOnDemand: true, so the main stream is only pulled off the camera
-  // while a tile is actually watching it.
-  const QUALITY_KEY = "screengod.cameras.quality";
-  const QUALITY_SUB = "sub";
-  const QUALITY_MAIN = "main";
-
-  function loadQuality() {
-    try {
-      const raw = window.localStorage.getItem(QUALITY_KEY);
-      if (!raw) return {};
-      const stored = JSON.parse(raw);
-      return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-    } catch {
-      return {};
-    }
-  }
-
-  function saveQuality(quality) {
-    try {
-      window.localStorage.setItem(QUALITY_KEY, JSON.stringify(quality));
-    } catch {
-      /* a console that cannot remember still switches for this session */
-    }
-  }
+  // Which cameras the operator has lifted to the main stream, keyed by camera
+  // id - this page is one room, so an id is already unique. The store itself,
+  // and the reasoning about why the choice is per device, live with the reader
+  // in control_section/cameraStream.js; the command centre keeps its own.
+  const quality = createQualityStore("screengod.cameras.quality");
 
   // -------------------------------------------------------------------------
   // View controller
@@ -191,7 +158,6 @@
     audibleId: null,
     statusTimer: null,
     signature: "",
-    quality: loadQuality(), // camera id -> "sub" | "main"
     rebuildToken: 0,
     els: null,
     ptz: {
@@ -222,19 +188,6 @@ controlsOpen: false,
 
 
   // --- grid ---------------------------------------------------------------
-
-  // What this camera should be showing. A camera with no main stream
-  // configured has no choice to make, so it always answers "sub" - the same
-  // fallback openExpanded() uses.
-  function qualityFor(id, streamInfo) {
-    if (!streamInfo || !streamInfo.mainWhepUrl) return QUALITY_SUB;
-    return view.quality[id] === QUALITY_MAIN ? QUALITY_MAIN : QUALITY_SUB;
-  }
-
-  function whepUrlFor(streamInfo, quality) {
-    if (!streamInfo) return null;
-    return quality === QUALITY_MAIN ? streamInfo.mainWhepUrl : streamInfo.subWhepUrl;
-  }
 
   // The button shows what the tile is showing NOW; its tooltip says what a
   // click would do. A camera with no main stream configured has nothing to
@@ -274,8 +227,7 @@ controlsOpen: false,
     if (next === tile.quality) return;
 
     tile.quality = next;
-    view.quality[tile.id] = next;
-    saveQuality(view.quality);
+    quality.set(tile.id, next);
 
     // Nothing is streaming, so there is nothing to restart - just repaint the
     // button so the stored choice is still visible.
@@ -407,7 +359,7 @@ controlsOpen: false,
     // The operator's stored choice for this camera, re-applied on every grid
     // rebuild so a configuration change does not quietly drop a tile back to
     // the substream.
-    tile.quality = qualityFor(camera.id, streamInfo);
+    tile.quality = quality.get(camera.id, streamInfo);
 
     tile.stream = new CameraStream({
       url: enabled ? resolveWhepUrl(whepUrlFor(streamInfo, tile.quality), streamInfo) : null,
