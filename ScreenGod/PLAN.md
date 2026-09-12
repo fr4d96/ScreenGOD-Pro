@@ -1074,3 +1074,19 @@ Flo, holding the first CI-built exe: *"where is the .env file that is supposed t
 **Notes:**
 - **Treat the exe built before this as carrying secrets.** Anyone holding a copy of it holds the venue's `ACCESS_TOKEN`, `ADMIN_PASSWORD` and camera stream password. Rotating them is the safe move, and it is cheap: both are `.env` lines and a restart.
 - The same reasoning that put the data folder beside the exe puts `.env` there. Both are per-installation config, and neither belongs anywhere an update can replace.
+
+### 2026-09-12 — the app opens on the room list
+
+Flo: *"can you make it that when the electron app opens it doesnt load into the active room but the rooms page?"*
+
+**Done:**
+- [x] **The control window opens on `/rooms.html`.** A machine that is not a fixed room console - the office PC, a laptop, whatever someone happens to open the app on - has no business assuming it should drive whatever room was last made active. The first action is now a choice rather than a room quietly acquiring another controller.
+- [x] **The display window is unaffected.** It is the guest-facing screen; a room's TV showing a room chooser would be worse than useless, so it still opens on the active room.
+- [x] **`ACTIVE_ROOM` in `.env` still boots straight into its room.** That setting already means "this install always comes up on this room" - it is what the three venue consoles will use - and asking those to pick a room every boot would be the wrong end of the same argument.
+- [x] **The window title says "Rooms"** rather than naming a room nobody has chosen.
+
+**The part that was not in the request, and had to be:** the Rooms page's "Open control" / "Open display" links carry `target="_blank"`, which is right in a browser and **dead in Electron** - `window.open` is denied by default, so those links did nothing at all in this window. It did not matter while the app opened straight into a room; opening *on* the room list would have landed on a page whose main action silently failed. A `setWindowOpenHandler` now navigates same-origin links in this window and denies everything else outright - a console that can be talked into opening arbitrary pages is a console with a browser in it.
+
+It also re-adds **`local=1`**, which `loadRoomIntoWindows()` sets and a plain link does not. That flag is what marks a client as being ON the server PC, and it routes room audio and the native Save menu (`displayHub.toLocalControl`). Without it a console opened from the link would have looked correct and silently played no sound.
+
+**Verified:** on restart the windows connect as `control` (no room, not local - the Rooms page's signature) and `display, local` on the active room, and no pinned-room startup was logged. The handler is registered synchronously at window creation, before the deferred startup load, so it cannot miss an early click. 450 tests pass.
