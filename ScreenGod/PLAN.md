@@ -1053,3 +1053,24 @@ The third run went green: **[v1.1.0](https://github.com/WebTZ-dev/ScreenGod/rele
 **Notes:**
 - **The real lesson is for the staging slice, not the workflow: verify by HASH, not by name.** A checksum file is a mapping from name to hash, and the name is the half a distribution channel is free to rewrite. Comparing the SHA-256 of the downloaded bytes against the published hash is the check that actually means something; `sha256sum -c` adds a filename assertion that is not the property being tested.
 - v1.1.0 keeps the old name and is fine to install by hand - the hash matches the bytes. The clean name arrives with the next release.
+
+### 2026-09-12 — where `.env` lives, and the build was packaging it
+
+Flo, holding the first CI-built exe: *"where is the .env file that is supposed to work for the .exe file?"* The honest answer was "it depends", which is the bug.
+
+**Two defects, the second worse than the first.**
+
+**1. `.env` was resolved from `process.cwd()`.** `require("dotenv").config()` with no path looks in the working directory, and for a portable build that is wherever the app was launched from - a double-click, a shortcut with a "Start in" field, a Startup-folder entry and a scheduled task can all give different answers, and the exe unpacks and runs itself from `%TEMP%`. **A missing `.env` was completely silent**, so the failure mode is a venue booting with no `ACCESS_TOKEN` and no `ADMIN_PASSWORD` and looking entirely normal while doing it.
+
+**2. `files: ["**/*"]` had no `!.env`, so a LOCAL build packaged the builder's own `.env` into `app.asar`.** CI builds are clean - the file is gitignored, so a fresh checkout never has one - but every exe built on a machine that has a working `.env` shipped that machine's access token, admin password and camera credentials inside it. The venue's current exe was built that way.
+
+**Done:**
+- [x] **`.env` lives beside the exe**, the same rule `path.js` uses for the data folder: a portable app's own folder is the one place that survives an update. The search is explicit - `PORTABLE_EXECUTABLE_DIR`, then `dirname(process.execPath)`, then `__dirname`, then `cwd` last so nothing that worked stops working - and **it logs which file it loaded**.
+- [x] **A missing `.env` warns loudly**, naming every folder it looked in.
+- [x] **`"!.env"` added to the build's `files`.**
+
+**Verified:** `[env] Loaded …/ScreenGod/.env` on a normal start; with the file moved away, the warning listed the candidates and the app carried on unauthenticated as before. 470 tests pass.
+
+**Notes:**
+- **Treat the exe built before this as carrying secrets.** Anyone holding a copy of it holds the venue's `ACCESS_TOKEN`, `ADMIN_PASSWORD` and camera stream password. Rotating them is the safe move, and it is cheap: both are `.env` lines and a restart.
+- The same reasoning that put the data folder beside the exe puts `.env` there. Both are per-installation config, and neither belongs anywhere an update can replace.

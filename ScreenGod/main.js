@@ -1,4 +1,50 @@
-require("dotenv").config();
+// WHERE .env LIVES: BESIDE THE EXE, next to the data folder.
+//
+// dotenv's default is process.cwd(), which for a portable build is wherever
+// the app happened to be launched from - a double-click, a shortcut with a
+// "Start in" field, a Startup-folder entry and a scheduled task can all give
+// different answers, and the exe itself unpacks and runs from %TEMP%. Worse,
+// a missing .env is SILENT: the app boots with no ACCESS_TOKEN and no
+// ADMIN_PASSWORD, which looks exactly like a normal start.
+//
+// So the search is explicit, it follows the same rule path.js uses for the
+// data folder - a portable app's own folder is the one place that survives an
+// update - and it says on stdout which file it used. cwd stays last so an
+// existing install that relied on the old behaviour keeps working.
+(() => {
+  const { join, dirname } = require("path");
+
+  // Deduplicated: in development three of these are the same folder, and a
+  // warning that lists it three times reads like a bug in the warning.
+  const candidates = [
+    ...new Set(
+      [
+        // Portable build: the folder the .exe sits in. Set by the launcher.
+        process.env.PORTABLE_EXECUTABLE_DIR,
+        // Any other packaged build: beside the executable.
+        dirname(process.execPath),
+        // Development (`npm start`): the project folder.
+        __dirname,
+        // What dotenv did before this, kept so nothing that worked stops
+        // working.
+        process.cwd(),
+      ].filter(Boolean)
+    ),
+  ];
+
+  for (const dir of candidates) {
+    const file = join(dir, ".env");
+    if (!require("dotenv").config({ path: file }).error) {
+      console.log(`[env] Loaded ${file}`);
+      return;
+    }
+  }
+
+  console.warn(
+    "[env] No .env found - the app is starting with NO access token and NO " +
+      `admin password. Looked in:\n  ${candidates.join("\n  ")}`
+  );
+})();
 
 const {
   app,

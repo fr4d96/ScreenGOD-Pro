@@ -23,6 +23,7 @@
       "**/*",
       "assets/font/**/*",
       "!data",
+      "!.env",
       "!vendor/mediamtx${/*}",
       "vendor/mediamtx/reader.js"
     ],
