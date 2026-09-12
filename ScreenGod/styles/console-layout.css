@@ -56,8 +56,10 @@
 .camera-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  /* head / wall / control strip. Only the wall flexes. */
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* wall / control strip. Only the wall flexes. The panel used to carry a
+     header row naming the section; the name is gone and the wall has that
+     ~24px back. */
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 4px;
   min-width: 0;
   min-height: 0;
@@ -68,7 +70,7 @@
 .camera-grid,
 .camera-expanded {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 1;
 }
 
 /* A DEFINITE height, not auto.
@@ -94,10 +96,10 @@
  */
 .camera-controls {
   grid-column: 1;
+  /* Row 2: the wall is row 1 now that the panel has no header. This block
+     previously declared grid-row and height TWICE - leftovers from the header
+     bar being added - so the first of each pair was dead. */
   grid-row: 2;
-  height: clamp(114px, 13vh, 145px);
-  /* Row 3 since the header bar took row 1 - the wall is row 2. */
-  grid-row: 3;
   height: clamp(118px, 14vh, 150px);
 }
 
@@ -327,81 +329,6 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Collapsing the camera panel (2026-09-02)
- *
- * The wall is shown by default; `.cameras-collapsed` on .app-section hides it
- * and gives the whole width to the console. The rail replaces the panel as the
- * first grid item rather than overlaying it, so the console genuinely reflows
- * instead of being covered.
- *
- * NOTE: collapsing HIDES the tiles, it does not tear their streams down. The
- * <video> elements keep their WebRTC readers, so re-expanding is instant and
- * the session count MediaMTX sees is unchanged. The cost is that a collapsed
- * wall still pulls its cameras. If that ever matters more than instant
- * re-expand, the place to change it is cameras.js, not here.
- * ------------------------------------------------------------------------ */
-
-.camera-rail.hidden,
-.app-section:not(.cameras-collapsed) .camera-rail {
-  display: none;
-}
-
-/* Rail first, console takes everything else. Matches the collapsed state at
-   every width, including inside the <=1279px block below. */
-.app-section.cameras-collapsed {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
-.app-section.cameras-collapsed .camera-panel {
-  display: none;
-}
-
-/* A spine, not a button-shaped button: 28px wide, full height, label rotated
-   so it reads bottom-to-top like the drawer tabs it is imitating. */
-.camera-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  width: 28px;
-  padding: 8px 0;
-  border: 1px solid #333;
-  border-radius: 6px;
-  background: #1b1b1b;
-  color: #aaa;
-  cursor: pointer;
-  min-height: 0;
-}
-
-.camera-rail:hover {
-  background: #242424;
-  color: #ddd;
-}
-
-.camera-rail-chevron {
-  flex: 0 0 auto;
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-.camera-rail-label {
-  flex: 0 0 auto;
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-}
-
-@media (max-width: 1279px) {
-  /* The even split above must not win over the collapsed layout. */
-  .app-section.cameras-collapsed {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-}
-
-/* ---------------------------------------------------------------------------
  * Touch
  *
  * Not a size question - a 24px button is fine with a mouse and awkward with a
@@ -429,62 +356,6 @@
 }
 
 /* ---------------------------------------------------------------------------
- * The camera panel's header bar (2026-09-02)
- *
- * Costs the wall ~24px of height, which this layout has otherwise defended
- * hard. Bought deliberately: the collapse control was previously a small
- * button in the bottom control strip, sharing a row with "Cameras…", and the
- * operator could not find it. A panel's own name and its hide control belong
- * at the top of the panel.
- * ------------------------------------------------------------------------ */
-
-.camera-panel-head {
-  grid-column: 1;
-  grid-row: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  min-width: 0;
-}
-
-.camera-panel-title {
-  color: #aaa;
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-/* Deliberately not a .camera-btn: this one should read as a panel control
-   rather than another camera action, and it is the control the operator has to
-   be able to find without hunting. */
-.camera-collapse {
-  flex: 0 0 auto;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
-  background: #262626;
-  color: #ddd;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.camera-collapse:hover {
-  background: #333;
-  border-color: #4a4a4a;
-  color: #fff;
-}
-
-.camera-collapse-chevron {
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-/* ---------------------------------------------------------------------------
  * Player display: keep its shape when the console widens (2026-09-02)
  *
  * #screen-video carries an inline `object-fit: cover`, so the picture is
@@ -505,4 +376,167 @@
   aspect-ratio: 16 / 9;
   max-width: 100%;
   margin-inline: auto;
+}
+
+/* ---------------------------------------------------------------------------
+ * The top dock
+ *
+ * Which room this console drives, and every route out of it, pinned to the
+ * viewport instead of placed in the app grid.
+ *
+ * WHY FIXED. The console is laid out for a 1920x1080 game-master screen. An
+ * iPad in landscape is 1024-1366 wide - above the 1023px stacking breakpoint,
+ * so it gets the desktop layout - but only 768-834 tall, and the desktop
+ * layout pins the page to `height: 100vh; overflow: hidden`. Nothing overflows
+ * the body, so nothing looks obviously broken; what happens instead is that
+ * the left panel's control stack is squeezed ~17px short and its bottom row is
+ * clipped with no way to scroll to it. Whatever sits last in the flow is the
+ * part an operator cannot reach, so "where am I and how do I leave" must not
+ * sit in the flow at all.
+ *
+ * WHY TRANSLUCENT. The dock costs the console a strip of its height whatever
+ * we do. Letting the console read through it means the cost is visual rather
+ * than structural, and an operator can still see what is underneath while
+ * reaching past it.
+ *
+ * WHY THE TOP. It sat at the bottom first. The top is where a title bar is
+ * looked for, and it puts the room name and the way out above the work rather
+ * than under it.
+ * ------------------------------------------------------------------------ */
+
+:root {
+  /* One number, used by the dock's own height and by the padding that keeps
+     content out from under it. They must not drift apart. */
+  --dock-height: 44px;
+}
+
+body {
+  /* env() is 0 everywhere except a device with a notch or status bar that the
+     page draws under, where it is the strip the system reserves - without it
+     the dock's contents sit beneath it and are awkward to read and hit. */
+  padding-top: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
+}
+
+.console-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 40;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px)) 10px 0 10px;
+  height: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
+
+  background: rgba(24, 23, 23, 0.82);
+  border-bottom: 1px solid #3d3d3d;
+  /* Progressive: browsers without it get the flat translucent colour above,
+     which is legible on its own. */
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.console-dock-room {
+  color: #e8e2d4;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.console-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* Pins the routes-out to the right, away from the room name. */
+  margin-left: auto;
+  /* More buttons than fit on a narrow tablet scroll rather than being cut
+     off - the whole point of this dock. */
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.console-dock-action {
+  white-space: nowrap;
+}
+
+/* --- hiding the dock -------------------------------------------------------
+ *
+ * Asked for so the dock can be got out of the way. It slides up rather than
+ * being removed, and leaves a handle behind: a control whose only "off" state
+ * is invisible is one an operator cannot turn back on.
+ *
+ * Hiding does NOT remove the body padding. The strip it occupies stays
+ * reserved, because reclaiming it would reflow the entire console - clue
+ * boxes moving under a finger - every time someone peeked. */
+.console-dock.is-hidden {
+  transform: translateY(-100%);
+}
+
+.console-dock {
+  transition: transform 160ms ease;
+}
+
+.console-dock-toggle {
+  flex: 0 0 auto;
+  background: transparent;
+  color: #9a8f78;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.console-dock-toggle:hover {
+  color: #e8e2d4;
+  border-color: #5a5348;
+}
+
+/* The handle: the only way back once the dock is up, so it is deliberately
+   always present rather than appearing on hover - a touchscreen has no hover
+   and a hidden affordance there is simply gone. */
+.console-dock-handle {
+  position: fixed;
+  right: 10px;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  z-index: 41;
+
+  background: rgba(24, 23, 23, 0.9);
+  color: #cfc4ad;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  padding: 3px 12px;
+  font-size: 13px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.console-dock-handle[hidden] {
+  display: none;
+}
+
+.console-dock-handle:hover {
+  color: #fff;
+  border-color: #5a5348;
+}
+
+/* A finger needs more than a mouse does - same reasoning as the touch block
+   above, which this deliberately matches. */
+@media (pointer: coarse) {
+  :root {
+    --dock-height: 52px;
+  }
+
+  .console-dock-action,
+  .console-dock-toggle,
+  .console-dock-handle {
+    min-height: 36px;
+  }
 }
