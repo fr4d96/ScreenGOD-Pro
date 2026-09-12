@@ -1040,3 +1040,16 @@ Both failures were `test/startStopFlow.test.js` asserting the auto team name `03
 - **Deliberately not "fixed" by setting `TZ=Pacific/Auckland` in CI.** That would have made the suite pass by making the runner lie about where it is, and hidden this whole class of bug from every future run. A test that only holds in one timezone should say so or stop depending on it.
 - **Other suites carry the same latent shape** - `gameSessionService`, `gameFinish`, `gameSetup` and `hintEvents` all base their clocks on UTC instants. They pass today because none of them asserts a locally-rendered string. Left alone: rewriting passing tests on suspicion is how a fixture gets broken for real.
 - **The build step is still unproven.** The run failed before it. `npm ci` and the Node setup worked on `windows-latest`; whether electron-builder rebuilds `sharp` for the Electron ABI there, and how the 55 MB vendored MediaMTX behaves, is what the next run answers.
+
+### 2026-09-12 — v1.1.0 built, and the checksum named a file that does not exist
+
+The third run went green: **[v1.1.0](https://github.com/WebTZ-dev/ScreenGod/releases/tag/v1.1.0)** carries the portable exe (101 MB) and a `SHA256SUMS`. The build step is proven on `windows-latest` - electron-builder, `sharp` and the vendored MediaMTX all survive a clean runner, which was the open question.
+
+**A defect found by reading the output rather than trusting the green tick.** `SHA256SUMS` says `Screen Human-v1.1.0-portable.exe`; GitHub publishes the asset as `Screen.Human-v1.1.0-portable.exe`, replacing the space with a dot on upload. The bytes and the hash are right, but `sha256sum -c` fails on the name - and the staging slice was about to be built on top of that.
+
+**Done:**
+- [x] **`artifactName` drops the space**: `ScreenHuman-v${version}-portable.exe`. `productName` stays *Screen Human* - it names the app, its windows and its `userData` folder, and only the FILE needed fixing. It also matches the fixed `ScreenHuman.exe` the launcher will swap.
+
+**Notes:**
+- **The real lesson is for the staging slice, not the workflow: verify by HASH, not by name.** A checksum file is a mapping from name to hash, and the name is the half a distribution channel is free to rewrite. Comparing the SHA-256 of the downloaded bytes against the published hash is the check that actually means something; `sha256sum -c` adds a filename assertion that is not the property being tested.
+- v1.1.0 keeps the old name and is fine to install by hand - the hash matches the bytes. The clean name arrives with the next release.

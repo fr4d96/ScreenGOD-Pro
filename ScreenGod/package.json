@@ -15,7 +15,7 @@
   "build": {
     "appId": "tristan.screen.human",
     "productName": "Screen Human",
-    "artifactName": "${productName}-v${version}-portable.exe",
+    "artifactName": "ScreenHuman-v${version}-portable.exe",
     "directories": {
       "buildResources": "assets"
     },
