@@ -100,6 +100,7 @@ const sessionStore = require("./storage/sessionStore.js");
 const { ensureConfigDefaults } = require("./fileManager.js");
 const { CameraService } = require("./camera/cameraService.js");
 const { RelayService } = require("./relay/relayService.js");
+const relayStartup = require("./relay/startupAssert.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
@@ -146,6 +147,20 @@ auth.configure({
 // Optional - with no ADMIN_PASSWORD set, the admin area says so plainly rather
 // than pretending to be locked.
 auth.configureAdmin(process.env.ADMIN_PASSWORD);
+
+// Bring every relay to its configured resting state when the app starts.
+//
+// ON by default, which is what the venue asked for: after a restart the rooms
+// should be in their known state without somebody walking round pressing eight
+// buttons each. Set RELAY_ASSERT_ON_STARTUP=false to go back to the old
+// behaviour, where the boards keep whatever they were latched to.
+//
+// Worth knowing what this means with a restart that is not a cold start: the
+// update button restarts the app, so installing an update re-asserts every
+// room's resting state. Channels a Game Master had deliberately released
+// mid-game go back to resting - which is the point of the feature, and a
+// reason not to update mid-game.
+const RELAY_ASSERT_ON_STARTUP = process.env.RELAY_ASSERT_ON_STARTUP !== "false";
 
 // A generated password is worth nothing if nobody ever reads it, so the run
 // that created one hands it to auth, which offers it to the Rooms page until
@@ -623,6 +638,21 @@ app.whenReady().then(async () => {
   // cameraService.start() never throws - a missing or broken MediaMTX logs
   // loudly and leaves the rest of ScreenGod fully functional.
   await cameraService.start();
+
+  // Put every room's relays back to their resting state.
+  //
+  // NOT awaited. A board that is switched off or unplugged would otherwise
+  // hold the console up for its whole timeout, and the room is operable by
+  // hand either way - the same position it was in before this existed. See
+  // relay/startupAssert.js for why this reverses R4's no-automatic-behaviour
+  // rule, and RELAY_ASSERT_ON_STARTUP in .env.example for turning it off.
+  if (RELAY_ASSERT_ON_STARTUP) {
+    relayStartup
+      .assertAllRooms(relayService, roomRegistry.listRooms())
+      .catch((error) => console.warn(`[relay] Startup assertion failed: ${error.message}`));
+  } else {
+    console.log("[relay] RELAY_ASSERT_ON_STARTUP is off - leaving every board latched as it was.");
+  }
 });
 
 // ============================================================

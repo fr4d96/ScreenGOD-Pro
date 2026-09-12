@@ -241,9 +241,11 @@ class RelayService {
 
   // Bring every held channel to its resting state.
   //
-  // HUMAN-INITIATED ONLY. R4's rule that this service never acts on its own
-  // still stands: nothing here runs on a timer, at app start, or off the game
-  // clock. This runs because somebody opened the relay screen.
+  // Called by a human opening the relay screen, AND once at app start
+  // (relay/startupAssert.js) so a restart leaves each room in its known state
+  // instead of whatever the boards happened to be latched to. That startup
+  // call reverses R4's original "never acts on its own" rule - deliberately,
+  // on the operator's ask. Nothing here runs on a timer or off the game clock.
   //
   // `onlyUnknown` is the whole safety of it. A channel ScreenGod has already
   // commanded this session is left alone, so opening the panel mid-game to
@@ -251,6 +253,10 @@ class RelayService {
   // Only channels still reading "unknown" - nothing sent since startup - are
   // asserted, which is exactly the case where "everything is locked" is a
   // useful thing to establish and a harmless one to establish.
+  //
+  // At app start every channel reads unknown, so the startup call asserts all
+  // of them. That is the intent there, and it is also why restarting mid-game
+  // is not a neutral act: a door a team had earned goes back to resting.
   //
   // Props are never included: restingStates() omits them, and firing every
   // prop when a screen opens would set the whole room off.
