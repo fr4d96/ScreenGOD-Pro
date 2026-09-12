@@ -2,18 +2,16 @@
 //
 // WHAT THIS MODULE IS ALLOWED TO DO
 //   Ask GitHub what the latest release is, compare it with the running
-//   version, and report the answer. That is all. It has no write path, no
-//   download, and no way to restart anything - deliberately, because Phase 8
-//   rests on keeping two operations apart:
+//   version, report the answer - and, when an admin asks, download that
+//   release's exe into a staging folder and verify it. It still cannot swap a
+//   byte or restart anything, because Phase 8 rests on keeping two operations
+//   apart:
 //
-//     FETCH/STAGE  safe at any time, because it touches nothing the running
-//                  app reads. Unattended.
+//     FETCH/STAGE  touches nothing the running app reads.
 //     APPLY        never automatic. An admin, gated on every room being clear.
 //
-//   Anything that blurs that line has thrown away the property the whole
-//   design depends on. When staging lands here it writes to update/staging/
-//   and still cannot swap a byte; the swap belongs to the launcher, which
-//   runs when the app does not.
+//   The swap belongs to server/applyUpdate.js, whose helper runs after this
+//   process has exited - a running exe cannot be replaced.
 //
 // NO RESTART WITHOUT THE ADMIN CODE (Flo, 2026-09-12)
 //   When the applying half is built, a restart must require a LIVE elevated
@@ -56,11 +54,18 @@
 //                         used as a request header and is not part of status.
 //   UPDATE_POLL_MINUTES   Default 10.
 
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
+
 const gameSessionService = require("../analytics/gameSessionService.js");
 
 const DEFAULT_POLL_MINUTES = 10;
 const MIN_POLL_MINUTES = 1;
 const REQUEST_TIMEOUT_MS = 15000;
+const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 
 // Release notes are shown to an admin about to restart the venue, so they want
 // to be readable, not complete. A release body can be arbitrarily long.
@@ -85,6 +90,10 @@ function defaultConfig() {
     pollMinutes:
       Number.isFinite(minutes) && minutes >= MIN_POLL_MINUTES ? minutes : DEFAULT_POLL_MINUTES,
     currentVersion: require("../package.json").version,
+    // Why this process cannot replace itself, or null when it can. Set by
+    // main.js, which is the only place that knows whether it is running as
+    // the portable exe; `npm start` has no exe to swap.
+    applyUnavailableReason: "Updates can only be installed from the packaged portable build.",
     sessions: gameSessionService,
     // Injected so the tests can drive time and the network.
     fetchImpl: (...args) => fetch(...args),
@@ -102,6 +111,8 @@ function defaultState() {
     lastCheckedAt: null,
     lastError: null,
     checking: false,
+    // { version, receivedBytes, totalBytes } while an exe is downloading.
+    download: null,
   };
 }
 
@@ -189,10 +200,14 @@ function readRelease(payload) {
     notes: notes.length > MAX_NOTES_CHARS ? `${notes.slice(0, MAX_NOTES_CHARS)}…` : notes,
     assetName: installer.name,
     assetSize: Number(installer.size) || 0,
-    // Recorded now because staging will need it, and its ABSENCE is worth
-    // seeing early: without published checksums a staged download can only be
-    // trusted as far as the transport.
+    // The API URL, not browser_download_url: only the API URL honours
+    // UPDATE_TOKEN, and the repo is private.
+    assetUrl: installer.url || null,
+    // Its ABSENCE is worth seeing early: without published checksums a
+    // download can only be trusted as far as the transport.
     hasChecksums: assets.some((asset) => String(asset.name || "") === CHECKSUMS_NAME),
+    checksumsUrl:
+      (assets.find((asset) => String(asset.name || "") === CHECKSUMS_NAME) || {}).url || null,
   };
 }
 
@@ -226,6 +241,105 @@ async function fetchLatestRelease() {
   if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`);
 
   return readRelease(await response.json());
+}
+
+// ---------------------------------------------------------------------------
+// Download
+// ---------------------------------------------------------------------------
+
+// GitHub answers an asset request with a redirect to a signed storage URL.
+// The redirect is followed BY HAND so the token is sent to GitHub only: the
+// storage host rejects a request that carries a second credential, and it has
+// no business receiving the token anyway.
+async function fetchAsset(url, { accept = "application/octet-stream", signal } = {}) {
+  const cfg = current();
+  const headers = { Accept: accept, "User-Agent": "ScreenGod-Updater" };
+  if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
+
+  let response = await cfg.fetchImpl(url, { headers, redirect: "manual", signal });
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get("location");
+    if (!location) throw new Error(`GitHub redirected without a location (HTTP ${response.status})`);
+    response = await cfg.fetchImpl(location, {
+      headers: { Accept: accept, "User-Agent": "ScreenGod-Updater" },
+      signal,
+    });
+  }
+  if (!response.ok) throw new Error(`Download failed (HTTP ${response.status})`);
+  return response;
+}
+
+// "<sha256>  <file name>" per line - sha256sum's format, which is what
+// .github/workflows/release.yml publishes.
+function checksumFor(sumsText, fileName) {
+  for (const line of String(sumsText).split(/\r?\n/)) {
+    const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim());
+    if (match && match[2].trim() === fileName) return match[1].toLowerCase();
+  }
+  return null;
+}
+
+// Downloads the latest release's exe into `stagingDir` and returns its path.
+// Written to a .part file and renamed only once the size and checksum agree,
+// so a half-finished or corrupted download can never be mistaken for a build.
+// Refuses a release with no SHA256SUMS: this file is about to replace the app.
+async function downloadLatest(stagingDir) {
+  const cfg = current();
+  const release = state.latest;
+  if (!release || !isNewer(release.version, cfg.currentVersion)) {
+    throw new Error("There is no newer release to download");
+  }
+  if (!release.assetUrl) throw new Error(`Release ${release.version} has no download URL`);
+  if (!release.checksumsUrl) {
+    throw new Error(`Release ${release.version} publishes no ${CHECKSUMS_NAME} - refusing to install it unverified`);
+  }
+
+  // A download is minutes, not seconds; the 15s API timeout would cut it off.
+  const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const sums = await (await fetchAsset(release.checksumsUrl, { signal })).text();
+  const expected = checksumFor(sums, release.assetName);
+  if (!expected) throw new Error(`${CHECKSUMS_NAME} has no entry for ${release.assetName}`);
+
+  fs.mkdirSync(stagingDir, { recursive: true });
+  // basename(): the asset name comes from the network and must not be able
+  // to steer the write outside the staging folder.
+  const finalPath = path.join(stagingDir, path.basename(release.assetName));
+  const partPath = `${finalPath}.part`;
+
+  state.download = { version: release.version, receivedBytes: 0, totalBytes: release.assetSize };
+  const response = await fetchAsset(release.assetUrl, { signal });
+  const hash = crypto.createHash("sha256");
+  const progress = state.download;
+
+  try {
+    await pipeline(
+      Readable.fromWeb(response.body),
+      async function* (source) {
+        for await (const chunk of source) {
+          hash.update(chunk);
+          progress.receivedBytes += chunk.length;
+          yield chunk;
+        }
+      },
+      fs.createWriteStream(partPath)
+    );
+
+    if (release.assetSize && progress.receivedBytes !== release.assetSize) {
+      throw new Error(`Download was cut short (${progress.receivedBytes} of ${release.assetSize} bytes)`);
+    }
+    const actual = hash.digest("hex");
+    if (actual !== expected) {
+      throw new Error(`Downloaded file does not match ${CHECKSUMS_NAME} - not installing it`);
+    }
+
+    fs.renameSync(partPath, finalPath);
+    return finalPath;
+  } catch (error) {
+    fs.rmSync(partPath, { force: true });
+    throw error;
+  } finally {
+    state.download = null;
+  }
 }
 
 // Never throws, never rejects: it is called from a timer with nothing to catch
@@ -327,8 +441,31 @@ function updateSafety(rooms = []) {
   return { safe: blockers.length === 0, blockers };
 }
 
+function isUpdateAvailable() {
+  const cfg = current();
+  return Boolean(state.latest && isNewer(state.latest.version, cfg.currentVersion));
+}
+
+// `canApply` is false for a REASON an admin can read rather than quietly
+// absent. The order is the order an admin would fix things in.
+function applyBlockedReason(safety) {
+  const cfg = current();
+  if (!isUpdateAvailable()) return "There is no newer release to install.";
+  if (cfg.applyUnavailableReason) return cfg.applyUnavailableReason;
+  if (!state.latest.hasChecksums) {
+    return `Release ${state.latest.version} publishes no ${CHECKSUMS_NAME}, so it cannot be verified.`;
+  }
+  if (!safety.safe) {
+    const rooms = safety.blockers.map((b) => `${b.roomName} (${b.reason})`).join(", ");
+    return `Wait until every room is clear: ${rooms}.`;
+  }
+  return null;
+}
+
 function getStatus(rooms = []) {
   const cfg = current();
+  const safety = updateSafety(rooms);
+  const reason = applyBlockedReason(safety);
 
   return {
     success: true,
@@ -337,19 +474,28 @@ function getStatus(rooms = []) {
     currentVersion: cfg.currentVersion,
     pollMinutes: cfg.pollMinutes,
     latest: state.latest,
-    updateAvailable: Boolean(state.latest && isNewer(state.latest.version, cfg.currentVersion)),
+    updateAvailable: isUpdateAvailable(),
     lastCheckedAt: state.lastCheckedAt,
     lastError: state.lastError,
     checking: state.checking,
-    // Phase 8a, first slice: nothing is downloaded and nothing can be applied.
-    // The fields exist so the card does not change shape when staging lands,
-    // and `canApply` is false for a REASON an admin can read rather than being
-    // quietly absent.
-    staged: null,
-    canApply: false,
-    applyUnavailableReason:
-      "This build can only report on updates - staging and applying are not built yet.",
-    safety: updateSafety(rooms),
+    download: state.download,
+    canApply: reason === null,
+    applyUnavailableReason: reason,
+    safety,
+  };
+}
+
+// What ANY console may know: whether a newer build exists and whether one is
+// downloading. No repo, no notes, no room state - update-status stays
+// admin-only for those. This is what lets the update button stay hidden until
+// there is something to press, without first asking for the password.
+function getSummary() {
+  current();
+  return {
+    success: true,
+    updateAvailable: isUpdateAvailable(),
+    version: isUpdateAvailable() ? state.latest.version : null,
+    download: state.download,
   };
 }
 
@@ -359,6 +505,8 @@ module.exports = {
   stop,
   checkNow,
   getStatus,
+  getSummary,
+  downloadLatest,
   updateSafety,
   // Exported for the tests, which is also the honest reading of them: version
   // ordering and release parsing are the two places a wrong answer would be
@@ -367,5 +515,6 @@ module.exports = {
   compareVersions,
   isNewer,
   readRelease,
+  checksumFor,
   resetForTests,
 };

@@ -107,6 +107,7 @@ const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
 const updater = require("./server/updater.js");
+const applyUpdate = require("./server/applyUpdate.js");
 
 // Diagnostics for the recurring unattended self-close. Started before
 // app.whenReady() so process-level events are covered from the very start.
@@ -476,16 +477,21 @@ app.whenReady().then(async () => {
     getHaClient: () => haClient,
     getCameraService: () => cameraService,
     getRelayService: () => relayService,
+    installUpdate,
   });
 
   // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at
-  // any time - it reads the GitHub API and writes nothing. Applying one is not
-  // built yet, and when it is it will not live here: the swap belongs to the
-  // launcher, which runs when this process does not.
+  // any time - it reads the GitHub API and writes nothing. Installing one is
+  // an admin pressing the update button; see installUpdate() below.
   //
   // app.getVersion() rather than package.json: in a packaged build it is the
   // version that was actually shipped.
-  updater.configure({ currentVersion: app.getVersion() });
+  updater.configure({
+    currentVersion: app.getVersion(),
+    applyUnavailableReason: portableExePath()
+      ? null
+      : "Updates can only be installed from the packaged portable build.",
+  });
   updater.start();
 
   // Get the primary display (screen)
@@ -673,6 +679,49 @@ app.whenReady().then(async () => {
     console.log("[relay] RELAY_ASSERT_ON_STARTUP is off - leaving every board latched as it was.");
   }
 });
+
+// ============================================================
+// SOFTWARE UPDATE
+// ============================================================
+
+// The exe the venue double-clicks. Set by electron-builder's portable
+// launcher; process.execPath is the copy it unpacked into %TEMP%, which is
+// deleted on exit and is not the file to replace.
+function portableExePath() {
+  return app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE || null : null;
+}
+
+let installingUpdate = false;
+
+// Called by the "update-install" channel, which has already checked the admin
+// password and that every room is clear. Downloads FIRST, while the app is
+// still running, so a dropped connection costs nothing; only a verified exe
+// gets as far as closing the app.
+async function installUpdate() {
+  const currentExe = portableExePath();
+  if (!currentExe) {
+    return { success: false, error: "Updates can only be installed from the packaged portable build." };
+  }
+  if (installingUpdate) return { success: false, error: "An update is already being installed." };
+  installingUpdate = true;
+
+  try {
+    const dataDir = getDataFolderPath();
+    const stagedExe = await updater.downloadLatest(path.join(dataDir, "update"));
+    const plan = applyUpdate.planSwap({ currentExe, stagedExe, dataDir });
+    applyUpdate.launchSwap(plan);
+    console.log(`[update] Swap started: ${currentExe} -> ${plan.targetExe}, backup ${plan.backupExe}`);
+
+    // Long enough for this reply to reach the page that asked; the swap
+    // script waits for this process to exit before it touches anything.
+    setTimeout(() => app.quit(), 1500);
+    return { success: true, backupExe: plan.backupExe, targetExe: plan.targetExe };
+  } catch (error) {
+    installingUpdate = false;
+    console.error(`[update] Install failed: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+}
 
 // ============================================================
 // APP LIFECYCLE

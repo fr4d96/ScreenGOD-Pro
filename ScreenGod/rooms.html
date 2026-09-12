@@ -344,6 +344,51 @@
         color: #9a8f78;
       }
 
+      /* --- Update button -------------------------------------------------
+         Hidden until a newer release exists, then a small icon in the
+         top-right corner. Out of the way on purpose: pressing it closes
+         ScreenGod on every console. */
+      .update-fab {
+        position: fixed;
+        top: 12px;
+        right: 12px;
+        z-index: 50;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border-radius: 50%;
+        border: 1px solid #7a6a24;
+        background: #3a3212;
+        color: #e8d48a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        opacity: 0.55;
+      }
+      .update-fab:hover,
+      .update-fab:focus-visible,
+      .update-fab.busy {
+        opacity: 1;
+      }
+      .update-fab:disabled {
+        cursor: progress;
+      }
+      .update-fab.busy svg {
+        animation: update-pulse 1.2s ease-in-out infinite;
+      }
+      @keyframes update-pulse {
+        50% { transform: translateY(3px); }
+      }
+      .update-fab-progress {
+        position: fixed;
+        top: 52px;
+        right: 12px;
+        z-index: 50;
+        font-size: 11px;
+        color: #e8d48a;
+      }
+
       /* --- Software update (PLAN.md Phase 8a) ------------------------------
          Reporting only for now. The card is deliberately blunt about what it
          cannot do: a version number with no way to act on it, and no
@@ -525,6 +570,17 @@
     </style>
   </head>
   <body>
+    <!-- See installUpdateFromButton() below. -->
+    <button id="update-fab" class="update-fab" hidden aria-label="Install update">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12" />
+        <path d="M7 10l5 5 5-5" />
+        <path d="M5 20h14" />
+      </svg>
+    </button>
+    <div id="update-fab-progress" class="update-fab-progress" hidden></div>
+
     <h1>Rooms</h1>
     <div class="sub">
       Each room owns its own folder under <code>data/rooms/</code> - config, clue
@@ -1426,8 +1482,85 @@
 
         renderUpdateGate(card, status.safety);
 
-        if (!status.canApply) {
+        if (status.canApply) {
+          card.append(
+            el("div", "update-note", "Install it with the update button in the top-right corner.")
+          );
+        } else if (status.updateAvailable) {
           card.append(el("div", "update-note", status.applyUnavailableReason));
+        }
+      }
+
+      // ---- the update button -----------------------------------------------
+      //
+      // Hidden until the server knows of a newer release. Pressing it asks for
+      // the admin password (via invoke's needsAdmin retry), and the server then
+      // refuses unless every room is clear. On success ScreenGod downloads the
+      // new exe, closes, backs the old exe up into data/backup and starts the
+      // new one - this page loses its connection as part of that.
+      let installInProgress = false;
+
+      async function refreshUpdateButton() {
+        const button = document.getElementById("update-fab");
+        const progress = document.getElementById("update-fab-progress");
+        const summary = await rawInvoke("update-available");
+        if (!summary || !summary.success) return;
+
+        button.hidden = !summary.updateAvailable && !installInProgress;
+        if (summary.updateAvailable) {
+          button.title = `ScreenGod ${summary.version} is available - click to install`;
+        }
+
+        const download = summary.download;
+        progress.hidden = !download;
+        if (download) {
+          const pct = download.totalBytes
+            ? Math.floor((download.receivedBytes / download.totalBytes) * 100)
+            : null;
+          progress.textContent =
+            pct === null ? `Downloading ${humanSize(download.receivedBytes)}` : `Downloading ${pct}%`;
+        }
+      }
+
+      async function installUpdateFromButton() {
+        const button = document.getElementById("update-fab");
+        const summary = await rawInvoke("update-available");
+        if (!summary.updateAvailable) {
+          setStatus("There is no newer release to install.", "error");
+          return;
+        }
+
+        const confirmed = await ask({
+          title: `Install ScreenGod ${summary.version}?`,
+          paragraphs: [
+            "ScreenGod will download the new version, then close, keep the current exe in data/backup and start the new one.",
+            { text: "Every console and guest screen disconnects while it restarts.", warn: true },
+          ],
+          okLabel: "Install and restart",
+        });
+        if (!confirmed) return;
+
+        installInProgress = true;
+        button.disabled = true;
+        button.classList.add("busy");
+        setStatus(`Downloading ScreenGod ${summary.version}`, "ok");
+
+        // The download runs inside this call, so show its progress meanwhile.
+        const poll = setInterval(() => refreshUpdateButton().catch(() => {}), 1000);
+        try {
+          const result = await invoke("update-install");
+          if (result && result.success) {
+            setStatus(`Restarting into ScreenGod ${summary.version}. This page will disconnect.`, "ok");
+            return;
+          }
+          const reason = result && result.needsAdmin ? "Admin password required." : result && result.error;
+          setStatus(`Update not installed: ${reason || "unknown error"}`, "error");
+        } finally {
+          clearInterval(poll);
+          installInProgress = false;
+          button.disabled = false;
+          button.classList.remove("busy");
+          await refreshUpdateButton().catch(() => {});
         }
       }
 
@@ -1694,6 +1827,8 @@
         }
       });
 
+      document.getElementById("update-fab").onclick = guard(installUpdateFromButton);
+
       document.getElementById("refresh").onclick = guard(() => render());
       document.getElementById("retry").onclick = () => location.reload();
 
@@ -1717,7 +1852,11 @@
           // arrive from another console, so the admin line is re-read rather
           // than only being set when someone clicks something here.
           adminTicks = (adminTicks + 1) % 5;
-          if (adminTicks === 0) await refreshAdmin();
+          if (adminTicks === 0) {
+            await refreshAdmin();
+            // Same 5s cadence; skipped mid-install, which polls on its own.
+            if (!installInProgress) await refreshUpdateButton();
+          }
         } catch (err) {
           /* transient - the next tick will retry */
         }
@@ -1725,6 +1864,7 @@
 
       render()
         .then(() => refreshAdmin())
+        .then(() => refreshUpdateButton().catch(() => {}))
         .then(() => setInterval(tick, 1000))
         .catch((err) => setStatus(err.message, "error"));
     </script>
