@@ -41,40 +41,7 @@
       <!-- ==================================================================
            LEFT: cameras. Always on - there is no Display/Cameras tab any more.
            =================================================================== -->
-      <!-- Shown only while the wall is collapsed: a thin spine on the far left
-           that is the only way back. Outside .camera-panel on purpose - it has
-           to survive the panel being hidden. -->
-      <button
-        class="camera-rail hidden"
-        id="camera-rail"
-        type="button"
-        title="Show the camera wall"
-        aria-expanded="false"
-        aria-controls="camera-monitor-view"
-      >
-        <span class="camera-rail-chevron">›</span>
-        <span class="camera-rail-label">Cameras</span>
-      </button>
-
       <div class="camera-panel" id="camera-monitor-view">
-        <!-- Header bar across the top of the panel: the section's own name and
-             the control that hides it. Mirrors the collapsed rail, which
-             carries the same word, so the two states read as one control. -->
-        <div class="camera-panel-head">
-          <span class="camera-panel-title">Cameras</span>
-          <button
-            class="camera-collapse"
-            id="camera-collapse"
-            type="button"
-            title="Hide the camera panel"
-            aria-expanded="true"
-            aria-controls="camera-monitor-view"
-          >
-            <span class="camera-collapse-chevron">‹</span>
-            Hide Cameras
-          </button>
-        </div>
-
         <!-- Tiles are built by control_section/cameras.js -->
         <div class="camera-grid" id="camera-grid"></div>
 
@@ -95,12 +62,11 @@
                  the expanded camera's own controls when a camera is expanded.
                  Sharing the row is what keeps the strip short. -->
             <div class="camera-steer-head">
-              <!-- The room this console drives, as the box title. Populated by
-                   control_section/roomBar.js, which resolves the display name
-                   from the server and falls back to the id in the URL. -->
-              <span class="camera-steer-title" id="camera-steer-title"
-                >Room</span
-              >
+              <!-- The room name used to live here and was HIDDEN whenever a
+                   camera was expanded, because this row had two tenants and
+                   only room for one. It now lives in the bottom dock, where it
+                   is always visible - so the expanded bar gets this row to
+                   itself and nothing has to be traded away. -->
               <div class="camera-expanded-bar hidden" id="camera-expanded-bar">
                 <button class="camera-btn" id="camera-expanded-back">
                   ‹ Back
@@ -140,42 +106,11 @@
                  in three places for "leave this screen". The pad shrank to pay
                  for the column; it is still the widest thing in the box. -->
             <div class="camera-steer-body">
-              <div class="camera-steer-actions">
-                <!-- The only route a browser tab has to each screen; Electron
-                     also has Cameras -> Camera Settings and the Documents menu. -->
-                <button
-                  class="camera-btn is-small camera-steer-action"
-                  id="camera-settings-open"
-                  type="button"
-                  title="Add, edit or remove cameras"
-                >
-                  Cameras
-                </button>
-                <button
-                  class="camera-btn is-small camera-steer-action"
-                  id="open-documents"
-                  type="button"
-                  title="This room's training material and reset guide"
-                >
-                  Documents
-                </button>
-                <button
-                  class="camera-btn is-small camera-steer-action"
-                  id="relay-open"
-                  type="button"
-                  title="Switch this room's props, locks and doors"
-                >
-                  Relays
-                </button>
-                <!-- Hidden by roomBar.js when the page is not served over HTTP,
-                     since /rooms.html does not resolve from disk. -->
-                <a
-                  class="camera-btn is-small camera-steer-action camera-steer-rooms"
-                  id="rooms-link"
-                  href="/rooms.html"
-                  >&#8592; Rooms</a
-                >
-              </div>
+              <!-- Cameras / Documents / Relays / Rooms used to sit here. They
+                   were the first thing to be clipped on a short screen - an
+                   iPad in landscape cut the bottom row off with no way to
+                   scroll to it - so they moved to the dock, which is pinned to
+                   the viewport and cannot be scrolled away from. -->
 
               <!-- 3x3: corners are the diagonals, centre recentres. Which camera
                    it drives is whichever tile is selected. -->
@@ -708,6 +643,89 @@
         <div class="relay-strip-items" id="relay-strip-items"></div>
       </div>
 </div>
+
+    <!-- ====================================================================
+         Top dock: which room this console drives, and every route out of it.
+         Fixed to the viewport rather than placed in the app grid, so it
+         survives a screen too short for the console - whatever sits in the
+         flow is what gets cut off, and "where am I and how do I leave" must
+         never be that. Pinned to the TOP, where a title bar is looked for.
+
+         Translucent so the console reads through it rather than losing a strip
+         of itself to an opaque bar. body gets padding-top to match, so nothing
+         is permanently underneath it.
+         ==================================================================== -->
+    <div class="console-dock" id="console-dock">
+      <!-- Populated by control_section/roomBar.js, which resolves the display
+           name from the server and falls back to the id in the URL. -->
+      <span class="console-dock-room" id="console-dock-room">Room</span>
+
+      <div class="console-dock-actions">
+        <!-- The only route a browser tab has to each screen; Electron also has
+             Cameras -> Camera Settings and the Documents menu. -->
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="camera-settings-open"
+          type="button"
+          title="Add, edit or remove cameras"
+        >
+          Cameras
+        </button>
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="open-documents"
+          type="button"
+          title="This room's training material and reset guide"
+        >
+          Documents
+        </button>
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="relay-open"
+          type="button"
+          title="Switch this room's props, locks and doors"
+        >
+          Relays
+        </button>
+        <!-- Hidden by roomBar.js when the page is not served over HTTP, since
+             /rooms.html does not resolve from disk. -->
+        <a
+          class="camera-btn is-small console-dock-action console-dock-rooms"
+          id="rooms-link"
+          href="/rooms.html"
+          >&#8592; Rooms</a
+        >
+
+        <!-- Puts the dock away. Last in the row so it reads as acting on the
+             bar rather than on any one button in it. The arrow points the way
+             the bar goes. -->
+        <button
+          class="console-dock-toggle"
+          id="console-dock-hide"
+          type="button"
+          title="Hide this bar"
+          aria-controls="console-dock"
+          aria-expanded="true"
+        >
+          &#9650;
+        </button>
+      </div>
+    </div>
+
+    <!-- The only way back once the dock is down, which is why it is always
+         rendered rather than revealed on hover: a touchscreen has no hover, so
+         a hover-only affordance there is simply gone. -->
+    <button
+      class="console-dock-handle"
+      id="console-dock-show"
+      type="button"
+      title="Show the room bar"
+      aria-controls="console-dock"
+      aria-expanded="false"
+      hidden
+    >
+      &#9660;
+    </button>
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
          A modal for the same reason camera settings is one - window.documentsAPI
@@ -1658,6 +1676,7 @@
 
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
+    <script src="control_section/consoleDock.js"></script>
     <!-- Before timer.js on purpose: timer.js asks it for the official game
          duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->
     <script src="control_section/gameSession.js"></script>
@@ -1695,7 +1714,6 @@
     <script src="control_section/relay.js"></script>
     <script src="control_section/relaySettings.js"></script>
     <script src="control_section/relayStrip.js"></script>
-    <script src="control_section/cameraCollapse.js"></script>
     <!-- Stage 3: the Game Details dialog and the staff manager. Loaded AFTER
          clues.js, which is what lets Start open it from there. -->
     <script src="control_section/gameSetup.js"></script>

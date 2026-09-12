@@ -18,7 +18,7 @@
     roomsLink.classList.add("hidden");
   }
 
-  const label = document.getElementById("camera-steer-title");
+  const label = document.getElementById("console-dock-room");
   if (!label) return;
 
   // Ask the server for the room's display name; fall back to the raw id.
