@@ -38,14 +38,14 @@ window.electronAPI.onFromMain("update-timer", (data) => {
   renderTimer(data.timeString, data.isRed);
 });
 
+// The clock is NOT started here any more - the server does it, because the
+// console that pressed Start may be gone by the time the intro finishes (see
+// the to-main-window handler in server/localServer.js). This page only puts the
+// play button back to its resting face; the new clock arrives as an
+// update-timer broadcast like any other.
 window.electronAPI.onFromMain("video-ended", () => {
-  // Check if game started
-  if (startTimerAfterVideo) {
-    console.log("Video finished. Now starting timer.");
-    sendTimerCommand("start");
-    document.getElementById("play-btn-video").textContent = "▶️";
-    startTimerAfterVideo = false;
-  }
+  const playBtn = document.getElementById("play-btn-video");
+  if (playBtn) playBtn.textContent = "▶️";
 });
 
 document

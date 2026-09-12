@@ -17,6 +17,7 @@ const { DOCUMENT_CATEGORIES } = require("./room.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 const pendingChanges = require("./pendingChanges.js");
+const updater = require("./updater.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -65,6 +66,7 @@ const STATIC_ROOT_FILES = [
   "haAutomiser.html",
   "rooms.html",
   "login.html",
+  "command.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
   // PWA. sw.js must be served from the root or its scope cannot cover the
@@ -253,6 +255,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "get-pending",
   "approve-pending",
   "reject-pending",
+  // Reporting only, and still admin-only: it names the release repo and the
+  // exact build this venue runs, and it is read beside the button that will
+  // one day restart the place.
+  "update-status",
+  "update-check",
 ]);
 
 // Actions an operator may START but not COMPLETE. Without the admin password
@@ -295,6 +302,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "history-record",
   "history-clear",
   "assign-room-media",
+  "hold-end-screen",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -695,6 +703,10 @@ async function applyPendingChange(room, entry, { cameraService }) {
   }
 }
 
+function roomsForUpdater() {
+  return roomRegistry.listRooms().map((room) => room.toJSON());
+}
+
 // Tell every console in the room how many changes are waiting, so the badge
 // updates without anyone polling.
 function broadcastPendingCount(room) {
@@ -975,6 +987,21 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       rooms: roomRegistry.listRooms().map((room) => room.toJSON()),
     }),
 
+    // ---- software update (PLAN.md Phase 8a) ------------------------------
+    //
+    // Read-only in this build: updater.js has no download and no way to
+    // restart anything. The rooms are passed IN rather than read inside the
+    // updater, so "is this room busy" is answered from the same toJSON() the
+    // admin page and the command centre already read - one definition, not a
+    // second one that can drift from what an operator is looking at.
+    "update-status": async () => updater.getStatus(roomsForUpdater()),
+
+    // An admin asking now rather than waiting out UPDATE_POLL_MINUTES.
+    "update-check": async () => {
+      await updater.checkNow();
+      return updater.getStatus(roomsForUpdater());
+    },
+
     "create-room": async (room, name) => {
       try {
         const created = roomRegistry.createRoom(name);
@@ -1241,7 +1268,7 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
 // sends an event back to just the client that sent the message (mirrors
 // ipcMain.on's `event.reply`). `ctx.room` is the resolved room.
 function buildEventHandlers() {
-  return {
+  const handlers = {
     // Report what actually happened. This used to reply "saved successfully"
     // unconditionally while Room.saveClues() swallowed its own errors, so a
     // room with no clue file bound flashed the board green and threw the work
@@ -1267,8 +1294,47 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
-    "to-second-window": ({ channel, data }, ctx) => displayHub.toDisplay(channel, data, ctx.room),
-    "to-main-window": ({ channel, data }, ctx) => displayHub.toControl(channel, data, ctx.room),
+    // The end screen has been shown and the players are reading it: hold it,
+    // then put the room back to empty. Sent by applyGameFinish, not stopGame -
+    // that timing decision belongs to the session work and is kept: the wait is
+    // time the players actually spend looking at the result, and arming it at
+    // Stop could blank the display while the Finish dialog is still open.
+    //
+    // Named for what it does rather than joining the game-* family, which the
+    // session layer owns (ipc/sessionHandlers.js).
+    "hold-end-screen": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
+
+    "to-second-window": ({ channel, data }, ctx) => {
+      // Remember whether the intro video is on the guest screen, so a display
+      // or preview that connects mid-video is shown it instead of a blank
+      // rectangle. This is why the command centre showed nothing when it was
+      // opened after Start: video-control is an event, and an event that has
+      // already been sent reaches nobody who arrives afterwards.
+      if (channel === "video-control") {
+        const action = data && data.action;
+        if (action === "toggle-play") ctx.room.videoPlaying = !ctx.room.videoPlaying;
+        else if (action === "reset") ctx.room.videoPlaying = false;
+      }
+      displayHub.toDisplay(channel, data, ctx.room);
+    },
+
+    "to-main-window": ({ channel, data }, ctx) => {
+      // Only the real display reports this (see secondWindow.js), so it is a
+      // reliable "the intro has finished".
+      if (channel === "video-ended") {
+        ctx.room.videoPlaying = false;
+
+        // Start the clock HERE rather than in whichever console happens to be
+        // open. This is the moment a game actually begins, and it must not
+        // depend on a page still existing.
+        if (ctx.room.startTimerAfterVideo) {
+          ctx.room.startTimerAfterVideo = false;
+          console.log(`[room:${ctx.room.id}] Intro finished - starting the clock.`);
+          roomTimer.command(ctx.room, "start");
+        }
+      }
+      displayHub.toControl(channel, data, ctx.room);
+    },
     // Clue state is owned by the room, not by a control page. Controls send
     // the whole selection; the server stores it, renders it to the displays
     // and mirrors it to every OTHER control so they stay in step.
@@ -1311,6 +1377,53 @@ function buildEventHandlers() {
       console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
   };
+
+  return withIntroLatch(handlers);
+}
+
+// The room's "the clock is waiting for the intro" latch, hung on the session
+// layer's OWN lifecycle events rather than on channels of my own.
+//
+// This is the lesson of the merge. I had added `game-started` and
+// `game-stopped` handlers, not knowing the session work already owned both
+// channel names - and because its handlers are spread in after mine, mine were
+// silently replaced. Worse than not working: sending one started a real
+// analytics session. Two features had independently picked the obvious name
+// for the same moment.
+//
+// Composing is the right answer anyway, even now the collision is known. The
+// moments are identical - a game is starting, a game has stopped - so there
+// should be ONE message for each, with two consumers, not two messages that
+// have to be kept in step.
+//
+// The latch runs FIRST and synchronously: the session layer's handlers are
+// fire-and-forget promises, and whether the clock waits for the intro must not
+// depend on when one of those settles.
+function withIntroLatch(handlers) {
+  const also = (channel, extra) => {
+    const existing = handlers[channel];
+    handlers[channel] = (data, ctx) => {
+      extra(data, ctx);
+      if (existing) existing(data, ctx);
+    };
+  };
+
+  also("game-started", (_data, ctx) => {
+    ctx.room.startTimerAfterVideo = true;
+    console.log(`[room:${ctx.room.id}] Game starting; the clock waits for the intro.`);
+  });
+
+  // Stop was pressed. A room with no intro video leaves play() pending
+  // forever, and stopGame's video reset aborts it, firing a late "the intro
+  // finished" milliseconds after Stop - which restarted the clock in front of
+  // the guests until Fred tracked it down (a4b4360). His fix cleared a
+  // renderer variable; the latch lives on the room now, so it is cleared here,
+  // where it also survives the console closing.
+  also("game-stopped", (_data, ctx) => {
+    ctx.room.startTimerAfterVideo = false;
+  });
+
+  return handlers;
 }
 
 // Channels that switch a physical relay.
@@ -1429,6 +1542,14 @@ function startLocalServer({
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
+
+      // And the intro, if it is running. The position is not replayed - the
+      // server does not know it - so a late viewer sees the video from the
+      // start. That is a mirror being slightly behind, which is worth far more
+      // than a blank screen while a room watches its intro.
+      if (room.videoPlaying) {
+        displayHub.sendEventToClient(ws, "video-control", { action: "toggle-play" });
+      }
     }
 
     ws.on("message", async (raw) => {

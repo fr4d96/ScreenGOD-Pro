@@ -17,7 +17,6 @@ let clickedClueID = null;
 // Prebiously clicked clue boxes ID
 let previouslyClickedIDs = [];
 // For keeping track of 5 min
-let endTimerTimeout;
 // For keeping track of one second tooltip
 let tooltipTimer;
 // For keeping track of start and finish time
@@ -29,8 +28,6 @@ let finishTime;
 // stopped by accident still has to log its REAL end when it is finally
 // stopped for good, so the value is parked here rather than dropped.
 let stoppedStartTime = null;
-// So the timer can know if has to auto start after video
-let startTimerAfterVideo = false;
 // Stage 5: the GM clock's reading at the moment Stop was pressed, frozen so
 // that the player-screen message sent AFTER the Finish dialog still shows the
 // time the game actually ended on rather than whatever the clock says by then.
@@ -841,11 +838,15 @@ function startGame(details) {
   // ahead of the reset below.
   window.gameSession.notifyGameStarted(details);
 
-  startTimerAfterVideo = true;
+  // That call is also what tells the ROOM its clock is waiting for the intro -
+  // the server hangs the latch on this same event (withIntroLatch in
+  // server/localServer.js). It used to be a `startTimerAfterVideo` variable
+  // here, which meant the clock could only start if this exact renderer still
+  // existed when the intro finished: press Start from the command centre, go
+  // back to the overview - which destroys the console iframe - and it never
+  // did.
+
   startTime = new Date();
-  // ❌ Cancel 2-minute timeout if it was still running from stopGame
-  clearTimeout(endTimerTimeout);
-  endTimerTimeout = null;
   // Reset all clues
   currentClueObject = null;
   clickedClueID = null;
@@ -909,7 +910,12 @@ function stopGame() {
   // The game is over either way, so no `video-ended` arriving from this point
   // on should ever start a countdown. Cheap and correct regardless of why one
   // shows up late.
-  startTimerAfterVideo = false;
+  //
+  // The latch lives on the room now, and notifyGameStopped() above is what
+  // disarms it - the server hangs that on the same event rather than needing a
+  // second message. Same reasoning as Fred's original, and it matters MORE
+  // server-side: the room outlives this page, so a latch left armed would
+  // survive the console closing and fire into the next game.
 
   finishTime = new Date();
   // Stop video just in case
@@ -994,21 +1000,20 @@ function applyGameFinish(finish) {
     sendCurrentClue({ system: true });
   }
 
-  // Leave for 2 minutes and then reset timer...
+  // Hold the end screen, then clear it.
   //
-  // Armed from HERE rather than from stopGame() so the two minutes are two
-  // minutes of the players looking at the end-of-game message, which is what
-  // they were always meant to be - and so the reset can never fire while the
-  // Finish dialog is still open and blank the display mid-decision.
-  clearTimeout(endTimerTimeout);
-  endTimerTimeout = setTimeout(() => {
-    resetTimer();
-    currentClueObject = null;
-    // Stage 4: the post-stop reset. Null, and flagged - same reasoning as
-    // startGame()'s reset.
-    sendCurrentClue({ system: true });
-    notifySessionChanged();
-  }, 2 * 60 * 1000); // 2 min
+  // Armed from HERE rather than from stopGame() - that decision is kept intact
+  // from the session work: the wait is time the PLAYERS spend looking at the
+  // end-of-game message, and arming it at Stop would let it blank the display
+  // out from under a Finish dialog that is still open.
+  //
+  // What changed is where the clock for it runs. As a setTimeout in this page
+  // it survived only as long as this renderer - reload the console, close the
+  // tab, or let the machine sleep, and the room sat on the end screen until
+  // somebody noticed. The room holds it now, at the five minutes Flo asked for
+  // (it was two). See scheduleEndReset in server/roomTimer.js; the server
+  // clears the board and the clock itself, so there is nothing to do here.
+  window.electronAPI.sendToMain("hold-end-screen", {});
 
   notifySessionChanged();
 }
@@ -1029,11 +1034,12 @@ function applyGameFinish(finish) {
  * that tells them the GM made a mistake.
  */
 function resumeGameAfterStop() {
-  // The 2-minute post-stop reset may already be armed - Decide Later, then
-  // Stop again, then Resume. A resumed game must not have its clock wiped and
-  // its display cleared 120 seconds later.
-  clearTimeout(endTimerTimeout);
-  endTimerTimeout = null;
+  // The post-stop reset may already be armed - Decide Later, then Stop again,
+  // then Resume. A resumed game must not have its clock wiped and its display
+  // cleared minutes later. The toggle below puts the clock back into running,
+  // and roomTimer cancels a pending reset whenever a room's clock starts
+  // running again, so this is handled at the point the state actually changes
+  // rather than by remembering to cancel here.
 
   // history.txt got its line at Stop, and startTime was cleared with it. Put
   // it back so the Stop that finally ends this game still writes a truthful

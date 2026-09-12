@@ -639,3 +639,404 @@ Fair. `Gold Heist: Clue board - 2 sections, 4 clues` describes the *size* of a c
 Flo set both secrets to memorable values for now: the operator passphrase and the admin password. They live only in `.env`, which is gitignored. Two things follow that are easy to be caught by:
 - **Changing `ACCESS_TOKEN` invalidates every existing session cookie**, because the cookie carries `sha256("screengod:" + token)`. Every already-signed-in device - the room PCs, the tablet, the remote console - has to authenticate once with the new passphrase. That is the mechanism working, not a fault.
 - These are chosen for memorability, on a server reachable over a tailnet. Worth revisiting before the venue goes live, particularly the operator passphrase, which is the one thing between the network and live control of the rooms.
+
+## Phase 7 — Command centre
+
+Flo, with a sketch: *"The console that is loaded on a different place is only one screen, but sometimes it needs to be able to see multiple rooms... a command centre where i can see the feed of all 3 rooms with cameras at the top, and time screen at the bottom. when a room camera feed gets clicked i want it to go to that screen to give a hint... While a specific room is opened it be nice to still have the other cameras open small somewhere."*
+
+**Done:**
+- [x] **`command.html`** — one column per room: a **2x2 camera grid** at the top and that room's **guest display** underneath, with its clock and running/idle state on the header line. Four camera slots always, a grey block standing in for one that is not there, exactly as sketched: a room with three cameras should read as three of four rather than silently reflowing into a different shape.
+- [x] **Focus mode embeds the REAL console.** Clicking a camera opens `index.html?room=<id>` in an iframe, with a strip of the **other rooms' cameras** beside it, still live, each clickable to switch focus. Re-implementing the console here would have meant a second console to keep in step with the first; embedding it means every hint, control and preview is the one that already works.
+- [x] **`control_section/cameraStream.js`** — the WHEP reader, reconnect backoff, first-frame timeout, stall watchdog and last-frame retention, extracted out of `cameras.js` so both pages share one copy. That behaviour took real measurement to get right, and two copies would have meant fixing the next camera bug twice. `cameras.js` keeps everything that is the console's camera *wall* specifically - grid, PTZ, zoom, expanded view.
+- [x] **One WebSocket, not one per room.** Room-scoped reads carry an explicit `room`, which the server already honours for everything that is not a live-game channel; clocks come from polling `list-rooms`, which carries each room's timer. Rebuilding tiles on a tick would restart every reader on the page, so a poll repaints numbers only.
+
+**Verified in a real browser:** four rooms rendered with 16 slots (9 cameras, 7 grey), four guest displays live. Focus mode loaded the right console (`/index.html?room=gold-heist-in-the-gold-rush`), titled it, and showed the other three rooms in the strip. **Four round trips between grid and focus gave a stream count of `6, 9, 6, 9, 6, 9, 6, 9`** - no drift, so no reader is leaked per switch. 23/23 tests pass.
+
+**Notes:**
+- **The cameras were unreachable while this was built** - this Mac is on `192.168.178.26` but every camera times out or refuses, so the tiles show Offline. The streams, tiles, reconnect backoff and teardown are all verifiably correct; what could NOT be checked is a picture actually appearing. Worth a look on the venue LAN before trusting it.
+- **Three layout bugs, all the same shape: a box with no definite height.** `display: flex/grid` beat the `hidden` attribute so both views drew at once; stacked room panels had their rows squeezed to share a fixed grid height and their contents overlapped; and `max-height` left the display's height indefinite so `aspect-ratio` derived a 4x2px box from a child that is absolutely positioned and contributes no size. **`aspect-ratio` needs a definite length on one axis, and an auto grid row inside a definite-height container is not auto at all.**
+- Bandwidth is the open question. Twelve sub-streams at once was ~295 KiB/s on the LAN in the Phase 5 soak; over a tailnet to a laptop that is the thing most likely to make this unusable, and it has not been measured. If it bites, the first lever is showing one camera per room in the grid and all four only in focus.
+
+### 2026-09-12 — choosing which rooms the command centre shows
+
+Flo: *"how can i select which rooms i want in the command centre? as this will always be different so i want it to adjust to the screen size and the amount of rooms are being used."*
+
+**Done:**
+- [x] **A "Rooms shown" picker**, with each room's camera count beside it so an operator knows what they are switching on, plus **All** and **Running only** shortcuts. Turning a room off tears down its readers immediately - an unwatched room should cost nothing, and on a tailnet that is the difference between watchable and not.
+- [x] **The selection is per DEVICE, in localStorage.** Two operators covering from different places want different rooms up, and one person's view preference is not the server's business. Reads and writes are guarded and the page works with nothing stored; ids for rooms that no longer exist are dropped on load rather than holding a slot forever.
+- [x] **The default is rooms that have cameras.** The leftover `default` room from the pre-multi-room migration has none, and starting with it selected would mean every operator's first action is turning something off.
+- [x] **The layout derives from both variables at once.** `repeat(auto-fit, minmax(min(100%, 340px), 1fr))` rather than a column count this file knows: two rooms on a laptop get half each, four on a wide monitor get a quarter each, and the same four on a tablet fall to two rows - with no media query being told how many rooms there are. The old `grid-auto-flow: column` breakpoint is gone.
+- [x] **The running count covers every room, not just the shown ones** - "3 running" while you are watching two is exactly what an operator needs to notice.
+
+**Verified in a real browser:** a fresh device defaulted to the three camera-equipped rooms and persisted that; unchecking Jackpot took the stream count 9 → 6, the columns 3×520px → 2×785px, and survived a reload; one room selected gave the cameras 1558×632 with the display held to 338×190. At 1440px: three columns, no overflow. At 280px: stacked, no overflow, display inside its panel.
+
+**Notes:**
+- **Two more "no definite height/width" bugs, the same family as yesterday's three.** Sizing the display from its HEIGHT (so one room on a wide screen stopped giving itself an 890px-tall display and squeezing the cameras) made the WIDTH derived - and on a 280px screen a 163px height asks for 289px of width inside a 245px panel, which overflowed. `max-width: 100%` hands the constraint back so the aspect ratio drives height from width when the cap binds. **With `aspect-ratio`, constraining one axis is never enough on its own.**
+- The header now wraps; its items are fixed-width and a narrow screen has nowhere else to put them.
+- Still unverified: that a camera picture actually appears. Every camera has been unreachable from this machine for two days.
+
+### 2026-09-12 — the whole room block opens the room
+
+Flo: *"it only goes to the room if i click on a camera feed, can it be when i click anywhere on that block?"*
+
+Yes, and it should have been that from the start - the grey slot and the guest display are part of "that room" to anyone looking at it, and only the camera tiles being live made the target arbitrary.
+
+**Done:**
+- [x] **The click handler moved from each camera tile to the room block**, and to each block in the focus-mode strip. Moved rather than added: a tile that also handled clicks would have called `openRoom` twice for one click, since the tile's event bubbles to the block.
+- [x] **A transparent catcher over the guest display.** A click inside an iframe never reaches this document, so the display would have been the one dead patch on an otherwise clickable block. Safe to swallow the click: the preview is a mirror, not a control.
+- [x] Hover state on the whole block, since the whole block is now the target.
+
+**Verified in a real browser:** clicking a camera tile, an empty grey slot, the guest display, and the room's name line each opened that room's console, and Back returned to the grid each time.
+
+### 2026-09-12 — the intro video, and the end screen
+
+Flo, after a real start: *"i just pressed start on 1 of the rooms, GH, it started playing the video, but the moment i went back to the command centre i could not see the video on the screen, and the timer started immediately. the timer should only start when the video is done... when the game has ended, stays on the escaped screen indefinitely, this should be reset to an empty room after 5 min like it was in the original project."*
+
+Three faults, two of them mine from this week.
+
+**1. A preview was starting the clock.**
+`video-ended` is not a status update - the control panel starts the room's clock when it hears it, so it is a command to start the game. Every copy of the display page could send it, and a preview iframe cannot always autoplay: its `play()` rejected, it reported `video-ended`, and the clock started the instant Start was pressed with the intro still running in the room. **The command centre turned this from occasional into certain** by putting one preview per room on screen. Fixed: only the real display reports it.
+
+This exact lesson is already in PLAN.md from the Phase 4 audio bug - *"a preview is a mirror: it now never reports state... anything added to the display page from here on must ask what the preview copy of this does"*. `video-ended` was never audited against it. **A rule written down after one bug is worth nothing until it is applied to the other cases of the same shape** - the remaining `sendToMain` calls in `secondWindow.js` are worth the same pass.
+
+**2. A preview opened mid-video showed nothing.**
+`video-control` is an event, and an event already sent reaches nobody who arrives afterwards - so a command centre opened after Start had blank guest screens. The room now records whether its intro is on screen, and a display or preview connecting mid-video is sent it, the same way the clock and clue board are already replayed. The position is not replayed (the server does not know it), so a late viewer sees the intro from the start: a mirror slightly behind, which beats a blank rectangle.
+
+**3. The end screen never cleared.**
+The reset existed - a two-minute `setTimeout` in the control panel's renderer - so it survived exactly as long as that page. Reload the console, close the tab or let the machine sleep, and the room held "ESCAPED!" until somebody noticed. It is room state, so it now lives with the clock in `server/roomTimer.js`, at the **five minutes** Flo asked for, cancelled when a new game starts or the clock is reset. `stopGame()` sends an explicit `game-ended` rather than the server inferring it from a pause.
+
+**Verified:** a preview connecting mid-video received `video-control`; one connecting after `video-ended` did not; `game-ended` logged the five-minute schedule. **Seven new tests** in `server/roomTimer.test.js` pin the interaction that a manual check cannot reasonably hold still - that a pending reset is cancelled by `start` and by `reset`, is NOT cancelled by `pause` (stopGame pauses on its way out, which must not undo the reset it just asked for), never stacks, and is cleared by `stopAll`. 30/30 pass.
+
+### 2026-09-12 — clearing a hint from the command centre
+
+Flo: *"if there is a hint visible i want to have a button that can remove the hint from the screen."*
+
+The one thing worth doing without leaving the overview: the team has read it, and leaving it up covers their screen for the rest of the game.
+
+**Done:**
+- [x] **A bar under each room, shown only when that room actually has a hint on screen**, with what it says and a Remove hint button. Hidden otherwise, so it is never a button that does nothing.
+- [x] **One control socket per watched room, rather than an exception to the room lock.** `clue-state` is in `ROOM_LOCKED_CHANNELS` precisely so a console for one room cannot reach into another, and the command centre had no business being the reason that lock got a hole in it. It opens a control connection **per room it is watching** and sends each room's command down its own socket - nothing is bypassed. The second benefit is bigger than the first: the server already pushes `clue-state` to control clients, so the bar appears and disappears on its own instead of being polled. Sockets are closed with the panels they belong to.
+- [x] **`shownClueIds` is preserved** when the hint is cleared - which hints a team has already had is part of the game, not part of what is on screen. Same payload the console's own Remove Hint sends.
+- [x] `stopPropagation` on the button: the whole block opens the room now, and this one control inside it must not do both.
+
+**Verified in a real browser:** with a hint pushed to Pirate Ship only, that room's bar appeared with the hint's text and the other two stayed hidden; clicking Remove hint cleared the bar, **did not open the room**, and left the page on the grid. Server-side, a display connecting afterwards was told `clue: null` while `shownClueIds` still read `[11]`.
+
+**Notes:**
+- **`frozen.freeze()` did not exist.** I wrote `command.js` against an API I assumed rather than read - the real one is `live()` / `hold()` / `clear()` / `destroy()` - and because the throw happened inside a stream's state callback it aborted `buildGrid` partway, so the hint bars and room sockets were never created at all. The symptom (a feature simply absent) pointed nowhere near the cause. **Extracting a module for reuse is exactly when its API stops being obvious, and is the moment to read it rather than recall it.** The three-way live/hold/clear choice is now the same in both pages, with the same reasoning.
+
+### 2026-09-12 — the clock waiting for the intro is room state too
+
+Flo, straight after the last fix: *"Now when the video has ended it doesnt start the timer. It also never goes away from the idle state."*
+
+Stopping previews from reporting `video-ended` was right, but it removed a signal the working case had been leaning on by accident, and exposed the real fault underneath.
+
+**The fault:** `startTimerAfterVideo` was a variable in the control panel's renderer. The console pressed Start, armed itself, and waited to hear `video-ended`. **So the clock could only start if that exact page still existed when the intro finished** - and the command centre destroys the console iframe on the way back to the overview, which is precisely what Flo did. Reloading the console between Start and the end of the video did the same thing. Before this week, the console's own preview failed to autoplay and reported `video-ended` within milliseconds, so the flag was consumed while the page was still there and nobody noticed what it depended on.
+
+**Verified the transport first, not the guess:** a real display page dispatching `ended` did reach a control client. The message was fine; the listener was gone.
+
+**Done:**
+- [x] **`room.startTimerAfterVideo`, set by an explicit `game-started` event** from `startGame()`, sent after `resetTimer()` because a reset clears it.
+- [x] **The server starts the clock** when `video-ended` arrives and the room is armed. `timer.js` no longer starts it - the console only puts the play button back to its resting face, and the running clock reaches it as an ordinary `update-timer` broadcast.
+- [x] **`start` and `reset` clear the arming, `pause` does not.** An operator taking the clock in hand settles the question the intro was going to answer; a pause during the intro is not a decision about what happens when it ends.
+
+**Verified with the exact failing sequence:** a console starts a game, the clock stays stopped through the intro, **that console closes**, the real display reports `video-ended`, and the clock starts anyway. Three more tests pin the arming semantics. 33/33 pass.
+
+**Notes:**
+- **That is the fourth thing this week that was game state living in a renderer** - the clue board, the game history, the end-screen reset, and now this. The pattern is always the same: it works while one console stays open, and fails the moment there are several, or one reloads. **Anything a room does that outlives a single click belongs on the room.** Remaining candidates worth the same look: `startTime`/`finishTime` in `clues.js` (used for the history line, so a console closed mid-game loses the start time), and `translatedClues`, which is now persisted but still read from a renderer variable.
+- The old behaviour depended on a bug. Removing it was correct, but it means **a room with no display client connected will now never start its clock** - nothing reports the intro finishing. That is honest rather than accidental, and the command centre shows the room as idle, but it is worth knowing before a display PC is offline at the wrong moment.
+
+### 2026-09-12 — a room watching its intro is not idle
+
+Flo: *"it now does it correct, however, when the video is playing the state of that room is still on idle in the command centre."*
+
+Literally true - the clock is not running - and exactly the wrong thing to tell an operator. A team is in that room watching their intro.
+
+**Done:**
+- [x] **Three states, not two.** `running` when the clock is going, **`intro`** while a started game waits for its video, `video` when the intro is on screen outside a game (an operator checking it plays), and `idle` only when the room really is empty. The room reports `introPlaying` and `videoPlaying` alongside its clock, so the overview is not inferring a state from a stopped timer.
+- [x] **A room in its intro counts as running** in the "N running" summary, and keeps the full-strength clock and highlighted border rather than the greyed-out idle treatment. It has a team in it.
+- [x] `videoPlaying` is kept distinct from `introPlaying` on purpose: the same video on screen means different things inside and outside a game.
+
+**Verified through a full start:** `idle` → **`intro`** while the video played → `running` the moment it ended → `idle` after a reset. 33/33 tests pass.
+
+### 2026-09-12 — "In play only" keeps a room in its intro
+
+Flo: *"when the room has intro on i want it to be visible with the running only button in the command centre."*
+
+The filter was still asking "is the clock ticking" while the rest of the page had moved on to "is this room in play". A room watching its intro would have vanished off the screen for the minute the video lasts and reappeared on its own moments later - the opposite of what a shortcut for "show me what needs watching" is for.
+
+**Done:**
+- [x] The filter now uses the same `roomActivity(room).inPlay` the state label and the running count use, so there is one definition of "in play" rather than three places deciding it separately.
+- [x] Renamed to **"In play only"**, because that is what it does and "Running only" would now be a lie.
+
+**Verified in a real browser** with gold-heist mid-intro: the shortcut kept exactly that room and dropped the three idle ones.
+
+## Merging the command centre with the session/analytics work (2026-09-12)
+
+`integrate/multi-room-camera` had moved on by **58 commits** while the command centre was built: a LonHand relay integration, the leaderboard and analytics system, and a game **session service** on "an authoritative clock". Both sides had spent a week on the same thing - where a game's lifecycle lives - and arrived from different directions.
+
+Only `clues_section/clues.js` conflicted textually. The real work was the four places both sides had independently changed how a game starts and ends.
+
+**1. The channel-name collision - the important one.**
+I had added `game-started` and `game-stopped` WS event handlers. The session work already owned **both names** (`ipc/sessionHandlers.js`), and its handlers are spread into the table *after* mine, so mine were silently replaced. Not merely broken: sending `game-started` from a test began a real analytics session, and left three junk games in `data/sessions.json`. Two features had independently reached for the obvious name for the same moment.
+
+**Resolved by composing, not renaming.** `withIntroLatch()` wraps the session layer's own `game-started` / `game-stopped` so the room's intro latch rides on them. The moments are identical - a game is starting, a game has stopped - so there should be one message with two consumers, not two messages to keep in step. The latch runs first and synchronously, because the session handlers are fire-and-forget promises and whether the clock waits for an intro must not depend on when one settles. Only the end-screen hold needed a channel of its own, named **`hold-end-screen`** rather than joining the `game-*` family the session layer owns.
+
+**2. Fred's `a4b4360` and my preview guard turned out to be the same bug from two ends,** and both are needed:
+- `play()` on a `<video>` with no `src` neither resolves nor rejects in Chromium, so a room with no intro never reported one finishing - and the pending promise, aborted later by Stop's video reset, fired a late "intro finished" that **restarted the clock in front of the guests**. Fred's fix reports immediately when there is no source.
+- A *preview* has no source either. Without my guard, every command-centre tile would have announced each room's intro was over the moment a game started. Fred's no-src branch now goes through `reportVideoEnded()`, so the real display still reports it and previews stay silent.
+- His disarm-on-Stop is kept, moved to the room: it matters **more** server-side, because the room outlives the console that pressed Stop.
+
+**3. The end-screen reset: their timing, my clock.** The session work had deliberately moved the wait out of `stopGame()` and into `applyGameFinish()`, so the wait is time the players actually spend reading the result and cannot blank the display while the Finish dialog is open. That reasoning is better than mine and is kept exactly. What changed is only where the clock runs - the room, at five minutes, instead of a `setTimeout` that died with the page.
+
+**4. `reset` must not clear the intro latch.** `startGame()` calls `notifyGameStarted()` *before* `resetTimer()` - the session work depends on that order - so my "a reset settles the question" rule would have disarmed the latch the same Start had set one line earlier, and no countdown would ever begin. Removed, with the test inverted to pin the reason. Cancelling a pending **end-screen** reset on `reset` is unaffected and stays.
+
+**Verified against the merged tree:** during the intro the clock holds; the console that pressed Start is closed and the intro then ends - **the clock still starts**; after Stop a late `video-ended` does **not** restart it (Fred's case); the end screen schedules its five minutes. The server log shows both layers cooperating - `Intro finished - starting the clock` beside `[session] Clock frozen … awaiting a result`. Every page still serves, and the command centre renders panels, cameras, displays, hint bars and per-room sockets as before. **450 tests pass.** The three test sessions my probes wrote were cleared from `data/sessions.json`.
+
+**Note:** `exceljs` is a new dependency - `npm install` is required after pulling this.
+
+## Phase 8 — Updating the venue
+
+Flo: *"we will have a server PC that will always run, that one is the one that connects to the individual PCs over LAN. How can we make it so that if we push an update to git that automatically pulls it? i dont want the server to update while rooms are running, so the admin side of the whole application is needed to do the last updates"* and *"for the pc that has the second screen attached, this should also be its own electron app but isnt the server, how could we update this?"*
+
+Nothing in this phase is built yet. It is written down first because the two decisions that matter - where the update comes from, and who is allowed to apply it - are both easy to get wrong in ways that cost a live game.
+
+### The shape: fetch always, apply never on its own
+
+Every update splits into two operations with completely different risk, and they must stay split:
+
+| | When | Who | Touches |
+| --- | --- | --- | --- |
+| **Fetch / stage** | continuously, unattended | the machine itself | a file in a staging folder. Nothing the running app reads |
+| **Apply** | never automatically | an admin, gated on the room state | the exe, and a restart |
+
+Downloading a 200 MB build mid-game is safe - it is a write into a folder nobody is reading. That means the question "is there an update?" can always be answered without anyone asking, and the only thing needing a gate is the swap. Every design below follows from keeping those two apart.
+
+### The rule: no restart without the admin code
+
+Flo, 2026-09-12: *"it should never do a restart without the admin code being used."*
+
+**An update restart requires a live, elevated admin connection at the moment it happens.** Not an admin who unlocked earlier, not a decision recorded an hour ago - the code, typed, for this restart.
+
+This is not extra caution bolted on; it is the only reading consistent with how `server/auth.js` already works. Elevation is deliberately memory-only and dies on reload, on tab close, on server restart, and after 15 minutes idle, *because* an admin authorisation is a key rather than a record. An "apply when convenient" flag that survived for hours would be exactly the long-lived admin authorisation the auth design refuses to hold.
+
+So the arm-and-forget mode described in the first draft of this phase **is gone**. What replaces it:
+
+- **Apply now** - the only way a restart ever happens. Requires elevation, and the gate is re-checked at the instant of applying.
+- **Watch for the all-clear** - the server watches, and when every room is clear it *says so*: the Rooms card and every console show "ready to update". Nobody restarts. An admin comes back, unlocks, and applies. The waiting is automated; the decision is not.
+
+**The one exception, and it is not an update:** the launcher restarting an app that **crashed**, and rolling back a build that fails to start three times, stay fully automatic. That is recovery - the venue is already down and nobody is being interrupted. Requiring a password to come back from a crash at 2am would make the rule the reason the venue stays dark. The distinction is whether the app was running when the restart was decided on.
+
+### What actually needs updating (and mostly, nothing does)
+
+`WEB_PREFERENCES` in `main.js` has **no preload**, and [main.js:165](main.js:165) points both windows at `${localServer.origin}/...` over HTTP - the same URL a browser tab uses, with `webShim.js` supplying the API over the WebSocket. The renderer is served, not installed.
+
+So for the overwhelming majority of pushes - clue rendering, timer behaviour, the command centre, the console, the display page - **the room PCs update themselves when the server restarts and they reconnect.** `sw.js` caches nothing (Phase "tablets, and an installable console", deliberately), so a reconnect always fetches current code. Only three things are ever actually installed:
+
+1. The **server exe** on the venue PC.
+2. The **display shell exe** on each room PC (see 8b) - a window and a URL, changing maybe twice a year.
+3. `node_modules`, which is inside the packaged build and therefore is just (1) and (2).
+
+### Rejected: `git pull` on the venue PC
+
+The venue runs the **packaged portable exe**, not a checkout, so there is no working tree to pull into. Recorded because the question was asked in exactly those terms and the answer is not obvious from the repo: `README.md` describes `npm install && npm start`, which is the *development* story only.
+
+### Rejected: switching to NSIS so electron-updater can do this for us
+
+This is the answer any search will give, and it would destroy the venue's data.
+
+[path.js:13](path.js:13) resolves the data folder from `PORTABLE_EXECUTABLE_DIR` - the folder the portable exe sits in. **Every room, clue file, media file and camera definition lives beside that exe.** Under NSIS, `PORTABLE_EXECUTABLE_DIR` is unset, `app.getPath("exe")` is the install directory, and the data folder relocates *into* the directory the installer replaces on every update. electron-updater also does not support the `portable` target in the first place, so "just add electron-updater" is not on the table without that migration.
+
+Staying portable keeps `data\` and `.env` untouched **by construction**: an update is the replacement of one file in a folder we control. If NSIS is ever wanted for other reasons, moving the data folder to a stable path and migrating the venue's existing data is a prerequisite, not a footnote.
+
+### 8a — The server
+
+**Where builds come from.** CI, not a dev laptop, so what the venue runs is reproducible:
+
+```
+push to `release`  ->  GitHub Actions (windows-latest)
+                       npm ci && npm run build      (prebuild runs check:vendor)
+                   ->  Release tagged v1.2.0, assets:
+                         Screen Human-v1.2.0-portable.exe
+                         SHA256SUMS
+```
+
+`vendor/mediamtx/win-x64/mediamtx.exe` is committed (55 MB, `.gitattributes` marks it binary), so CI builds from a plain checkout with no vendor fetch step - and `npm run prebuild` already refuses to build an unpatched `reader.js`, which is exactly the guard an unattended build needs. `artifactName` already embeds `version`, so **a release is a version bump plus a push to `release`**.
+
+`release` is a deliberate promotion (`git push origin main:release`). The venue must never track a branch still being worked on.
+
+**The venue folder.** The exe keeps a fixed name so the launcher and the data folder never move:
+
+```
+C:\ScreenGod\
+  ScreenHuman.exe          <- fixed name; the launcher always runs this
+  data\                    <- never touched by an update
+  .env                     <- never touched
+  update\
+    staging\               <- downloaded and hash-verified, waiting
+    previous\              <- the exe we rolled forward from
+    apply.json             <- written by the app: "swap to this, then relaunch"
+```
+
+**The launcher owns the swap, because the app cannot replace itself.** It is also the supervisor the venue PC has wanted since the self-closing-app investigation:
+
+```
+start.cmd -> launcher
+  loop:
+    if update\apply.json -> previous\ <- ScreenHuman.exe
+                            ScreenHuman.exe <- staging\<verified>.exe
+    run ScreenHuman.exe, wait
+    exit 42 -> loop                    (the app asked to update and restart)
+    exit 0  -> stop
+    3 crashes in 2 min -> swap previous\ back, relaunch, flag it in the UI
+```
+
+The app's entire role is to write `apply.json` and `app.exit(42)`.
+
+**Work:**
+- [x] **`.github/workflows/release.yml`** - builds on a push to `release` (or by hand), runs the tests, builds the portable exe, and publishes it with a `SHA256SUMS` to a Release tagged from `package.json`'s version. **Refuses to publish over a version that already exists**, because a push to `release` without a bump is somebody forgetting, not somebody intending to replace what a venue already has.
+- [x] **`server/updater.js`** - polls the Releases API, compares against `app.getVersion()`, exposes status. **Reports only: no download, no write path, no way to restart anything.** Staging is the next slice.
+- [ ] Staging - download to `update\staging\`, verify against `SHA256SUMS`, report what is waiting. Still cannot swap a byte.
+- [ ] The launcher, with the swap, the exit-42 loop and the 3-crashes rollback.
+- [x] **`update-status` and `update-check`** in `ADMIN_ONLY_CHANNELS` (`server/localServer.js`). Reporting only, and still admin-only: the card names the release repo and the exact build this venue runs, and it is read beside the button that will one day restart the place.
+- [ ] `update-apply`, `update-arm`, `update-cancel`, `update-rollback` - the acting half. The `needsAdmin` -> prompt -> retry flow already exists, so elevation is free.
+- [x] **A card on `rooms.html`** - running version, available version, release notes, per-room blockers, **Check now**. It says in words that it cannot apply anything; a version number with no explanation and no button reads as something broken.
+- [x] **`UPDATE_REPO` / `UPDATE_TOKEN` / `UPDATE_POLL_MINUTES` documented in `.env.example`.** Unset means checking is off, reported as its own answer rather than as "up to date".
+
+### The gate - and the timer is the wrong signal
+
+The obvious gate is `timer.isRunning`. It is **not sufficient**, and `roomActivity()` in [control_section/command.js:348](control_section/command.js:348) shows why it was already not sufficient for the command centre: a room whose intro is playing has a team in it and a stopped clock. Two more cases matter here that do not matter there:
+
+- **A paused game reads as idle.** `isRunning` is false during a pause, and the GM may be mid-hint.
+- **A stopped-but-unfinalised game reads as idle.** The clock is done; the Finish dialog is open and the session has not been written.
+
+`analytics/gameSessionService.js` answers both authoritatively: **`getActiveSession(roomId)`** (a session exists, running or paused) and **`getPendingFinish(roomId)`** (stopped, awaiting its result). These are the real gate. `introPlaying` and `videoPlaying` are kept as additional blockers - a restart blacks the guest screen either way, and waiting costs nothing.
+
+The consequence of getting this wrong is concrete rather than theoretical: `listOrphanSessions()` exists because a restart mid-session leaves a session nobody finished. An update applied mid-game does not lose the journal, but it does hand somebody an orphan to reconcile in the morning.
+
+- [x] The roll-up lives in `server/updater.js` and is **server-owned**. `roomActivity()` today is renderer code; the gate must not be a client's opinion of whether a room is busy. Rooms are passed IN from `roomRegistry` as the same `toJSON()` the admin page reads, so there is one definition rather than a second that can drift from what an operator is looking at.
+- [x] **A room whose state cannot be read counts as BUSY.** Guessing "idle" in the other direction restarts a PC mid-game.
+- [ ] The apply handler **re-checks at the instant of applying**, not when the button was drawn. A room can start in the seconds between.
+
+**Applying, under the no-restart-without-the-code rule above:**
+- [ ] **Apply now** - the only path to a restart. Requires a live elevated connection; the dialog names the version and any blocking room with its reason; the gate is re-checked at the instant of applying, not when the button was drawn.
+- [ ] **Watch for the all-clear** - the server reports "ready to update" on the Rooms card and every console the moment the last room clears, and does nothing else. An admin applies it.
+- [ ] A 60-second banner to every console **before** the restart, with **Cancel**. Still wanted even though a human is now pressing the button: the admin may be at a tablet in the office while a GM is mid-reset in a room.
+
+### 8b — The room PCs (the display shell)
+
+The display PC runs its own Electron app, but it is a fullscreen `BrowserWindow` and a URL - `secondWindow.html?room=<id>` on the server, with no preload, exactly as [main.js:406](main.js:406) creates it today. Everything that changes often is served; the shell is kiosk flags, reconnect behaviour and config.
+
+**One binary, two roles.** The same exe, given a role:
+
+```
+ScreenHuman.exe                                                        <- server PC
+ScreenHuman.exe --role=display --server=http://<ip>:4173 --room=pirate-ship
+```
+
+The display role skips `roomRegistry`, the camera service, MediaMTX, the port bind and the data folder (it has no rooms; `getDataFolderPath()` must not create one), and opens one window. A branch near the top of `main.js`, not a second project. Two artifacts would mean two version numbers that can drift, and that drift shows up as a black guest screen mid-game.
+
+**The server serves its own bytes.** It knows where its exe is - `PORTABLE_EXECUTABLE_DIR`, the same value `path.js` already uses - so `GET /display-update/manifest.json` reports its own version and hash and `GET /display-update/ScreenHuman.exe` streams the file it is running. Four things follow:
+
+- Room PCs never touch the internet or GitHub. No release credential on three more machines, and updates work with the venue uplink down.
+- **A display cannot be ahead of its server**, because the server *is* the source. Server first, displays after - which is the safe order anyway, since the page they load comes from the server.
+- One CI build, one version number, one release train.
+- The launcher and staged swap from 8a are reused unchanged. It is the same "replace one file" operation.
+
+The cost is that a room PC downloads a MediaMTX it will never run. Over the LAN, from the machine it is already talking to, that is seconds. A slim display build via a second electron-builder config is the escape hatch if it ever matters - but it buys back a second version number, so not first.
+
+**The gate is better here, not worse.** The display already holds a WebSocket as `role=display` for one specific room, so the server drives it:
+
+```
+server updates -> displays reconnect, reload, running new page code
+               -> display sees manifest version > its own, stages it (safe any time)
+               -> an ADMIN applies, for a room that is clear
+               -> server sends `display-update-apply` to that room's display
+               -> shell writes apply.json, exits 42, launcher swaps, relaunches
+```
+
+A display restart blacks out one guest screen for ~15 seconds and affects **one room**, so unlike the server it does not need the whole venue clear: room 2 can update while rooms 1 and 3 are mid-game. It is still a restart, so it still needs the code - the rule does not get cheaper because the blast radius is smaller. In practice one admin action rolls out to every clear room at once, rather than three separate unlocks.
+
+**Work:**
+- [ ] `--role=display` in `main.js`, with the server modules not loaded rather than loaded-and-unused.
+- [ ] Room PC config (server address, room id, token) beside the exe, written once at setup. The kiosk `?token=` flow already exists; in Electron the shell can set the cookie on the session directly, which is the same trust level as a kiosk Chrome profile holding it.
+- [ ] `/display-update/manifest.json` and the exe endpoint, behind the same auth gate as everything else.
+- [ ] `display-update-apply`, sent per room, gated on that room alone.
+- [ ] `rooms.html` grows a line per display: room, version, staged/idle/updating, last seen. **A display that is three versions behind must be visible without walking into the room.**
+- [ ] A legible *"can't reach ScreenGod - retrying"* screen. A shell that fails silently to black is indistinguishable from a dead PC, and diagnosing it means standing in a locked room.
+
+### What has to be true before this is trusted
+
+- [ ] An update staged during a running game changes nothing observable - clock, hints, cameras, guest screen all unaffected while ~200 MB lands on disk.
+- [ ] Apply is **refused** with a named room and reason for each of: clock running, intro playing, game paused, game stopped but not finalised.
+- [ ] Armed-apply fires after the last room clears, shows the 60-second banner, and **Cancel** disarms it.
+- [ ] A deliberately broken build is rolled back by the launcher after 3 failed starts, and the UI says so rather than looking healthy.
+- [ ] `data\`, `.env` and the encrypted camera credentials survive an update and a rollback, verified by checking a room's clues and a camera password after each.
+- [ ] A room PC updates itself from the server with the venue's internet disconnected.
+- [ ] After a server update, a display still on the old shell keeps working - the shell is thin enough that a version gap is survivable, and that is the property the whole design leans on.
+
+### Open questions
+
+- **Recovery on a room PC needs someone in the room.** The 3-crash rollback matters more here than on the server. Worth deciding whether the shell should also accept a "roll back now" over the WebSocket *before* it fails, while it can still hear one.
+- **Audio.** When the display client becomes the room's audio source (open item 4 in the 2026-09-09/10 entry), a display restart cuts room audio too. The idle gate already covers it; noted so it is not rediscovered as a surprise.
+- **Code signing** is not in place. Unsigned builds are fine on a LAN kiosk but mean SmartScreen noise on first run and no signature to verify a downloaded exe against beyond the SHA-256 in the Release.
+- **`main.js`'s `portInUse` refusal** is per machine, so it does not affect display PCs - but the display role must not bind the port at all, or a display PC and a server on one machine (a test bench) will fight.
+
+### 2026-09-12 — Phase 8 written up
+
+**Done:** This section. No code. The design was worked out against the tree rather than from memory, and two of its four load-bearing points came from reading it: the `PORTABLE_EXECUTABLE_DIR` data-folder trap that rules out NSIS, and `gameSessionService`'s `getActiveSession`/`getPendingFinish` being the honest "in play" signal where the timer is not.
+
+**Next:** `server/updater.js` plus the `rooms.html` card reporting **status only** - detecting and staging a release, with no ability to swap anything. That is the slice that can be watched working before it is allowed to touch a file.
+
+**Notes:**
+- The instinct to reach for electron-updater is strong and is wrong here for a reason that is invisible unless `path.js` is read. If a future session finds itself typing `"target": "nsis"`, stop and read the rejection above.
+- Splitting fetch from apply is what makes the whole thing safe; any change that lets a download and a swap happen in one step has thrown that away.
+
+### 2026-09-12 (later) — the updater reports, and nothing else
+
+The first Phase 8 slice, deliberately toothless: it can tell you a newer build exists and whether the venue could take it, and it has no code path that writes, downloads or restarts anything. That is what makes it safe to put on the venue PC before the rest exists.
+
+**Done:**
+- [x] **`server/updater.js`** - polls the GitHub Releases API (`UPDATE_REPO`, default every 10 min), compares the tag against `app.getVersion()`, and reports. `/releases/latest` is used rather than the releases list because GitHub already excludes drafts and prereleases from it, so a half-finished release cannot reach a venue by being newest.
+- [x] **`update-status` / `update-check`**, admin-only, plus a card in the Rooms admin panel: running version, available version, asset name and size, release notes, when it last checked, and the gate.
+- [x] **The gate is the session service, not the clock.** `getActiveSession(roomId)` and `getPendingFinish(roomId)` come first, then the clock, the intro and the guest-screen video. One reason per room, most specific first - an admin needs to know which room to wait for, not every way in which it is busy.
+- [x] **`UPDATE_*` documented in `.env.example`.**
+
+**Verified against a real release feed** by pointing `UPDATE_REPO` at `git-for-windows/git` (a public repo whose releases carry a real `.exe`): the card showed *Running 1.0.0 / 2.55.0.windows.5 available*, named `Git-2.55.0.5-64-bit.exe - 62.3 MB`, rendered the notes, and reported **No SHA256SUMS published for this release** - the absence, correctly, rather than silently. Starting a room's clock over the WebSocket flipped the gate from *"All rooms are clear - the venue could be restarted now"* to *"Not safe to restart - 1 room is in play: default - the clock is running"*. Restarting with `UPDATE_REPO` unset showed the off state in words. **470 tests pass** (450 before, plus 20 here).
+
+**Notes:**
+- **Two things are kept apart in state on purpose, and both matter more than they look.** A failed check records `lastError` beside the last known release rather than clearing it: a venue that loses its uplink must go on showing what it last saw, because reverting to "nothing waiting" is the one wrong answer that looks completely fine. And "not configured" is a distinct answer from "up to date" - the same distinction `server/auth.js` makes between no admin password and locked.
+- **A 404 from the Releases API is reported as possibly-a-permission**, because a private repo with no token returns exactly what a repo with no releases does. Left unexplained, that sends someone hunting for a missing release when the answer is a missing token.
+- **The version comparison is hand-rolled** rather than using `semver`, which is in the tree only as a build-tool transitive. Ten lines with tests beside them beat a dependency the app does not otherwise have. `1.10.0 > 1.9.0` and "a prerelease never outranks its own release" are the two cases a string compare gets wrong.
+- **A tag that is not strictly semver still parses** - `v2.55.0.windows.5` compares as 2.55.0 and is *displayed* verbatim. Our own tags will be clean; being strict here would mean a venue silently ignoring a release.
+- **An incidental confirmation:** restarting the app before the old copy had released port 4173 produced the second-copy refusal exactly as designed - `startup refused`, no side effects, MediaMTX untouched.
+- **The gate has one honest gap.** A clock driven directly (no session, e.g. `timer-command` from a console) and then *paused* reads as clear, because nothing is running and no session exists. A paused real **game** blocks correctly, via the session. Worth revisiting only if ad-hoc clock use turns out to be common.
+- The next slice is staging: download, verify against `SHA256SUMS`, report what is waiting. It still must not be able to swap anything - that belongs to the launcher, which runs when the app does not.
+
+### 2026-09-12 (later still) — the release pipeline, and a rule about restarts
+
+**Done:**
+- [x] **`.github/workflows/release.yml`.** Push to `release` -> `npm ci`, `npm test`, `npm run build` on `windows-latest` -> a Release tagged `v<package.json version>` carrying the portable exe and a `SHA256SUMS`. Manual `workflow_dispatch` too, so the pipeline can be exercised without promoting anything.
+- [x] **No restart without the admin code** (Flo). Written into Phase 8 above as a rule with its consequence: the arm-and-forget mode is **gone**, replaced by the server watching for the all-clear and *saying* it is ready. Recorded in `server/updater.js`'s header as well, because that is where the next session will be standing when it builds the applying half.
+
+**Notes:**
+- **The rule is not extra caution; it is the existing auth model applied honestly.** `server/auth.js` makes elevation memory-only and expires it after 15 minutes idle *because* an admin authorisation is a key, not a record. "Apply whenever the rooms next clear" would have been a long-lived admin authorisation by another name - the exact thing that design refuses to hold. The first draft of this phase had it, and it was wrong before anyone asked.
+- **One exception, drawn on a clear line:** the launcher restarting a **crashed** app, and rolling back a build that fails to start three times, stay automatic. That is recovery - the venue is already down and nobody is being interrupted - and requiring a password for it would make the rule the reason the venue stays dark at 2am. The test is whether the app was running when the restart was decided on.
+- **The workflow gates on the version, deliberately.** `gh release view` first; an existing tag fails the run with "bump the version in ScreenGod/package.json". The alternative - overwriting - would silently change what a venue downloads under a version number it already trusts.
+- **`npm test` runs before the build** for one reason: it is the last cheap moment to notice. A venue finding out is the expensive one.
+- **Unverified, and it cannot be verified from here:** no CI run has happened, because that needs a push to `release` on the real repo. Two things are worth watching on the first run - whether electron-builder rebuilds `sharp` for the Electron ABI on a clean Windows runner the way it does on Flo's machine, and whether the 55 MB `vendor/mediamtx/win-x64/mediamtx.exe` checkout behaves. **The first CI-built exe should be smoke-tested on the venue PC before anything is pointed at it**; a build that packages is not yet a build that runs.
+- Builds are **unsigned**. SmartScreen will warn on first run, and a staged download can be trusted only as far as the published SHA-256.
+
+### 2026-09-12 (later still) — the first CI run failed, on a real bug in a fixture
+
+The release workflow's first run failed at **Run the tests**: 468 passed, 2 failed, and the build step never ran.
+
+Both failures were `test/startStopFlow.test.js` asserting the auto team name `03/09/2026 22:00 - Gold Heist` while a UTC runner produced `10:00`. The fixture's clock was a **UTC** instant (`Date.parse("2026-09-03T10:00:00.000Z")`) but `autoTeamName()` renders from **local-time** getters - correctly, because it stamps the operator's clock. So the expected string was only ever true in New Zealand. `test/gameSetup.test.js:96` already had this right, writing its fixtures without the `Z`.
+
+**Done:**
+- [x] The fixture is a local instant (`"2026-09-03T14:00:00"`, no `Z`), mid-afternoon so that advancing the clock inside a test cannot roll the date over in one timezone and not another. **470 tests pass under local, `UTC`, `America/Los_Angeles` and `Pacific/Auckland`.**
+
+**Notes:**
+- **The production code was never wrong** - a venue's game record should be stamped in the venue's time. Only the test's expectation was timezone-bound, which is why it survived every local run.
+- **Deliberately not "fixed" by setting `TZ=Pacific/Auckland` in CI.** That would have made the suite pass by making the runner lie about where it is, and hidden this whole class of bug from every future run. A test that only holds in one timezone should say so or stop depending on it.
+- **Other suites carry the same latent shape** - `gameSessionService`, `gameFinish`, `gameSetup` and `hintEvents` all base their clocks on UTC instants. They pass today because none of them asserts a locally-rendered string. Left alone: rewriting passing tests on suspicion is how a fixture gets broken for real.
+- **The build step is still unproven.** The run failed before it. `npm ci` and the Node setup worked on `windows-latest`; whether electron-builder rebuilds `sharp` for the Electron ABI there, and how the 55 MB vendored MediaMTX behaves, is what the next run answers.

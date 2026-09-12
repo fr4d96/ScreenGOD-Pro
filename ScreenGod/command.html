@@ -1,0 +1,78 @@
+<!--
+  Command centre: one screen, every room at once.
+
+  WHY THIS IS NOT index.html
+    The console is built around ONE room - its clock, its clue board, its four
+    cameras. A remote operator covering a shift has one screen and up to three
+    rooms running, and needs to see all of them before deciding which one needs
+    them. That is a different question from "drive this room", so it is a
+    different page rather than a mode bolted onto the console.
+
+  WHY FOCUS MODE IS AN IFRAME
+    Clicking a room has to give the operator the REAL console - every hint,
+    every control, the preview, the cameras - and then hand the screen back.
+    Re-implementing that here would be a second console to keep in step with
+    the first. Instead the actual page is embedded, unchanged, and this page
+    keeps a strip of the OTHER rooms' cameras beside it so nothing is out of
+    sight while a hint is being given.
+
+  TRANSPORT
+    One WebSocket. Room-scoped reads (cameras, stream info) carry an explicit
+    `room`, which the server honours for everything that is not a live-game
+    channel - see ROOM_LOCKED_CHANNELS in server/localServer.js. Timers come
+    from polling list-rooms, which already carries each room's clock, rather
+    than opening one connection per room for events this page only reads.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#121111" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ScreenGod" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+    <title>Screen Human - Command Centre</title>
+    <link rel="stylesheet" href="styles/command.css" />
+  </head>
+  <body>
+    <header class="cc-header">
+      <strong>Command Centre</strong>
+      <span class="cc-summary" id="summary">connecting...</span>
+      <span class="cc-spacer"></span>
+      <div class="cc-picker">
+        <button id="picker-toggle" type="button" aria-expanded="false">Rooms shown &#9662;</button>
+        <div class="cc-picker-panel" id="picker-panel" hidden></div>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+      <a class="cc-link" href="/rooms.html">Rooms</a>
+    </header>
+
+    <div class="cc-offline" id="offline" hidden>
+      <strong>Not connected to ScreenGod.</strong>
+      Nothing on this page is live. Start the app, then
+      <button id="retry" type="button">reload</button>.
+    </div>
+
+    <!-- Command centre: every room side by side. -->
+    <main class="cc-grid" id="grid"></main>
+
+    <!-- Focus: one room's real console, with the others still watchable. -->
+    <section class="cc-focus" id="focus" hidden>
+      <div class="cc-focus-bar">
+        <button id="focus-back" type="button">&larr; Command centre</button>
+        <strong id="focus-title"></strong>
+        <span class="cc-focus-timer" id="focus-timer"></span>
+      </div>
+      <div class="cc-focus-body">
+        <iframe id="focus-frame" title="Room console"></iframe>
+        <aside class="cc-strip" id="focus-strip"></aside>
+      </div>
+    </section>
+
+    <script src="vendor/mediamtx/reader.js"></script>
+    <script src="control_section/cameraStream.js"></script>
+    <script src="control_section/command.js"></script>
+  </body>
+</html>

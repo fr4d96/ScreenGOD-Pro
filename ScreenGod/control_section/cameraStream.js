@@ -1,0 +1,390 @@
+// The parts of the camera wall that are not the camera wall.
+//
+// Extracted from control_section/cameras.js when the command centre (a second,
+// multi-room view - see command.html) needed exactly the same thing: a WHEP
+// reader bound to one <video>, that reconnects on its own and holds the last
+// frame while it does. That behaviour took real measurement to get right -
+// backoff, a first-frame timeout, a stall watchdog, and capturing the frozen
+// frame WHILE LIVE rather than at failure time, when videoWidth is already 0 -
+// and two copies of it would have meant fixing the next camera bug twice.
+//
+// Deliberately UI-agnostic: no grid, no PTZ, no zoom, no expanded view. Those
+// stay in cameras.js, which is the console's camera wall specifically. What is
+// here is what ANY page showing a camera needs.
+//
+// On window rather than as a module because every page in this app is a plain
+// script tag - same reasoning as webShim.js.
+
+(function () {
+  "use strict";
+
+  const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
+  // How long a reader may sit connected without the <video> ever producing a
+  // frame before we give up and restart it.
+  const FIRST_FRAME_TIMEOUT_MS = 12000;
+  // Watchdog for a stream that goes silent without the peer connection
+  // noticing (camera pulled, network dropped mid-frame).
+  const STALL_CHECK_INTERVAL_MS = 5000;
+  const STALL_STRIKES = 2;
+
+  const STATE_LABELS = {
+    live: "● Live",
+    connecting: "○ Connecting",
+    offline: "● Offline",
+    error: "! Error",
+    disabled: "○ Disabled",
+  };
+
+  // Every CameraStream that has been created and not yet closed. Used by the
+  // UI to tear everything down, and exposed read-only for leak checking.
+  const activeStreams = new Set();
+
+  // -------------------------------------------------------------------------
+  // The server hands back WHEP URLs built against ITS OWN loopback, which is
+  // only correct for the Electron windows running on the server PC. A room PC
+  // or a remote operator must reach MediaMTX on the machine serving ScreenGod,
+  // so rebuild the URL against the host this page was actually loaded from.
+  // Same payload works on the server, across the LAN and over Tailscale.
+  function resolveWhepUrl(url, streamInfo) {
+    if (!url) return null;
+    // file:// (pre-Phase-3 Electron) has no usable hostname; leave it alone.
+    if (!location.hostname || location.protocol === "file:") return url;
+
+    try {
+      const parsed = new URL(url);
+      // Only rewrite the loopback the server assumed - never a host someone
+      // deliberately configured.
+      if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") return url;
+
+      parsed.protocol = location.protocol;
+      parsed.hostname = location.hostname;
+      if (streamInfo && streamInfo.webrtcPort) parsed.port = String(streamInfo.webrtcPort);
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
+  // CameraStream: one WHEP reader bound to one <video>, with reconnection.
+  // -------------------------------------------------------------------------
+
+  class CameraStream {
+    constructor({ url, auth, video, label, onState }) {
+      this.url = url;
+      // MediaMTX credentials, when camera streams are network-exposed.
+      this.auth = auth || null;
+      this.video = video;
+      this.label = label || "camera";
+      this.onState = typeof onState === "function" ? onState : function () {};
+
+      this.reader = null;
+      this.state = "connecting";
+      this.destroyed = false;
+      this.generation = 0;
+      this.attempt = 0;
+      this.reconnectTimer = null;
+      this.firstFrameTimer = null;
+      this.stallTimer = null;
+      this.lastTime = -1;
+      this.stallStrikes = 0;
+      this.lastDelayMs = null;
+      this.hasAudio = false;
+      this.muted = true;
+      this.lastError = null;
+
+      this.onPlaying = () => {
+        if (this.destroyed || !this.reader) return;
+        this.clearFirstFrameTimer();
+        this.attempt = 0;
+        this.lastError = null;
+        this.setState("live");
+        this.startStallWatchdog();
+      };
+      this.video.addEventListener("playing", this.onPlaying);
+
+      activeStreams.add(this);
+    }
+
+    // -- public ------------------------------------------------------------
+
+    start() {
+      if (this.destroyed) return;
+      this.clearReconnectTimer();
+      this.closeReader();
+      this.setState("connecting");
+
+      this.generation += 1;
+      const generation = this.generation;
+      const fenced = (fn) => (arg) => {
+        if (this.destroyed || generation !== this.generation) return;
+        fn(arg);
+      };
+
+      if (typeof window.MediaMTXWebRTCReader !== "function") {
+        this.fail("The MediaMTX WebRTC reader is not loaded.");
+        return;
+      }
+
+      try {
+        this.reader = new window.MediaMTXWebRTCReader({
+          url: this.url,
+          // Present only when camera streams are exposed to the network, in
+          // which case MediaMTX requires HTTP Basic and every session is
+          // otherwise rejected with "failed to authenticate". The reader turns
+          // these into the Authorization header itself.
+          ...(this.auth ? { user: this.auth.user, pass: this.auth.pass } : {}),
+          onTrack: fenced((event) => this.handleTrack(event)),
+          onError: fenced((error) => this.fail(error)),
+        });
+      } catch (error) {
+        this.fail(error && error.message ? error.message : String(error));
+        return;
+      }
+
+      // Connected-but-silent is indistinguishable from working until a frame
+      // actually arrives, so put a deadline on it.
+      this.firstFrameTimer = window.setTimeout(() => {
+        if (this.destroyed || generation !== this.generation) return;
+        this.firstFrameTimer = null;
+        if (this.state !== "live") this.fail("no video received");
+      }, FIRST_FRAME_TIMEOUT_MS);
+    }
+
+    setMuted(muted) {
+      this.muted = !!muted;
+      this.video.muted = this.muted;
+      if (!this.muted) {
+        const played = this.video.play();
+        if (played && typeof played.catch === "function") played.catch(() => {});
+      }
+    }
+
+    // Closes the reader, cancels every pending timer and releases the media
+    // element. Safe to call twice.
+    close() {
+      if (this.destroyed) return;
+      this.destroyed = true;
+      this.generation += 1; // fences any callback already in flight
+      this.clearReconnectTimer();
+      this.clearFirstFrameTimer();
+      this.clearStallWatchdog();
+      this.closeReader();
+      this.video.removeEventListener("playing", this.onPlaying);
+      try {
+        this.video.pause();
+      } catch (error) {
+        /* the element may already be detached */
+      }
+      this.video.srcObject = null;
+      activeStreams.delete(this);
+    }
+
+    // -- internals ---------------------------------------------------------
+
+    handleTrack(event) {
+      const stream = event && event.streams ? event.streams[0] : null;
+      if (!stream) return;
+      if (this.video.srcObject !== stream) this.video.srcObject = stream;
+      this.hasAudio = stream.getAudioTracks().length > 0;
+      this.video.muted = this.muted;
+      const played = this.video.play();
+      if (played && typeof played.catch === "function") played.catch(() => {});
+      this.onState(this.state, this);
+    }
+
+    fail(error) {
+      if (this.destroyed) return;
+      this.lastError = typeof error === "string" ? error : String(error);
+      this.clearFirstFrameTimer();
+      this.clearStallWatchdog();
+      // Closing the reader here is what stops reader.js from running its own
+      // 2s retry loop alongside ours.
+      this.closeReader();
+      this.video.srcObject = null;
+      this.setState("offline");
+      this.scheduleReconnect();
+    }
+
+    scheduleReconnect() {
+      if (this.destroyed || this.reconnectTimer !== null) return;
+      const index = Math.min(this.attempt, RECONNECT_BACKOFF_MS.length - 1);
+      const delay = RECONNECT_BACKOFF_MS[index];
+      this.attempt += 1;
+      this.lastDelayMs = delay;
+      this.reconnectTimer = window.setTimeout(() => {
+        this.reconnectTimer = null;
+        if (this.destroyed) return;
+        this.start();
+      }, delay);
+    }
+
+    startStallWatchdog() {
+      this.clearStallWatchdog();
+      this.lastTime = this.video.currentTime;
+      this.stallStrikes = 0;
+      this.stallTimer = window.setInterval(() => {
+        if (this.destroyed) return;
+        if (this.state !== "live") return;
+        if (this.video.currentTime > this.lastTime) {
+          this.lastTime = this.video.currentTime;
+          this.stallStrikes = 0;
+          return;
+        }
+        this.stallStrikes += 1;
+        if (this.stallStrikes >= STALL_STRIKES) this.fail("stream stalled");
+      }, STALL_CHECK_INTERVAL_MS);
+    }
+
+    closeReader() {
+      if (!this.reader) return;
+      try {
+        this.reader.close();
+      } catch (error) {
+        console.warn(`[cameras] Could not close reader for ${this.label}:`, error);
+      }
+      this.reader = null;
+    }
+
+    clearReconnectTimer() {
+      if (this.reconnectTimer === null) return;
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    clearFirstFrameTimer() {
+      if (this.firstFrameTimer === null) return;
+      window.clearTimeout(this.firstFrameTimer);
+      this.firstFrameTimer = null;
+    }
+
+    clearStallWatchdog() {
+      if (this.stallTimer === null) return;
+      window.clearInterval(this.stallTimer);
+      this.stallTimer = null;
+    }
+
+    setState(state) {
+      if (this.state === state) return;
+      this.state = state;
+      this.onState(state, this);
+    }
+  }
+
+  // --- last-frame retention ------------------------------------------------
+  //
+  // A WebRTC track that drops leaves the <video> black, which throws away what
+  // was on screen at the moment the room mattered most. Instead the last
+  // decoded frame is copied to a canvas and held while the stream reconnects.
+  //
+  // The staleness marker is not decoration. A held frame looks exactly like a
+  // live one, and a GM who mistakes a 30-second-old picture for the room right
+  // now will act on it - worse than showing them nothing. So a held tile is
+  // visibly dimmed and says how old it is, counting up.
+
+  function attachFrozenFrame(root, video) {
+    const canvas = document.createElement("canvas");
+    canvas.className = "camera-frozen hidden";
+
+    const badge = document.createElement("div");
+    badge.className = "camera-frozen-age hidden";
+
+    root.appendChild(canvas);
+    root.appendChild(badge);
+
+    let capturedAt = 0;   // when the held frame was grabbed
+    let frozenAt = 0;     // when the tile started showing it
+    let grabTimer = null;
+    let ageTimer = null;
+
+    // Capture WHILE LIVE, not at failure time.
+    //
+    // The first version grabbed the frame when the state flipped to offline,
+    // and got nothing: by then the track has ended and the <video> reports
+    // videoWidth 0, so there is no frame left to copy. Keeping a recent one
+    // costs one drawImage per second per tile and is always available.
+    function grab() {
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      if (!w || !h) return;
+
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+
+      try {
+        canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+        capturedAt = Date.now();
+      } catch {
+        /* not decodable yet - the next tick will do */
+      }
+    }
+
+    function tickAge() {
+      if (!frozenAt) return;
+      const seconds = Math.max(0, Math.round((Date.now() - capturedAt) / 1000));
+      badge.textContent =
+        seconds < 60
+          ? `reconnecting - frozen ${seconds}s ago`
+          : `reconnecting - frozen ${Math.floor(seconds / 60)}m ${seconds % 60}s ago`;
+    }
+
+    return {
+      // Called while the stream is healthy.
+      live() {
+        frozenAt = 0;
+        canvas.classList.add("hidden");
+        badge.classList.add("hidden");
+        if (ageTimer) window.clearInterval(ageTimer);
+        ageTimer = null;
+
+        if (!grabTimer) {
+          grab();
+          grabTimer = window.setInterval(grab, 1000);
+        }
+      },
+
+      // Called when the stream drops. Shows the most recent captured frame,
+      // if there is one - a camera that never connected stays blank.
+      hold() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        grabTimer = null;
+
+        if (!capturedAt) return false; // nothing was ever captured
+        if (frozenAt) return true;     // already holding - keep the FIRST frame
+
+        frozenAt = Date.now();
+        canvas.classList.remove("hidden");
+        badge.classList.remove("hidden");
+        tickAge();
+        ageTimer = window.setInterval(tickAge, 1000);
+        return true;
+      },
+
+      // Nothing worth holding (disabled camera, never connected).
+      clear() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        if (ageTimer) window.clearInterval(ageTimer);
+        grabTimer = null;
+        ageTimer = null;
+        frozenAt = 0;
+        capturedAt = 0;
+        canvas.classList.add("hidden");
+        badge.classList.add("hidden");
+      },
+
+      destroy() {
+        if (grabTimer) window.clearInterval(grabTimer);
+        if (ageTimer) window.clearInterval(ageTimer);
+        grabTimer = null;
+        ageTimer = null;
+      },
+    };
+  }
+
+  window.ScreenGodCameraKit = {
+    CameraStream,
+    resolveWhepUrl,
+    attachFrozenFrame,
+    STATE_LABELS,
+    activeStreams,
+  };
+})();

@@ -36,7 +36,16 @@ const tempDataFolder = fs.mkdtempSync(
   path.join(os.tmpdir(), "screengod-flow-")
 );
 
-let clock = Date.parse("2026-09-03T10:00:00.000Z");
+// A LOCAL instant, not a UTC one - note the absent "Z", the same way
+// test/gameSetup.test.js writes its fixtures.
+//
+// The auto team name is rendered from local-time getters (the operator's
+// clock, which is the right choice for a venue), so a UTC base made the
+// expected string true only in New Zealand: on a UTC CI runner the same
+// instant rendered 10:00 and two tests failed. Mid-afternoon rather than
+// late evening so that advancing the clock inside a test cannot roll the
+// date over in some timezone and not others.
+let clock = Date.parse("2026-09-03T14:00:00");
 const advance = (ms) => {
   clock += ms;
 };
@@ -59,7 +68,7 @@ test.after(() => {
 
 test.beforeEach(async () => {
   service.resetForTests();
-  clock = Date.parse("2026-09-03T10:00:00.000Z");
+  clock = Date.parse("2026-09-03T14:00:00");
   // Drain the write queue before deleting the journals: some of the service's
   // writes are deliberately fire-and-forget (persistPatch), so a test that
   // ends mid-game can still have one in flight, and deleting the file out from
@@ -97,13 +106,13 @@ test("Start with no details records a usable game right away", async () => {
   const active = await pressStart();
 
   assert.ok(active.sessionId, "an id is allocated immediately");
-  assert.equal(active.teamName, "03/09/2026 22:00 - Gold Heist");
+  assert.equal(active.teamName, "03/09/2026 14:00 - Gold Heist");
   assert.equal(active.staffName, "Unknown");
   assert.equal(active.staffId, null);
 
   const record = await readRecord(active.sessionId);
   assert.equal(record.result, "IN_PROGRESS");
-  assert.equal(record.teamName, "03/09/2026 22:00 - Gold Heist");
+  assert.equal(record.teamName, "03/09/2026 14:00 - Gold Heist");
   assert.equal(record.staffName, "Unknown");
 });
 
@@ -304,7 +313,7 @@ test("details are refused on a game that has already been finalized", async () =
   assert.equal(outcome.ok, false);
   assert.equal(outcome.code, "ALREADY_FINALIZED");
   assert.match(outcome.error, /already finished as ESCAPED/);
-  assert.equal((await readRecord(active.sessionId)).teamName, "03/09/2026 22:00 - Gold Heist");
+  assert.equal((await readRecord(active.sessionId)).teamName, "03/09/2026 14:00 - Gold Heist");
 });
 
 // ---------------------------------------------------------------------------

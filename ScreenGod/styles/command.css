@@ -1,0 +1,534 @@
+/* Command centre. See command.html for why this page exists.
+ *
+ * The shape comes from Flo's sketch: one column per room, a 2x2 camera grid at
+ * the top of each, and the room's guest display underneath. Four camera slots
+ * always, with a grey block standing in for one that is not there - a room with
+ * three cameras should look like a room with three cameras, not like a
+ * differently sized panel.
+ */
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* `display: flex` and `display: grid` both beat the hidden attribute, so the
+   two top-level views were drawn on top of each other. This is the one place
+   !important earns its keep: "hidden" has to mean hidden whatever a later rule
+   says about layout. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #121111;
+  color: #e8e2d4;
+  font: 14px Arial, Helvetica, sans-serif;
+  overflow: hidden;
+}
+
+/* --- header --------------------------------------------------------------- */
+
+.cc-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  /* Wraps rather than pushing Refresh and the room picker off the edge: the
+     items are fixed-width and a narrow screen has nowhere to put them. */
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  background: #1a1815;
+  border-bottom: 1px solid #2f2b24;
+}
+.cc-spacer {
+  flex: 1 1 auto;
+}
+.cc-summary {
+  color: #9a8f78;
+}
+.cc-header button,
+.cc-focus-bar button {
+  background: #444;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.cc-header button:hover,
+.cc-focus-bar button:hover {
+  background: #666;
+}
+.cc-link {
+  color: #6aa9e0;
+  text-decoration: none;
+}
+
+.cc-offline {
+  flex: 0 0 auto;
+  background: #5c211a;
+  color: #ffb3a8;
+  padding: 8px 12px;
+}
+.cc-offline button {
+  background: #7a3b34;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+/* --- command centre grid -------------------------------------------------- */
+
+/* Columns come from auto-fit rather than from a count this file knows.
+ *
+ * The number of rooms being watched changes shift to shift, and so does the
+ * screen it is watched on - so neither is hard-coded. `auto-fit` with a minimum
+ * panel width answers both at once: two rooms on a laptop get half each, four on
+ * a wide monitor get a quarter each, and the same four on a tablet fall to two
+ * rows without a media query knowing how many there were. `min(100%, 340px)`
+ * keeps the minimum from overflowing a phone. */
+.cc-grid {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Below this a three-across layout gives each room a strip too narrow to read,
+   so they stack and the page scrolls instead.
+ *
+ * Stacking alone is not enough. Side by side, each room panel is as tall as the
+ * viewport and `minmax(0, 1fr)` gives the camera grid whatever the header and
+ * display do not use. Stacked, the panel has no definite height at all: the
+ * camera row collapses to nothing and the display - which has an aspect ratio
+ * and therefore a height derived from the full page width - fills the screen on
+ * its own. So the panel gets a real height back, and the display is capped and
+ * centred so its aspect ratio sizes it from its height instead of its width. */
+@media (max-width: 1023px) {
+  .cc-grid {
+    /* The grid has a definite height (it fills what the header leaves), so
+       `1fr` rows share that height between them - four rooms got a quarter each
+       and their contents overlapped. Once panels stack, rows must size to their
+       content and the container scroll instead. */
+    grid-auto-rows: min-content;
+    align-content: start;
+  }
+
+  /* Rows sized by content rather than by a share of a height the panel no
+     longer has. A 2x2 of 16:9 tiles is itself 16:9, so the camera grid can
+     state its own shape and stop depending on leftover space. */
+  .cc-room {
+    grid-template-rows: auto auto auto;
+  }
+
+  .cc-cams {
+    aspect-ratio: 16 / 9;
+  }
+
+
+}
+
+.cc-room {
+  cursor: pointer;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  background: #1a1815;
+  border: 1px solid #2f2b24;
+  border-radius: 6px;
+  padding: 10px;
+}
+.cc-room.is-running {
+  border-color: #2f6b48;
+}
+
+/* The whole block is the target, so it should look like one. */
+.cc-room:hover {
+  border-color: #6aa9e0;
+}
+.cc-strip-room {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 4px;
+}
+.cc-strip-room:hover {
+  background: #232019;
+}
+
+.cc-room-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.cc-room-name {
+  font-weight: bold;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-room-state {
+  color: #9a8f78;
+  font-size: 12px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.cc-room-timer {
+  font-family: "Courier New", monospace;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+}
+.cc-room-timer.is-red {
+  color: #ff8a7a;
+}
+.cc-room-timer.is-idle {
+  color: #6b6459;
+}
+
+/* --- cameras -------------------------------------------------------------- */
+
+.cc-cams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 6px;
+  min-height: 0;
+}
+
+.cc-cam {
+  position: relative;
+  background: #000;
+  border: 1px solid #2f2b24;
+  border-radius: 4px;
+  overflow: hidden;
+  min-height: 0;
+}
+.cc-cam video,
+.cc-cam canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.cc-cam .cc-cam-label {
+  position: absolute;
+  left: 4px;
+  bottom: 3px;
+  font-size: 11px;
+  color: #cfc7b5;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+.cc-cam .cc-cam-state {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  font-size: 11px;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+.cc-cam-state.live {
+  color: #7fe0a0;
+}
+.cc-cam-state.connecting {
+  color: #e6c25a;
+}
+.cc-cam-state.offline,
+.cc-cam-state.error {
+  color: #ff8a7a;
+}
+.cc-cam-state.disabled {
+  color: #6b6459;
+}
+
+/* A slot with no camera in it. Present rather than absent, so three cameras
+   read as "three of four" instead of silently reflowing the grid. */
+.cc-cam.is-empty {
+  background: #232019;
+  border-style: dashed;
+}
+
+/* Sits over the guest display's iframe so a click there reaches this page.
+   See buildDisplay() in control_section/command.js. */
+.cc-display-catch {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* The frozen-frame canvas and badge from control_section/cameraStream.js. */
+.camera-frozen.hidden,
+.camera-frozen-badge.hidden {
+  display: none;
+}
+.camera-frozen-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: rgba(59, 51, 32, 0.9);
+  color: #f0dfa8;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+/* --- the room's guest display --------------------------------------------- */
+
+/* Height first, width derived.
+ *
+ * With `aspect-ratio` and a full-width panel, one room on a wide screen gave
+ * itself an 890px-tall display and squeezed the cameras - which is backwards,
+ * since the cameras are the reason to be on this page. Sizing from the height
+ * makes the display a consistent slice whatever the panel width, and leaves the
+ * rest to the camera grid.
+ *
+ * A DEFINITE height, not max-height: `aspect-ratio` cannot derive a width from
+ * an indefinite one, and this box's only child is absolutely positioned, so it
+ * contributes no size of its own - it collapsed to 4x2 pixels. */
+.cc-display {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  height: clamp(110px, 20dvh, 250px);
+  width: auto;
+  /* Sizing from the height means the width is DERIVED, and on a narrow screen
+     that derived width can exceed the panel - a 163px height asks for 289px of
+     width inside a 245px column, and it overflowed. This hands the constraint
+     back: when the cap binds, the aspect ratio drives the height from the width
+     instead, which is the correct behaviour in both directions. */
+  max-width: 100%;
+  justify-self: center;
+  background: #000;
+  border: 1px solid #2f2b24;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.cc-display iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: top left;
+}
+
+/* --- focus mode ----------------------------------------------------------- */
+
+.cc-focus {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.cc-focus-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #1a1815;
+  border-bottom: 1px solid #2f2b24;
+}
+.cc-focus-timer {
+  margin-left: auto;
+  font-family: "Courier New", monospace;
+  font-size: 20px;
+}
+.cc-focus-timer.is-red {
+  color: #ff8a7a;
+}
+
+.cc-focus-body {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  min-height: 0;
+}
+.cc-focus-body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* The other rooms, still watchable while a hint is being given. Narrow on
+   purpose: it is peripheral vision, not a second console. */
+.cc-strip {
+  border-left: 1px solid #2f2b24;
+  background: #16140f;
+  overflow-y: auto;
+  padding: 8px;
+}
+.cc-strip-room + .cc-strip-room {
+  margin-top: 10px;
+}
+.cc-strip-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  color: #9a8f78;
+  margin-bottom: 4px;
+}
+.cc-strip-timer {
+  margin-left: auto;
+  font-family: "Courier New", monospace;
+}
+.cc-strip-timer.is-red {
+  color: #ff8a7a;
+}
+.cc-strip-cams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.cc-strip .cc-cam {
+  aspect-ratio: 4 / 3;
+}
+
+@media (max-width: 900px) {
+  .cc-focus-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .cc-strip {
+    border-left: none;
+    border-top: 1px solid #2f2b24;
+    max-height: 30dvh;
+  }
+  .cc-strip-cams {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+/* --- which rooms are shown ------------------------------------------------
+   Personal to this screen, not to the venue: two operators watching from
+   different places want different rooms up. Stored per device (localStorage),
+   never on the server. */
+.cc-picker {
+  position: relative;
+}
+.cc-picker-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  min-width: 240px;
+  padding: 8px;
+  background: #1a1815;
+  border: 1px solid #3a342a;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+.cc-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.cc-picker-row:hover {
+  background: #232019;
+}
+.cc-picker-row input {
+  cursor: pointer;
+}
+.cc-picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-picker-meta {
+  color: #9a8f78;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cc-picker-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #3a342a;
+}
+.cc-picker-actions button {
+  flex: 1 1 auto;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.cc-empty {
+  margin: auto;
+  color: #9a8f78;
+  text-align: center;
+  padding: 24px;
+}
+
+/* --- remove a hint without leaving the overview ---------------------------
+   Hidden unless a hint is actually on that room's screen, so it is never a
+   button that does nothing. */
+.cc-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 6px 8px;
+  background: #3b3320;
+  border: 1px solid #7a6a34;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0dfa8;
+}
+.cc-hint-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-hint-remove {
+  flex: 0 0 auto;
+  background: #7a3b34;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cc-hint-remove:hover {
+  background: #9c4b42;
+}
+
+/* Room activity. "intro" is its own state because a team watching their intro
+   is not an idle room, and an operator scanning the overview should be able to
+   tell the difference at a glance rather than by reading the clock. */
+.cc-room-state.is-running {
+  color: #7fe0a0;
+}
+.cc-room-state.is-intro {
+  color: #e6c25a;
+}
+.cc-room-state.is-video {
+  color: #6aa9e0;
+}
+.cc-room-state.is-idle {
+  color: #6b6459;
+}

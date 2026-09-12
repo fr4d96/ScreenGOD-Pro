@@ -131,6 +131,20 @@ class Room {
       shownClueIds: [],
     };
 
+    // Whether the room's intro video is on the guest screen right now. Kept so
+    // a display or preview connecting mid-video is shown it - see the
+    // to-second-window handler in server/localServer.js.
+    this.videoPlaying = false;
+
+    // Set while the end screen is being held after a game; see
+    // server/roomTimer.js.
+    this.endResetTimer = null;
+
+    // A game has been started and its clock is waiting for the intro video to
+    // finish. Room state, not console state - the console that pressed Start
+    // may be closed before the video ends.
+    this.startTimerAfterVideo = false;
+
     // What the Game Master has done this game. Server-owned for the same
     // reason the clock and the clue state are: three consoles can drive one
     // room, and a log that lives in one renderer is a log the other two
@@ -483,6 +497,14 @@ class Room {
       previewClients: this.previewClients.size,
       timer: this.timerPayload(),
       durationSeconds: ROOM_DURATION_SECONDS,
+      // A game has started and its clock is waiting for the intro to finish.
+      // The clock is genuinely not running, but the room is NOT idle - it has
+      // a team in it watching their intro, and an overview that calls that
+      // "idle" is telling an operator the wrong thing.
+      introPlaying: this.startTimerAfterVideo === true,
+      // The intro is on the guest screen, which is not quite the same thing:
+      // an operator can play the video outside a game to check it.
+      videoPlaying: this.videoPlaying === true,
     };
   }
 }

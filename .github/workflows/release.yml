@@ -1,0 +1,105 @@
+# Builds the venue's Windows portable exe and publishes it as a Release.
+# PLAN.md Phase 8a.
+#
+# WHY A BRANCH, NOT EVERY PUSH
+#   `release` is a deliberate promotion - `git push origin main:release` when a
+#   build is judged venue-ready. The venue must never track a branch that is
+#   still being worked on, and a release train that runs on every commit is
+#   exactly that with extra steps.
+#
+# WHY THE VERSION IS THE GATE
+#   The tag comes from ScreenGod/package.json, which is also what
+#   `artifactName` embeds and what the running app reports as its version. A
+#   push to `release` without a version bump is somebody forgetting, so it
+#   fails loudly here rather than silently replacing what a venue already has.
+#
+# WHAT THIS PUBLISHES
+#   The portable exe and a SHA256SUMS beside it, in sha256sum's own format, so
+#   a staged download can be verified with a standard tool and a three-line
+#   parser rather than a bespoke one.
+
+name: Release
+
+on:
+  push:
+    branches: [release]
+  # So the pipeline can be exercised without promoting anything.
+  workflow_dispatch:
+
+permissions:
+  # Creating the Release is the only write this workflow needs.
+  contents: write
+
+# Two releases building at once would race for the same tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ScreenGod
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ScreenGod/package-lock.json
+
+      - name: Read the version being released
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse to overwrite a release that already exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.version.outputs.version }}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::$tag is already published. Bump \"version\" in ScreenGod/package.json before pushing to release."
+            exit 1
+          fi
+          echo "Releasing $tag"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # A release must not ship a suite that is failing. This is the last point
+      # at which that is cheap to notice.
+      - name: Run the tests
+        run: npm test
+
+      # `prebuild` runs scripts/check-vendor.js, so an unpatched MediaMTX
+      # reader.js cannot be packaged - see CAMERA_PLAN.md Phase C7.
+      - name: Build the portable exe
+        run: npm run build
+
+      - name: Checksum the installer
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path dist -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "electron-builder produced no .exe in dist/" }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          # Two spaces: sha256sum's own format, so `sha256sum -c` works.
+          "$hash  $($exe.Name)" | Out-File -FilePath dist/SHA256SUMS -Encoding ascii -NoNewline
+          Write-Host "$hash  $($exe.Name)"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.version.outputs.version }}"
+          # Pathname expansion is not word-split, so the space in
+          # "Screen Human-v1.0.0-portable.exe" survives as one argument.
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
+            --generate-notes \
+            dist/*.exe dist/SHA256SUMS

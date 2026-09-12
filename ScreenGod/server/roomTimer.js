@@ -119,6 +119,23 @@ function command(room, action, payload) {
   // pause would put paused time into a game that was never running.
   const wasRunning = state.isRunning;
 
+  // A new game supersedes the previous one's tidy-up. Without this, starting a
+  // game within five minutes of the last one ending would have the old reset
+  // fire mid-game and wipe the board.
+  // A reset is an explicit "put this room back to the start": the previous
+  // game's end-screen clear is moot, and so is any intro the clock was waiting
+  // on. Handled up front because a reset may leave the clock stopped, so the
+  // becoming-running hook below would not catch it.
+  // A reset is an explicit "put this room back to the start", so the previous
+  // game's end-screen clear is moot.
+  //
+  // It deliberately does NOT clear the intro latch. startGame() calls
+  // notifyGameStarted() BEFORE resetTimer() - the session work depends on that
+  // order - so clearing here would disarm the latch that the same Start had
+  // just set, one line earlier. Leaving it alone also matches how the renderer
+  // latch behaved before it moved here: resetTimer() never touched it either.
+  if (action === "reset") cancelEndReset(room);
+
   switch (action) {
     case "start":
       state.isRunning = true;
@@ -170,6 +187,20 @@ function command(room, action, payload) {
   // here - exactly as it was when the renderer reported these. This only says
   // "the clock is running now" or "the clock stopped".
   if (state.isRunning && !wasRunning) {
+    // The clock is running again, by whatever route - Start, the intro
+    // finishing, or Resume Session after an accidental Stop. Two things are
+    // settled by that and are cleared HERE rather than at each call site,
+    // because this is the moment the state actually changes:
+    //
+    //   - a pending end-screen clear belongs to the game that just ended, and
+    //     must never fire into the game that has just begun. Resume is the
+    //     case that needs it: it toggles the clock rather than starting it,
+    //     so a check on the action name alone would miss it.
+    //   - the intro latch has been answered; nothing later should start the
+    //     clock a second time.
+    cancelEndReset(room);
+    room.startTimerAfterVideo = false;
+
     notifySession("notifyTimerRunning", room);
   } else if (!state.isRunning && wasRunning) {
     notifySession("notifyTimerPaused", room);
@@ -182,6 +213,49 @@ function command(room, action, payload) {
   broadcast(room);
 }
 
+// --- end of game -----------------------------------------------------------
+//
+// After a game finishes the guest screen holds "ESCAPED!" and the time, so the
+// team can see it on the way out. It then has to go back to an empty room for
+// the next group.
+//
+// This used to be a setTimeout inside the control panel's renderer, which meant
+// it survived exactly as long as that page did: reload the console, close the
+// tab, or let the machine sleep, and the room sat on the end screen until
+// somebody noticed. It is room state, so it belongs here with the clock - one
+// timer per room, owned by the server, unaffected by what any console does.
+const END_RESET_MS = 5 * 60 * 1000;
+
+function cancelEndReset(room) {
+  if (room.endResetTimer) {
+    clearTimeout(room.endResetTimer);
+    room.endResetTimer = null;
+  }
+}
+
+// Puts the room back to an empty screen and a fresh clock.
+function scheduleEndReset(room) {
+  cancelEndReset(room);
+
+  room.endResetTimer = setTimeout(() => {
+    room.endResetTimer = null;
+
+    room.gameState = {
+      clue: null,
+      controlClue: null,
+      clickedClueId: null,
+      shownClueIds: [],
+    };
+    displayHub.toDisplay("display-clue", null, room);
+    displayHub.toControl("clue-state", room.gameState, room);
+
+    command(room, "reset");
+    console.log(`[room:${room.id}] End screen cleared - room is ready for the next group.`);
+  }, END_RESET_MS);
+
+  console.log(`[room:${room.id}] Game ended; clearing the end screen in 5 minutes.`);
+}
+
 // Sent to a single client as soon as it connects, so a page opened mid-game
 // shows the real clock instead of a fresh 60:00.
 function sendCurrentState(ws, room) {
@@ -190,7 +264,18 @@ function sendCurrentState(ws, room) {
 
 // Called on shutdown so a stray interval can't keep the process alive.
 function stopAll(rooms) {
-  for (const room of rooms) stopInterval(room);
+  for (const room of rooms) {
+    stopInterval(room);
+    cancelEndReset(room);
+  }
 }
 
-module.exports = { command, sendCurrentState, broadcast, stopAll };
+module.exports = {
+  command,
+  sendCurrentState,
+  broadcast,
+  stopAll,
+  scheduleEndReset,
+  cancelEndReset,
+  END_RESET_MS,
+};
