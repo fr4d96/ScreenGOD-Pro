@@ -503,6 +503,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     onPendingCount: (callback) => on("pending-count", callback),
   };
 
+  // The hidden update button (control_section/updateButton.js). Availability
+  // is open to any console; installing goes through invoke() so the admin
+  // password is asked for.
+  window.updateAPI = {
+    available: () => rawInvoke("update-available"),
+    install: () => invoke("update-install"),
+  };
+
   // Stage 2: the session / authoritative-clock channels, over WS. Mirrors
   // preload.js exactly - see the three-place rule in LEADERBOARD_PLAN.md.
   // Without this a browser control tab would run a game that never gets

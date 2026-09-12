@@ -1751,5 +1751,17 @@
          what the service already computed; the clock formatter it reuses is
          window.gameResults.formatClock (control_section/gameResults.js). -->
     <script src="control_section/leaderboard.js"></script>
+    <!-- The hidden update button, the same one the Rooms page shows. After
+         webShim.js, which provides window.updateAPI and the toast. -->
+    <script src="control_section/updateButton.js"></script>
+    <script>
+      UpdateButton.mount({
+        available: window.updateAPI.available,
+        install: window.updateAPI.install,
+        notify: window.showRoomToast,
+        // Inline in the dock, ahead of "Rooms" - see updateButton.js.
+        before: document.querySelector(".console-dock-rooms"),
+      });
+    </script>
   </body>
 </html>
