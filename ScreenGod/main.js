@@ -245,6 +245,39 @@ function quitBecause(message) {
   app.exit(1);
 }
 
+// What the CONTROL window shows when the app is first opened.
+//
+// Not the active room's console. A machine that is not a fixed room console -
+// the office PC, a laptop, whichever machine someone happens to open the app
+// on - has no business assuming it should be driving whatever room was last
+// made active. Opening on the room list makes the first action a choice rather
+// than a room silently acquiring another controller.
+//
+// The exception is a machine that has DECLARED which room it runs, with
+// ACTIVE_ROOM in .env. That setting already means "this install always comes up
+// on this room" (see roomRegistry's precedence list), and the three venue
+// consoles use it - asking those to pick a room on every boot would be the
+// wrong end of the same argument.
+//
+// The DISPLAY window is unaffected either way: it is the guest-facing screen,
+// and a room's TV showing a room chooser would be worse than useless.
+function loadStartupPages() {
+  const pinnedRoom = (process.env.ACTIVE_ROOM || "").trim();
+  if (pinnedRoom) {
+    console.log(`[rooms] ACTIVE_ROOM is set - opening straight into "${pinnedRoom}".`);
+    return loadRoomIntoWindows();
+  }
+
+  const room = roomRegistry.getActiveRoom();
+  mainWindow?.loadURL(`${localServer.origin}/rooms.html`);
+  secondWindow?.loadURL(
+    `${localServer.origin}/secondWindow.html?room=${encodeURIComponent(room.id)}&local=1`
+  );
+  // Not applyWindowTitle(): that names the ACTIVE room, and this window is not
+  // showing a room yet. Saying so beats naming a room nobody has chosen.
+  mainWindow?.setTitle("Screen Human - Rooms");
+}
+
 // Points both windows at the active room's pages on the local server.
 // Re-navigating (rather than reloading) is what makes an active-room switch
 // take effect: the room is in the URL now.
@@ -516,7 +549,7 @@ app.whenReady().then(async () => {
   // windows are now WS clients.
   localServer.ready
     .then(() => {
-      loadRoomIntoWindows();
+      loadStartupPages();
     })
     .catch((error) => {
       // Without the local server there is no app: every window loads its page
@@ -541,6 +574,31 @@ app.whenReady().then(async () => {
     mainWindow.webContents.openDevTools(); // Open dev tools for debugging
     secondWindow.webContents.openDevTools();
   }
+
+  // The Rooms page's "Open control" / "Open display" links carry target=_blank,
+  // which is right in a browser and dead in Electron - window.open is denied by
+  // default, so those links did nothing at all in this window. That did not
+  // matter while the app opened straight into a room; now that it opens ON the
+  // room list, they are the whole point of the page.
+  //
+  // Same-origin links navigate THIS window instead of opening another. Anything
+  // else is denied outright rather than handed to a new BrowserWindow - a
+  // console that can be made to open arbitrary pages is a console with a
+  // browser in it.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith(`${localServer.origin}/`)) {
+      // `local=1` marks a client as being ON the server PC, which is what
+      // routes room audio and the native Save menu to it (displayHub's
+      // toLocalControl). loadRoomIntoWindows() adds it; a link does not, so a
+      // console opened this way would look right and silently play no sound.
+      const target = new URL(url);
+      target.searchParams.set("local", "1");
+      mainWindow.loadURL(target.toString());
+    } else {
+      console.warn(`[main] Refused to open a window for ${url}`);
+    }
+    return { action: "deny" };
+  });
 
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
   lifecycleLogger.watchWindow(secondWindow, "secondWindow");
