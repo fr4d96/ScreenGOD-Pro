@@ -4,8 +4,16 @@
 (function () {
   "use strict";
 
-  const { CameraStream, resolveWhepUrl, attachFrozenFrame, STATE_LABELS } =
-    window.ScreenGodCameraKit;
+  const {
+    CameraStream,
+    resolveWhepUrl,
+    attachFrozenFrame,
+    STATE_LABELS,
+    QUALITY_SUB,
+    QUALITY_MAIN,
+    whepUrlFor,
+    createQualityStore,
+  } = window.ScreenGodCameraKit;
 
   // Four slots per room, always. A room with three cameras shows three and a
   // grey block - Flo's sketch, and the right call: a missing camera should look
@@ -176,6 +184,13 @@
     }
   }
 
+  // Which cameras are lifted to the main stream. Keyed "<roomId>/<cameraId>",
+  // because this page is several rooms at once and a camera id is only unique
+  // inside its own room - and under its own storage key, separate from the
+  // console's: a wall of four rooms and a single-room console do not want the
+  // same answer about what is worth the bandwidth.
+  const quality = createQualityStore("screengod.command.quality");
+
   const state = {
     rooms: [],          // latest list-rooms payload
     panels: new Map(),  // roomId -> { root, timer, stateEl, streams }
@@ -208,7 +223,7 @@
   //
   // No click handler of its own: the whole room block opens the room, so a tile
   // that also handled clicks would call openRoom twice for one click.
-  function makeCameraTile(roomId, camera, streamInfo) {
+  function makeCameraTile(roomId, camera, streamInfo, { showQuality = false } = {}) {
     const root = el("div", "cc-cam");
     const video = document.createElement("video");
     video.autoplay = true;
@@ -222,34 +237,107 @@
 
     const frozen = attachFrozenFrame(root, video);
 
+    const key = `${roomId}/${camera.id}`;
+    let current = quality.get(key, streamInfo);
     let stream = null;
+
+    // Takes the stream as an argument rather than reading the `stream`
+    // variable, because switching quality replaces it: a callback that closed
+    // over the variable would paint the tile from whichever stream happens to
+    // be there now, not the one that reported.
+    function paint(self) {
+      stateEl.className = `cc-cam-state ${self.state}`;
+      stateEl.textContent = STATE_LABELS[self.state] || self.state;
+      // Hold the last picture across a drop, and only across a drop. The
+      // B-frame closures these cameras produce make this the difference
+      // between a usable wall and one that blinks to black every couple of
+      // minutes - but a stale frame under a "disabled" label would be
+      // actively misleading, so those are cleared instead. Same three-way
+      // choice as the console's wall; see cameras.js.
+      if (self.state === "live") frozen.live();
+      else if (["connecting", "offline", "error"].includes(self.state)) frozen.hold();
+      else frozen.clear();
+    }
+
+    function openStream() {
+      stream = new CameraStream({
+        url: resolveWhepUrl(whepUrlFor(streamInfo, current), streamInfo),
+        auth: streamInfo.streamAuth,
+        video,
+        label: `${key}:${current}`,
+        onState: (_state, self) => paint(self),
+      });
+      stream.start();
+    }
+
+    // The button reports what this tile is showing NOW, and its tooltip says
+    // what a click would do. A camera with no main stream configured has
+    // nothing to switch to and is visibly disabled with the reason on it.
+    let qualityBtn = null;
+    function paintQuality() {
+      if (!qualityBtn) return;
+      const hasMain = !!(streamInfo && streamInfo.mainWhepUrl);
+      const main = current === QUALITY_MAIN;
+      qualityBtn.textContent = main ? "HD" : "SD";
+      qualityBtn.classList.toggle("is-main", main);
+      qualityBtn.disabled = !hasMain || !camera.enabled;
+      qualityBtn.title = !camera.enabled
+        ? "This camera is disabled"
+        : !hasMain
+          ? "No main stream is configured for this camera"
+          : main
+            ? "Showing the main stream - click for the substream"
+            : "Showing the substream - click for the full-resolution main stream";
+    }
+
+    // Switching means a different MediaMTX path, so a different reader:
+    // CameraStream.close() is terminal by design, so the tile gets a new one
+    // rather than having its URL swapped underneath it. See cameras.js.
+    function setQuality(next) {
+      const wanted =
+        next === QUALITY_MAIN && streamInfo && streamInfo.mainWhepUrl
+          ? QUALITY_MAIN
+          : QUALITY_SUB;
+      if (wanted === current) return;
+
+      current = quality.set(key, wanted);
+      paintQuality();
+      // Nothing is streaming, so there is nothing to restart - the stored
+      // choice is enough, and applies the moment this camera comes back.
+      if (!stream) return;
+
+      // The held frame belongs to the OLD stream: a dimmed "frozen 3s ago"
+      // badge over a switch the operator just asked for reads as a fault.
+      frozen.clear();
+      stream.close();
+      openStream();
+    }
+
     if (!camera.enabled) {
       stateEl.className = "cc-cam-state disabled";
       stateEl.textContent = STATE_LABELS.disabled;
     } else if (streamInfo && streamInfo.subWhepUrl) {
-      stream = new CameraStream({
-        url: resolveWhepUrl(streamInfo.subWhepUrl, streamInfo),
-        auth: streamInfo.streamAuth,
-        video,
-        label: `${roomId}/${camera.id}`,
-        onState: () => {
-          stateEl.className = `cc-cam-state ${stream.state}`;
-          stateEl.textContent = STATE_LABELS[stream.state] || stream.state;
-          // Hold the last picture across a drop, and only across a drop. The
-          // B-frame closures these cameras produce make this the difference
-          // between a usable wall and one that blinks to black every couple of
-          // minutes - but a stale frame under a "disabled" label would be
-          // actively misleading, so those are cleared instead. Same three-way
-          // choice as the console's wall; see cameras.js.
-          if (stream.state === "live") frozen.live();
-          else if (["connecting", "offline", "error"].includes(stream.state)) frozen.hold();
-          else frozen.clear();
-        },
-      });
-      stream.start();
+      openStream();
     } else {
       stateEl.className = "cc-cam-state error";
       stateEl.textContent = STATE_LABELS.error;
+    }
+
+    // Only the grid gets the button. The focus strip draws these same tiles at
+    // thumbnail size, where main-stream detail is invisible anyway and the
+    // block exists to be clicked as a whole to switch rooms - a second click
+    // target inside it would be a hazard rather than a feature.
+    if (showQuality) {
+      qualityBtn = el("button", "cc-cam-quality");
+      qualityBtn.type = "button";
+      qualityBtn.addEventListener("click", (event) => {
+        // The room block owns clicks and opens the room. Without this, lifting
+        // a camera to HD would also change what the whole page is showing.
+        event.stopPropagation();
+        setQuality(current === QUALITY_MAIN ? QUALITY_SUB : QUALITY_MAIN);
+      });
+      root.append(qualityBtn);
+      paintQuality();
     }
 
     return {
@@ -267,7 +355,7 @@
 
   // Builds a room's tiles, padded to CAMERA_SLOTS. `slots` is how many to draw;
   // the strip in focus mode uses the same builder with a smaller number.
-  async function buildCameraTiles(roomId, container, slots) {
+  async function buildCameraTiles(roomId, container, slots, options) {
     const tiles = [];
     let cameras = [];
     try {
@@ -284,7 +372,7 @@
     );
 
     wanted.forEach((camera, index) => {
-      const tile = makeCameraTile(roomId, camera, infos[index]);
+      const tile = makeCameraTile(roomId, camera, infos[index], options);
       tiles.push(tile);
       container.append(tile.root);
     });
@@ -514,7 +602,9 @@
       root.addEventListener("click", () => openRoom(room.id));
       grid.append(root);
 
-      const streams = await buildCameraTiles(room.id, cams, CAMERA_SLOTS);
+      const streams = await buildCameraTiles(room.id, cams, CAMERA_SLOTS, {
+        showQuality: true,
+      });
       const panel = { root, timer, stateEl, streams, hintBar, hintText, shownClueIds: [] };
       state.panels.set(room.id, panel);
 

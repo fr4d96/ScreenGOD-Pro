@@ -100,6 +100,7 @@ const sessionStore = require("./storage/sessionStore.js");
 const { ensureConfigDefaults } = require("./fileManager.js");
 const { CameraService } = require("./camera/cameraService.js");
 const { RelayService } = require("./relay/relayService.js");
+const relayStartup = require("./relay/startupAssert.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
@@ -146,6 +147,20 @@ auth.configure({
 // Optional - with no ADMIN_PASSWORD set, the admin area says so plainly rather
 // than pretending to be locked.
 auth.configureAdmin(process.env.ADMIN_PASSWORD);
+
+// Bring every relay to its configured resting state when the app starts.
+//
+// ON by default, which is what the venue asked for: after a restart the rooms
+// should be in their known state without somebody walking round pressing eight
+// buttons each. Set RELAY_ASSERT_ON_STARTUP=false to go back to the old
+// behaviour, where the boards keep whatever they were latched to.
+//
+// Worth knowing what this means with a restart that is not a cold start: the
+// update button restarts the app, so installing an update re-asserts every
+// room's resting state. Channels a Game Master had deliberately released
+// mid-game go back to resting - which is the point of the feature, and a
+// reason not to update mid-game.
+const RELAY_ASSERT_ON_STARTUP = process.env.RELAY_ASSERT_ON_STARTUP !== "false";
 
 // A generated password is worth nothing if nobody ever reads it, so the run
 // that created one hands it to auth, which offers it to the Rooms page until
@@ -514,30 +529,49 @@ app.whenReady().then(async () => {
   // Makes sure the room and file name are in the window title
   applyWindowTitle();
 
-  // Create the second window
-  // If there is a second display the second window will go there in full size, else will be small window on primary display for test
-  const secondWindowOptions = secondDisplay
-    ? {
-        x: secondDisplay.bounds.x,
-        y: secondDisplay.bounds.y,
-        width: secondDisplay.bounds.width,
-        height: secondDisplay.bounds.height,
-        frame: false,
-        fullscreen: true,
-        alwaysOnTop: true,
-        skipTaskbar: true,
-        webPreferences: WEB_PREFERENCES,
-      }
-    : {
-        width: 800,
-        height: 600,
-        frame: true,
-        // alwaysOnTop: true,
-        skipTaskbar: false,
-        webPreferences: WEB_PREFERENCES,
-      };
+  // The guest display window.
+  //
+  // ONLY when there is a second monitor to put it on. With one monitor this
+  // used to open an 800x600 window on top of the console - the comment here
+  // called it "for test", and on a real single-screen machine it is just a
+  // window in the way at every startup.
+  //
+  // Nothing is lost by not creating it. Since PLAN.md Phase 3 these windows
+  // are ordinary WebSocket clients of the local server, so the guest screen is
+  // reachable at /secondWindow.html from any browser or display PC - which is
+  // how a venue drives a TV on another machine anyway. DISPLAY_WINDOW=always
+  // brings the local test window back.
+  const forceDisplayWindow = process.env.DISPLAY_WINDOW === "always";
 
-  secondWindow = new BrowserWindow(secondWindowOptions);
+  if (secondDisplay || forceDisplayWindow) {
+    const secondWindowOptions = secondDisplay
+      ? {
+          x: secondDisplay.bounds.x,
+          y: secondDisplay.bounds.y,
+          width: secondDisplay.bounds.width,
+          height: secondDisplay.bounds.height,
+          frame: false,
+          fullscreen: true,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          webPreferences: WEB_PREFERENCES,
+        }
+      : {
+          width: 800,
+          height: 600,
+          frame: true,
+          skipTaskbar: false,
+          webPreferences: WEB_PREFERENCES,
+        };
+
+    secondWindow = new BrowserWindow(secondWindowOptions);
+  } else {
+    console.log(
+      "[windows] No second monitor - not opening a guest display window.\n" +
+        `  The guest screen is served at ${localServer.origin}/secondWindow.html?room=<id>\n` +
+        "  Set DISPLAY_WINDOW=always in .env to open a local one anyway."
+    );
+  }
 
   // PLAN.md Phase 3: these are now ordinary clients of the local server, exactly
   // like a LAN display PC or a remote operator's browser - same URLs, same
@@ -572,7 +606,7 @@ app.whenReady().then(async () => {
 
   if (isDev) {
     mainWindow.webContents.openDevTools(); // Open dev tools for debugging
-    secondWindow.webContents.openDevTools();
+    secondWindow?.webContents.openDevTools();
   }
 
   // The Rooms page's "Open control" / "Open display" links carry target=_blank,
@@ -601,7 +635,7 @@ app.whenReady().then(async () => {
   });
 
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
-  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+  if (secondWindow) lifecycleLogger.watchWindow(secondWindow, "secondWindow");
 
   // Switching the active room re-points this machine's windows. In Phase 2 this
   // was a reload, because the room was implicit; now the room is in the URL, so
@@ -615,7 +649,7 @@ app.whenReady().then(async () => {
     lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
   });
-  secondWindow.on("closed", () => {
+  secondWindow?.on("closed", () => {
     secondWindow = null;
   });
 
@@ -623,6 +657,21 @@ app.whenReady().then(async () => {
   // cameraService.start() never throws - a missing or broken MediaMTX logs
   // loudly and leaves the rest of ScreenGod fully functional.
   await cameraService.start();
+
+  // Put every room's relays back to their resting state.
+  //
+  // NOT awaited. A board that is switched off or unplugged would otherwise
+  // hold the console up for its whole timeout, and the room is operable by
+  // hand either way - the same position it was in before this existed. See
+  // relay/startupAssert.js for why this reverses R4's no-automatic-behaviour
+  // rule, and RELAY_ASSERT_ON_STARTUP in .env.example for turning it off.
+  if (RELAY_ASSERT_ON_STARTUP) {
+    relayStartup
+      .assertAllRooms(relayService, roomRegistry.listRooms())
+      .catch((error) => console.warn(`[relay] Startup assertion failed: ${error.message}`));
+  } else {
+    console.log("[relay] RELAY_ASSERT_ON_STARTUP is off - leaving every board latched as it was.");
+  }
 });
 
 // ============================================================

@@ -669,6 +669,12 @@ Nothing in R4 sends a command unless a human asked for it. There is no
 automatic behaviour of any kind - no startup assertion, no relocking, no
 scheduled anything.
 
+> **Superseded 2026-09-12, on Fred's ask.** ScreenGod now asserts every room's
+> resting states once at app start (`relay/startupAssert.js`), so a restart
+> leaves the rooms in a known state rather than whatever the boards were
+> latched to. It is still the only automatic caller: no timer, no game clock.
+> `RELAY_ASSERT_ON_STARTUP=false` restores the behaviour described here.
+
 An earlier draft had R4 re-asserting every lock's resting state at game start.
 That has moved to R7, where game-lifecycle integration belongs. It was the
 wrong phase for it: it would have made the relay service depend on the timer
