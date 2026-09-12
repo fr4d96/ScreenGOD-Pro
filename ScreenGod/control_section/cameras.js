@@ -380,7 +380,6 @@ controlsOpen: false,
     view.els.grid.classList.add("hidden");
     view.els.expanded.classList.remove("hidden");
     view.els.expandedBar.classList.remove("hidden");
-    view.els.steerTitle.classList.add("hidden");
 
     // Prefer cam-<id>-main; fall back to the substream when no main stream is
     // configured for this camera.
@@ -422,7 +421,6 @@ controlsOpen: false,
     view.audibleId = null;
     view.els.expanded.classList.add("hidden");
     view.els.expandedBar.classList.add("hidden");
-    view.els.steerTitle.classList.remove("hidden");
     view.els.grid.classList.remove("hidden");
   }
 
@@ -1397,7 +1395,6 @@ controlsOpen: false,
       expandedMute: document.getElementById("camera-expanded-mute"),
       expandedBack: document.getElementById("camera-expanded-back"),
       expandedBar: document.getElementById("camera-expanded-bar"),
-      steerTitle: document.getElementById("camera-steer-title"),
       expandedStage: cameraView.querySelector(".camera-expanded-stage"),
       ptzButtons: Array.from(document.querySelectorAll("#ptz-pad .ptz-btn")),
       ptzMessage: document.getElementById("ptz-message"),

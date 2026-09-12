@@ -154,7 +154,7 @@ leaderboard. They are:
 | `.env.example` | 8 | camera vars vs the new auth/LAN vars |
 
 Everything else camera-related merges clean as a new file — all six `camera/` modules,
-`ipc/cameraHandlers.js`, `cameras.js`, `cameraSettings.js`, `cameraCollapse.js`, both
+`ipc/cameraHandlers.js`, `cameras.js`, `cameraSettings.js`, both
 stylesheets, `CAMERA_PLAN.md`. Roughly 5,500 of the subsystem's ~5,600 code lines
 cannot conflict at all, because the multi-room branch never touches them.
 

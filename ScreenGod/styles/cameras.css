@@ -207,7 +207,14 @@
    which is also what makes them read as two sections rather than one bar. */
 .camera-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* `auto` then the rest, NOT an even split.
+     The left half used to hold the pad AND a column of four buttons, so half
+     the strip was a fair share. Those buttons live in the top dock now, which
+     left the pad rattling around in a box twice the width it needs while the
+     game history - the thing that actually grows all game - was held to half.
+     `auto` gives the pad exactly its own width and hands the difference to the
+     history. */
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px;
   padding: 0;
   background: none;
@@ -240,27 +247,16 @@
   min-width: 0;
 }
 
-/* This is the ROOM's name now, not a section label - the box title says which
-   room this console drives. Brighter than a label for that reason, but the same
-   size and tracking so it still reads as a heading for the box. */
-.camera-steer-title {
-  color: #ddd;
-  font-size: 0.8rem;
-  font-weight: bold;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Body: the actions column, then the pad centred in whatever is left. `auto`
-   on the first track lets the column take exactly the width of its widest
-   button and no more, so a long room name can never squeeze the pad. */
+/* One centred column holding the pad.
+   This was `auto minmax(0, 1fr)` - an actions column and the pad beside it.
+   When those buttons moved to the top dock the pad was left as the only child,
+   so it landed in the FIRST track and sat hard against the left edge with the
+   empty second track beside it (measured: a 126px pad in a 126px + 101px
+   grid). One track, centred, is what it should have become. */
 .camera-steer-body {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
   align-items: center;
   min-width: 0;
   min-height: 0;
@@ -397,18 +393,20 @@
   align-self: center;
   justify-self: center;
   display: grid;
-  /* 40px is the TARGET width, not a floor. The actions column beside this is
-     nowrap and so has a hard minimum; with fixed columns the pad overflowed its
-     box once the window got narrow - measured clipping 32px off the right-hand
-     keys at the 750px body minimum. minmax lets the keys give way instead.
+  /* 30px is the TARGET width, not a floor - minmax lets the keys give way
+     rather than letting the pad overflow its box on a narrow window, which is
+     what fixed columns used to do (measured clipping 32px off the right-hand
+     keys at the 750px body minimum).
 
-     In practice they never do in the app: measured full 40px at 1024px, which
-     is the BrowserWindow's own minWidth (main.js), and still 36px at 960. Only
-     a browser tab narrower than the app can be degrades it, and it degrades by
-     shrinking rather than by hiding keys. Row height is fixed either way, so
-     the strip's height stays predictable. */
-  grid-template-columns: repeat(3, minmax(0, 40px));
-  grid-template-rows: repeat(3, 22px);
+     Down from 40x22. The pad shares this strip with the game history, and the
+     history is the half that earns more room as a game runs - the pad is eight
+     keys that are the same size to hit whatever the box around them. Still
+     comfortably above the 24px that starts to feel fiddly with a finger, and
+     the touch block in console-layout.css raises the whole strip on a
+     touchscreen anyway. Row height stays fixed, so the strip's height stays
+     predictable. */
+  grid-template-columns: repeat(3, minmax(0, 30px));
+  grid-template-rows: repeat(3, 18px);
   gap: 3px;
   min-width: 0;
   width: 100%;
