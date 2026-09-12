@@ -112,24 +112,26 @@ test("passwords avoid ambiguous characters and do not repeat", () => {
 });
 
 test("an unwritable folder degrades to a reason instead of throwing", () => {
-  const dir = tempDir("readonly");
-  fs.chmodSync(dir, 0o500);
+  // The unwritable-ness is a FILE standing where the folder should be, not a
+  // chmod. chmod(0o500) reads as unwritable on macOS and is ignored for
+  // directories on Windows, so a chmod-based version of this test passes
+  // locally and fails on the one platform the app ships to - which is exactly
+  // how it failed the 1.4.0 release build. ENOTDIR happens everywhere.
+  const dir = tempDir("unwritable");
+  const blocked = path.join(dir, "not-a-directory");
+  fs.writeFileSync(blocked, "this is a file");
 
-  try {
-    const result = envBootstrap.ensureEnvFile({
-      dirs: [dir],
-      targetDir: dir,
-      templatePath: TEMPLATE,
-    });
+  const result = envBootstrap.ensureEnvFile({
+    dirs: [blocked],
+    targetDir: blocked,
+    templatePath: TEMPLATE,
+  });
 
-    // A locked-down install is a reason to run unprotected and say so, not a
-    // reason to refuse to start.
-    assert.equal(result.created, false);
-    assert.notEqual(result.reason, "exists");
-    assert.ok(result.reason.length > 0);
-  } finally {
-    fs.chmodSync(dir, 0o700);
-  }
+  // A locked-down install is a reason to run unprotected and say so, not a
+  // reason to refuse to start.
+  assert.equal(result.created, false);
+  assert.notEqual(result.reason, "exists");
+  assert.ok(result.reason.length > 0);
 });
 
 test("a missing template still produces a usable file", () => {
