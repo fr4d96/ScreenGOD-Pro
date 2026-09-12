@@ -52,10 +52,16 @@ const DEFAULT_TIMEOUT_MS = 15000;
 async function assertRoom(relayService, room, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const label = `[relay:${room.id}]`;
 
+  // Deliberately NOT unref()'d. The timeout exists for a board that is switched
+  // off - and a dead board may leave nothing else holding the event loop open.
+  // An unref'd timer is exactly the one Node will not wait for, so the process
+  // could exit with this race still pending: the case it exists to catch is the
+  // case it would silently fail to. It cannot keep anything alive for long
+  // either way - `finally` clears it the moment the race settles, and it settles
+  // within timeoutMs by construction.
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
-    if (timer && typeof timer.unref === "function") timer.unref();
   });
 
   try {
