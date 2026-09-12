@@ -77,8 +77,11 @@ test("uncomments the template's own key rather than appending a duplicate", () =
   const template = fs.readFileSync(TEMPLATE, "utf8");
   const filled = envBootstrap.setEnvValue(template, "ADMIN_PASSWORD", "abc123");
 
+  // Split on both endings: git checks this template out with CRLF on Windows,
+  // and splitting on "\n" alone leaves a trailing \r that fails the compare on
+  // the one platform the app actually ships to.
   const live = filled
-    .split("\n")
+    .split(/\r?\n/)
     .filter((line) => line.startsWith("ADMIN_PASSWORD="));
 
   // One live line, sitting where the commented placeholder was - so the
@@ -142,4 +145,36 @@ test("a missing template still produces a usable file", () => {
   const parsed = dotenv.parse(fs.readFileSync(result.path, "utf8"));
   assert.equal(parsed.ADMIN_PASSWORD, result.adminPassword);
   assert.ok(parsed.ACCESS_TOKEN);
+});
+
+test("keeps CRLF endings on a Windows checkout instead of mixing them", () => {
+  // The real regression this guards: the suite passed on macOS and failed on
+  // windows-latest, because git hands the template over with CRLF there. A
+  // generated .env is opened in Notepad on a venue PC, so it has to be
+  // consistent - and the value dotenv reads back must carry no stray \r.
+  const template = "# ADMIN_PASSWORD=change-me\r\n# ACCESS_TOKEN=change-me\r\n";
+
+  const rendered = envBootstrap.renderEnv(template, {
+    adminPassword: "abc123",
+    accessToken: "tok456",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  assert.equal(envBootstrap.lineEnding(template), "\r\n");
+  assert.doesNotMatch(rendered, /[^\r]\n/, "every newline should be a CRLF");
+
+  const parsed = dotenv.parse(rendered);
+  assert.equal(parsed.ADMIN_PASSWORD, "abc123");
+  assert.equal(parsed.ACCESS_TOKEN, "tok456");
+});
+
+test("leaves a plain LF template alone", () => {
+  const rendered = envBootstrap.renderEnv("# ADMIN_PASSWORD=change-me\n", {
+    adminPassword: "abc123",
+    accessToken: "tok456",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  assert.doesNotMatch(rendered, /\r/, "an LF template must not gain a CR");
+  assert.equal(dotenv.parse(rendered).ADMIN_PASSWORD, "abc123");
 });
