@@ -1615,10 +1615,34 @@ function startLocalServer({
               // "Not configured" is a different answer from "locked", and the
               // admin area says which.
               configured: auth.adminEnabled(),
+              // Offered once, and only to a browser on the server PC itself.
+              // An operator who can reach a room over the LAN has every
+              // right to run it and none to read the password that governs
+              // what rooms ARE, so this uses the socket.s real address
+              // rather than the client-supplied local=1 flag.
+              generatedPassword: auth.isLoopback(req)
+                ? auth.generatedAdminPassword()
+                : null,
               elevated: auth.isElevated(ws),
               expiresInMs: auth.elevationRemainingMs(ws),
               idleTimeoutMs: auth.ADMIN_IDLE_MS,
             },
+          })
+        );
+      }
+
+      // "I have written it down." Dismissing is deliberately NOT an admin
+      // action: the whole point of the generated password is that nobody has
+      // used it yet, so requiring elevation to clear it would be a lock whose
+      // key is the thing behind it. Loopback-only, matching the reveal.
+      if (msg.channel === "admin-ack-generated") {
+        if (auth.isLoopback(req)) auth.clearGeneratedAdminPassword();
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: { success: true },
           })
         );
       }

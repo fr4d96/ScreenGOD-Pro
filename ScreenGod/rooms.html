@@ -270,6 +270,32 @@
         flex: 1 1 auto;
         min-width: 0;
       }
+      #admin-firstrun {
+        border: 1px solid #7a6a2a;
+        background: #2b2412;
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 10px 0 0;
+      }
+      .firstrun-lead {
+        margin: 0 0 8px;
+        color: #e8d9a8;
+      }
+      .firstrun-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      #firstrun-password {
+        font-size: 18px;
+        letter-spacing: 1px;
+        background: #14120d;
+        border: 1px solid #4a4030;
+        border-radius: 4px;
+        padding: 6px 10px;
+        user-select: all;
+      }
       .admin-h2 {
         font-size: 15px;
         margin: 14px 0 6px;
@@ -538,6 +564,24 @@
         <span id="admin-state">checking...</span>
         <button id="admin-unlock">Unlock</button>
         <button id="admin-lock" hidden>Lock</button>
+      </div>
+
+      <!-- First run only. The password ScreenGod generated for this machine,
+           shown until someone confirms they have recorded it. The server sends
+           it only to a browser on the server PC itself - see isLoopback in
+           server/auth.js - so a LAN operator never receives it. -->
+      <div id="admin-firstrun" hidden>
+        <p class="firstrun-lead">
+          No <code>.env</code> existed, so ScreenGod generated an admin password
+          for this machine and wrote it to <code id="firstrun-path">.env</code>.
+          <strong>Record it now.</strong> It is not shown again - after this it
+          only exists in that file.
+        </p>
+        <div class="firstrun-row">
+          <code id="firstrun-password"></code>
+          <button id="firstrun-copy">Copy</button>
+          <button id="firstrun-ack">I have saved this</button>
+        </div>
       </div>
       <div id="admin-panel" hidden>
         <div class="admin-info" id="admin-info"></div>
@@ -1238,6 +1282,22 @@
         const lockBtn = document.getElementById("admin-lock");
         const panel = document.getElementById("admin-panel");
 
+        // A password this machine generated for itself, on the one run that
+        // can still show it. It renders ABOVE the lock rather than replacing
+        // it: admin is genuinely configured now, so hiding the normal controls
+        // would be a lie. The server withholds this from every client that is
+        // not on the server PC, so an empty value here is normal and not an
+        // error worth reporting.
+        const firstRun = document.getElementById("admin-firstrun");
+        const generated = status.generatedPassword;
+        firstRun.hidden = !generated;
+        if (generated) {
+          document.getElementById("firstrun-password").textContent =
+            generated.password;
+          document.getElementById("firstrun-path").textContent =
+            generated.path || ".env";
+        }
+
         if (!status.configured) {
           // Saying so plainly beats showing a lock that is not locked.
           stateEl.textContent =
@@ -1582,6 +1642,32 @@
           list.append(panel);
         }
       }
+
+      document.getElementById("firstrun-copy").onclick = guard(async () => {
+        const password =
+          document.getElementById("firstrun-password").textContent;
+        try {
+          await navigator.clipboard.writeText(password);
+          setStatus("Copied the admin password", "ok");
+        } catch {
+          setStatus(
+            "Could not copy - select the password and copy it manually",
+            "error"
+          );
+        }
+      });
+
+      // Deliberately one-way: the server forgets the password on ack, so a
+      // reload will not bring this panel back. That is what makes the button
+      // mean something rather than being a thing to click past.
+      document.getElementById("firstrun-ack").onclick = guard(async () => {
+        await rawInvoke("admin-ack-generated");
+        await refreshAdmin();
+        setStatus(
+          "Dismissed - the admin password lives in the .env file from now on",
+          "ok"
+        );
+      });
 
       document.getElementById("admin-unlock").onclick = guard(() =>
         promptForAdmin("Unlock the admin area to review changes and manage rooms.")

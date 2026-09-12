@@ -44,6 +44,31 @@ function adminEnabled() {
   return adminPassword !== null;
 }
 
+// --- the first-run password, in transit --------------------------------------
+//
+// A password ScreenGod generated for itself is the one secret in the system
+// that nobody has seen yet, so it must be shown once or the machine is locked
+// away from its own operator. It lives here for exactly that long: one process
+// lifetime, cleared the moment someone confirms they have it. localServer
+// reveals it only to a loopback client, so binding the LAN does not hand the
+// admin password to every operator who can reach a room.
+let pendingGenerated = null; // { password, path }
+
+function noteGeneratedAdminPassword(password, filePath) {
+  pendingGenerated = password ? { password, path: filePath || null } : null;
+}
+
+// Returns { password, path } on the run that generated them, else null. The
+// path rides along because "where is this file?" is the next question after
+// "what is the password?", and a venue PC is rarely somewhere convenient.
+function generatedAdminPassword() {
+  return pendingGenerated;
+}
+
+function clearGeneratedAdminPassword() {
+  pendingGenerated = null;
+}
+
 // True if this connection has unlocked admin and has not gone idle.
 function isElevated(ws) {
   if (!adminEnabled()) return false;
@@ -197,6 +222,9 @@ module.exports = {
   isAuthorised,
   configureAdmin,
   adminEnabled,
+  noteGeneratedAdminPassword,
+  generatedAdminPassword,
+  clearGeneratedAdminPassword,
   isElevated,
   elevate,
   touchElevation,

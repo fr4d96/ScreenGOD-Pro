@@ -11,38 +11,74 @@
 // data folder - a portable app's own folder is the one place that survives an
 // update - and it says on stdout which file it used. cwd stays last so an
 // existing install that relied on the old behaviour keeps working.
+//
+// And if the search comes up empty, one is WRITTEN rather than warned about.
+// A fresh install used to produce a data folder and no .env, which reads as a
+// finished setup right up until someone looks for the admin area and finds it
+// unprotected, with no file to edit and no hint that one is missing. See
+// envBootstrap.js for what goes into the generated file.
+const { app: electronApp } = require("electron");
+const envBootstrap = require("./envBootstrap.js");
+
+// Set only on a start that had to generate a .env, and held in memory alone:
+// the admin password is offered on the run that created it and never again.
+// After that the file on disk is the record, which is the only place it should
+// have to live.
+let firstRunEnv = null;
+
 (() => {
   const { join, dirname } = require("path");
+  const dotenv = require("dotenv");
 
   // Deduplicated: in development three of these are the same folder, and a
   // warning that lists it three times reads like a bug in the warning.
-  const candidates = [
-    ...new Set(
-      [
-        // Portable build: the folder the .exe sits in. Set by the launcher.
-        process.env.PORTABLE_EXECUTABLE_DIR,
-        // Any other packaged build: beside the executable.
-        dirname(process.execPath),
-        // Development (`npm start`): the project folder.
-        __dirname,
-        // What dotenv did before this, kept so nothing that worked stops
-        // working.
-        process.cwd(),
-      ].filter(Boolean)
-    ),
-  ];
+  const candidates = envBootstrap.candidateDirs({
+    // Portable build: the folder the .exe sits in. Set by the launcher.
+    portableDir: process.env.PORTABLE_EXECUTABLE_DIR,
+    // Any other packaged build: beside the executable.
+    execDir: dirname(process.execPath),
+    // Development (`npm start`): the project folder.
+    appDir: __dirname,
+    // What dotenv did before this, kept so nothing that worked stops working.
+    cwd: process.cwd(),
+  });
 
   for (const dir of candidates) {
     const file = join(dir, ".env");
-    if (!require("dotenv").config({ path: file }).error) {
+    if (!dotenv.config({ path: file }).error) {
       console.log(`[env] Loaded ${file}`);
       return;
     }
   }
 
+  // Nothing to load, so seed one. The target deliberately mirrors
+  // getDataFolderPath() rather than reusing the first search candidate: in
+  // development that candidate is Electron's own binary folder inside
+  // node_modules, which is the one place a generated .env must never land.
+  const targetDir = electronApp.isPackaged
+    ? process.env.PORTABLE_EXECUTABLE_DIR || dirname(electronApp.getPath("exe"))
+    : __dirname;
+
+  const seeded = envBootstrap.ensureEnvFile({
+    dirs: candidates,
+    targetDir,
+    templatePath: join(__dirname, envBootstrap.TEMPLATE_FILENAME),
+  });
+
+  if (seeded.created) {
+    dotenv.config({ path: seeded.path });
+    firstRunEnv = seeded;
+    console.log(
+      `[env] No .env found - generated ${seeded.path} with a new admin ` +
+        `password and access token. The Rooms page shows the password once.`
+    );
+    return;
+  }
+
   console.warn(
-    "[env] No .env found - the app is starting with NO access token and NO " +
-      `admin password. Looked in:\n  ${candidates.join("\n  ")}`
+    `[env] No .env found, and none could be written (${seeded.reason}) - the ` +
+      "app is starting with NO access token and NO admin password. Looked " +
+      `in:\n  ${candidates.join("\n  ")}`
   );
 })();
 
@@ -110,6 +146,14 @@ auth.configure({
 // Optional - with no ADMIN_PASSWORD set, the admin area says so plainly rather
 // than pretending to be locked.
 auth.configureAdmin(process.env.ADMIN_PASSWORD);
+
+// A generated password is worth nothing if nobody ever reads it, so the run
+// that created one hands it to auth, which offers it to the Rooms page until
+// the operator confirms they have written it down. It is never persisted and
+// never survives a restart - see envBootstrap.js.
+if (firstRunEnv) {
+  auth.noteGeneratedAdminPassword(firstRunEnv.adminPassword, firstRunEnv.path);
+}
 
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
