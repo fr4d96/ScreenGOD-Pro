@@ -529,30 +529,49 @@ app.whenReady().then(async () => {
   // Makes sure the room and file name are in the window title
   applyWindowTitle();
 
-  // Create the second window
-  // If there is a second display the second window will go there in full size, else will be small window on primary display for test
-  const secondWindowOptions = secondDisplay
-    ? {
-        x: secondDisplay.bounds.x,
-        y: secondDisplay.bounds.y,
-        width: secondDisplay.bounds.width,
-        height: secondDisplay.bounds.height,
-        frame: false,
-        fullscreen: true,
-        alwaysOnTop: true,
-        skipTaskbar: true,
-        webPreferences: WEB_PREFERENCES,
-      }
-    : {
-        width: 800,
-        height: 600,
-        frame: true,
-        // alwaysOnTop: true,
-        skipTaskbar: false,
-        webPreferences: WEB_PREFERENCES,
-      };
+  // The guest display window.
+  //
+  // ONLY when there is a second monitor to put it on. With one monitor this
+  // used to open an 800x600 window on top of the console - the comment here
+  // called it "for test", and on a real single-screen machine it is just a
+  // window in the way at every startup.
+  //
+  // Nothing is lost by not creating it. Since PLAN.md Phase 3 these windows
+  // are ordinary WebSocket clients of the local server, so the guest screen is
+  // reachable at /secondWindow.html from any browser or display PC - which is
+  // how a venue drives a TV on another machine anyway. DISPLAY_WINDOW=always
+  // brings the local test window back.
+  const forceDisplayWindow = process.env.DISPLAY_WINDOW === "always";
 
-  secondWindow = new BrowserWindow(secondWindowOptions);
+  if (secondDisplay || forceDisplayWindow) {
+    const secondWindowOptions = secondDisplay
+      ? {
+          x: secondDisplay.bounds.x,
+          y: secondDisplay.bounds.y,
+          width: secondDisplay.bounds.width,
+          height: secondDisplay.bounds.height,
+          frame: false,
+          fullscreen: true,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          webPreferences: WEB_PREFERENCES,
+        }
+      : {
+          width: 800,
+          height: 600,
+          frame: true,
+          skipTaskbar: false,
+          webPreferences: WEB_PREFERENCES,
+        };
+
+    secondWindow = new BrowserWindow(secondWindowOptions);
+  } else {
+    console.log(
+      "[windows] No second monitor - not opening a guest display window.\n" +
+        `  The guest screen is served at ${localServer.origin}/secondWindow.html?room=<id>\n` +
+        "  Set DISPLAY_WINDOW=always in .env to open a local one anyway."
+    );
+  }
 
   // PLAN.md Phase 3: these are now ordinary clients of the local server, exactly
   // like a LAN display PC or a remote operator's browser - same URLs, same
@@ -587,7 +606,7 @@ app.whenReady().then(async () => {
 
   if (isDev) {
     mainWindow.webContents.openDevTools(); // Open dev tools for debugging
-    secondWindow.webContents.openDevTools();
+    secondWindow?.webContents.openDevTools();
   }
 
   // The Rooms page's "Open control" / "Open display" links carry target=_blank,
@@ -616,7 +635,7 @@ app.whenReady().then(async () => {
   });
 
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
-  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+  if (secondWindow) lifecycleLogger.watchWindow(secondWindow, "secondWindow");
 
   // Switching the active room re-points this machine's windows. In Phase 2 this
   // was a reload, because the room was implicit; now the room is in the URL, so
@@ -630,7 +649,7 @@ app.whenReady().then(async () => {
     lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
   });
-  secondWindow.on("closed", () => {
+  secondWindow?.on("closed", () => {
     secondWindow = null;
   });
 
