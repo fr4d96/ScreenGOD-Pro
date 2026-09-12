@@ -296,6 +296,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-clues",
   "to-second-window",
   "to-main-window",
+  "display-ready",
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
@@ -1318,6 +1319,27 @@ function buildEventHandlers() {
       displayHub.toDisplay(channel, data, ctx.room);
     },
 
+    // A display or preview page has loaded its media and wants whatever it
+    // missed. Only the intro needs it: the clock and clue arrive on connect,
+    // and those are rendered as state, so an early one is merely redrawn.
+    //
+    // The intro used to be pushed on connect too, and that was the bug where
+    // the clock did not start after some intros. A display that reloaded
+    // mid-intro received it before it could act on it - dropped outright while
+    // its scripts were still downloading, or handled before the video had a
+    // src, which reports the intro over at once. Either way this latch was
+    // answered wrongly: never, or immediately.
+    //
+    // The position is not replayed - the server does not know it - so a late
+    // viewer sees the video from the start, and the clock waits for that
+    // replay to end. Later than it should, but it starts.
+    //
+    // "play", not "toggle-play": idempotent, so it cannot pause an intro the
+    // page already started from a Start that arrived while it loaded.
+    "display-ready": (_data, ctx) => {
+      if (ctx.room.videoPlaying) ctx.reply("video-control", { action: "play" });
+    },
+
     "to-main-window": ({ channel, data }, ctx) => {
       // Only the real display reports this (see secondWindow.js), so it is a
       // reliable "the intro has finished".
@@ -1543,13 +1565,8 @@ function startLocalServer({
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
 
-      // And the intro, if it is running. The position is not replayed - the
-      // server does not know it - so a late viewer sees the video from the
-      // start. That is a mirror being slightly behind, which is worth far more
-      // than a blank screen while a room watches its intro.
-      if (room.videoPlaying) {
-        displayHub.sendEventToClient(ws, "video-control", { action: "toggle-play" });
-      }
+      // The intro, if one is running, is NOT sent here. The page asks for it
+      // with display-ready once it can use it - see that handler.
     }
 
     ws.on("message", async (raw) => {
