@@ -175,6 +175,35 @@ if (firstRunEnv) {
 // and virtualized displays, where hardware-accelerated rendering is unstable.
 app.disableHardwareAcceleration();
 
+// A right-click menu for text. Electron shows none of its own, so right-click ->
+// Paste - the way most people paste on the venue's Windows PCs - did nothing in
+// any field. Every window gets it, the HA links editor included, and it only
+// offers what applies: editing actions in a text field, Copy on selected text,
+// nothing at all anywhere else.
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("context-menu", (_e, params) => {
+    const { isEditable, selectionText, editFlags } = params;
+    let template = [];
+
+    if (isEditable) {
+      template = [
+        { role: "undo", enabled: editFlags.canUndo },
+        { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut },
+        { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll", enabled: editFlags.canSelectAll },
+      ];
+    } else if (selectionText && selectionText.trim()) {
+      template = [{ role: "copy" }];
+    }
+
+    if (template.length) Menu.buildFromTemplate(template).popup();
+  });
+});
+
 let mainWindow;
 let secondWindow;
 let haClient;

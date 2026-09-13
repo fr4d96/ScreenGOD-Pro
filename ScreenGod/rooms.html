@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="ScreenGod" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-    <title>Screen Human - Rooms</title>
+    <title>Escape Quest Rooms</title>
     <style>
       :root {
         --bg: #121111;
@@ -34,7 +34,19 @@
         font-family: Arial, Helvetica, sans-serif;
       }
       h1 { margin: 0 0 4px; font-size: 24px; }
-      .sub { color: var(--muted); margin-bottom: 24px; font-size: 14px; }
+      .title-bar { align-items: center; }
+      .title-bar h1 { margin: 0 4px 0 0; }
+      /* Square icon buttons beside the title. */
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        line-height: 1;
+      }
       .bar {
         display: flex;
         gap: 8px;
@@ -78,7 +90,6 @@
         margin-bottom: 10px;
       }
       .room-name { font-size: 18px; font-weight: bold; }
-      .room-id { color: var(--muted); font-size: 13px; font-family: monospace; }
       .badge {
         background: var(--green);
         color: #fff;
@@ -244,6 +255,40 @@
         width: 100%;
         margin: 4px 0 12px;
       }
+      /* Long text: a room description runs to several paragraphs. */
+      dialog#ask:has(#ask-textarea:not([hidden])) { width: min(720px, 92vw); max-width: none; }
+      dialog#ask textarea {
+        width: 100%;
+        min-height: 320px;
+        margin: 4px 0 12px;
+        padding: 10px 12px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        color: var(--text);
+        font: 14px/1.5 Arial, Helvetica, sans-serif;
+        resize: vertical;
+      }
+
+      /* A room's description on its card. Clamped to three lines until shown
+         in full, so three rooms' stories do not push everything off screen. */
+      .room-desc { margin: -4px 0 12px; }
+      .room-desc-text {
+        white-space: pre-wrap;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #d8d8d8;
+        margin: 0 0 6px;
+      }
+      .room-desc-text.is-clamped {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .room-desc-empty { color: var(--muted); font-size: 13px; font-style: italic; margin: 0 0 6px; }
+      .room-desc-actions { display: flex; gap: 6px; }
+      .room-desc-actions button { padding: 3px 10px; font-size: 12px; }
       .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
       .offline {
@@ -546,25 +591,30 @@
     </style>
   </head>
   <body>
-    <h1>Rooms</h1>
-    <div class="sub">
-      Each room owns its own folder under <code>data/rooms/</code> - config, clue
-      files, media and Home Assistant links are fully isolated per room.
-      <br />
-      Point each room's control PC and display PC at their URLs below. If the
-      server requires a passphrase, append
-      <code>&amp;token=&lt;passphrase&gt;</code> once - the machine stores a
-      cookie and stays signed in across reboots.
-      <br />
-      Other machines can only reach this server if it is bound to the network:
-      set <code>LOCAL_SERVER_HOST=0.0.0.0</code> and <code>ACCESS_TOKEN</code>
-      in <code>.env</code>, then restart.
-    </div>
-
-    <div class="bar">
-      <input type="text" id="new-room-name" placeholder="New room name (e.g. Pirate Ship)" />
-      <button class="primary" id="create-room">Create room</button>
-      <button id="refresh">Refresh</button>
+    <!-- Title row: the page name, then its two actions as icons beside it.
+         The setup notes that used to sit under the title (where room folders
+         live, the ?token= passphrase, binding to the LAN) are in README.md and
+         .env.example; on screen they pushed every room below the fold. -->
+    <div class="bar title-bar">
+      <h1>Escape Quest Rooms</h1>
+      <button
+        class="icon-btn primary"
+        id="create-room"
+        type="button"
+        title="Create a room"
+        aria-label="Create a room"
+      >
+        &#43;
+      </button>
+      <button
+        class="icon-btn"
+        id="refresh"
+        type="button"
+        title="Refresh"
+        aria-label="Refresh"
+      >
+        &#8635;
+      </button>
       <!-- One screen, every room at once - for an operator covering a shift
            from somewhere else. See command.html. -->
       <a class="cc-entry" href="/command.html">Command centre &rarr;</a>
@@ -630,6 +680,7 @@
       <h2 id="ask-title"></h2>
       <div id="ask-body"></div>
       <input type="text" id="ask-input" hidden />
+      <textarea id="ask-textarea" hidden></textarea>
       <div class="ask-actions">
         <button id="ask-cancel">Cancel</button>
         <button id="ask-ok" class="danger">Confirm</button>
@@ -767,8 +818,18 @@
             body.append(node);
           }
 
-          field.hidden = !input;
-          if (input) {
+          // `input.multiline` swaps the one-line field for a textarea.
+          const textarea = document.getElementById("ask-textarea");
+          const multiline = Boolean(input && input.multiline);
+          const oneLine = field;
+          textarea.hidden = !multiline;
+          if (multiline) {
+            textarea.value = input.value || "";
+            textarea.placeholder = input.placeholder || "";
+          }
+
+          field.hidden = !input || multiline;
+          if (input && !multiline) {
             // type=password for the admin unlock, and autocomplete="new-password"
             // so no browser offers to remember it - the whole point of this
             // secret is that it is never stored anywhere.
@@ -789,17 +850,24 @@
             // that could reach the page - which would undo the whole point of
             // never storing it.
             field.value = "";
+            textarea.value = "";
             dlg.close();
             resolve(value);
           };
 
-          ok.onclick = () => finish(input ? field.value.trim() || null : true);
+          // A textarea returns its text as-is, empty included - clearing a
+          // description is a real answer, distinct from Cancel's null.
+          ok.onclick = () =>
+            finish(
+              multiline ? textarea.value : input ? oneLine.value.trim() || null : true
+            );
           cancel.onclick = () => finish(input ? null : false);
           // Esc closes the dialog without going through the buttons.
           dlg.onclose = () => resolve(input ? null : false);
 
           dlg.showModal();
-          if (input) field.focus();
+          if (multiline) textarea.focus();
+          else if (input) field.focus();
         });
       }
 
@@ -1065,6 +1133,67 @@
         slot.append(list);
       }
 
+      // Rooms whose description is shown in full. Kept across render() for the
+      // same reason as openMediaRooms.
+      const expandedDescriptions = new Set();
+
+      function renderDescription(room) {
+        const wrap = el("div", "room-desc");
+        const text = room.description || "";
+
+        if (text) {
+          const body = el("p", "room-desc-text", text);
+          const expanded = expandedDescriptions.has(room.id);
+          body.classList.toggle("is-clamped", !expanded);
+          wrap.append(body);
+        } else {
+          wrap.append(el("p", "room-desc-empty", "No description yet."));
+        }
+
+        const actions = el("div", "room-desc-actions");
+
+        if (text) {
+          const more = el("button", null, expandedDescriptions.has(room.id) ? "Show less" : "Show more");
+          more.type = "button";
+          more.onclick = () => {
+            const body = wrap.querySelector(".room-desc-text");
+            const nowExpanded = body.classList.contains("is-clamped");
+            body.classList.toggle("is-clamped", !nowExpanded);
+            more.textContent = nowExpanded ? "Show less" : "Show more";
+            if (nowExpanded) expandedDescriptions.add(room.id);
+            else expandedDescriptions.delete(room.id);
+          };
+          actions.append(more);
+          // Hidden again once laid out if the text fits in three lines anyway.
+          requestAnimationFrame(() => {
+            const body = wrap.querySelector(".room-desc-text");
+            if (body && body.classList.contains("is-clamped") && body.scrollHeight <= body.clientHeight + 1) {
+              more.hidden = true;
+            }
+          });
+        }
+
+        const editBtn = el("button", null, text ? "Edit description" : "Add description");
+        editBtn.type = "button";
+        editBtn.onclick = guard(async () => {
+          const value = await ask({
+            title: `Description for ${room.name}`,
+            okLabel: "Save",
+            input: { multiline: true, value: text, placeholder: "The room's story, as players are told it." },
+          });
+          if (value === null) return;
+
+          const result = await invoke("set-room-description", room.id, value);
+          if (!result.success) return setStatus(result.error, "error");
+          setStatus(`Saved the description for ${room.name}`, "ok");
+          render();
+        });
+        actions.append(editBtn);
+
+        wrap.append(actions);
+        return wrap;
+      }
+
       async function render() {
         const { rooms, activeRoomId } = await invoke("list-rooms");
         const activeRoom = rooms.find((r) => r.id === activeRoomId);
@@ -1077,9 +1206,10 @@
 
           const head = el("div", "room-head");
           head.append(el("span", "room-name", room.name));
-          head.append(el("span", "room-id", room.id));
           if (room.id === activeRoomId) head.append(el("span", "badge", "active"));
           card.append(head);
+
+          card.append(renderDescription(room));
 
           const meta = el("div", "meta");
           card.append(meta);
@@ -1268,15 +1398,20 @@
         }
       }
 
+      // The + beside the title. The name is asked for in the page's own dialog
+      // rather than window.prompt(), which Electron does not support and kiosk
+      // browsers suppress - see ask() above.
       document.getElementById("create-room").onclick = guard(async () => {
-        const input = document.getElementById("new-room-name");
-        const name = input.value.trim();
-        if (!name) return setStatus("Enter a room name first", "error");
+        const name = await ask({
+          title: "Create a room",
+          okLabel: "Create room",
+          input: { placeholder: "Room name (e.g. Pirate Ship)" },
+        });
+        if (!name) return;
 
         const result = await invoke("create-room", name);
         if (result.success) {
-          input.value = "";
-          setStatus(`Created room "${result.room.name}" (${result.room.id})`, "ok");
+          setStatus(`Created room "${result.room.name}"`, "ok");
           render();
         } else {
           setStatus(result.error, "error");

@@ -156,6 +156,27 @@ const createMenu = (mainWindow, secondWindow, origin) => {
         // Reset label back to "Save" after 1 second
       },
     },
+    // Copy, paste and friends. Replacing Electron's default menu with this
+    // template dropped its Edit menu, and on macOS that is what makes Cmd+C,
+    // Cmd+V, Cmd+X, Cmd+A and Cmd+Z work in a text field at all - without it
+    // they did nothing anywhere in the app, so a room description could not be
+    // pasted in. The roles are Electron's own, so each does the platform's
+    // native thing and shows its usual shortcut.
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "pasteAndMatchStyle" },
+        { role: "delete" },
+        { type: "separator" },
+        { role: "selectAll" },
+      ],
+    },
     {
       label: "Media",
       submenu: [

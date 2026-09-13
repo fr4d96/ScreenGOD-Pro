@@ -243,6 +243,7 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // board is not that, and stays a proposal.
 const ADMIN_ONLY_CHANNELS = new Set([
   "create-room",
+  "set-room-description",
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
@@ -264,6 +265,10 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // operator: this ends every game on every console connected to the venue.
   "update-install",
 ]);
+
+// Generous - a room's story runs to a few paragraphs - but bounded, because it
+// is written into config.json and sent with every list-rooms reply.
+const MAX_ROOM_DESCRIPTION_CHARS = 10000;
 
 // Actions an operator may START but not COMPLETE. Without the admin password
 // these become proposals (server/pendingChanges.js) rather than refusals: a
@@ -1028,6 +1033,33 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, i
         if (error.code) return safeFailure(null, "Creating the room", error);
         return { success: false, error: error.message };
       }
+    },
+
+    // A room's description: its story, entered on the Rooms page. Stored in
+    // the room's own config.json, so it travels with the room folder like the
+    // rest of what the room is. Admin-only for the same reason as create-room -
+    // it changes what a room IS, not how a game in it runs.
+    "set-room-description": async (room, roomId, text) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      if (typeof text !== "string") return { success: false, error: "The description must be text" };
+
+      // Line endings normalised so a description typed on Windows and one
+      // typed on an iPad are stored alike; trailing blank lines dropped.
+      const description = text.replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+      if (description.length > MAX_ROOM_DESCRIPTION_CHARS) {
+        return {
+          success: false,
+          error: `The description is too long - keep it under ${MAX_ROOM_DESCRIPTION_CHARS} characters.`,
+        };
+      }
+
+      try {
+        target.updateConfig("description", description);
+      } catch (error) {
+        return safeFailure(target, "Saving the description", error);
+      }
+      return { success: true, room: target.toJSON() };
     },
 
     "set-active-room": async (room, roomId) => {

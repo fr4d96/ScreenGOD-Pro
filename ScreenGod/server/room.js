@@ -492,6 +492,8 @@ class Room {
     return {
       id: this.id,
       name: this.name,
+      // The room's story as players are told it, entered on the Rooms page.
+      description: typeof config.description === "string" ? config.description : "",
       clueFile: config.lastOpenedFile || null,
       haLinksFile: config.haLinksFile || "ha-links.json",
       controlClients: this.controlClients.size,
