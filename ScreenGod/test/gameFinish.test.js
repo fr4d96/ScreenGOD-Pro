@@ -45,6 +45,14 @@ test("the ESCAPED player message is byte-for-byte what stopGame() always sent", 
   );
 });
 
+test("Stop shows ESCAPED by default, before any result is chosen", () => {
+  assert.equal(gameResults.DEFAULT_STOP_RESULT, gameResults.RESULT_ESCAPED);
+  assert.equal(
+    gameResults.playerMessage(gameResults.DEFAULT_STOP_RESULT, { formattedTime: "42:13" }),
+    "ESCAPED!<br><br> Time : 42:13 "
+  );
+});
+
 test("FAILED announces the time too; ABORTED clears the screen instead", () => {
   assert.equal(
     gameResults.playerMessage("FAILED", { formattedTime: "60:00" }),
