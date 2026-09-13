@@ -328,45 +328,14 @@ const createMenu = (mainWindow, secondWindow, origin) => {
         },
       ],
     },
-    {
-      label: "Language",
-      submenu: [
-        {
-          label: "Select translation",
-          async click() {
-            const relativePath = await selectFile(
-              mainWindow,
-              [{ name: "Translation", extensions: ["json"] }],
-              "Select Translated File"
-            );
-
-            if (!relativePath) return; // user canceled
-
-            const room = activeRoom();
-            const translationData = room.loadTranslationFile(relativePath);
-
-            if (translationData) {
-              // Record the choice on the room BEFORE broadcasting, so a
-              // console that reloads a second later gets the same answer as
-              // one that was listening. The language a team is being played
-              // in is room state, not something one renderer remembers.
-              room.setTranslationFile(relativePath);
-              displayHub.toControl("translation-loaded", translationData, room);
-              console.log(`[room:${room.id}] Translation set to:`, relativePath);
-            }
-          },
-        },
-        {
-          label: "Remove translation",
-          click() {
-            const room = activeRoom();
-            room.setTranslationFile(null);
-            displayHub.toControl("translation-loaded", null, room);
-            console.log(`[room:${room.id}] Translation removed.`);
-          },
-        },
-      ],
-    },
+    // The "Language" submenu that used to be here - "Select translation" /
+    // "Remove translation", driven by a native file dialog - is gone. It lived
+    // on the venue PC only, so a remote console could not change the language of
+    // a game it was running, and it made the GM pick a FILE out of the room
+    // folder with nothing checking that the file belonged to the room's clue
+    // set. The console dock now has a dropdown of the translations the room
+    // actually holds (control_section/languageBar.js), which every console has,
+    // including this window - it loads the same index.html.
     {
       label: "History",
       click() {

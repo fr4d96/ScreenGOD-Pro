@@ -571,6 +571,47 @@ body.dock-hidden {
   min-width: 0;
 }
 
+/* The language selector. Sits with the room name on the left - it says what
+   this room IS right now, like the name does, rather than being a way out of
+   the page. */
+.console-dock-language {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.console-dock-language-label {
+  color: #9c9382;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.console-dock-language-select {
+  max-width: 190px;
+  padding: 3px 6px;
+
+  background: rgba(24, 23, 23, 0.9);
+  color: #e8e2d4;
+  border: 1px solid #5a5348;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.console-dock-language-select:hover {
+  border-color: #8a7f68;
+}
+
+/* A dropdown that is mid-request is disabled by languageBar.js. Showing that
+   matters here: the GM has just changed the language of a live game and the
+   next thing they may do is send a hint. */
+.console-dock-language-select:disabled {
+  opacity: 0.6;
+}
+
 .console-dock-actions {
   display: flex;
   align-items: center;
@@ -649,6 +690,10 @@ body.dock-hidden {
   }
 
   .console-dock-action {
+    min-height: 36px;
+  }
+
+  .console-dock-language-select {
     min-height: 36px;
   }
 }
