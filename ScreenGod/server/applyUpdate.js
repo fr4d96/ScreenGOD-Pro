@@ -13,7 +13,17 @@
 //
 //   If step 1 or 2 fails, the old exe is put back and started again, so a
 //   failed update leaves the venue on the build it had rather than on none.
-//   Everything is logged to data/update/apply-update.log.
+//   Everything is logged to data/update/apply-update.log, and anything
+//   PowerShell itself prints (a blocked script, a bad parameter) to
+//   data/update/apply-update.err.log.
+//
+// THE APP DOES NOT QUIT UNTIL THE HELPER SAYS IT IS RUNNING
+//   v1.7.0 started the helper and quit 1.5s later on trust. When the helper
+//   never ran - a script policy, antivirus stopping a hidden PowerShell - the
+//   venue was left with the app closed, nothing replaced and nothing to bring
+//   it back. waitForHelper() now holds the quit until the helper has written
+//   a line carrying this launch's token; if it exits or stays silent instead,
+//   it is killed and the install reports an error with the app still up.
 //
 // WHY THE SCRIPT IS WRITTEN AT RUNTIME
 //   The app ships inside app.asar, which only Electron can read. PowerShell
@@ -26,8 +36,14 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 
+const crypto = require("crypto");
+
 const SCRIPT_NAME = "apply-update.ps1";
 const LOG_NAME = "apply-update.log";
+const ERR_LOG_NAME = "apply-update.err.log";
+
+// PowerShell's cold start on a slow venue PC can take several seconds.
+const HELPER_START_TIMEOUT_MS = 20000;
 
 // Paths arrive as parameters, never interpolated into the script body, so a
 // folder name with quotes or spaces cannot change what the script does.
@@ -37,13 +53,17 @@ const SCRIPT = String.raw`param(
   [Parameter(Mandatory=$true)][string]$BackupExe,
   [Parameter(Mandatory=$true)][string]$TargetExe,
   [Parameter(Mandatory=$true)][int]$WaitPid,
-  [Parameter(Mandatory=$true)][string]$LogFile
+  [Parameter(Mandatory=$true)][string]$LogFile,
+  [Parameter(Mandatory=$true)][string]$Token
 )
 
 function Log([string]$Message) {
   $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
   Add-Content -LiteralPath $LogFile -Value $line
 }
+
+# The app is waiting for exactly this line before it quits - see waitForHelper.
+Log "Helper started $Token"
 
 $movedOld = $false
 try {
@@ -122,22 +142,43 @@ function planSwap({ currentExe, stagedExe, dataDir, now = new Date() }) {
     targetExe: path.join(path.dirname(currentExe), path.basename(stagedExe)),
     scriptPath: path.join(updateDir, SCRIPT_NAME),
     logFile: path.join(updateDir, LOG_NAME),
+    errLogFile: path.join(updateDir, ERR_LOG_NAME),
   };
 }
 
+function appendLog(file, message) {
+  try {
+    fs.appendFileSync(file, `${new Date().toISOString()} ScreenGod: ${message}\r\n`);
+  } catch {
+    // The log is for diagnosis; failing to write it must not stop the install.
+  }
+}
+
 // Writes the script and starts it, detached, so it outlives this process.
-function launchSwap(plan, { waitPid = process.pid, spawnImpl = spawn } = {}) {
+// Returns { child, token }; pass both to waitForHelper() before quitting.
+function launchSwap(
+  plan,
+  { waitPid = process.pid, spawnImpl = spawn, token = crypto.randomBytes(8).toString("hex") } = {}
+) {
   fs.writeFileSync(plan.scriptPath, SCRIPT);
+  appendLog(plan.logFile, `starting the update helper (token ${token})`);
+
+  // Not "ignore": PowerShell reports a blocked script or a parameter it could
+  // not bind on stderr, before the script's own logging can run. That message
+  // is the only record of why a helper never started.
+  const errFd = fs.openSync(plan.errLogFile, "w");
 
   const child = spawnImpl(
     "powershell.exe",
     [
       "-NoProfile",
       "-NonInteractive",
+      // Bypass: the default policy on Windows client is Restricted, which
+      // refuses every -File script. No "-WindowStyle Hidden": windowsHide and
+      // the detached (console-less) start already show nothing, and that flag
+      // beside Bypass is a pattern antivirus heuristics flag.
       "-ExecutionPolicy",
       "Bypass",
-      "-WindowStyle",
-      "Hidden",
       "-File",
       plan.scriptPath,
       "-CurrentExe",
@@ -152,12 +193,79 @@ function launchSwap(plan, { waitPid = process.pid, spawnImpl = spawn } = {}) {
       String(waitPid),
       "-LogFile",
       plan.logFile,
+      "-Token",
+      token,
     ],
-    { detached: true, stdio: "ignore", windowsHide: true }
+    { detached: true, stdio: ["ignore", errFd, errFd], windowsHide: true }
   );
-  child.on("error", (error) => console.error(`[update] Could not start the swap: ${error.message}`));
+  // The child holds its own copy of the handle.
+  fs.closeSync(errFd);
   child.unref();
-  return child;
+  return { child, token };
 }
 
-module.exports = { planSwap, launchSwap, backupPathFor, SCRIPT };
+function readText(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+// Resolves once the helper has logged "Helper started <token>". Rejects - after
+// killing the helper, so it cannot later swap files under a running app - if
+// it fails to spawn, exits first, or says nothing within the timeout.
+function waitForHelper(
+  plan,
+  { child, token },
+  { timeoutMs = HELPER_START_TIMEOUT_MS, pollMs = 250 } = {}
+) {
+  const marker = `Helper started ${token}`;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let poll = null;
+    let timer = null;
+
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(poll);
+      clearTimeout(timer);
+      child.removeListener("exit", onExit);
+      child.removeListener("error", onError);
+      if (!error) return resolve();
+
+      try {
+        child.kill();
+      } catch {
+        // Already gone.
+      }
+      const stderr = readText(plan.errLogFile).trim();
+      const detail = stderr ? ` PowerShell said: ${stderr.slice(0, 500)}` : "";
+      appendLog(plan.logFile, `${error.message}${detail}`);
+      reject(new Error(`${error.message}${detail}`));
+    };
+
+    const check = () => {
+      if (readText(plan.logFile).includes(marker)) finish();
+    };
+    const onExit = (code) => {
+      // It may have logged the marker and then failed fast; the log decides.
+      check();
+      finish(new Error(`The update helper stopped before it started (exit code ${code}).`));
+    };
+    const onError = (error) => finish(new Error(`The update helper could not be started: ${error.message}`));
+
+    child.on("exit", onExit);
+    child.on("error", onError);
+    poll = setInterval(check, pollMs);
+    timer = setTimeout(() => {
+      check();
+      finish(new Error(`The update helper did not start within ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    check();
+  });
+}
+
+module.exports = { planSwap, launchSwap, waitForHelper, backupPathFor, SCRIPT };
