@@ -354,6 +354,18 @@
                 <div class="tab" data-tab="music">Music</div>
                 <div class="tab active" data-tab="sound">Sound</div>
                 <div class="tab" data-tab="video">Video</div>
+                <!-- The ping is the one media control a GM reaches for mid-game,
+                     so it lives in this row rather than the Sound row: visible
+                     whether the strip is open or collapsed. Volume and the file
+                     stay behind the toggle. -->
+                <button
+                  id="play-btn-sound"
+                  class="media-btn ping-btn"
+                  type="button"
+                  title="Ping"
+                >
+                  📢
+                </button>
                 <!-- Last in the tab row so opening the strip costs no extra
                      row; when collapsed it is the only thing on screen. -->
                 <button
@@ -443,16 +455,6 @@
                     max="100"
                     value="50"
                   />
-                </div>
-
-                <div class="media-buttons">
-                  <button
-                    id="play-btn-sound"
-                    class="media-btn ping-btn"
-                    title="Ping"
-                  >
-                    📢
-                  </button>
                 </div>
 
                 <div class="file-label">
