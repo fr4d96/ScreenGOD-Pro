@@ -420,8 +420,31 @@
     min-height: 44px;
   }
 
-  .camera-controls button {
+  /* The pad's keys are NOT given a min-height. They sit in fixed-height grid
+     rows, and a 32px floor on an 18px row made each key spill into the row
+     below - on the iPad the pad came out as overlapping blue tiles. Instead the
+     strip gets taller and the pad fills it (see .ptz-pad in cameras.css), so
+     the keys are big because the box is, not because they overflow it. */
+  .camera-controls {
+    height: clamp(170px, 22dvh, 220px);
+  }
+
+  .camera-controls button:not(.ptz-btn) {
     min-height: 32px;
+  }
+
+  .camera-controls .camera-gear {
+    width: 32px;
+    height: 32px;
+    font-size: 1rem;
+  }
+
+  .ptz-pad {
+    gap: 6px;
+  }
+
+  .ptz-btn {
+    font-size: 1.6rem;
   }
 
   /* Comfortably tappable without changing the grid's proportions. */
