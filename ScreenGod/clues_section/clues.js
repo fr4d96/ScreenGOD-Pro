@@ -957,11 +957,11 @@ function stopGame() {
     startTime = null;
   }
 
-  // NOTHING reaches the player screen here, and the 2-minute reset is NOT
-  // armed yet. Both wait for the result: the plan's "Stop behaviour" decision
-  // is that the player screen changes only after the GM picks one, and arming
-  // the reset now would let it clear the display out from under a dialog that
-  // is still open.
+  // NOTHING reaches the player screen here: the plan's "Stop behaviour"
+  // decision is that the player screen changes only after the GM picks a
+  // result. The five-minute clear-down, though, IS already counting - the
+  // server armed it on `game-stopped` above - so a Finish dialog left open no
+  // longer keeps the room on its end screen.
   // The live session is closed, so Start is usable again. Ordered behind the
   // `game-stopped` event above on both transports, so the re-read it triggers
   // sees the session already gone.
@@ -1008,20 +1008,19 @@ function applyGameFinish(finish) {
     sendCurrentClue({ system: true });
   }
 
-  // Hold the end screen, then clear it.
+  // Tell the room the result is on screen.
   //
-  // Armed from HERE rather than from stopGame() - that decision is kept intact
-  // from the session work: the wait is time the PLAYERS spend looking at the
-  // end-of-game message, and arming it at Stop would let it blank the display
-  // out from under a Finish dialog that is still open.
+  // The five-minute clear-down is NOT armed here any more. It was, so the wait
+  // would be time the players spent reading the result - but that also meant a
+  // Finish dialog left open held the room on its end screen indefinitely. The
+  // GM asked for it to run from Stop instead, so the server arms it on
+  // `game-stopped`, at the five minutes Flo asked for.
   //
-  // What changed is where the clock for it runs. As a setTimeout in this page
-  // it survived only as long as this renderer - reload the console, close the
-  // tab, or let the machine sleep, and the room sat on the end screen until
-  // somebody noticed. The room holds it now, at the five minutes Flo asked for
-  // (it was two). See scheduleEndReset in server/roomTimer.js; the server
-  // clears the board and the clock itself, so there is nothing to do here.
-  window.electronAPI.sendToMain("hold-end-screen", {});
+  // What this still does: if the dialog was saved after those five minutes
+  // were up, the room has already been cleared and the result just landed on
+  // an empty screen - the server clears it again. See endResultShown in
+  // server/roomTimer.js.
+  window.electronAPI.sendToMain("end-result-shown", {});
 
   notifySessionChanged();
 }

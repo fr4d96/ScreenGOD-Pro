@@ -303,7 +303,7 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "history-record",
   "history-clear",
   "assign-room-media",
-  "hold-end-screen",
+  "end-result-shown",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -1295,15 +1295,14 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
-    // The end screen has been shown and the players are reading it: hold it,
-    // then put the room back to empty. Sent by applyGameFinish, not stopGame -
-    // that timing decision belongs to the session work and is kept: the wait is
-    // time the players actually spend looking at the result, and arming it at
-    // Stop could blank the display while the Finish dialog is still open.
+    // The Finish dialog has put the result on the guest screen. The five-minute
+    // clear is NOT armed here any more - Stop arms it (withIntroLatch below) -
+    // so this only matters when the result arrives after that clear has
+    // already happened. See endResultShown in server/roomTimer.js.
     //
-    // Named for what it does rather than joining the game-* family, which the
+    // Named for what happened rather than joining the game-* family, which the
     // session layer owns (ipc/sessionHandlers.js).
-    "hold-end-screen": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
+    "end-result-shown": (_data, ctx) => roomTimer.endResultShown(ctx.room),
 
     "to-second-window": ({ channel, data }, ctx) => {
       // Remember whether the intro video is on the guest screen, so a display
@@ -1443,6 +1442,12 @@ function withIntroLatch(handlers) {
   // where it also survives the console closing.
   also("game-stopped", (_data, ctx) => {
     ctx.room.startTimerAfterVideo = false;
+
+    // And the room goes back to empty five minutes from now. From Stop, not
+    // from the Finish dialog being saved: the GM's paperwork must not decide
+    // how long a room sits on its end screen. The pause stopGame() sends next
+    // does not cancel it; a Start, a reset or Resume Session does.
+    roomTimer.scheduleEndReset(ctx.room);
   });
 
   return handlers;

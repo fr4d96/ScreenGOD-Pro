@@ -139,6 +139,8 @@ class Room {
     // Set while the end screen is being held after a game; see
     // server/roomTimer.js.
     this.endResetTimer = null;
+    // "pending" | "done" | null - see endResultShown in server/roomTimer.js.
+    this.endResetState = null;
 
     // A game has been started and its clock is waiting for the intro video to
     // finish. Room state, not console state - the console that pressed Start
