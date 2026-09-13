@@ -178,6 +178,27 @@
         margin-bottom: 8px;
       }
       .media-list { display: grid; gap: 4px; margin-bottom: 8px; }
+      /* display:grid above would otherwise beat the hidden attribute. */
+      .media-list[hidden] { display: none; }
+      /* The file count doubles as the toggle for the list under it. */
+      .media-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: transparent;
+        border: none;
+        padding: 2px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .media-toggle:hover:not(:disabled) { color: var(--text); }
+      .media-toggle:disabled { cursor: default; }
+      .media-toggle .arrow {
+        display: inline-block;
+        font-size: 10px;
+        transition: transform 120ms ease;
+      }
+      .media-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
       .media-item {
         display: flex;
         align-items: center;
@@ -892,6 +913,13 @@
         slot.append(wrap);
       }
 
+      // Rooms whose media list is open. The list starts collapsed - a room
+      // holds dozens of clue images, and every card was one long scroll - but
+      // render() rebuilds every card after an upload or delete, so the open
+      // state is kept here or deleting one file would snap the list shut.
+      // Not persisted: a fresh load starts tidy.
+      const openMediaRooms = new Set();
+
       // Media lives in the room's own folder; uploading here puts the file on
       // the server PC, which is the whole point - a remote operator has no file
       // dialog on that machine.
@@ -901,7 +929,14 @@
         slot.textContent = "";
 
         const head = el("div", "media-head");
-        head.append(el("span", null, `Media: ${files.length} file(s)`));
+        const open = openMediaRooms.has(room.id) && files.length > 0;
+        const toggle = el("button", "media-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.disabled = !files.length;
+        toggle.append(el("span", "arrow", "\u25B6"));
+        toggle.append(el("span", null, `Media: ${files.length} file(s)`));
+        head.append(toggle);
 
         const picker = document.createElement("input");
         picker.type = "file";
@@ -970,6 +1005,17 @@
         if (!files.length) return;
 
         const list = el("div", "media-list");
+        list.id = `media-list-${room.id}`;
+        list.hidden = !open;
+        toggle.setAttribute("aria-controls", list.id);
+        toggle.onclick = () => {
+          const nowOpen = list.hidden;
+          list.hidden = !nowOpen;
+          toggle.setAttribute("aria-expanded", String(nowOpen));
+          if (nowOpen) openMediaRooms.add(room.id);
+          else openMediaRooms.delete(room.id);
+        };
+
         for (const file of files) {
           const row = el("div", "media-item");
 
