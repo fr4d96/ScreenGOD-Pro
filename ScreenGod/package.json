@@ -24,6 +24,8 @@
       "assets/font/**/*",
       "!data",
       "!.env",
+      "!**/*.pem",
+      "!**/*.key",
       "!vendor/mediamtx${/*}",
       "vendor/mediamtx/reader.js"
     ],

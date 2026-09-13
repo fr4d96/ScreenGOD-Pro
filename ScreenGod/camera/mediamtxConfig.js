@@ -44,6 +44,33 @@ function configureStreamAccess({ lanExposed = false, user = null, pass = null } 
   return streamAccess;
 }
 
+// When the app itself is served over HTTPS (server/tlsConfig.js), the WHEP
+// endpoint must be too. The page rebuilds each WHEP URL with its OWN protocol
+// (control_section/cameraStream.js resolveWhepUrl), and an https:// page is not
+// allowed to fetch from http:// - so without this every camera tile goes black
+// the moment HTTPS is switched on. Same certificate as the app: it already
+// names the addresses a browser reaches this machine by.
+//
+// Only the WHEP listener. The Control API and RTSP stay loopback-only and are
+// used by this process alone, so they have nothing to gain from TLS.
+let webrtcTls = null;
+
+function configureWebrtcTls({ certPath = null, keyPath = null } = {}) {
+  webrtcTls = certPath && keyPath ? { certPath, keyPath } : null;
+  return webrtcTls;
+}
+
+// A JSON string is a valid YAML double-quoted scalar, which keeps Windows
+// backslashes and any spaces in the path intact without hand-rolled escaping.
+function webrtcTlsLines() {
+  if (!webrtcTls) return "webrtcEncryption: false";
+  return [
+    "webrtcEncryption: true",
+    `webrtcServerKey: ${JSON.stringify(webrtcTls.keyPath)}`,
+    `webrtcServerCert: ${JSON.stringify(webrtcTls.certPath)}`,
+  ].join("\n");
+}
+
 // Where the WebRTC listener binds: this machine only, or every interface.
 function webrtcHost() {
   return streamAccess.lanExposed ? ALL_INTERFACES : ENDPOINTS.host;
@@ -235,7 +262,7 @@ rtspAddress: ${ENDPOINTS.host}:${ENDPOINTS.rtspPort}
 
 webrtc: true
 webrtcAddress: ${webrtcHost()}:${ENDPOINTS.webrtcPort}
-webrtcEncryption: false
+${webrtcTlsLines()}
 webrtcLocalUDPAddress: ${webrtcHost()}:${ENDPOINTS.webrtcIcePort}
 webrtcLocalTCPAddress: ""
 webrtcIPsFromInterfaces: ${streamAccess.lanExposed}
@@ -335,6 +362,7 @@ function redactCredentialsInText(text) {
 module.exports = {
   ENDPOINTS,
   configureStreamAccess,
+  configureWebrtcTls,
   requireStreamAuth,
   streamCredentials,
   CONTROL_API_BASE,

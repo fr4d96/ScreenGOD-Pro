@@ -1,4 +1,5 @@
 const http = require("http");
+const https = require("https");
 const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
@@ -603,7 +604,9 @@ function handleLogin(req, res) {
       return redirect(res, `/login.html?error=1&next=${encodeURIComponent(target)}`);
     }
 
-    redirect(res, target, { "Set-Cookie": auth.sessionCookieHeader() });
+    redirect(res, target, {
+      "Set-Cookie": auth.sessionCookieHeader({ secure: Boolean(req.socket.encrypted) }),
+    });
   });
 }
 
@@ -641,7 +644,7 @@ function handleHttpRequest(req, res, { appRootPath }) {
     url.searchParams.delete("token");
     const query = url.searchParams.toString();
     return redirect(res, `${url.pathname}${query ? `?${query}` : ""}`, {
-      "Set-Cookie": auth.sessionCookieHeader(),
+      "Set-Cookie": auth.sessionCookieHeader({ secure: Boolean(req.socket.encrypted) }),
     });
   }
 
@@ -1533,6 +1536,11 @@ function startLocalServer({
   getCameraService,
   getRelayService,
   installUpdate,
+  // { cert, key } from server/tlsConfig.js, or null for plain HTTP. HTTPS is
+  // one server on the same port, not a second listener beside HTTP: a room
+  // shortcut left on http:// should fail visibly, not quietly keep working
+  // unencrypted.
+  tls = null,
 }) {
   const invokeHandlers = buildInvokeHandlers({
     getHaClient,
@@ -1543,9 +1551,11 @@ function startLocalServer({
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
-  const httpServer = http.createServer((req, res) =>
-    handleHttpRequest(req, res, { appRootPath })
-  );
+  const scheme = tls ? "https" : "http";
+  const onRequest = (req, res) => handleHttpRequest(req, res, { appRootPath });
+  const httpServer = tls
+    ? https.createServer({ cert: tls.cert, key: tls.key }, onRequest)
+    : http.createServer(onRequest);
 
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
 
@@ -1872,7 +1882,7 @@ function startLocalServer({
 
     httpServer.once("error", reject);
     httpServer.listen(port, host, () => {
-      console.log(`[localServer] Listening on http://${host}:${port} - ${auth.describe(host)}`);
+      console.log(`[localServer] Listening on ${scheme}://${host}:${port} - ${auth.describe(host)}`);
       resolve();
     });
   });
@@ -1880,8 +1890,10 @@ function startLocalServer({
   return {
     ready,
     // Always loopback: this is what the Electron windows load from, and they
-    // run on this machine. Binding 0.0.0.0 does not change that.
-    origin: `http://localhost:${port}`,
+    // run on this machine. Binding 0.0.0.0 does not change that. `localhost`
+    // rather than 127.0.0.1 is also what the HTTPS certificate is expected to
+    // name for this machine - see server/tlsConfig.js.
+    origin: `${scheme}://localhost:${port}`,
     httpServer,
     wss,
     stop: () =>

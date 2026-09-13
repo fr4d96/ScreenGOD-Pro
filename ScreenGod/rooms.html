@@ -692,7 +692,9 @@
       // Minimal WebSocket client speaking the same envelope as webShim.js.
       // Kept separate from webShim on purpose: this page administers rooms
       // rather than acting as a control/display client for one of them.
-      const ws = new WebSocket(`ws://${location.host}/ws?role=control`);
+      const ws = new WebSocket(
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?role=control`
+      );
       const pending = new Map();
       let nextId = 0;
 

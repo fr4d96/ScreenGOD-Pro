@@ -81,7 +81,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
   window.currentRoomId = roomId || null;
 
-  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
+  // wss:// on an https:// page. A page served over HTTPS may not open a plain
+  // ws:// socket at all - the browser blocks it as mixed content, so the page
+  // would load and then never receive a single update.
+  const socketUrl =
+    `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}` +
+    `/ws?role=${role}${roomParam}${localParam}`;
+
+  const ws = new WebSocket(socketUrl);
 
   let nextId = 0;
   const pending = new Map();
@@ -160,7 +167,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // and the server may serve HTTP while refusing upgrades.
     let socket;
     try {
-      socket = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
+      socket = new WebSocket(socketUrl);
     } catch {
       return scheduleProbe();
     }

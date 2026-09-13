@@ -40,6 +40,10 @@ if (electronApp.isPackaged) {
 // have to live.
 let firstRunEnv = null;
 
+// The folder the .env came from. Relative paths in it (HTTPS_CERT, HTTPS_KEY)
+// mean "next to .env", not "wherever the app happened to be launched from".
+let envDir = null;
+
 (() => {
   const { join, dirname } = require("path");
   const dotenv = require("dotenv");
@@ -61,6 +65,7 @@ let firstRunEnv = null;
     const file = join(dir, ".env");
     if (!dotenv.config({ path: file }).error) {
       console.log(`[env] Loaded ${file}`);
+      envDir = dir;
       return;
     }
   }
@@ -82,6 +87,7 @@ let firstRunEnv = null;
   if (seeded.created) {
     dotenv.config({ path: seeded.path });
     firstRunEnv = seeded;
+    envDir = dirname(seeded.path);
     console.log(
       `[env] No .env found - generated ${seeded.path} with a new admin ` +
         `password and access token. The Rooms page shows the password once.`
@@ -103,6 +109,7 @@ const {
   Menu,
   powerMonitor,
   safeStorage,
+  session,
 } = require("electron");
 const path = require("path");
 const net = require("net");
@@ -120,6 +127,7 @@ const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
+const tlsConfig = require("./server/tlsConfig.js");
 const updater = require("./server/updater.js");
 const applyUpdate = require("./server/applyUpdate.js");
 const displayPlacement = require("./displayPlacement.js");
@@ -273,11 +281,35 @@ mediamtxConfig.configureStreamAccess({
   pass: process.env.CAMERA_STREAM_PASSWORD,
 });
 
+// HTTPS (server/tlsConfig.js). Loaded here, before anything is written or
+// started, but a bad configuration is only REPORTED once the app is ready -
+// see the check at the top of app.whenReady(). The camera WHEP endpoint gets the
+// same certificate: an https:// page cannot fetch video from http://.
+let serverTls = null;
+let serverTlsError = null;
+try {
+  serverTls = tlsConfig.loadTls({
+    certPath: process.env.HTTPS_CERT,
+    keyPath: process.env.HTTPS_KEY,
+    baseDir: envDir || __dirname,
+  });
+  mediamtxConfig.configureWebrtcTls(serverTls || {});
+  console.log(`[https] ${tlsConfig.describeTls(serverTls)}`);
+  if (serverTls && serverTls.expired) {
+    console.warn(
+      "[https] The certificate has EXPIRED. Room PCs will refuse to connect until it is\n" +
+        "  replaced - run the same mkcert command again and restart ScreenGOD."
+    );
+  }
+} catch (error) {
+  serverTlsError = error;
+}
+
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
-// No preload: the windows load their pages over HTTP now, so webShim.js sets up
-// window.clueAPI/electronAPI/mediaAPI over the WebSocket exactly as it does for
-// any browser client.
+// No preload: the windows load their pages from the local server now, so
+// webShim.js sets up window.clueAPI/electronAPI/mediaAPI over the WebSocket
+// exactly as it does for any browser client.
 const WEB_PREFERENCES = {
   contextIsolation: true,
   nodeIntegration: false,
@@ -503,6 +535,29 @@ app.whenReady().then(async () => {
     );
   }
 
+  // Refused rather than falling back to HTTP: every room shortcut points at an
+  // https:// address, and a server quietly answering http:// instead would
+  // leave them all broken with nothing on the server PC saying why.
+  if (serverTlsError) {
+    return quitBecause(serverTlsError.message);
+  }
+
+  // This machine's own windows load from https://localhost, and the camera
+  // tiles in them fetch from https://localhost:<webrtcPort>. Chromium on Windows
+  // already trusts the certificate when `mkcert -install` was run on this PC,
+  // but the console must not go blank because that step was skipped - so
+  // THIS certificate, and only this one, is accepted on the loopback names.
+  // Every other host keeps Chromium's normal verification (-3).
+  if (serverTls) {
+    const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+    session.defaultSession.setCertificateVerifyProc((request, callback) => {
+      const ours =
+        loopbackNames.has(request.hostname) &&
+        tlsConfig.matchesCertificate(serverTls, request.certificate && request.certificate.data);
+      callback(ours ? 0 : -3);
+    });
+  }
+
   // Initialize Home Assistant client
   haClient = new HomeAssistantClient({
     host: process.env.HA_HOST,
@@ -652,6 +707,7 @@ app.whenReady().then(async () => {
     getCameraService: () => cameraService,
     getRelayService: () => relayService,
     installUpdate,
+    tls: serverTls,
   });
 
   // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at
