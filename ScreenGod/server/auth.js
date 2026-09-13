@@ -197,9 +197,16 @@ function verifyToken(supplied) {
 
 // Session cookie: HttpOnly so page scripts cannot read it, Lax so it is sent on
 // normal navigation, and long-lived so kiosk displays stay signed in.
-function sessionCookieHeader() {
+//
+// Secure when the request came in over HTTPS, so the browser never sends the
+// cookie back over plain HTTP. Not unconditionally: over HTTP a Secure cookie
+// is dropped on arrival and nobody could ever sign in.
+function sessionCookieHeader({ secure = false } = {}) {
   const oneYear = 365 * 24 * 60 * 60;
-  return `${COOKIE_NAME}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${oneYear}`;
+  return (
+    `${COOKIE_NAME}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${oneYear}` +
+    (secure ? "; Secure" : "")
+  );
 }
 
 function describe(host) {
