@@ -4,8 +4,7 @@
 //   Windows will not let a running exe be moved or overwritten, and the
 //   portable launcher keeps ScreenGod's exe locked until the app has quit AND
 //   it has cleaned up its %TEMP% unpack. So the app hands the swap to a small
-//   PowerShell script, starts it detached, and quits. The script waits for the
-//   lock to go, then:
+//   PowerShell script and quits. The script waits for the lock to go, then:
 //
 //     1. moves the old exe into data/backup/   (never deletes it)
 //     2. moves the downloaded exe into the ScreenGod folder
@@ -13,93 +12,115 @@
 //
 //   If step 1 or 2 fails, the old exe is put back and started again, so a
 //   failed update leaves the venue on the build it had rather than on none.
-//   Everything is logged to data/update/apply-update.log, and anything
-//   PowerShell itself prints (a blocked script, a bad parameter) to
-//   data/update/apply-update.err.log.
+//   Everything is logged to data/update/apply-update.log.
+//
+// HOW IT IS STARTED: cmd's `start`, NOT a detached spawn
+//   v1.7.1 spawned powershell.exe with Node's `detached: true`. On Windows that
+//   is DETACHED_PROCESS - a console program started with no console at all -
+//   and at the venue PowerShell exited with code 0 in 113ms, before running a
+//   line of the script and without printing a thing.
+//
+//   `cmd /c start "" /min powershell ...` is the ordinary way to leave a
+//   program running behind you: `start` gives PowerShell a console of its own
+//   (minimised), exactly as a double-click would. cmd itself is a normal,
+//   non-detached child, which Node puts in a job object that is killed when
+//   ScreenGod exits - but that job allows silent breakaway, so the PowerShell
+//   that `start` creates is not in it and outlives the app. cmd exits at once,
+//   with 0, by design.
 //
 // THE APP DOES NOT QUIT UNTIL THE HELPER SAYS IT IS RUNNING
-//   v1.7.0 started the helper and quit 1.5s later on trust. When the helper
-//   never ran - a script policy, antivirus stopping a hidden PowerShell - the
-//   venue was left with the app closed, nothing replaced and nothing to bring
-//   it back. waitForHelper() now holds the quit until the helper has written
-//   a line carrying this launch's token; if it exits or stays silent instead,
-//   it is killed and the install reports an error with the app still up.
+//   waitForHelper() holds the quit until the script has logged a line carrying
+//   this launch's token. There is no process handle to kill if it never does -
+//   cmd is already gone - so instead the app writes the token to a cancel file,
+//   and the script checks it before touching anything. The script also refuses
+//   to act while ScreenGod is still running, so a helper that starts late can
+//   never swap files under a live app.
 //
-// WHY THE SCRIPT IS WRITTEN AT RUNTIME
-//   The app ships inside app.asar, which only Electron can read. PowerShell
-//   needs a real file, so the script is written beside the download.
+// WHY THE SCRIPT AND ITS SETTINGS ARE FILES
+//   The app ships inside app.asar, which only Electron can read, so the script
+//   is written out beside the download. Its settings (every exe path, the pid,
+//   the token) go in a JSON file next to it rather than on the command line:
+//   the command line passes through cmd, which reads & ^ % specially, and the
+//   fewer venue paths it carries the fewer ways it can be misread.
 //
 // The download happens BEFORE the app quits (see main.js): a venue that loses
 // its connection halfway through should still have a running app.
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 
-const crypto = require("crypto");
-
 const SCRIPT_NAME = "apply-update.ps1";
+const CONFIG_NAME = "apply-update.json";
+const CANCEL_NAME = "apply-update.cancel";
 const LOG_NAME = "apply-update.log";
-const ERR_LOG_NAME = "apply-update.err.log";
 
 // PowerShell's cold start on a slow venue PC can take several seconds.
 const HELPER_START_TIMEOUT_MS = 20000;
 
-// Paths arrive as parameters, never interpolated into the script body, so a
-// folder name with quotes or spaces cannot change what the script does.
 const SCRIPT = String.raw`param(
-  [Parameter(Mandatory=$true)][string]$CurrentExe,
-  [Parameter(Mandatory=$true)][string]$StagedExe,
-  [Parameter(Mandatory=$true)][string]$BackupExe,
-  [Parameter(Mandatory=$true)][string]$TargetExe,
-  [Parameter(Mandatory=$true)][int]$WaitPid,
-  [Parameter(Mandatory=$true)][string]$LogFile,
-  [Parameter(Mandatory=$true)][string]$Token
+  [Parameter(Mandatory=$true)][string]$ConfigFile
 )
+
+$cfg = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
 
 function Log([string]$Message) {
   $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
-  Add-Content -LiteralPath $LogFile -Value $line
+  Add-Content -LiteralPath $cfg.logFile -Value $line -Encoding UTF8
 }
 
 # The app is waiting for exactly this line before it quits - see waitForHelper.
-Log "Helper started $Token"
+Log "Helper started $($cfg.token)"
+
+# The app gave up waiting for this launch and stayed open: do nothing.
+if ((Test-Path -LiteralPath $cfg.cancelFile) -and
+    ((Get-Content -LiteralPath $cfg.cancelFile -Raw) -match $cfg.token)) {
+  Log "The app cancelled this update before it closed - nothing changed"
+  exit 1
+}
 
 $movedOld = $false
 try {
-  Log "Update: $CurrentExe -> $TargetExe"
-  Log "Waiting for ScreenGod (pid $WaitPid) to exit"
-  Wait-Process -Id $WaitPid -Timeout 120 -ErrorAction SilentlyContinue
+  Log "Update: $($cfg.currentExe) -> $($cfg.targetExe)"
+  Log "Waiting for ScreenGod (pid $($cfg.waitPid)) to exit"
+  Wait-Process -Id $cfg.waitPid -Timeout 120 -ErrorAction SilentlyContinue
 
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $BackupExe) | Out-Null
+  # Never swap files under a running app, and never start a second copy.
+  if (Get-Process -Id $cfg.waitPid -ErrorAction SilentlyContinue) {
+    Log "ScreenGod is still running - nothing changed"
+    exit 1
+  }
+
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cfg.backupExe) | Out-Null
 
   # The portable launcher still holds the exe for a few seconds after the app
   # itself has gone, so retry rather than fail on the first sharing violation.
   for ($i = 0; $i -lt 90 -and -not $movedOld; $i++) {
     try {
-      Move-Item -LiteralPath $CurrentExe -Destination $BackupExe -Force -ErrorAction Stop
+      Move-Item -LiteralPath $cfg.currentExe -Destination $cfg.backupExe -Force -ErrorAction Stop
       $movedOld = $true
     } catch {
       Start-Sleep -Seconds 1
     }
   }
   if (-not $movedOld) { throw "The old exe stayed locked - is ScreenGod still running?" }
-  Log "Backed up to $BackupExe"
+  Log "Backed up to $($cfg.backupExe)"
 
-  Move-Item -LiteralPath $StagedExe -Destination $TargetExe -Force -ErrorAction Stop
-  Log "Installed $TargetExe"
+  Move-Item -LiteralPath $cfg.stagedExe -Destination $cfg.targetExe -Force -ErrorAction Stop
+  Log "Installed $($cfg.targetExe)"
 
-  Start-Process -FilePath $TargetExe -WorkingDirectory (Split-Path -Parent $TargetExe)
+  Start-Process -FilePath $cfg.targetExe -WorkingDirectory (Split-Path -Parent $cfg.targetExe)
   Log "Started the new build"
 } catch {
   Log "FAILED: $($_.Exception.Message)"
   try {
-    if ($movedOld -and -not (Test-Path -LiteralPath $CurrentExe)) {
-      Move-Item -LiteralPath $BackupExe -Destination $CurrentExe -Force -ErrorAction Stop
+    if ($movedOld -and -not (Test-Path -LiteralPath $cfg.currentExe)) {
+      Move-Item -LiteralPath $cfg.backupExe -Destination $cfg.currentExe -Force -ErrorAction Stop
       Log "Restored the old exe"
     }
-    if (Test-Path -LiteralPath $CurrentExe) {
-      Start-Process -FilePath $CurrentExe -WorkingDirectory (Split-Path -Parent $CurrentExe)
+    if (Test-Path -LiteralPath $cfg.currentExe) {
+      Start-Process -FilePath $cfg.currentExe -WorkingDirectory (Split-Path -Parent $cfg.currentExe)
       Log "Restarted the old build"
     }
   } catch {
@@ -141,8 +162,9 @@ function planSwap({ currentExe, stagedExe, dataDir, now = new Date() }) {
     // Beside the old exe, under the NEW release's own file name.
     targetExe: path.join(path.dirname(currentExe), path.basename(stagedExe)),
     scriptPath: path.join(updateDir, SCRIPT_NAME),
+    configFile: path.join(updateDir, CONFIG_NAME),
+    cancelFile: path.join(updateDir, CANCEL_NAME),
     logFile: path.join(updateDir, LOG_NAME),
-    errLogFile: path.join(updateDir, ERR_LOG_NAME),
   };
 }
 
@@ -154,53 +176,53 @@ function appendLog(file, message) {
   }
 }
 
-// Writes the script and starts it, detached, so it outlives this process.
-// Returns { child, token }; pass both to waitForHelper() before quitting.
+// What cmd runs. Only two paths are on it, both inside data/update, both
+// quoted. A Windows path cannot contain a double quote, so quoting cannot be
+// broken out of.
+function helperCommand(plan) {
+  return (
+    `start "" /min powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass ` +
+    `-File "${plan.scriptPath}" -ConfigFile "${plan.configFile}"`
+  );
+}
+
+// Writes the script and its settings, then starts it through cmd's `start`.
+// Returns { child, token }, where child is cmd - pass both to waitForHelper()
+// before quitting.
 function launchSwap(
   plan,
   { waitPid = process.pid, spawnImpl = spawn, token = crypto.randomBytes(8).toString("hex") } = {}
 ) {
   fs.writeFileSync(plan.scriptPath, SCRIPT);
+  fs.writeFileSync(
+    plan.configFile,
+    JSON.stringify(
+      {
+        currentExe: plan.currentExe,
+        stagedExe: plan.stagedExe,
+        backupExe: plan.backupExe,
+        targetExe: plan.targetExe,
+        logFile: plan.logFile,
+        cancelFile: plan.cancelFile,
+        waitPid,
+        token,
+      },
+      null,
+      2
+    )
+  );
+  // A cancel file left by an earlier attempt names a different token, but
+  // there is no reason to leave it lying around.
+  fs.rmSync(plan.cancelFile, { force: true });
   appendLog(plan.logFile, `starting the update helper (token ${token})`);
 
-  // Not "ignore": PowerShell reports a blocked script or a parameter it could
-  // not bind on stderr, before the script's own logging can run. That message
-  // is the only record of why a helper never started.
-  const errFd = fs.openSync(plan.errLogFile, "w");
-
-  const child = spawnImpl(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      // Bypass: the default policy on Windows client is Restricted, which
-      // refuses every -File script. No "-WindowStyle Hidden": windowsHide and
-      // the detached (console-less) start already show nothing, and that flag
-      // beside Bypass is a pattern antivirus heuristics flag.
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      plan.scriptPath,
-      "-CurrentExe",
-      plan.currentExe,
-      "-StagedExe",
-      plan.stagedExe,
-      "-BackupExe",
-      plan.backupExe,
-      "-TargetExe",
-      plan.targetExe,
-      "-WaitPid",
-      String(waitPid),
-      "-LogFile",
-      plan.logFile,
-      "-Token",
-      token,
-    ],
-    { detached: true, stdio: ["ignore", errFd, errFd], windowsHide: true }
-  );
-  // The child holds its own copy of the handle.
-  fs.closeSync(errFd);
-  child.unref();
+  // shell: true is Node's own `cmd.exe /d /s /c "<command>"`, which is exactly
+  // the quoting `start` needs. Not detached - see the header.
+  const child = spawnImpl(helperCommand(plan), {
+    shell: true,
+    windowsHide: true,
+    stdio: "ignore",
+  });
   return { child, token };
 }
 
@@ -212,9 +234,9 @@ function readText(file) {
   }
 }
 
-// Resolves once the helper has logged "Helper started <token>". Rejects - after
-// killing the helper, so it cannot later swap files under a running app - if
-// it fails to spawn, exits first, or says nothing within the timeout.
+// Resolves once the helper has logged "Helper started <token>". Rejects if cmd
+// cannot start it, or nothing is heard within the timeout - and in that case
+// writes the cancel file first, so a helper that starts late does nothing.
 function waitForHelper(
   plan,
   { child, token },
@@ -237,23 +259,24 @@ function waitForHelper(
       if (!error) return resolve();
 
       try {
-        child.kill();
+        fs.writeFileSync(plan.cancelFile, token);
       } catch {
-        // Already gone.
+        // The script also refuses to act while the app is running.
       }
-      const stderr = readText(plan.errLogFile).trim();
-      const detail = stderr ? ` PowerShell said: ${stderr.slice(0, 500)}` : "";
-      appendLog(plan.logFile, `${error.message}${detail}`);
-      reject(new Error(`${error.message}${detail}`));
+      appendLog(plan.logFile, error.message);
+      reject(error);
     };
 
     const check = () => {
       if (readText(plan.logFile).includes(marker)) finish();
     };
+    // cmd exits as soon as `start` has launched PowerShell, so exit code 0 is
+    // the normal case and says nothing either way. Anything else means `start`
+    // itself failed.
     const onExit = (code) => {
-      // It may have logged the marker and then failed fast; the log decides.
+      if (code === 0) return;
       check();
-      finish(new Error(`The update helper stopped before it started (exit code ${code}).`));
+      finish(new Error(`The update helper could not be started (cmd exit code ${code}).`));
     };
     const onError = (error) => finish(new Error(`The update helper could not be started: ${error.message}`));
 
@@ -262,10 +285,15 @@ function waitForHelper(
     poll = setInterval(check, pollMs);
     timer = setTimeout(() => {
       check();
-      finish(new Error(`The update helper did not start within ${Math.round(timeoutMs / 1000)}s.`));
+      finish(
+        new Error(
+          `The update helper did not start within ${Math.round(timeoutMs / 1000)}s. ` +
+            "Nothing was changed."
+        )
+      );
     }, timeoutMs);
     check();
   });
 }
 
-module.exports = { planSwap, launchSwap, waitForHelper, backupPathFor, SCRIPT };
+module.exports = { planSwap, launchSwap, waitForHelper, helperCommand, backupPathFor, SCRIPT };
