@@ -764,7 +764,11 @@ async function installUpdate() {
     const dataDir = getDataFolderPath();
     const stagedExe = await updater.downloadLatest(path.join(dataDir, "update"));
     const plan = applyUpdate.planSwap({ currentExe, stagedExe, dataDir });
-    applyUpdate.launchSwap(plan);
+    const helper = applyUpdate.launchSwap(plan);
+
+    // Nothing is closed until the helper has proved it is running. If it
+    // never does, this throws and the app stays up - see applyUpdate.js.
+    await applyUpdate.waitForHelper(plan, helper);
     console.log(`[update] Swap started: ${currentExe} -> ${plan.targetExe}, backup ${plan.backupExe}`);
 
     // Long enough for this reply to reach the page that asked; the swap
