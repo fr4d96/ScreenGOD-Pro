@@ -91,6 +91,12 @@
 
   const RESULT_VALUES = RESULTS.map((r) => r.value);
 
+  // What the player screen shows the moment Stop is pressed, before the GM has
+  // chosen anything. Most games that are stopped were escaped, so the players
+  // see their time at once instead of waiting on the Finish dialog; choosing
+  // Failed or Aborted there replaces it, and Resume Session takes it back.
+  const DEFAULT_STOP_RESULT = RESULT_ESCAPED;
+
   // Long enough for "Fire alarm — building evacuated at 12 minutes", short
   // enough to stay a reason rather than becoming a second notes field.
   const MAX_ABORT_REASON_LENGTH = 200;
@@ -269,6 +275,7 @@
     RESULT_IN_PROGRESS,
     RESULTS,
     RESULT_VALUES,
+    DEFAULT_STOP_RESULT,
     MAX_ABORT_REASON_LENGTH,
     MAX_NOTES_LENGTH,
     DEFAULT_ORPHAN_ABORT_REASON,

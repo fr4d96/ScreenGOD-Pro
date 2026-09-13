@@ -122,6 +122,7 @@ const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
 const updater = require("./server/updater.js");
 const applyUpdate = require("./server/applyUpdate.js");
+const displayPlacement = require("./displayPlacement.js");
 
 // Diagnostics for the recurring unattended self-close. Started before
 // app.whenReady() so process-level events are covered from the very start.
@@ -344,8 +345,10 @@ function loadStartupPages() {
 // single-screen machine gets when it asks for one: the old 800x600 test window,
 // now opened on demand rather than at every startup.
 function createDisplayWindow() {
-  const primary = screen.getPrimaryDisplay();
-  const external = screen.getAllDisplays().find((d) => d.id !== primary.id);
+  const external = displayPlacement.guestDisplay(
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay().id
+  );
 
   secondWindow = new BrowserWindow(
     external
@@ -356,6 +359,9 @@ function createDisplayWindow() {
           height: external.bounds.height,
           frame: false,
           fullscreen: true,
+          // Shown inactive below: the console keeps focus, so a GM who has
+          // just opened it can type straight away.
+          show: false,
           alwaysOnTop: true,
           skipTaskbar: true,
           webPreferences: WEB_PREFERENCES,
@@ -373,7 +379,63 @@ function createDisplayWindow() {
   secondWindow.on("closed", () => {
     secondWindow = null;
   });
+  // `fullscreen: true` in the options is not always honoured for a window
+  // created off the primary monitor, so it is applied again explicitly.
+  if (external) {
+    placeOnDisplay(secondWindow, external);
+    secondWindow.showInactive();
+  }
   return secondWindow;
+}
+
+// Makes `win` fullscreen on `display`. A window already covering it is left
+// alone: re-applying fullscreen makes the guest screen flicker.
+//
+// A fullscreen window cannot be moved, so one on the wrong monitor - or the
+// small window a single-screen machine opened before a TV was plugged in -
+// comes out of fullscreen, moves, and goes back in.
+function placeOnDisplay(win, display) {
+  if (win.isFullScreen() && displayPlacement.coversDisplay(win.getBounds(), display)) return;
+
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.setBounds(display.bounds);
+  win.setAlwaysOnTop(true);
+  win.setSkipTaskbar(true);
+  win.setFullScreen(true);
+}
+
+// Opening a room's console brings that room's guest screen up on the second
+// monitor, fullscreen, without taking focus from the console.
+//
+// No second monitor: nothing. A fullscreen guest window on the only screen
+// would cover the console it was opened from. (Start still opens a display
+// when the room has none - see control_section/displayWindow.js.)
+//
+// The same room already on screen is not reloaded, for the reason
+// showDisplayWindow gives: it would restart an intro in front of the players.
+function showGuestScreenFor(roomId) {
+  const external = displayPlacement.guestDisplay(
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay().id
+  );
+  if (!external) {
+    console.log("[windows] No second monitor - not opening the guest screen for this console.");
+    return;
+  }
+
+  const url = `${localServer.origin}/secondWindow.html?room=${encodeURIComponent(roomId)}&local=1`;
+
+  if (!secondWindow || secondWindow.isDestroyed()) {
+    createDisplayWindow().loadURL(url);
+    return;
+  }
+
+  if (displayPlacement.displayRoom(secondWindow.webContents.getURL()) !== roomId) {
+    secondWindow.loadURL(url);
+  }
+  if (secondWindow.isMinimized()) secondWindow.restore();
+  placeOnDisplay(secondWindow, external);
+  if (!secondWindow.isVisible()) secondWindow.showInactive();
 }
 
 // Shows the display for the room in `url`, opening the window if it is closed.
@@ -740,6 +802,16 @@ app.whenReady().then(async () => {
       console.warn(`[main] Refused to open a window for ${url}`);
     }
     return { action: "deny" };
+  });
+
+  // Whenever this window lands on a room's console - a Rooms page link, the
+  // command centre, ACTIVE_ROOM at startup, an active-room switch - that room's
+  // guest screen comes up on the second monitor. Hooked on the navigation
+  // rather than on each way of opening a console, so a new way cannot forget.
+  mainWindow.webContents.on("did-navigate", (_event, url) => {
+    const room = displayPlacement.consoleRoom(url, localServer.origin);
+    if (room === null) return;
+    showGuestScreenFor(room || roomRegistry.getActiveRoom().id);
   });
 
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
