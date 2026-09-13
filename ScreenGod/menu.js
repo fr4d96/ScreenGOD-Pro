@@ -8,7 +8,7 @@ const fs = require("fs");
 const info_text = `
 DATA FOLDER
 - Stores all data: configuration, clue JSON files, photos, sounds, videos, etc.
-- Must always be in the same folder as the app’s .exe (inside the "Screen Human" folder).
+- Must always be in the same folder as the app’s .exe (inside the "ScreenGOD" folder).
 - If missing, the data folder will be automatically created.
 - The config file is also auto-generated if missing.
 - Any selected images, videos, or sounds are automatically copied into this folder.
@@ -107,7 +107,7 @@ const createMenu = (mainWindow, secondWindow, origin) => {
                 fileManager.updateConfig("lastOpenedFile", relativePath);
 
                 mainWindow.setTitle(
-                  `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
+                  `ScreenGOD - ${activeRoom().name} - ${path.parse(relativePath).name}`
                 );
 
                 displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
@@ -136,7 +136,7 @@ const createMenu = (mainWindow, secondWindow, origin) => {
             fileManager.updateConfig("lastOpenedFile", relativePath);
 
             mainWindow.setTitle(
-              `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
+              `ScreenGOD - ${activeRoom().name} - ${path.parse(relativePath).name}`
             );
 
             displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
@@ -381,8 +381,8 @@ const createMenu = (mainWindow, secondWindow, origin) => {
       click() {
         dialog.showMessageBox(mainWindow, {
           type: "info",
-          title: "About Screen Human",
-          message: "Screen Human",
+          title: "About ScreenGOD",
+          message: "ScreenGOD",
           detail: info_text,
           buttons: ["OK"],
         });

@@ -20,6 +20,20 @@
 const { app: electronApp } = require("electron");
 const envBootstrap = require("./envBootstrap.js");
 
+// The product was renamed from "Screen Human" to "ScreenGOD", and Electron
+// names the userData folder after productName. Left alone, the first start of
+// a renamed build would open an empty %APPDATA%\ScreenGOD: every saved camera
+// and relay password gone, and the booking sheet key with them. Worse than
+// empty, in fact - safeStorage's key lives in that folder too, so copying the
+// credential files across by hand would still leave them unreadable. The
+// folder keeps its old name; only what people see was renamed.
+if (electronApp.isPackaged) {
+  electronApp.setPath(
+    "userData",
+    require("path").join(electronApp.getPath("appData"), "Screen Human")
+  );
+}
+
 // Set only on a start that had to generate a .env, and held in memory alone:
 // the admin password is offered on the run that created it and never again.
 // After that the file on disk is the record, which is the only place it should
@@ -320,7 +334,7 @@ function loadStartupPages() {
   );
   // Not applyWindowTitle(): that names the ACTIVE room, and this window is not
   // showing a room yet. Saying so beats naming a room nobody has chosen.
-  mainWindow?.setTitle("Screen Human - Rooms");
+  mainWindow?.setTitle("ScreenGOD - Rooms");
 }
 
 // The guest display window.
@@ -413,7 +427,7 @@ function applyWindowTitle() {
   const relativePath = room.loadConfig().lastOpenedFile;
   const fileLabel = relativePath ? path.parse(relativePath).name : "No file selected";
 
-  mainWindow.setTitle(`Screen Human - ${room.name} - ${fileLabel}`);
+  mainWindow.setTitle(`ScreenGOD - ${room.name} - ${fileLabel}`);
 }
 
 app.whenReady().then(async () => {
