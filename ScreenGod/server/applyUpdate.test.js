@@ -90,10 +90,16 @@ function stagedPlan() {
 // list launchSwap built, so a stand-in reads -LogFile and -Token exactly as the
 // real script's param() block would.
 function launchWith(plan, body) {
-  return applyUpdate.launchSwap(plan, {
+  const helper = applyUpdate.launchSwap(plan, {
     spawnImpl: (command, args, options) =>
       spawn(process.execPath, ["-e", body, "--", ...args], options),
   });
+  // launchSwap unref()s the helper so ScreenGod can quit while it runs. A test
+  // process has nothing else keeping it alive, and on Windows a killed child's
+  // exit arrives late enough that the runner saw an empty event loop and
+  // failed the test as still pending. Re-ref'd here only.
+  helper.child.ref();
+  return helper;
 }
 
 const ARG = `const arg = (name) => process.argv[process.argv.indexOf(name) + 1];`;
