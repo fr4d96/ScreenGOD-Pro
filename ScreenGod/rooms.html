@@ -615,6 +615,7 @@
       </div>
     </dialog>
 
+    <script src="control_section/updateButton.js"></script>
     <script>
       // Minimal WebSocket client speaking the same envelope as webShim.js.
       // Kept separate from webShim on purpose: this page administers rooms
@@ -1426,10 +1427,16 @@
 
         renderUpdateGate(card, status.safety);
 
-        if (!status.canApply) {
+        if (status.canApply) {
+          card.append(
+            el("div", "update-note", "Install it with the update button in the top-right corner.")
+          );
+        } else if (status.updateAvailable) {
           card.append(el("div", "update-note", status.applyUnavailableReason));
         }
       }
+
+
 
       // Percent-encode each path segment, matching server/mediaUrl.js. A clue
       // image named "clue #3.png" otherwise produces a URL the browser cuts at
@@ -1722,6 +1729,13 @@
           /* transient - the next tick will retry */
         }
       }
+
+      // See control_section/updateButton.js.
+      UpdateButton.mount({
+        available: () => rawInvoke("update-available"),
+        install: () => invoke("update-install"),
+        notify: setStatus,
+      });
 
       render()
         .then(() => refreshAdmin())

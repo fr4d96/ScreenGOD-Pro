@@ -260,6 +260,9 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // one day restart the place.
   "update-status",
   "update-check",
+  // Downloads a release, closes ScreenGod and replaces its exe. Never from an
+  // operator: this ends every game on every console connected to the venue.
+  "update-install",
 ]);
 
 // Actions an operator may START but not COMPLETE. Without the admin password
@@ -736,7 +739,7 @@ function adaptSessionInvokes(map) {
   );
 }
 
-function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
+function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, installUpdate }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
   const relayService = () => (getRelayService ? getRelayService() : null);
 
@@ -989,12 +992,24 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
 
     // ---- software update (PLAN.md Phase 8a) ------------------------------
     //
-    // Read-only in this build: updater.js has no download and no way to
-    // restart anything. The rooms are passed IN rather than read inside the
-    // updater, so "is this room busy" is answered from the same toJSON() the
-    // admin page and the command centre already read - one definition, not a
-    // second one that can drift from what an operator is looking at.
+    // The rooms are passed IN rather than read inside the updater, so "is this
+    // room busy" is answered from the same toJSON() the admin page and the
+    // command centre already read - one definition, not a second one that can
+    // drift from what an operator is looking at.
     "update-status": async () => updater.getStatus(roomsForUpdater()),
+
+    // Open to every console: just "is there a newer build", so the update
+    // button can stay hidden until there is. See updater.getSummary().
+    "update-available": async () => updater.getSummary(),
+
+    // The gate is re-checked HERE, at the moment of pressing, not trusted from
+    // whatever the page last rendered: a game can start between the two.
+    "update-install": async () => {
+      if (!installUpdate) return { success: false, error: "Installing updates is not available here." };
+      const status = updater.getStatus(roomsForUpdater());
+      if (!status.canApply) return { success: false, error: status.applyUnavailableReason };
+      return installUpdate();
+    },
 
     // An admin asking now rather than waiting out UPDATE_POLL_MINUTES.
     "update-check": async () => {
@@ -1458,8 +1473,14 @@ function startLocalServer({
   getHaClient,
   getCameraService,
   getRelayService,
+  installUpdate,
 }) {
-  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService, getRelayService });
+  const invokeHandlers = buildInvokeHandlers({
+    getHaClient,
+    getCameraService,
+    getRelayService,
+    installUpdate,
+  });
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
