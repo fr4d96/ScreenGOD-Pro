@@ -347,11 +347,38 @@
               </div>
             </div>
 
-            <div class="media-section">
+            <!-- Starts collapsed so the player display above it gets the
+                 height; control_section/media.js owns the toggle. -->
+            <div class="media-section is-collapsed" id="media-section">
               <div class="tabs">
                 <div class="tab" data-tab="music">Music</div>
                 <div class="tab active" data-tab="sound">Sound</div>
                 <div class="tab" data-tab="video">Video</div>
+                <!-- The ping is the one media control a GM reaches for mid-game,
+                     so it lives in this row rather than the Sound row: visible
+                     whether the strip is open or collapsed. Volume and the file
+                     stay behind the toggle. -->
+                <button
+                  id="play-btn-sound"
+                  class="media-btn ping-btn"
+                  type="button"
+                  title="Ping"
+                >
+                  📢
+                </button>
+                <!-- Last in the tab row so opening the strip costs no extra
+                     row; when collapsed it is the only thing on screen. -->
+                <button
+                  class="media-collapse-toggle"
+                  id="media-collapse-toggle"
+                  type="button"
+                  title="Show music, sound and video controls"
+                  aria-controls="media-section"
+                  aria-expanded="false"
+                >
+                  <span class="media-collapse-label">Media</span>
+                  <span class="media-collapse-arrow" aria-hidden="true">&#9660;</span>
+                </button>
               </div>
 
               <div class="media-row hidden" id="media-row-music">
@@ -428,16 +455,6 @@
                     max="100"
                     value="50"
                   />
-                </div>
-
-                <div class="media-buttons">
-                  <button
-                    id="play-btn-sound"
-                    class="media-btn ping-btn"
-                    title="Ping"
-                  >
-                    📢
-                  </button>
                 </div>
 
                 <div class="file-label">
@@ -695,36 +712,23 @@
           href="/rooms.html"
           >&#8592; Rooms</a
         >
-
-        <!-- Puts the dock away. Last in the row so it reads as acting on the
-             bar rather than on any one button in it. The arrow points the way
-             the bar goes. -->
-        <button
-          class="console-dock-toggle"
-          id="console-dock-hide"
-          type="button"
-          title="Hide this bar"
-          aria-controls="console-dock"
-          aria-expanded="true"
-        >
-          &#9650;
-        </button>
       </div>
     </div>
 
-    <!-- The only way back once the dock is down, which is why it is always
-         rendered rather than revealed on hover: a touchscreen has no hover, so
-         a hover-only affordance there is simply gone. -->
+    <!-- Hides and shows the dock. ONE floating button rather than a hide
+         arrow inside the bar plus a separate handle: it never moves, so the
+         finger that put the bar away is already on the control that brings it
+         back. Always rendered - a touchscreen has no hover to reveal it. The
+         arrow points the way the bar will go. -->
     <button
-      class="console-dock-handle"
-      id="console-dock-show"
+      class="console-dock-toggle"
+      id="console-dock-toggle"
       type="button"
-      title="Show the room bar"
+      title="Hide the room bar"
       aria-controls="console-dock"
-      aria-expanded="false"
-      hidden
+      aria-expanded="true"
     >
-      &#9660;
+      &#9650;
     </button>
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
@@ -1693,6 +1697,8 @@
          record can never disagree about what a result means. Must load BEFORE
          clues.js, which asks it for the message to send. -->
     <script src="control_section/gameResults.js"></script>
+    <!-- Before clues.js: Start asks it whether the room has a guest display. -->
+    <script src="control_section/displayWindow.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>

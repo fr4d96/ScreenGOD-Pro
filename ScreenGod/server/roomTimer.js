@@ -219,6 +219,14 @@ function command(room, action, payload) {
 // team can see it on the way out. It then has to go back to an empty room for
 // the next group.
 //
+// The five minutes run from STOP (server/localServer.js arms this on
+// game-stopped). They used to run from saving the Finish dialog, so a dialog
+// left open - or filled in slowly - kept the room on its end screen for as long
+// as that took, plus five minutes. The GM's paperwork no longer holds the room.
+//
+// The cost is that the result can now be saved AFTER the room has been
+// cleared. endResultShown() handles that case: see below.
+//
 // This used to be a setTimeout inside the control panel's renderer, which meant
 // it survived exactly as long as that page did: reload the console, close the
 // tab, or let the machine sleep, and the room sat on the end screen until
@@ -226,34 +234,61 @@ function command(room, action, payload) {
 // timer per room, owned by the server, unaffected by what any console does.
 const END_RESET_MS = 5 * 60 * 1000;
 
+// room.endResetState: "pending" while the countdown runs, "done" once it has
+// cleared the room, null when neither applies - no game has ended, or one has
+// started since. Only endResultShown() reads it.
 function cancelEndReset(room) {
   if (room.endResetTimer) {
     clearTimeout(room.endResetTimer);
     room.endResetTimer = null;
   }
+  room.endResetState = null;
+}
+
+function clearBoard(room) {
+  room.gameState = {
+    clue: null,
+    controlClue: null,
+    clickedClueId: null,
+    shownClueIds: [],
+  };
+  displayHub.toDisplay("display-clue", null, room);
+  displayHub.toControl("clue-state", room.gameState, room);
 }
 
 // Puts the room back to an empty screen and a fresh clock.
 function scheduleEndReset(room) {
   cancelEndReset(room);
 
+  room.endResetState = "pending";
   room.endResetTimer = setTimeout(() => {
     room.endResetTimer = null;
 
-    room.gameState = {
-      clue: null,
-      controlClue: null,
-      clickedClueId: null,
-      shownClueIds: [],
-    };
-    displayHub.toDisplay("display-clue", null, room);
-    displayHub.toControl("clue-state", room.gameState, room);
-
+    clearBoard(room);
+    // command("reset") cancels the end reset on its way through, which clears
+    // the state - so "done" is set after it, not before.
     command(room, "reset");
+    room.endResetState = "done";
     console.log(`[room:${room.id}] End screen cleared - room is ready for the next group.`);
   }, END_RESET_MS);
 
   console.log(`[room:${room.id}] Game ended; clearing the end screen in 5 minutes.`);
+}
+
+// The Finish dialog has put the result on the guest screen.
+//
+//   - Countdown still running: nothing to do. The result shows until the
+//     deadline Stop set; saving it does not buy the room more time.
+//   - Countdown already finished: the room was cleared while the dialog was
+//     open, and the result just landed on an empty room. Clear it again, or it
+//     would stay there indefinitely - nothing else is going to remove it. The
+//     clock is left alone; the reset already put it back to the start.
+//   - Neither (a new game has started since): leave it. Clearing now would wipe
+//     the board of a game in progress.
+function endResultShown(room) {
+  if (!room || room.endResetState !== "done") return;
+  clearBoard(room);
+  console.log(`[room:${room.id}] Result saved after the room was reset - cleared it again.`);
 }
 
 // Sent to a single client as soon as it connects, so a page opened mid-game
@@ -277,5 +312,6 @@ module.exports = {
   stopAll,
   scheduleEndReset,
   cancelEndReset,
+  endResultShown,
   END_RESET_MS,
 };

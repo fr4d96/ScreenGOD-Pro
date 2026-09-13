@@ -243,14 +243,13 @@
    which is also what makes them read as two sections rather than one bar. */
 .camera-controls {
   display: grid;
-  /* `auto` then the rest, NOT an even split.
-     The left half used to hold the pad AND a column of four buttons, so half
-     the strip was a fair share. Those buttons live in the top dock now, which
-     left the pad rattling around in a box twice the width it needs while the
-     game history - the thing that actually grows all game - was held to half.
-     `auto` gives the pad exactly its own width and hands the difference to the
-     history. */
-  grid-template-columns: auto minmax(0, 1fr);
+  /* An even split again, lining up with the camera columns above.
+     This was briefly `auto minmax(0, 1fr)` - the pad at its own width, the
+     rest to the history - and it looked wrong on the iPad: a cramped sliver of
+     pad beside a wide, mostly empty log. Half and half reads as two sections,
+     and on a touchscreen the pad needs the width anyway (see the touch block
+     in console-layout.css). */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
   padding: 0;
   background: none;
@@ -292,8 +291,8 @@
 .camera-steer-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  align-items: center;
+  justify-items: stretch;
+  align-items: stretch;
   min-width: 0;
   min-height: 0;
 }
@@ -426,27 +425,23 @@
    touch guidance an operator needs on a mouse-driven console, and it took 12px
    off the strip's height, which went back to the camera wall. */
 .ptz-pad {
-  align-self: center;
-  justify-self: center;
+  align-self: stretch;
+  justify-self: stretch;
   display: grid;
   /* 30px is the TARGET width, not a floor - minmax lets the keys give way
      rather than letting the pad overflow its box on a narrow window, which is
      what fixed columns used to do (measured clipping 32px off the right-hand
      keys at the 750px body minimum).
 
-     Down from 40x22. The pad shares this strip with the game history, and the
-     history is the half that earns more room as a game runs - the pad is eight
-     keys that are the same size to hit whatever the box around them. Still
-     comfortably above the 24px that starts to feel fiddly with a finger, and
-     the touch block in console-layout.css raises the whole strip on a
-     touchscreen anyway. Row height stays fixed, so the strip's height stays
-     predictable. */
-  grid-template-columns: repeat(3, minmax(0, 30px));
-  grid-template-rows: repeat(3, 18px);
-  gap: 3px;
+     The pad FILLS its half of the strip now, on every screen. The strip's
+     height is fixed by console-layout.css, so filling it costs the cameras
+     nothing - the keys just stop being small tiles in a mostly empty box. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 5px;
   min-width: 0;
   width: 100%;
-  max-width: 126px;
+  height: 100%;
 }
 
 .ptz-btn {

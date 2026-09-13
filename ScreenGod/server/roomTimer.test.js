@@ -153,3 +153,63 @@ test("stopAll clears pending resets so the process can exit", () => {
 
   assert.strictEqual(room.endResetTimer, null);
 });
+
+// --- counting from Stop ----------------------------------------------------
+//
+// The five minutes now run from Stop, not from the Finish dialog being saved,
+// so the result can be saved after the room has already been cleared. These
+// pin what happens then. Fake timers, so nobody waits five minutes.
+
+test("a result saved while the countdown runs does not restart or clear it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room); // Stop
+  const pending = room.endResetTimer;
+
+  t.mock.timers.tick(2 * 60 * 1000);
+  roomTimer.endResultShown(room); // Finish saved two minutes later
+
+  assert.strictEqual(room.endResetTimer, pending, "the deadline Stop set is kept");
+  assert.deepStrictEqual(room.gameState.clue, { text: "ESCAPED!" }, "the result stays up until then");
+  roomTimer.cancelEndReset(room);
+});
+
+test("the room clears five minutes after Stop, whatever the dialog is doing", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  room.timerState.totalSeconds = 1234;
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  assert.strictEqual(room.gameState.clue, null, "the end screen is gone");
+  assert.strictEqual(room.timerState.totalSeconds, 3600, "the clock is back to the start");
+  assert.strictEqual(room.endResetState, "done");
+});
+
+test("a result saved AFTER the room cleared is cleared again, not left up", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room);
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  // The dialog finally saves: the result lands on the empty room...
+  room.gameState = { clue: { text: "ESCAPED! Time : 42:13" }, controlClue: null, clickedClueId: null, shownClueIds: [] };
+  roomTimer.endResultShown(room);
+
+  assert.strictEqual(room.gameState.clue, null, "...and nothing else would ever remove it");
+});
+
+test("a late result never clears a game that has started since", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room);
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  roomTimer.command(room, "start"); // the next group is already playing
+  room.gameState = { clue: { text: "a hint for the new game" }, controlClue: null, clickedClueId: null, shownClueIds: [] };
+  roomTimer.endResultShown(room);
+
+  assert.deepStrictEqual(room.gameState.clue, { text: "a hint for the new game" });
+  roomTimer.command(room, "pause");
+});
