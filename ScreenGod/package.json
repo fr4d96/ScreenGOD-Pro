@@ -14,8 +14,8 @@
   },
   "build": {
     "appId": "tristan.screen.human",
-    "productName": "Screen Human",
-    "artifactName": "ScreenHuman-v${version}-portable.exe",
+    "productName": "ScreenGOD",
+    "artifactName": "ScreenGOD-v${version}-portable.exe",
     "directories": {
       "buildResources": "assets"
     },
@@ -43,7 +43,7 @@
     ],
     "win": {
       "target": "portable",
-      "icon": "assets/Screen_Human.ico"
+      "icon": "assets/ScreenGOD.ico"
     }
   },
   "devDependencies": {
