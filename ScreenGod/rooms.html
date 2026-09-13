@@ -1240,9 +1240,26 @@
           control.target = "_blank";
           row.append(control);
 
+          // Its own small window, not a tab: the display is something to put
+          // on a screen and watch, not a page to browse. In Electron this
+          // reaches main.js, which opens a display window (fullscreen on a
+          // second monitor). Named per room, so pressing it again brings the
+          // same window forward. The href stays for middle-click and a browser
+          // that blocks the popup.
           const display = el("a", "link", "Open display");
           display.href = `/secondWindow.html?room=${encodeURIComponent(room.id)}`;
           display.target = "_blank";
+          display.onclick = (event) => {
+            const opened = window.open(
+              display.href,
+              `screengod-display-${room.id}`,
+              "popup,width=800,height=450"
+            );
+            // Electron reports null because main.js opens the window itself;
+            // a browser reports null when it blocked the popup, and then the
+            // plain link below is the fallback.
+            if (opened || navigator.userAgent.includes("Electron")) event.preventDefault();
+          };
           row.append(display);
 
           card.append(row);

@@ -293,6 +293,75 @@ function loadStartupPages() {
   mainWindow?.setTitle("Screen Human - Rooms");
 }
 
+// The guest display window.
+//
+// Fullscreen on a second monitor when there is one - that is the room's TV.
+// Otherwise a small framed window on the primary display, which is what a
+// single-screen machine gets when it asks for one: the old 800x600 test window,
+// now opened on demand rather than at every startup.
+function createDisplayWindow() {
+  const primary = screen.getPrimaryDisplay();
+  const external = screen.getAllDisplays().find((d) => d.id !== primary.id);
+
+  secondWindow = new BrowserWindow(
+    external
+      ? {
+          x: external.bounds.x,
+          y: external.bounds.y,
+          width: external.bounds.width,
+          height: external.bounds.height,
+          frame: false,
+          fullscreen: true,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          webPreferences: WEB_PREFERENCES,
+        }
+      : {
+          width: 800,
+          height: 600,
+          frame: true,
+          skipTaskbar: false,
+          webPreferences: WEB_PREFERENCES,
+        }
+  );
+
+  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+  secondWindow.on("closed", () => {
+    secondWindow = null;
+  });
+  return secondWindow;
+}
+
+// Shows the display for the room in `url`, opening the window if it is closed.
+//
+// An open window is only re-pointed when it is showing a DIFFERENT room.
+// Reloading the same room's display would restart an intro in front of the
+// players, and "Open display" on a room already on screen should just bring
+// it forward.
+function showDisplayWindow(url) {
+  const target = new URL(url);
+  // Same reason as the console links below: local=1 routes room audio here.
+  target.searchParams.set("local", "1");
+
+  if (secondWindow && !secondWindow.isDestroyed()) {
+    let currentRoom = null;
+    try {
+      currentRoom = new URL(secondWindow.webContents.getURL()).searchParams.get("room");
+    } catch {
+      // Not loaded yet - fall through and load it.
+    }
+    if (currentRoom !== target.searchParams.get("room")) {
+      secondWindow.loadURL(target.toString());
+    }
+    if (secondWindow.isMinimized()) secondWindow.restore();
+    secondWindow.show();
+    secondWindow.focus();
+    return;
+  }
+
+  createDisplayWindow().loadURL(target.toString());
+}
+
 // Points both windows at the active room's pages on the local server.
 // Re-navigating (rather than reloading) is what makes an active-room switch
 // take effect: the room is in the URL now.
@@ -544,27 +613,7 @@ app.whenReady().then(async () => {
   const forceDisplayWindow = process.env.DISPLAY_WINDOW === "always";
 
   if (secondDisplay || forceDisplayWindow) {
-    const secondWindowOptions = secondDisplay
-      ? {
-          x: secondDisplay.bounds.x,
-          y: secondDisplay.bounds.y,
-          width: secondDisplay.bounds.width,
-          height: secondDisplay.bounds.height,
-          frame: false,
-          fullscreen: true,
-          alwaysOnTop: true,
-          skipTaskbar: true,
-          webPreferences: WEB_PREFERENCES,
-        }
-      : {
-          width: 800,
-          height: 600,
-          frame: true,
-          skipTaskbar: false,
-          webPreferences: WEB_PREFERENCES,
-        };
-
-    secondWindow = new BrowserWindow(secondWindowOptions);
+    createDisplayWindow();
   } else {
     console.log(
       "[windows] No second monitor - not opening a guest display window.\n" +
@@ -620,6 +669,16 @@ app.whenReady().then(async () => {
   // console that can be made to open arbitrary pages is a console with a
   // browser in it.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    // The guest display is the exception: it gets its own window, as it did
+    // before the single-monitor change stopped opening one at startup. Asked
+    // for by the Rooms page's "Open display" and by Start when the room has no
+    // display (control_section/displayWindow.js). Navigating THIS window to it
+    // would have replaced the console with the players' screen.
+    if (url.startsWith(`${localServer.origin}/`) && new URL(url).pathname === "/secondWindow.html") {
+      showDisplayWindow(url);
+      return { action: "deny" };
+    }
+
     if (url.startsWith(`${localServer.origin}/`)) {
       // `local=1` marks a client as being ON the server PC, which is what
       // routes room audio and the native Save menu to it (displayHub's
@@ -635,7 +694,6 @@ app.whenReady().then(async () => {
   });
 
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
-  if (secondWindow) lifecycleLogger.watchWindow(secondWindow, "secondWindow");
 
   // Switching the active room re-points this machine's windows. In Phase 2 this
   // was a reload, because the room was implicit; now the room is in the URL, so
@@ -648,9 +706,6 @@ app.whenReady().then(async () => {
   mainWindow.on("closed", () => {
     lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
-  });
-  secondWindow?.on("closed", () => {
-    secondWindow = null;
   });
 
   // Started last so a slow/failing MediaMTX never delays the UI coming up.

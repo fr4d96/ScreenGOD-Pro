@@ -329,8 +329,16 @@ startAndStop.addEventListener("click", (event) => {
     // the wire before the dialog's own `get-active-session` - which is what
     // lets the dialog show the real session id and the real auto name instead
     // of computing a second opinion of either.
-    startGame();
-    if (window.startGameDialog) window.startGameDialog.open();
+    //
+    // Both wait for a guest display, opening one if the room has none - the
+    // intro and the clock run there (control_section/displayWindow.js). With a
+    // display already connected this is immediate, exactly as before.
+    const begin = () => {
+      startGame();
+      if (window.startGameDialog) window.startGameDialog.open();
+    };
+    if (window.displayWindow) window.displayWindow.whenDisplayReady(begin);
+    else begin();
   } else if (target.classList.contains("btn-stop")) {
     stopGame();
   }
