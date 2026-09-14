@@ -8,13 +8,13 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 | Machine | File | First run |
 |---|---|---|
-| Windows | `ScreenGOD-Kiosk-v1.1.2-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
-| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.2-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
+| Windows | `ScreenGOD-Kiosk-v1.1.3-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
+| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.3-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
 | iPad | Not needed | Safari → Share → **Add to Home Screen** already gives a full-screen app. |
 
 ## First launch
 
-1. Type the server's address, e.g. `100.116.119.57` (port 4173 is added for you). You can also paste a whole page address — a room's guest display, say — and the kiosk will open that page.
+1. Type the server's address (port 4173 is added for you). **At the venue use `192.168.178.66`**, the server on the local network; from elsewhere, its Tailscale address `100.116.119.57`. A sign-in belongs to the address it was made on, so a PC that switches address signs in once more. You can also paste a whole page address — a room's guest display, say — and the kiosk will open that page.
 2. Choose where it opens: where it was last, Rooms, or the Command centre. The console opens as a normal window; tick **Fullscreen console** if you want it fullscreen. The players' screen on the TV is always fullscreen.
 3. **Save and open**, then sign in with the operator passphrase on the server's own sign-in page. It stays signed in across restarts. The kiosk never stores the passphrase itself.
 

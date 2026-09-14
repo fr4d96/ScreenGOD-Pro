@@ -1183,3 +1183,18 @@ Flo: *"the screen of the kiosk is windowed and not full screen, just the screen 
 - [x] **Existing installs are moved to windowed once.** Kiosks 1.0.0-1.1.1 wrote `fullscreen: true` into every config because it was the default, not because anyone chose it, so changing the default alone would have left every PC already set up unchanged. Configs now carry `configVersion`; `migrateConfig()` runs only on what is read from disk, sets windowed once, and stamps version 2 - after which a fullscreen console someone ticks stays fullscreen. It must never run on settings being saved, or ticking the box would be undone; pinned by a test.
 
 **Verified** on this Mac's own kiosk, which was still saved as fullscreen from 1.1.1: the 1.1.2 build logged `settings updated from an older kiosk`, and the file now reads `fullscreen: false`, `configVersion: 2`, with server and last page unchanged. 572 tests pass (3 new). Both builds are 1.1.2.
+
+### 2026-09-14 (evening) — "Not allowed." on a second room PC
+
+Flo, setting up another room PC: *"im trying to log in with a different room pc and it says not allowed?"* - and, same session, the server's venue address: *"the ip is 192.168.178.66"*.
+
+**Cause, found in the kiosk's own code:** "Not allowed." is the kiosk refusing a call from its setup page, not the server. main.js accepted a call only if the sender's `file://` URL started with the pages folder's URL **as Node spelt it**. Windows lets one folder be written several ways, and Node and Chromium need not agree: Chromium's file URLs always say `C:` while the path the app started from can say `c:`; paths are case-insensitive; and a `%TEMP%` of `C:\Users\FLORIA~1\...` is the same folder as the long name. Worked on the Mac and the first room PC; on this one, every setup button was refused. **Not confirmed on that PC** - no access - but it is the only code that says "Not allowed.", and those spellings are exactly the ways it can fail.
+
+**Done - kiosk 1.1.3:**
+- [x] **Compare locations, not spellings** (`lib/pagesPath.js`): the URL is turned back into a path, the on-disk part of both sides is resolved through the filesystem (expanding short names; the pages sit inside `app.asar`, a file, so only the part before it), and on Windows the comparison ignores case, as Windows does. Seven tests cover drive-letter case, folder case, an 8.3 short name, a `..` climb out, a sibling folder that merely starts with `pages`, network URLs, and a Mac staying case-sensitive.
+- [x] **A refusal now logs both locations** - the sender's URL and the pages folder - so if a PC still refuses, `kiosk.log` names the mismatch. (*Show the log file* is itself behind the same check, so on an affected PC the file is opened by hand: `%APPDATA%\ScreenGOD Kiosk\kiosk.log`.)
+- [x] README: at the venue the server is **`192.168.178.66`**; confirmed as ScreenGOD from this Mac.
+
+**Verified** on the packaged 1.1.3 Mac build, where the pages are inside the app bundle: its setup page's calls were accepted, and Test connection reached `http://192.168.178.66:4173`. 579 tests pass. Not verified on Windows.
+
+**Worth knowing:** a sign-in belongs to the address it was made on. This Mac's kiosk, signed in over `100.116.119.57`, reported itself **signed out** on `192.168.178.66` - the same server, but a different origin to the browser. A PC moved from the Tailscale address to the venue one signs in once more.

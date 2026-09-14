@@ -36,12 +36,12 @@
 const { app, BrowserWindow, Menu, ipcMain, net, powerSaveBlocker, screen, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
-const { pathToFileURL } = require("url");
 
 const config = require("./lib/config.js");
 const placement = require("./lib/placement.js");
 const screens = require("./lib/screens.js");
 const { createLog } = require("./lib/log.js");
+const { createKioskPageCheck } = require("./lib/pagesPath.js");
 
 // The intro video plays on the guest display with sound, and camera audio can
 // be listened to from the console. A kiosk has nobody to click "allow" first.
@@ -71,7 +71,13 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) app.quit();
 
 const PAGES_DIR = path.join(__dirname, "pages");
-const PAGES_URL = pathToFileURL(PAGES_DIR).href;
+
+// Compares locations, not spellings - see lib/pagesPath.js for the Windows PC
+// where comparing spellings refused every setup button.
+const isKioskPage = createKioskPageCheck({
+  pagesDir: PAGES_DIR,
+  realpath: (p) => fs.realpathSync.native(p),
+});
 const RETRY_PROBE_TIMEOUT_MS = 6000;
 
 // Created once the data folder is known (app ready); until then, the terminal.
@@ -119,10 +125,6 @@ function saveConfig(next) {
 }
 
 // --- what the window shows ---------------------------------------------------
-
-function isKioskPage(url) {
-  return typeof url === "string" && url.startsWith(`${PAGES_URL}/`);
-}
 
 function showSetup(reason) {
   mainWindow.loadFile(path.join(PAGES_DIR, "setup.html"), reason ? { query: { reason } } : undefined);
@@ -640,7 +642,12 @@ function createMainWindow() {
 // from the network gets nothing from the preload in the first place; this is
 // the second lock on the same door.
 function fromKioskPage(event) {
-  return isKioskPage(event.senderFrame && event.senderFrame.url);
+  const sender = event.senderFrame && event.senderFrame.url;
+  if (isKioskPage(sender)) return true;
+  // Logged with both locations, so a refusal on some machine names itself
+  // instead of surfacing only as "Not allowed." on the setup screen.
+  log("refused a call not from the kiosk's own pages", { sender: sender || null, pagesDir: PAGES_DIR });
+  return false;
 }
 
 function registerIpc() {
