@@ -21,9 +21,7 @@
 // first time a channel is configured to rest off. Sending the config means this
 // keeps working without anybody remembering this file exists.
 //
-// Props are excluded by restingStates() itself - firing every prop at startup
-// would set the whole room off - and gated doors are skipped rather than
-// attempted.
+// Gated doors are skipped rather than attempted.
 //
 // `onlyUnknown: false`, AND WHY THAT IS THE SHARP EDGE
 //

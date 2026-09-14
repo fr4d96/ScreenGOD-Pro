@@ -22,12 +22,11 @@
   "use strict";
 
   // Order matters: doors first, because they are the ones a GM must not reach
-  // for by accident, and burying them under a list of props is how that
+  // for by accident, and burying them under a list of locks is how that
   // happens.
   const GROUPS = [
     { kind: "door", title: "Doors" },
     { kind: "lock", title: "Locks" },
-    { kind: "prop", title: "Props" },
   ];
 
   function groupChannels(channels) {
@@ -75,12 +74,6 @@
 
     const when = formatSentTime(channel.commandedAt, now);
     const suffix = when ? `, sent ${when}` : ", sent";
-
-    if (channel.kind === "prop") {
-      // A prop is momentary; what matters is that it fired, not what it rests
-      // at. Saying "off" about a prop invites reading it as a state.
-      return { text: `Fired${when ? ` ${when}` : ""}`, isUnknown: false };
-    }
 
     const held = describeHeldState(channel, state);
     return { text: `${held}${suffix}`, isUnknown: false };

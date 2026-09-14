@@ -47,7 +47,7 @@ function makeContext({ channels = null, probe = null } = {}) {
   const store = new RelayConfigStore({ userDataPath: dir, safeStorage, room });
   store.setBoard({ ...BOARD, password: "hunter2" });
   for (const channel of channels || [
-    { id: "prop.bomb", channel: 4, kind: "prop", label: "BOMB" },
+    { id: "lock.bomb", channel: 4, kind: "lock", label: "BOMB" },
     { id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" },
     { id: "door.exit.maglock", channel: 2, kind: "door" },
   ]) {
@@ -80,16 +80,16 @@ function makeContext({ channels = null, probe = null } = {}) {
 }
 
 test("commands", async (t) => {
-  await t.test("a prop sends the frame the driver would send", async () => {
+  await t.test("a lock sends the frame the driver would send", async () => {
     const { room, service, transports } = makeContext();
-    const result = await service.setOutput(room, "prop.bomb", "on", { actor: "ana", origin: "on-site" });
+    const result = await service.setOutput(room, "lock.bomb", "on", { actor: "ana", origin: "on-site" });
     assert.equal(result.ok, true);
     assert.deepEqual(transports.get("192.168.1.50:8899").frames, ["55 aa 00 03 00 02 04 09"]);
   });
 
   await t.test("a pulse ends off, and says so", async () => {
     const { room, service, transports } = makeContext();
-    const result = await service.pulseOutput(room, "prop.bomb", 20, {});
+    const result = await service.pulseOutput(room, "lock.bomb", 20, {});
     assert.equal(result.ok, true);
     assert.equal(result.state, "off");
     assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
@@ -110,7 +110,7 @@ test("commands", async (t) => {
 
   await t.test("the board password reaches the transport and nothing else", async () => {
     const { room, service, transports } = makeContext();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     assert.equal(transports.get("192.168.1.50:8899").builtWith.password, "hunter2");
     assert.equal(JSON.stringify(service.getStatus(room)).includes("hunter2"), false);
   });
@@ -135,7 +135,7 @@ test("the gate is enforced by the service, not only by the UI", async (t) => {
 
   await t.test("an unknown channel is refused", async () => {
     const { room, service } = makeContext();
-    const result = await service.setOutput(room, "prop.nope", "on", {});
+    const result = await service.setOutput(room, "lock.nope", "on", {});
     assert.equal(result.ok, false);
   });
 });
@@ -190,16 +190,16 @@ test("rooms are independent", async (t) => {
     const other = makeRoom(dir, "jackpot");
     const otherStore = new RelayConfigStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), room: other });
     otherStore.setBoard({ name: "Jackpot Room 3", host: "192.168.1.51", port: 8899, password: "pw" });
-    otherStore.addChannel({ id: "prop.dare", channel: 5, kind: "prop" });
+    otherStore.addChannel({ id: "lock.dare", channel: 5, kind: "lock" });
 
     // Break only pow2's board.
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     service.drivers.get(room.id).transport.send = async () => {
       throw new Error("EHOSTUNREACH");
     };
 
-    assert.equal((await service.setOutput(room, "prop.bomb", "off", {})).ok, false);
-    assert.equal((await service.setOutput(other, "prop.dare", "on", {})).ok, true);
+    assert.equal((await service.setOutput(room, "lock.bomb", "off", {})).ok, false);
+    assert.equal((await service.setOutput(other, "lock.dare", "on", {})).ok, true);
   });
 
   await t.test("each room gets its own driver and its own transport", async () => {
@@ -207,10 +207,10 @@ test("rooms are independent", async (t) => {
     const other = makeRoom(dir, "jackpot");
     const otherStore = new RelayConfigStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), room: other });
     otherStore.setBoard({ name: "Jackpot Room 3", host: "192.168.1.51", port: 8899, password: "pw" });
-    otherStore.addChannel({ id: "prop.dare", channel: 5, kind: "prop" });
+    otherStore.addChannel({ id: "lock.dare", channel: 5, kind: "lock" });
 
-    await service.setOutput(room, "prop.bomb", "on", {});
-    await service.setOutput(other, "prop.dare", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
+    await service.setOutput(other, "lock.dare", "on", {});
     assert.equal(transports.size, 2);
   });
 });
@@ -218,9 +218,9 @@ test("rooms are independent", async (t) => {
 test("the driver is cached, so commands stay serialised", async (t) => {
   await t.test("repeated commands reuse one driver", async () => {
     const { room, service, transports } = makeContext();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     const first = service.drivers.get(room.id).driver;
-    await service.setOutput(room, "prop.bomb", "off", {});
+    await service.setOutput(room, "lock.bomb", "off", {});
     assert.equal(service.drivers.get(room.id).driver, first);
     assert.equal(transports.size, 1, "one transport, not one per command");
   });
@@ -228,7 +228,7 @@ test("the driver is cached, so commands stay serialised", async (t) => {
   // Without the shared lock a pulse's off-frame could be overtaken.
   await t.test("a concurrent command cannot interleave with a pulse", async () => {
     const { room, service, transports } = makeContext();
-    const pulse = service.pulseOutput(room, "prop.bomb", 10, {});
+    const pulse = service.pulseOutput(room, "lock.bomb", 10, {});
     const other = service.setOutput(room, "lock.piano-door", "on", {});
     await Promise.all([pulse, other]);
     assert.deepEqual(transports.get("192.168.1.50:8899").frames, [
@@ -240,7 +240,7 @@ test("the driver is cached, so commands stay serialised", async (t) => {
 
   await t.test("invalidate drops the driver and closes its transport", async () => {
     const { room, service } = makeContext();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     const transport = service.drivers.get(room.id).transport;
     await service.invalidate(room.id);
     assert.equal(transport.closed, true);
@@ -249,10 +249,10 @@ test("the driver is cached, so commands stay serialised", async (t) => {
 
   await t.test("a config change is picked up after invalidate", async () => {
     const { room, service, store, transports } = makeContext();
-    await service.setOutput(room, "prop.bomb", "on", {});
-    store.updateChannel("prop.bomb", { channel: 9 });
+    await service.setOutput(room, "lock.bomb", "on", {});
+    store.updateChannel("lock.bomb", { channel: 9 });
     await service.invalidate(room.id);
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     assert.equal(transports.get("192.168.1.50:8899").frames.at(-1), "55 aa 00 03 00 02 09 0e");
   });
 });
@@ -260,7 +260,7 @@ test("the driver is cached, so commands stay serialised", async (t) => {
 test("the audit log", async (t) => {
   await t.test("in the room's own folder, folded to one entry per frame", async () => {
     const { room, service } = requireAudit();
-    await service.setOutput(room, "prop.bomb", "on", { actor: "ana", origin: "remote", reason: "team stuck" });
+    await service.setOutput(room, "lock.bomb", "on", { actor: "ana", origin: "remote", reason: "team stuck" });
 
     // Two lines land on disk - the intent and the outcome...
     const raw = fs.readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8").trim().split("\n");
@@ -270,7 +270,7 @@ test("the audit log", async (t) => {
     const entries = service.readAudit(room);
     assert.equal(entries.length, 1);
     assert.equal(entries[0].outcome, "sent");
-    assert.equal(entries[0].semanticChannel, "prop.bomb");
+    assert.equal(entries[0].semanticChannel, "lock.bomb");
     assert.equal(entries[0].physicalChannel, 4);
     assert.equal(entries[0].state, "on");
     assert.equal(entries[0].frameHex, "55 aa 00 03 00 02 04 09");
@@ -281,7 +281,7 @@ test("the audit log", async (t) => {
 
   await t.test("a pulse reads back as two frames, each resolved", async () => {
     const { room, service } = requireAudit();
-    await service.pulseOutput(room, "prop.bomb", 10, { actor: "ana" });
+    await service.pulseOutput(room, "lock.bomb", 10, { actor: "ana" });
     const entries = service.readAudit(room);
     assert.equal(entries.length, 2);
     assert.deepEqual(entries.map((e) => e.outcome), ["sent", "sent"]);
@@ -293,11 +293,11 @@ test("the audit log", async (t) => {
   // indistinguishable in the log from one that did.
   await t.test("a failed command reads back as failed, with the reason", async () => {
     const { room, service } = requireAudit();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     service.drivers.get(room.id).transport.send = async () => {
       throw new Error("EHOSTUNREACH");
     };
-    await service.setOutput(room, "prop.bomb", "off", {});
+    await service.setOutput(room, "lock.bomb", "off", {});
 
     const entries = service.readAudit(room);
     assert.equal(entries.length, 2);
@@ -312,7 +312,7 @@ test("the audit log", async (t) => {
     const { room, service } = requireAudit();
     fs.writeFileSync(
       path.join(room.folderPath, AUDIT_FILENAME),
-      `${JSON.stringify({ id: "abc", outcome: "pending", semanticChannel: "prop.bomb", state: "on", at: new Date().toISOString() })}\n`,
+      `${JSON.stringify({ id: "abc", outcome: "pending", semanticChannel: "lock.bomb", state: "on", at: new Date().toISOString() })}\n`,
     );
     const entries = service.readAudit(room);
     assert.equal(entries.length, 1);
@@ -321,7 +321,7 @@ test("the audit log", async (t) => {
 
   await t.test("a half-written last line does not break the read", async () => {
     const { room, service } = requireAudit();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     fs.appendFileSync(path.join(room.folderPath, AUDIT_FILENAME), '{"id":"trunc","outc');
     const entries = service.readAudit(room);
     assert.equal(entries.length, 1);
@@ -330,7 +330,7 @@ test("the audit log", async (t) => {
 
   await t.test("the board password never reaches the log", async () => {
     const { room, service } = requireAudit();
-    await service.setOutput(room, "prop.bomb", "on", { actor: "ana" });
+    await service.setOutput(room, "lock.bomb", "on", { actor: "ana" });
     const raw = fs.readFileSync(path.join(room.folderPath, AUDIT_FILENAME), "utf8");
     assert.equal(raw.includes("hunter2"), false);
   });
@@ -344,7 +344,6 @@ test("applying resting states", async (t) => {
   function stocked() {
     const ctx = makeContext({
       channels: [
-        { id: "prop.bomb", channel: 4, kind: "prop", label: "BOMB" },
         { id: "lock.piano-door", channel: 3, kind: "lock", label: "Piano Door" },
         { id: "lock.small-box", channel: 7, kind: "lock", label: "Small Box" },
         { id: "door.exit.maglock", channel: 2, kind: "door" },
@@ -375,13 +374,6 @@ test("applying resting states", async (t) => {
       applied.find((e) => e.channel === "lock.piano-door").skipped,
       /already commanded/,
     );
-  });
-
-  await t.test("never fires a prop - that would set the room off", async () => {
-    const { room, service, transports } = stocked();
-    await service.applyRestingStates(room, {});
-    const channelBytes = transports.get("192.168.1.50:8899").frames.map((h) => h.split(" ")[6]);
-    assert.equal(channelBytes.includes("04"), false);
   });
 
   // An unsigned door cannot be driven at all, so it cannot be locked either.
@@ -557,7 +549,7 @@ test("the service acts only when asked", async (t) => {
 
   await t.test("close releases every room's transport", async () => {
     const { room, service } = makeContext();
-    await service.setOutput(room, "prop.bomb", "on", {});
+    await service.setOutput(room, "lock.bomb", "on", {});
     const transport = service.drivers.get(room.id).transport;
     await service.close();
     assert.equal(transport.closed, true);

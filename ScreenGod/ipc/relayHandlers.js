@@ -22,7 +22,7 @@ const { KEEP_EXISTING_PASSWORD } = relayConfigStore;
 //     is a client-supplied flag, fine for deciding where venue audio plays,
 //     useless as a security signal.
 //   * PULSES ARE CLAMPED HERE, not only in the driver. The driver's 30-second
-//     cap is a backstop against a typo; this is the policy. A prop pulse is
+//     cap is a backstop against a typo; this is the policy. A pulse is
 //     well under a second and nothing reachable over a network needs to ask
 //     for thirty of them.
 //   * THE SAFETY GATE IS NOT RE-IMPLEMENTED HERE. It lives in the config store

@@ -257,9 +257,6 @@ class RelayService {
   // At app start every channel reads unknown, so the startup call asserts all
   // of them. That is the intent there, and it is also why restarting mid-game
   // is not a neutral act: a door a team had earned goes back to resting.
-  //
-  // Props are never included: restingStates() omits them, and firing every
-  // prop when a screen opens would set the whole room off.
   async applyRestingStates(room, context = {}, { onlyUnknown = true } = {}) {
     const store = this.storeFor(room);
     const wanted = store.restingStates();

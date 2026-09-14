@@ -84,7 +84,7 @@
     const e = els();
     e.items.innerHTML = "";
 
-    // Same order as the panel: doors first, then locks, then props.
+    // Same order as the panel: doors first, then locks.
     for (const group of fmt().groupChannels(channels)) {
       for (const channel of group.channels) e.items.appendChild(chipFor(channel));
     }
@@ -99,7 +99,7 @@
     // name, not by competing for the same signal.
 
     const described = fmt().describeCommanded(channel);
-    const held = channel.kind === "prop" ? null : fmt().describeHeldState(channel, channel.commandedState);
+    const held = fmt().describeHeldState(channel, channel.commandedState);
 
     if (described.isUnknown) chip.classList.add("is-unknown");
     else if (held === "Released") chip.classList.add("is-released");
@@ -154,11 +154,6 @@
       const channel = state.channels.find((c) => c.id === channelId);
       if (!channel) return; // deleted from config while the strip was open
       if (fmt().blockedReason(channel)) return;
-
-      if (channel.kind === "prop") {
-        await relay.pulse(channel.id);
-        return;
-      }
 
       const resting = channel.restingState === "off" ? "off" : "on";
       const released = resting === "on" ? "off" : "on";

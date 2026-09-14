@@ -597,20 +597,24 @@ visible and fixable, rather than silently failing to authenticate.
       "board": { "name": "PoW Room 2", "mac": "D8-B0-4C-C6-8E-60",
                  "host": "192.168.x.x", "port": 8899 },
       "channels": {
-        "prop.horse-heads": { "channel": 1, "kind": "prop", "label": "Horse Heads" },
+        "lock.horse-heads": { "channel": 1, "kind": "lock", "label": "Horse Heads" },
         "lock.piano-door":  { "channel": 3, "kind": "lock", "label": "Piano Door",
                              "restingState": "on" }
       }
     }
 
-`kind` is `prop`, `lock` or `door`, and it is not decoration.
+`kind` is `lock` or `door`, and it is not decoration.
+
+**There is no `prop` kind any more** - Fred, 2026-09-14: the venue has no
+momentary props, every non-door channel is a held maglock. A stored
+`kind: "prop"` loads as a lock (`prop.x` becomes `lock.x`, resting on) and
+`relay.json` is rewritten; a `door.*` id stored as a prop is still dropped.
 
   * `door` is the safety-relevant one: `canFire()` refuses a door that has not
     been signed off, and no configuration gets past that.
   * `lock` means "held, not fired": it has a `restingState` the service must
     re-assert at game start, and the UI shows it as held rather than as a
     button that does something once.
-  * `prop` is momentary and stateless.
 
 `restingState` is the RELAY state, not the semantic one - for a maglock wired
 to energise-to-lock, resting is `"on"`. Which way round it goes depends on the

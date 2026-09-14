@@ -30,21 +30,6 @@ function lock(overrides = {}) {
   };
 }
 
-function prop(overrides = {}) {
-  return {
-    id: "prop.bomb",
-    label: "BOMB",
-    kind: "prop",
-    channel: 4,
-    restingState: "off",
-    enabled: true,
-    canFire: true,
-    commandedState: "unknown",
-    commandedAt: null,
-    ...overrides,
-  };
-}
-
 function door(overrides = {}) {
   return {
     id: "door.exit.maglock",
@@ -70,8 +55,6 @@ test("nothing claims to have read the board", async (t) => {
       lock({ commandedState: "on", commandedAt: AT }),
       lock({ commandedState: "off", commandedAt: AT }),
       lock(),
-      prop({ commandedState: "off", commandedAt: AT }),
-      prop(),
       door({ commandedState: "on", commandedAt: AT, signedOff: true, canFire: true }),
     ];
     for (const channel of samples) {
@@ -137,15 +120,6 @@ test("held channels", async (t) => {
   });
 });
 
-test("props", async (t) => {
-  // Saying "off" about a momentary prop invites reading it as a resting state.
-  await t.test("a fired prop says it fired, not what it rests at", () => {
-    const { text } = fmt.describeCommanded(prop({ commandedState: "off", commandedAt: AT }), NOW);
-    assert.match(text, /^Fired/);
-    assert.equal(/\boff\b/i.test(text), false);
-  });
-});
-
 test("doors", async (t) => {
   await t.test("an unsigned door explains what would unblock it", () => {
     const reason = fmt.blockedReason(door());
@@ -159,29 +133,35 @@ test("doors", async (t) => {
   });
 
   await t.test("a disabled channel says so", () => {
-    assert.match(fmt.blockedReason(prop({ enabled: false, canFire: false })), /Disabled/);
+    assert.match(fmt.blockedReason(lock({ enabled: false, canFire: false })), /Disabled/);
   });
 
   // Removed deliberately: a dialog between a GM and a door release is friction
   // at the worst possible moment. The sign-off gate is the check that counts.
   await t.test("nothing asks before it acts, doors included", () => {
-    assert.equal(fmt.confirmationFor(prop(), "on"), null);
+    assert.equal(fmt.confirmationFor(lock(), "on"), null);
     assert.equal(fmt.confirmationFor(lock(), "off"), null);
     assert.equal(fmt.confirmationFor(door({ signedOff: true, canFire: true }), "off"), null);
   });
 });
 
 test("grouping", async (t) => {
-  // A GM reaching for a prop must not land on a door, and burying doors under
-  // a list of props is how that happens.
-  await t.test("doors come first, then locks, then props", () => {
-    const groups = fmt.groupChannels([prop(), door(), lock()]);
-    assert.deepEqual(groups.map((g) => g.title), ["Doors", "Locks", "Props"]);
+  // A GM reaching for a cabinet must not land on a door, and burying doors
+  // under a list of locks is how that happens.
+  await t.test("doors come first, then locks", () => {
+    const groups = fmt.groupChannels([lock(), door()]);
+    assert.deepEqual(groups.map((g) => g.title), ["Doors", "Locks"]);
   });
 
   await t.test("empty groups do not appear", () => {
-    const groups = fmt.groupChannels([prop()]);
-    assert.deepEqual(groups.map((g) => g.title), ["Props"]);
+    const groups = fmt.groupChannels([lock()]);
+    assert.deepEqual(groups.map((g) => g.title), ["Locks"]);
+  });
+
+  // A room saved before "prop" was retired, seen by a renderer that has not
+  // reloaded yet, must not render a group this panel no longer draws.
+  await t.test("a leftover prop is not grouped", () => {
+    assert.deepEqual(fmt.groupChannels([{ id: "prop.bomb", kind: "prop" }]), []);
   });
 
   await t.test("junk in the channel list does not crash the panel", () => {
@@ -194,7 +174,7 @@ test("the audit tail", async (t) => {
   const entry = {
     at: AT,
     state: "on",
-    semanticChannel: "prop.bomb",
+    semanticChannel: "lock.bomb",
     physicalChannel: 4,
     origin: "remote",
     client: "192.168.1.22",
@@ -227,7 +207,7 @@ test("the audit tail", async (t) => {
 
   await t.test("a line carries channel, state, origin and where from", () => {
     const line = fmt.describeAuditLine(entry, NOW);
-    assert.match(line.text, /prop\.bomb/);
+    assert.match(line.text, /lock\.bomb/);
     assert.match(line.text, /ch4/);
     assert.match(line.text, /ON/);
     assert.match(line.text, /remote/);

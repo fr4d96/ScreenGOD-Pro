@@ -233,27 +233,6 @@
   cursor: default;
 }
 
-/* ---- momentary props --------------------------------------------------- */
-
-.relay-fire {
-  background: #3f5a70;
-  border: 1px solid #567;
-  color: white;
-  border-radius: 4px;
-  padding: 6px 16px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.relay-fire:hover:not(:disabled) {
-  background: #4a6a85;
-}
-
-.relay-fire:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 /* ---- doors ------------------------------------------------------------- */
 
 /* Doors look like every other row. Colour in this feature carries one meaning -
