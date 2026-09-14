@@ -1,7 +1,7 @@
 {
   "name": "screengod-kiosk",
   "productName": "ScreenGOD Kiosk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A window onto a ScreenGOD server: no address bar, no browser chrome, nothing to update when the server changes.",
   "main": "main.js",
   "author": "Thrillzone",

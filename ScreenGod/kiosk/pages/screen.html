@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'"
+    />
+    <title>ScreenGOD - Which screen do the players see?</title>
+    <link rel="stylesheet" href="kiosk.css" />
+  </head>
+  <body class="compact">
+    <main>
+      <h1>Which screen do the <span>players</span> see?</h1>
+      <p class="lede">
+        Drag this window onto the players' screen - the TV in the room - then press the button.
+        ScreenGOD remembers both screens, so this is only asked once.
+      </p>
+      <div class="actions">
+        <button type="button" class="primary" id="here">This is the players' screen</button>
+      </div>
+      <div id="status" class="bad" role="status" aria-live="polite"></div>
+      <p class="keys">
+        Not a room PC - for example a laptop with an extra monitor?
+        <button type="button" id="none">This computer has no players' screen</button>
+      </p>
+    </main>
+    <script src="screen.js"></script>
+  </body>
+</html>

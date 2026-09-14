@@ -16,6 +16,9 @@ if (location.protocol === "file:") {
     listRooms: (address) => ipcRenderer.invoke("kiosk:list-rooms", address),
     openRoom: (form, roomId) => ipcRenderer.invoke("kiosk:open-room", form, roomId),
     signIn: (form) => ipcRenderer.invoke("kiosk:sign-in", form),
+    guestScreenHere: () => ipcRenderer.invoke("kiosk:guest-screen-here"),
+    noGuestScreen: () => ipcRenderer.invoke("kiosk:no-guest-screen"),
+    resetScreens: () => ipcRenderer.invoke("kiosk:reset-screens"),
     retry: () => ipcRenderer.invoke("kiosk:retry"),
     closeSetup: () => ipcRenderer.invoke("kiosk:close-setup"),
   });

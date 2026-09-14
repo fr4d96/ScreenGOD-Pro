@@ -116,10 +116,9 @@ test("the sign-in page check recognises every name ScreenGOD has had", () => {
   assert.equal(config.looksLikeScreenGod("<title>Router admin</title>"), false);
 });
 
-test("a guest display goes on a monitor other than the console's", () => {
-  const displays = [{ id: 1 }, { id: 2 }];
-  assert.deepEqual(placement.guestDisplay(displays, 2), { id: 1 });
-  assert.equal(placement.guestDisplay([{ id: 1 }], 1), null);
+test("a display URL names the room it is showing", () => {
+  assert.equal(placement.displayRoom(`${SERVER}/secondWindow.html?room=gh`), "gh");
+  assert.equal(placement.displayRoom(`${SERVER}/index.html?room=gh`), null);
 });
 
 // --- choosing a room ----------------------------------------------------------

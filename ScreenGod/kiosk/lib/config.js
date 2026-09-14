@@ -12,6 +12,8 @@
 
 "use strict";
 
+const { sanitizeScreens } = require("./screens.js");
+
 // ScreenGOD's port (LOCAL_SERVER_PORT's default in the server's main.js). Used
 // only when an address is typed without one, which is how people type IPs.
 const DEFAULT_PORT = 4173;
@@ -154,6 +156,10 @@ function sanitizeConfig(raw) {
     fullscreen: typeof source.fullscreen === "boolean" ? source.fullscreen : true,
     // A kiosk whose screen goes to sleep mid-game is a kiosk that has failed.
     keepAwake: typeof source.keepAwake === "boolean" ? source.keepAwake : true,
+    // Which monitor is the console's and which is the guest screen - see
+    // lib/screens.js. Belongs to the machine, not the server, so it survives a
+    // change of server.
+    screens: sanitizeScreens(source.screens),
   };
 }
 
@@ -186,6 +192,8 @@ function applySetup(current, form) {
       lastPath,
       fullscreen: form.fullscreen,
       keepAwake: form.keepAwake,
+      // The setup form does not show the screens; saving it must not forget them.
+      screens: current && current.screens,
     }),
   };
 }

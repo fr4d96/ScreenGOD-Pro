@@ -39,6 +39,35 @@
   $("fullscreen").checked = current ? current.fullscreen : true;
   $("keepAwake").checked = current ? current.keepAwake : true;
 
+  // Which monitor is the players' screen - chosen the first time a room's
+  // console opens on a computer with two screens (see lib/screens.js).
+  function renderScreens(screens) {
+    const state = $("screensState");
+    const reset = $("resetScreens");
+    if (screens && screens.noGuestScreen) {
+      state.textContent = "This computer has no players' screen.";
+      reset.hidden = false;
+    } else if (screens && screens.guest) {
+      state.textContent = "Remembered - a room's console opens its players' screen on the other monitor.";
+      reset.hidden = false;
+    } else {
+      state.textContent =
+        "Not chosen yet. The first time a room's console opens on a computer with two screens, it asks.";
+      reset.hidden = true;
+    }
+  }
+  renderScreens(current && current.screens);
+
+  $("resetScreens").addEventListener("click", async () => {
+    const result = await window.kiosk.resetScreens();
+    if (result.ok) {
+      renderScreens(null);
+      say("Forgotten. The next room console to open will ask which screen the players see.", "ok");
+    } else {
+      say(result.error, "bad");
+    }
+  });
+
   if (!firstRun) {
     $("lede").textContent = "Change which server this screen shows, or how it opens.";
     $("cancel").hidden = false;

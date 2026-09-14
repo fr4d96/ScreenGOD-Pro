@@ -259,3 +259,32 @@ button.room.is-running .room-state {
   justify-self: start;
   margin-top: 8px;
 }
+
+/* The small first-time window: no room for the setup page's padding. */
+body.compact {
+  padding: 0;
+}
+
+body.compact main {
+  width: 100%;
+  min-height: 100%;
+  border: none;
+  border-radius: 0;
+  padding: 22px 24px;
+}
+
+body.compact h1 {
+  font-size: 19px;
+}
+
+body.compact .keys button {
+  margin-top: 8px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+#resetScreens {
+  margin-top: 8px;
+  font-size: 13px;
+  padding: 6px 12px;
+}

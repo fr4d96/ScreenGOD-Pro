@@ -8,8 +8,8 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 | Machine | File | First run |
 |---|---|---|
-| Windows | `ScreenGOD-Kiosk-v1.0.0-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
-| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.0.0-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
+| Windows | `ScreenGOD-Kiosk-v1.1.0-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
+| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.0-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
 | iPad | Not needed | Safari → Share → **Add to Home Screen** already gives a full-screen app. |
 
 ## First launch
@@ -20,7 +20,13 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 From then on it reopens on the same page, even after a power cut.
 
-**Guest-screen PC:** open that room's display once (Rooms → Open display, or paste its address in setup) and leave it — the kiosk comes back to it on every start. To start it with Windows, put a shortcut to the exe in `shell:startup`.
+**Room PC (console + the players' TV):** pick the room in setup. Its console opens, and so does the room's players' screen on the other monitor. The first time, a small window asks which screen the players see: drag it onto the TV and press **This is the players' screen**. Both screens are remembered — if the TV is replaced or Windows renumbers the monitors, the console's screen is kept and whichever other screen is connected becomes the players' screen. Setup has **Choose the players' screen again** to redo it.
+
+**Laptop or office PC with an extra monitor:** press **This computer has no players' screen** the first time it asks. Otherwise the room's screen, and its sound, would open on your desk.
+
+**A computer with one screen** never opens a players' screen by itself.
+
+To start the kiosk with Windows, put a shortcut to the exe in `shell:startup`.
 
 ## Keys
 
@@ -35,7 +41,8 @@ From then on it reopens on the same page, even after a power cut.
 
 - **Stays on the one server.** Links or scripts that try to go anywhere else are refused.
 - **Retries by itself** when the server is unreachable, with a message instead of a browser error page.
-- **Opens a guest display only when a page asks** (Start with no display, or Open display). It never opens one on its own — a room's audio plays from every guest display, so one popping up on an operator's second monitor would put the room's sound on their desk.
+- **Opens a room's players' screen with its console** on a computer with two screens, on the monitor chosen the first time. A page asking for a display (Start with none connected) always gets one, as an ordinary window if there is no players' screen.
+- **Closes the players' screen if its monitor is unplugged**, rather than letting Windows move it over the console, and brings it back when the monitor returns.
 - Keeps the screen awake (can be turned off in setup).
 
 ## Building

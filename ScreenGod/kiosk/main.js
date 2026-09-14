@@ -13,12 +13,19 @@
 //   page loads, with nothing reinstalled on the kiosk. The rules for addresses
 //   and what gets remembered are in lib/config.js.
 //
+// A ROOM PC'S TWO SCREENS
+//   Opening a room's console also opens that room's guest screen on the other
+//   monitor - the players' TV. The first time, the Game Master drags a small
+//   window onto the TV and presses a button, and both monitors are remembered.
+//   The rules for recognising them again are in lib/screens.js.
+//
+//   A computer with one screen never gets a guest screen by itself - it would
+//   cover the console. A computer that is NOT a room PC but has a second monitor
+//   (an operator's laptop) answers "this computer has no guest screen" once;
+//   otherwise the room's screen, and the room's audio, which plays from every
+//   guest display, would land on the operator's desk.
+//
 // WHAT IT DELIBERATELY DOES NOT DO
-//   - Open the players' guest screen by itself. ScreenGOD's own console puts
-//     one on any second monitor when a console opens; on an operator's laptop
-//     plugged into a monitor that would put the room's screen - and the room's
-//     audio, which plays from every guest display - on the operator's desk. A
-//     guest display opens here only when a page asks for one.
 //   - Go anywhere but the configured server. It is a window onto one server, not
 //     a browser.
 //   - Store the operator passphrase. The server's own sign-in page sets a cookie,
@@ -33,6 +40,7 @@ const { pathToFileURL } = require("url");
 
 const config = require("./lib/config.js");
 const placement = require("./lib/placement.js");
+const screens = require("./lib/screens.js");
 
 // The intro video plays on the guest display with sound, and camera audio can
 // be listened to from the console. A kiosk has nobody to click "allow" first.
@@ -230,14 +238,46 @@ function guard(win, { allowKioskPages }) {
   });
 }
 
-// A guest display, opened because a page asked for one: Start with no display
-// connected (control_section/displayWindow.js), or the Rooms page's "Open
-// display". Without this, Start would wait fifteen seconds for a display that
-// never came and then refuse to start the game.
-//
-// On a second monitor it goes fullscreen there; with one monitor it is an
+// --- the guest screen ------------------------------------------------------------
+
+let guestHelper = null; // the "drag me onto the players' screen" window, while it is open
+let pendingGuest = null; // { url, asked } waiting on that choice
+
+// Where the console and the guest screen belong right now. A remembered monitor
+// that is no longer recognised has already been swapped for "the other screen";
+// that answer is saved so the new monitor is recognised next time.
+function currentScreens() {
+  const resolved = screens.resolveScreens(
+    current.screens,
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay().id
+  );
+  if (resolved.changed) {
+    saveConfig({ ...current, screens: screens.rememberScreens(current.screens, resolved) });
+  }
+  return resolved;
+}
+
+// Fullscreen on `display`, above everything, without taking focus from the
+// console. Left alone when it already covers that monitor exactly - re-applying
+// fullscreen makes it flicker in front of the players.
+function placeOnDisplay(win, display) {
+  const bounds = win.getBounds();
+  const target = display.bounds;
+  const covers =
+    bounds.x === target.x && bounds.y === target.y && bounds.width === target.width && bounds.height === target.height;
+  if (win.isFullScreen() && covers) return;
+
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.setBounds(target);
+  win.setAlwaysOnTop(true);
+  win.setSkipTaskbar(true);
+  win.setFullScreen(true);
+}
+
+// Shows `url` in the guest window - on `display` when given, otherwise as an
 // ordinary window, the same as the popup a browser would open.
-function openDisplayWindow(url) {
+function openOrReuseDisplay(url, display) {
   if (displayWindow && !displayWindow.isDestroyed()) {
     // Only re-pointed for a DIFFERENT room: reloading the same room's display
     // would restart an intro in front of the players.
@@ -245,17 +285,19 @@ function openDisplayWindow(url) {
       displayWindow.loadURL(url);
     }
     if (displayWindow.isMinimized()) displayWindow.restore();
-    displayWindow.show();
+    if (display) {
+      placeOnDisplay(displayWindow, display);
+      displayWindow.showInactive();
+    } else {
+      displayWindow.show();
+    }
     return;
   }
 
-  const consoleDisplay = screen.getDisplayMatching(mainWindow.getBounds());
-  const external = placement.guestDisplay(screen.getAllDisplays(), consoleDisplay.id);
-
   displayWindow = new BrowserWindow(
-    external
+    display
       ? {
-          ...external.bounds,
+          ...display.bounds,
           frame: false,
           fullscreen: true,
           alwaysOnTop: true,
@@ -275,7 +317,7 @@ function openDisplayWindow(url) {
 
   guard(displayWindow, { allowKioskPages: false });
   displayWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  // Shown without taking focus, so the operator can carry on typing.
+  // Shown without taking focus, so the Game Master can carry on typing.
   displayWindow.once("ready-to-show", () => displayWindow.showInactive());
   displayWindow.on("closed", () => {
     displayWindow = null;
@@ -283,10 +325,116 @@ function openDisplayWindow(url) {
   displayWindow.loadURL(url);
 }
 
+// The guest screen for a room, by either route:
+//
+//   asked: false - a room's console has just opened, so this is a room PC
+//                  bringing up its players' screen.
+//   asked: true  - a page asked for a display: Start with none connected
+//                  (control_section/displayWindow.js) or the Rooms page's Open
+//                  display. Without a window, Start waits fifteen seconds for a
+//                  display that never comes and then refuses to start the game,
+//                  so an asked-for display always opens - as an ordinary window
+//                  if there is no guest screen to put it on.
+function showGuestScreen(url, { asked }) {
+  const resolved = currentScreens();
+
+  if (resolved.needsChoice) {
+    pendingGuest = { url, asked };
+    openGuestHelper(resolved);
+    return;
+  }
+
+  if (resolved.guest) return openOrReuseDisplay(url, resolved.guest);
+
+  // One monitor, or a computer with no guest screen: nothing opens by itself.
+  if (asked) openOrReuseDisplay(url, null);
+}
+
+// The first-time question: a small window on the screen the console is not on,
+// to be dragged onto the players' screen if that guess is wrong.
+function openGuestHelper(resolved) {
+  if (guestHelper && !guestHelper.isDestroyed()) {
+    guestHelper.show();
+    guestHelper.focus();
+    return;
+  }
+
+  const area = (resolved.suggestion || resolved.console).workArea;
+  // Sized for its content plus a Windows title bar, which comes out of the
+  // window's height, not on top of it.
+  const width = 540;
+  const height = 410;
+
+  guestHelper = new BrowserWindow({
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width,
+    height,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    // Above the console, which is usually fullscreen.
+    alwaysOnTop: true,
+    title: "ScreenGOD - Which screen do the players see?",
+    autoHideMenuBar: true,
+    backgroundColor: "#121111",
+    webPreferences: { ...REMOTE_PAGE_PREFERENCES, preload: path.join(__dirname, "preload.js") },
+  });
+
+  guard(guestHelper, { allowKioskPages: true });
+  guestHelper.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  guestHelper.on("closed", () => {
+    guestHelper = null;
+    // Closed without an answer. A console opening can wait to ask again next
+    // time; a page that asked for a display cannot - it gets an ordinary window.
+    const waiting = pendingGuest;
+    pendingGuest = null;
+    if (waiting && waiting.asked) openOrReuseDisplay(waiting.url, null);
+  });
+  guestHelper.loadFile(path.join(PAGES_DIR, "screen.html"));
+}
+
+// A monitor plugged in, unplugged or rearranged while running.
+//
+// Unplugged matters most: Windows moves a window from a disconnected monitor
+// onto one that is still there - which would put the players' fullscreen guest
+// screen over the Game Master's console. So a guest window with nowhere left to
+// be is closed, and comes back when its screen does.
+let screenChangeTimer = null;
+function onScreensChanged() {
+  clearTimeout(screenChangeTimer);
+  // A monitor waking up fires several events; act once they settle.
+  screenChangeTimer = setTimeout(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const resolved = currentScreens();
+
+    if (!resolved.guest && displayWindow && !displayWindow.isDestroyed() && displayWindow.isFullScreen()) {
+      displayWindow.close();
+    }
+
+    const room = screens.consoleRoom(mainWindow.webContents.getURL(), current.server);
+    if (room !== null && resolved.guest) {
+      showGuestScreen(screens.guestScreenUrl(current.server, room), { asked: false });
+    }
+  }, 1500);
+}
+
 function createMainWindow() {
+  // Back on the console's own monitor, once one has been remembered - otherwise
+  // a room PC could come up with the console on the TV and the guest screen on
+  // the Game Master's desk.
+  const consoleArea = current.screens.console ? currentScreens().console.workArea : null;
+
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    ...(consoleArea
+      ? {
+          x: consoleArea.x,
+          y: consoleArea.y,
+          width: Math.min(1400, consoleArea.width),
+          height: Math.min(900, consoleArea.height),
+        }
+      : { width: 1400, height: 900 }),
     show: false,
     title: "ScreenGOD",
     backgroundColor: "#121111",
@@ -309,7 +457,7 @@ function createMainWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (config.isDisplayUrl(url, current.server)) {
-      openDisplayWindow(url);
+      showGuestScreen(url, { asked: true });
     } else if (config.isServerUrl(url, current.server)) {
       // target=_blank links on the server's pages open in this window rather
       // than in a second one nobody asked for.
@@ -337,6 +485,16 @@ function createMainWindow() {
   };
   mainWindow.webContents.on("did-navigate", remember);
   mainWindow.webContents.on("did-navigate-in-page", remember);
+
+  // A room's console has opened - from setup, the Rooms page, the command
+  // centre, or reopening where it was - so its players' screen comes up too.
+  // Hooked on the navigation rather than on each way in, so a new way cannot
+  // forget. A console that bounced to the sign-in page is not a console yet.
+  mainWindow.webContents.on("did-navigate", (_event, url) => {
+    const room = screens.consoleRoom(url, current.server);
+    if (room === null) return;
+    showGuestScreen(screens.guestScreenUrl(current.server, room), { asked: false });
+  });
 
   // Keyboard, since there is no menu. Checked on keyDown before the page sees
   // it; everything else - Ctrl+S to save clues, say - passes straight through.
@@ -368,6 +526,7 @@ function createMainWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
     if (displayWindow && !displayWindow.isDestroyed()) displayWindow.close();
+    if (guestHelper && !guestHelper.isDestroyed()) guestHelper.close();
   });
 }
 
@@ -442,6 +601,61 @@ function registerIpc() {
     return { ok: true };
   });
 
+  // The first-time screen question. Only the helper window itself may answer,
+  // and the answer is read from where that window actually is - not from
+  // anything the page says.
+  const fromHelper = (event) =>
+    fromKioskPage(event) && guestHelper && !guestHelper.isDestroyed() &&
+    BrowserWindow.fromWebContents(event.sender) === guestHelper;
+
+  ipcMain.handle("kiosk:guest-screen-here", (event) => {
+    if (!fromHelper(event)) return { ok: false, error: "Not allowed." };
+
+    const guest = screen.getDisplayMatching(guestHelper.getBounds());
+    const consoleDisplay = screen.getDisplayMatching(mainWindow.getBounds());
+    if (guest.id === consoleDisplay.id) {
+      return {
+        ok: false,
+        error: "This window is still on the console's screen. Drag it onto the screen the players see first.",
+      };
+    }
+
+    saveConfig({
+      ...current,
+      screens: { console: screens.displayRef(consoleDisplay), guest: screens.displayRef(guest), noGuestScreen: false },
+    });
+
+    const waiting = pendingGuest;
+    pendingGuest = null;
+    guestHelper.close();
+    if (waiting) openOrReuseDisplay(waiting.url, guest);
+    return { ok: true };
+  });
+
+  ipcMain.handle("kiosk:no-guest-screen", (event) => {
+    if (!fromHelper(event)) return { ok: false, error: "Not allowed." };
+
+    const consoleDisplay = screen.getDisplayMatching(mainWindow.getBounds());
+    saveConfig({
+      ...current,
+      screens: { console: screens.displayRef(consoleDisplay), guest: null, noGuestScreen: true },
+    });
+
+    const waiting = pendingGuest;
+    pendingGuest = null;
+    guestHelper.close();
+    // Nothing by itself - but a page that asked for a display still gets one.
+    if (waiting && waiting.asked) openOrReuseDisplay(waiting.url, null);
+    return { ok: true };
+  });
+
+  // From setup: forget both screens, so the next console opened asks again.
+  ipcMain.handle("kiosk:reset-screens", (event) => {
+    if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
+    saveConfig({ ...current, screens: null });
+    return { ok: true };
+  });
+
   ipcMain.handle("kiosk:retry", async (event) => {
     if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
     if (!current.server) {
@@ -500,6 +714,10 @@ app.whenReady().then(() => {
   applyKeepAwake();
   createMainWindow();
   openServer();
+
+  screen.on("display-added", onScreensChanged);
+  screen.on("display-removed", onScreensChanged);
+  screen.on("display-metrics-changed", onScreensChanged);
 });
 
 // A kiosk has one window. When it closes the app is done, on macOS too - it
