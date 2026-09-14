@@ -122,14 +122,14 @@
       const button = element("button", `room is-${room.state}`);
       button.type = "button";
 
-      const head = element("span", "room-head");
-      head.append(element("span", "room-name", room.name));
-      const state = STATE_LABEL[room.state] || room.state;
-      head.append(element("span", "room-state", room.time ? `${state} \u00b7 ${room.time}` : state));
-      button.append(head);
-
-      if (room.description) button.append(element("span", "room-desc", room.description));
-      button.append(element("span", "room-id", room.id));
+      // A name and whether it is in play - nothing more. The Game Master using
+      // this knows every room's story; they need to find the button, not read
+      // about the room.
+      button.append(element("span", "room-name", room.name));
+      if (room.state !== "idle") {
+        const state = STATE_LABEL[room.state] || room.state;
+        button.append(element("span", "room-state", room.time ? `${state} \u00b7 ${room.time}` : state));
+      }
 
       button.addEventListener("click", async () => {
         busy(true);

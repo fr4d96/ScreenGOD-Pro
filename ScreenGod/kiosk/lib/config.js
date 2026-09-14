@@ -217,7 +217,6 @@ function roomChoices(reply) {
       return {
         id: String(room.id),
         name: typeof room.name === "string" && room.name.trim() ? room.name : String(room.id),
-        description: typeof room.description === "string" ? room.description : "",
         state,
         time: typeof timer.timeString === "string" ? timer.timeString : "",
       };

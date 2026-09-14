@@ -209,11 +209,13 @@ kbd {
 }
 
 button.room {
-  display: grid;
-  gap: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   width: 100%;
   text-align: left;
-  padding: 11px 13px;
+  padding: 12px 14px;
   background: #151414;
   border: 1px solid #3a342a;
   border-left: 4px solid #4a4336;
@@ -233,45 +235,20 @@ button.room.is-intro {
   border-left-color: #e6c25a;
 }
 
-.room-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 .room-name {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
+/* Only shown for a room in play: an idle room needs no label. */
 .room-state {
   flex: 0 0 auto;
-  color: var(--muted);
   font-size: 13px;
+  color: #e6c25a;
 }
 
 button.room.is-running .room-state {
   color: var(--ok);
-}
-
-/* Two lines. A room's description on the server is the players' story - several
-   paragraphs - and in full it made each button a page tall. Enough to tell two
-   rooms apart is all this list needs. */
-.room-desc {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  white-space: normal;
-  color: var(--text);
-  font-size: 13px;
-  opacity: 0.85;
-}
-
-.room-id {
-  color: var(--muted);
-  font: 12px ui-monospace, Menlo, Consolas, monospace;
 }
 
 .rooms .room-list > p {

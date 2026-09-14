@@ -1134,3 +1134,5 @@ Flo: *"i want when you test the server ip to have an option which rooms control 
 **Verified** on the rebuilt, packaged Mac app against the real server, signed in: setup reopened for the saved server and listed all three rooms by itself with their state and descriptions. Flo then picked POW in that window by hand, and the kiosk saved `/index.html?room=pow-murder-in-the-prince-of-wales-hotel-2` as the page to reopen on - the whole path, end to end, from a real click. **556 tests pass** (5 new).
 
 **Not yet verified:** the signed-out path - that kiosk is signed in, and signing it out to test would have taken the window away mid-use. The two-line description clamp was added after that run and is not in the running build until the next rebuild.
+
+**Follow-up, same day:** Flo - *"the rooms just can be a simple button, not the whole description. the one that uses this kiosk is the game master and they know the whole story."* Each room is now one line: its name, plus a running / intro marker only when it is in play. The description and id are gone, and `roomChoices` no longer carries the description at all. Checked on the rebuilt Mac app: three 48 px buttons.
