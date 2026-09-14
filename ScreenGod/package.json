@@ -46,6 +46,9 @@
     "win": {
       "target": "portable",
       "icon": "assets/ScreenGOD.ico"
+    },
+    "portable": {
+      "unpackDirName": "ScreenGOD"
     }
   },
   "devDependencies": {
