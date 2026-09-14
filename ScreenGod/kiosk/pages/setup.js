@@ -189,6 +189,7 @@
   });
 
   $("cancel").addEventListener("click", () => window.kiosk.closeSetup());
+  $("showLog").addEventListener("click", () => window.kiosk.showLog());
 
   $("form").addEventListener("submit", async (event) => {
     event.preventDefault();

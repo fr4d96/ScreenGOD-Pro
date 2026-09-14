@@ -33,7 +33,7 @@
 
 "use strict";
 
-const { app, BrowserWindow, Menu, ipcMain, net, powerSaveBlocker, screen, session } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, net, powerSaveBlocker, screen, session, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -41,10 +41,28 @@ const { pathToFileURL } = require("url");
 const config = require("./lib/config.js");
 const placement = require("./lib/placement.js");
 const screens = require("./lib/screens.js");
+const { createLog } = require("./lib/log.js");
 
 // The intro video plays on the guest display with sound, and camera audio can
 // be listened to from the console. A kiosk has nobody to click "allow" first.
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+
+// The players' screen must never be treated as a background page. Chromium
+// suspends media in pages it considers hidden, and pauses video it thinks
+// nobody can see; a fullscreen window on a second monitor, shown without focus,
+// is exactly the kind of window it can misjudge. Neither optimisation has any
+// value on a kiosk, and either can stop the intro in front of the players.
+app.commandLine.appendSwitch("disable-background-media-suspend");
+if (process.platform === "win32") {
+  // Windows' native occlusion tracking is what marks a window "hidden" when it
+  // believes another window covers it. Merged with anything already set, rather
+  // than replacing it.
+  const disabled = app.commandLine.getSwitchValue("disable-features");
+  app.commandLine.appendSwitch(
+    "disable-features",
+    [disabled, "CalculateNativeWinOcclusion"].filter(Boolean).join(",")
+  );
+}
 
 // One kiosk per machine. A second launch brings the first forward instead of
 // opening a second window onto the same server. app.quit() is asynchronous, so
@@ -55,6 +73,13 @@ if (!gotSingleInstanceLock) app.quit();
 const PAGES_DIR = path.join(__dirname, "pages");
 const PAGES_URL = pathToFileURL(PAGES_DIR).href;
 const RETRY_PROBE_TIMEOUT_MS = 6000;
+
+// Created once the data folder is known (app ready); until then, the terminal.
+let log = (message, details) => console.log(message, details === undefined ? "" : details);
+
+function logPath() {
+  return path.join(app.getPath("userData"), "kiosk.log");
+}
 
 let current = config.sanitizeConfig({});
 let mainWindow = null;
@@ -225,11 +250,11 @@ function guard(win, { allowKioskPages }) {
     if (config.isServerUrl(url, current.server)) return;
     if (allowKioskPages && isKioskPage(url)) return;
     event.preventDefault();
-    console.warn(`[kiosk] Refused to navigate to ${url}`);
+    log("refused to navigate", { url });
   });
 
   win.webContents.on("render-process-gone", (_event, details) => {
-    console.error(`[kiosk] Page crashed (${details.reason}) - reloading in 2s`);
+    log("page crashed - reloading in 2s", { window: win === mainWindow ? "console" : "other", reason: details.reason });
     setTimeout(() => {
       if (win.isDestroyed()) return;
       if (win === mainWindow) openServer();
@@ -259,17 +284,21 @@ function currentScreens() {
 }
 
 // Fullscreen on `display`, above everything, without taking focus from the
-// console. Left alone when it already covers that monitor exactly - re-applying
-// fullscreen makes it flicker in front of the players.
+// console.
+//
+// Left completely alone when it is ALREADY fullscreen on that monitor. This used
+// to compare exact pixel bounds, and on Windows with display scaling a
+// fullscreen window's bounds do not always match its monitor's to the pixel - so
+// a correctly placed window was taken out of fullscreen and put back. That
+// changes the taskbar, which Windows reports as a screen change, which ran this
+// again: a loop, with the players' screen dropping in and out of fullscreen.
 function placeOnDisplay(win, display) {
-  const bounds = win.getBounds();
-  const target = display.bounds;
-  const covers =
-    bounds.x === target.x && bounds.y === target.y && bounds.width === target.width && bounds.height === target.height;
-  if (win.isFullScreen() && covers) return;
+  const onThatMonitor = screen.getDisplayMatching(win.getBounds()).id === display.id;
+  if (win.isFullScreen() && onThatMonitor) return;
 
+  log("guest screen: placing fullscreen", { monitor: display.id, label: display.label, wasFullscreen: win.isFullScreen() });
   if (win.isFullScreen()) win.setFullScreen(false);
-  win.setBounds(target);
+  win.setBounds(display.bounds);
   win.setAlwaysOnTop(true);
   win.setSkipTaskbar(true);
   win.setFullScreen(true);
@@ -282,6 +311,7 @@ function openOrReuseDisplay(url, display) {
     // Only re-pointed for a DIFFERENT room: reloading the same room's display
     // would restart an intro in front of the players.
     if (placement.displayRoom(displayWindow.webContents.getURL()) !== placement.displayRoom(url)) {
+      log("guest screen: switching room", { from: displayWindow.webContents.getURL(), to: url });
       displayWindow.loadURL(url);
     }
     if (displayWindow.isMinimized()) displayWindow.restore();
@@ -315,13 +345,36 @@ function openOrReuseDisplay(url, display) {
         }
   );
 
+  log("guest screen: opening", { url, monitor: display ? display.id : "ordinary window" });
+
   guard(displayWindow, { allowKioskPages: false });
   displayWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Shown without taking focus, so the Game Master can carry on typing.
   displayWindow.once("ready-to-show", () => displayWindow.showInactive());
   displayWindow.on("closed", () => {
+    log("guest screen: closed");
     displayWindow = null;
   });
+
+  // What the players' screen itself reports. If the intro ever stops again,
+  // these lines say whether the video paused, the page reloaded, or the window
+  // went away - instead of anyone having to guess.
+  const wc = displayWindow.webContents;
+  wc.on("media-started-playing", () => log("guest screen: media playing"));
+  wc.on("media-paused", () => log("guest screen: media paused", { visible: displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible() }));
+  wc.on("did-navigate", (_e, navigated) => log("guest screen: page loaded", { url: navigated }));
+  wc.on("console-message", (_e, level, message) => {
+    // Warnings and errors only; the page is chatty at info level. Electron's
+    // own security notices about http:// are printed on every page load and
+    // would bury the lines that matter - the ones from the page itself.
+    const text = String(message);
+    if (level < 2 || text.includes("Electron Security Warning")) return;
+    log("guest screen: page says", { message: text.slice(0, 300) });
+  });
+  displayWindow.on("unresponsive", () => log("guest screen: not responding"));
+  displayWindow.on("responsive", () => log("guest screen: responding again"));
+  displayWindow.on("leave-full-screen", () => log("guest screen: left fullscreen"));
+
   displayWindow.loadURL(url);
 }
 
@@ -337,6 +390,12 @@ function openOrReuseDisplay(url, display) {
 //                  if there is no guest screen to put it on.
 function showGuestScreen(url, { asked }) {
   const resolved = currentScreens();
+  log("guest screen: requested", {
+    url,
+    by: asked ? "page" : "console opened",
+    guestMonitor: resolved.guest ? resolved.guest.id : null,
+    needsChoice: resolved.needsChoice,
+  });
 
   if (resolved.needsChoice) {
     pendingGuest = { url, asked };
@@ -397,27 +456,66 @@ function openGuestHelper(resolved) {
 
 // A monitor plugged in, unplugged or rearranged while running.
 //
-// Unplugged matters most: Windows moves a window from a disconnected monitor
-// onto one that is still there - which would put the players' fullscreen guest
-// screen over the Game Master's console. So a guest window with nowhere left to
-// be is closed, and comes back when its screen does.
+// Two things here are deliberately slow to react.
+//
+// - A change in a monitor's WORK AREA alone is ignored. That is the taskbar
+//   hiding or showing - which Windows does every time a window goes fullscreen
+//   on that monitor - not a monitor changing. Reacting to it is what fed the
+//   fullscreen loop described at placeOnDisplay.
+//
+// - A players' screen whose monitor has gone is only closed once it has stayed
+//   gone for a while. TVs re-sync their HDMI signal when a video starts or the
+//   refresh rate changes, and Windows can report that as the monitor being
+//   removed and added again seconds later. Closing on that would stop the intro
+//   in front of the players. Left alone for longer, Windows would move the
+//   window onto the console's monitor, so it IS closed if the TV stays away.
+const SCREEN_SETTLE_MS = 1500;
+const GUEST_GONE_CLOSE_MS = 8000;
 let screenChangeTimer = null;
-function onScreensChanged() {
+let guestGoneTimer = null;
+
+function onScreenEvent(kind, _event, display, changedMetrics) {
+  if (kind === "metrics" && Array.isArray(changedMetrics) && changedMetrics.every((m) => m === "workArea")) {
+    return;
+  }
+  log(`screens: ${kind}`, { monitor: display && display.id, label: display && display.label, changedMetrics });
+
   clearTimeout(screenChangeTimer);
-  // A monitor waking up fires several events; act once they settle.
-  screenChangeTimer = setTimeout(() => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const resolved = currentScreens();
+  screenChangeTimer = setTimeout(onScreensSettled, SCREEN_SETTLE_MS);
+}
 
-    if (!resolved.guest && displayWindow && !displayWindow.isDestroyed() && displayWindow.isFullScreen()) {
-      displayWindow.close();
-    }
+function onScreensSettled() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const resolved = currentScreens();
 
-    const room = screens.consoleRoom(mainWindow.webContents.getURL(), current.server);
-    if (room !== null && resolved.guest) {
-      showGuestScreen(screens.guestScreenUrl(current.server, room), { asked: false });
+  const guestOpenFullscreen = displayWindow && !displayWindow.isDestroyed() && displayWindow.isFullScreen();
+  if (!resolved.guest && guestOpenFullscreen) {
+    if (!guestGoneTimer) {
+      log("screens: players' screen monitor missing - waiting before closing", { waitMs: GUEST_GONE_CLOSE_MS });
+      guestGoneTimer = setTimeout(() => {
+        guestGoneTimer = null;
+        if (!displayWindow || displayWindow.isDestroyed()) return;
+        if (currentScreens().guest) {
+          log("screens: players' screen monitor came back - keeping the window");
+          return;
+        }
+        log("screens: players' screen monitor still missing - closing its window");
+        displayWindow.close();
+      }, GUEST_GONE_CLOSE_MS);
     }
-  }, 1500);
+    return;
+  }
+
+  if (resolved.guest && guestGoneTimer) {
+    clearTimeout(guestGoneTimer);
+    guestGoneTimer = null;
+    log("screens: players' screen monitor back before the wait ran out");
+  }
+
+  const room = screens.consoleRoom(mainWindow.webContents.getURL(), current.server);
+  if (room !== null && resolved.guest) {
+    showGuestScreen(screens.guestScreenUrl(current.server, room), { asked: false });
+  }
 }
 
 function createMainWindow() {
@@ -463,7 +561,7 @@ function createMainWindow() {
       // than in a second one nobody asked for.
       mainWindow.loadURL(url);
     } else {
-      console.warn(`[kiosk] Refused to open a window for ${url}`);
+      log("refused to open a window", { url });
     }
     return { action: "deny" };
   });
@@ -473,6 +571,7 @@ function createMainWindow() {
   mainWindow.webContents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3: aborted by a newer navigation
     if (!config.isServerUrl(url, current.server)) return;
+    log("console: could not load", { url, code, description });
     showOffline(description);
   });
 
@@ -624,6 +723,7 @@ function registerIpc() {
       ...current,
       screens: { console: screens.displayRef(consoleDisplay), guest: screens.displayRef(guest), noGuestScreen: false },
     });
+    log("players' screen chosen", { console: consoleDisplay.id, guest: guest.id, guestLabel: guest.label });
 
     const waiting = pendingGuest;
     pendingGuest = null;
@@ -640,6 +740,7 @@ function registerIpc() {
       ...current,
       screens: { console: screens.displayRef(consoleDisplay), guest: null, noGuestScreen: true },
     });
+    log("this computer has no players' screen");
 
     const waiting = pendingGuest;
     pendingGuest = null;
@@ -653,6 +754,15 @@ function registerIpc() {
   ipcMain.handle("kiosk:reset-screens", (event) => {
     if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
     saveConfig({ ...current, screens: null });
+    return { ok: true };
+  });
+
+  // "Show the log" in setup: opens the folder with kiosk.log selected, so it can
+  // be sent to whoever is looking into a problem.
+  ipcMain.handle("kiosk:show-log", (event) => {
+    if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
+    log("log shown from setup");
+    shell.showItemInFolder(logPath());
     return { ok: true };
   });
 
@@ -708,16 +818,24 @@ app.whenReady().then(() => {
   // ones above.
   Menu.setApplicationMenu(null);
 
+  log = createLog(logPath());
   loadConfig();
+  log("kiosk starting", {
+    version: app.getVersion(),
+    platform: process.platform,
+    server: current.server,
+    monitors: screen.getAllDisplays().map((d) => ({ id: d.id, label: d.label, bounds: d.bounds })),
+    remembered: current.screens,
+  });
   registerIpc();
   registerPermissions();
   applyKeepAwake();
   createMainWindow();
   openServer();
 
-  screen.on("display-added", onScreensChanged);
-  screen.on("display-removed", onScreensChanged);
-  screen.on("display-metrics-changed", onScreensChanged);
+  screen.on("display-added", (event, display) => onScreenEvent("added", event, display));
+  screen.on("display-removed", (event, display) => onScreenEvent("removed", event, display));
+  screen.on("display-metrics-changed", (event, display, changed) => onScreenEvent("metrics", event, display, changed));
 });
 
 // A kiosk has one window. When it closes the app is done, on macOS too - it

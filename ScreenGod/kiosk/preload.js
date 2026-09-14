@@ -19,6 +19,7 @@ if (location.protocol === "file:") {
     guestScreenHere: () => ipcRenderer.invoke("kiosk:guest-screen-here"),
     noGuestScreen: () => ipcRenderer.invoke("kiosk:no-guest-screen"),
     resetScreens: () => ipcRenderer.invoke("kiosk:reset-screens"),
+    showLog: () => ipcRenderer.invoke("kiosk:show-log"),
     retry: () => ipcRenderer.invoke("kiosk:retry"),
     closeSetup: () => ipcRenderer.invoke("kiosk:close-setup"),
   });

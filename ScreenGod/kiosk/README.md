@@ -8,8 +8,8 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 | Machine | File | First run |
 |---|---|---|
-| Windows | `ScreenGOD-Kiosk-v1.1.0-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
-| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.0-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
+| Windows | `ScreenGOD-Kiosk-v1.1.1-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
+| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.1-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
 | iPad | Not needed | Safari → Share → **Add to Home Screen** already gives a full-screen app. |
 
 ## First launch
@@ -55,5 +55,7 @@ npm run build:kiosk -- --mac
 ```
 
 Output goes to `kiosk/dist/`. `npm run kiosk` runs it from source. The Windows build works from a Mac — electron-builder fetches what it needs.
+
+**If something goes wrong on a screen** - the intro stopping, the players' screen closing - open setup (Ctrl+Shift+K) and press **Show the log file**, and send `kiosk.log`. It records what the kiosk did and what the players' screen reported, with times.
 
 Settings live in `kiosk.json` in the app's data folder (`%APPDATA%\ScreenGOD Kiosk` on Windows, `~/Library/Application Support/ScreenGOD Kiosk` on a Mac). Deleting it returns the kiosk to first-run setup.
