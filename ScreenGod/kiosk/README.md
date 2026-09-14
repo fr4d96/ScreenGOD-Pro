@@ -8,14 +8,14 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 | Machine | File | First run |
 |---|---|---|
-| Windows | `ScreenGOD-Kiosk-v1.1.1-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
-| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.1-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
+| Windows | `ScreenGOD-Kiosk-v1.1.2-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
+| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.2-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
 | iPad | Not needed | Safari → Share → **Add to Home Screen** already gives a full-screen app. |
 
 ## First launch
 
 1. Type the server's address, e.g. `100.116.119.57` (port 4173 is added for you). You can also paste a whole page address — a room's guest display, say — and the kiosk will open that page.
-2. Choose where it opens: where it was last, Rooms, or the Command centre.
+2. Choose where it opens: where it was last, Rooms, or the Command centre. The console opens as a normal window; tick **Fullscreen console** if you want it fullscreen. The players' screen on the TV is always fullscreen.
 3. **Save and open**, then sign in with the operator passphrase on the server's own sign-in page. It stays signed in across restarts. The kiosk never stores the passphrase itself.
 
 From then on it reopens on the same page, even after a power cut.
@@ -33,7 +33,7 @@ To start the kiosk with Windows, put a shortcut to the exe in `shell:startup`.
 | | Windows | Mac |
 |---|---|---|
 | Setup (change server) | Ctrl+Shift+K | Cmd+Shift+K |
-| Fullscreen on/off | F11 | F11 |
+| Console fullscreen on/off | F11 | F11 |
 | Reload | Ctrl+R / F5 | Cmd+R |
 | Quit | Ctrl+Q | Cmd+Q |
 

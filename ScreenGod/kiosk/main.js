@@ -94,7 +94,12 @@ function configPath() {
 
 function loadConfig() {
   try {
-    current = config.sanitizeConfig(JSON.parse(fs.readFileSync(configPath(), "utf8")));
+    const { config: raw, migrated } = config.migrateConfig(JSON.parse(fs.readFileSync(configPath(), "utf8")));
+    current = config.sanitizeConfig(raw);
+    if (migrated) {
+      saveConfig(current);
+      log("settings updated from an older kiosk", { fullscreen: current.fullscreen });
+    }
   } catch {
     // Missing or unreadable: this kiosk has not been set up yet.
     current = config.sanitizeConfig({});

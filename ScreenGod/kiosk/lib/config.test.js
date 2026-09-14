@@ -74,11 +74,36 @@ test("a corrupt config file means 'set up again', not a crash", () => {
   }
 });
 
-test("defaults are fullscreen and keep the screen awake", () => {
+test("defaults: a windowed console, and the screen kept awake", () => {
   const read = config.sanitizeConfig({});
-  assert.equal(read.fullscreen, true);
+  assert.equal(read.fullscreen, false);
   assert.equal(read.keepAwake, true);
   assert.equal(read.startPage, "last");
+});
+
+test("an install from before the windowed default is moved to windowed once", () => {
+  // What kiosks 1.0.0-1.1.1 wrote: fullscreen true, because that was the default.
+  const old = { server: SERVER, startPage: "last", lastPath: "/index.html?room=gh", fullscreen: true, keepAwake: true };
+  const { config: raw, migrated } = config.migrateConfig(old);
+  assert.equal(migrated, true);
+  const read = config.sanitizeConfig(raw);
+  assert.equal(read.fullscreen, false);
+  // Nothing else about the install changes.
+  assert.equal(read.server, SERVER);
+  assert.equal(read.lastPath, "/index.html?room=gh");
+});
+
+test("after that, a fullscreen console someone chose stays fullscreen", () => {
+  const chosen = config.sanitizeConfig({ server: SERVER, fullscreen: true });
+  assert.equal(chosen.configVersion, config.CONFIG_VERSION);
+  const { config: raw, migrated } = config.migrateConfig(JSON.parse(JSON.stringify(chosen)));
+  assert.equal(migrated, false);
+  assert.equal(config.sanitizeConfig(raw).fullscreen, true);
+});
+
+test("ticking fullscreen in setup is saved as fullscreen", () => {
+  const saved = config.applySetup(config.sanitizeConfig({}), { server: "100.116.119.57", fullscreen: true });
+  assert.equal(saved.config.fullscreen, true);
 });
 
 test("start URL: the remembered page, then the named page, then Rooms", () => {

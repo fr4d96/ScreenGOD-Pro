@@ -36,7 +36,7 @@
   const startPage = (current && current.startPage) || "last";
   const radio = document.querySelector(`input[name="startPage"][value="${startPage}"]`);
   if (radio) radio.checked = true;
-  $("fullscreen").checked = current ? current.fullscreen : true;
+  $("fullscreen").checked = current ? current.fullscreen : false;
   $("keepAwake").checked = current ? current.keepAwake : true;
 
   // Which monitor is the players' screen - chosen the first time a room's

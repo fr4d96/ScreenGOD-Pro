@@ -1173,3 +1173,13 @@ Flo, on the first room PC: *"it worked and i got the second screen, however, the
 **Also this session - a mistake of mine, caught before it left this machine.** Checking what the Windows exe contained, I ran `asar extract-file … package.json` from the app folder. It extracts *into the current folder*, so it overwrote the server app's `package.json` with the kiosk's, and my clean-up then deleted it. The next `git add -A` committed the deletion. It surfaced when the test run could not find `package.json`. Restored byte-for-byte from `d3e1b5c` and folded into that commit before it was ever pushed, so the published history never contains it. Extractions now go to the scratchpad. **`git add -A` after running tools in the project folder is how a stray write becomes a commit** - worth a `git status` read first.
 
 **Verified:** the log is written at startup and records a page-requested display end to end; the media switch reaches the page processes; the disable-features merge keeps Electron's defaults; 569 tests pass; both builds are 1.1.1 and the exe contains `lib/log.js` and the new screen code. **Not verified:** whether any of these was the cause. That needs the log from the room PC.
+
+### 2026-09-14 (evening) — the console is windowed; the players' screen stays fullscreen
+
+Flo: *"the screen of the kiosk is windowed and not full screen, just the screen on the second display is not windowed and full screen."*
+
+**Done - kiosk 1.1.2:**
+- [x] **The console opens as a normal, maximised window by default.** On a room PC it is the Game Master's own screen - moved, switched away from, looked at beside other things. **The players' screen on the TV is always fullscreen**, independent of this setting. Setup's tick-box is now *Fullscreen console*, with a note saying so; F11 still toggles it.
+- [x] **Existing installs are moved to windowed once.** Kiosks 1.0.0-1.1.1 wrote `fullscreen: true` into every config because it was the default, not because anyone chose it, so changing the default alone would have left every PC already set up unchanged. Configs now carry `configVersion`; `migrateConfig()` runs only on what is read from disk, sets windowed once, and stamps version 2 - after which a fullscreen console someone ticks stays fullscreen. It must never run on settings being saved, or ticking the box would be undone; pinned by a test.
+
+**Verified** on this Mac's own kiosk, which was still saved as fullscreen from 1.1.1: the 1.1.2 build logged `settings updated from an older kiosk`, and the file now reads `fullscreen: false`, `configVersion: 2`, with server and last page unchanged. 572 tests pass (3 new). Both builds are 1.1.2.

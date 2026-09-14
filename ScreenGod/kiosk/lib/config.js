@@ -18,6 +18,10 @@ const { sanitizeScreens } = require("./screens.js");
 // only when an address is typed without one, which is how people type IPs.
 const DEFAULT_PORT = 4173;
 
+// Bumped when a setting's meaning or default changes in a way a config file
+// written by an older kiosk needs adjusting for. See migrateConfig().
+const CONFIG_VERSION = 2;
+
 // The pages a kiosk may open at startup by name.
 const START_PAGES = {
   rooms: "/rooms.html",
@@ -149,11 +153,15 @@ function sanitizeConfig(raw) {
   }
 
   return {
+    configVersion: CONFIG_VERSION,
     server,
     startPage,
     lastPath,
-    // "Just the screen" - the reason this app exists.
-    fullscreen: typeof source.fullscreen === "boolean" ? source.fullscreen : true,
+    // Windowed by default. On a room PC the console is the Game Master's own
+    // screen - they move it, switch away from it, look things up beside it -
+    // while the PLAYERS' screen, on the TV, is always fullscreen regardless of
+    // this. Fullscreen stays one tick-box (or F11) away.
+    fullscreen: typeof source.fullscreen === "boolean" ? source.fullscreen : false,
     // A kiosk whose screen goes to sleep mid-game is a kiosk that has failed.
     keepAwake: typeof source.keepAwake === "boolean" ? source.keepAwake : true,
     // Which monitor is the console's and which is the guest screen - see
@@ -161,6 +169,19 @@ function sanitizeConfig(raw) {
     // change of server.
     screens: sanitizeScreens(source.screens),
   };
+}
+
+// Adjusts a config file written by an older kiosk. Applied only to what is read
+// from DISK - never to settings being saved - so it runs once per machine.
+//
+// Version 2: the console became windowed by default. Kiosks 1.0.0-1.1.1 wrote
+// `fullscreen: true` into every config because that was the default then, not
+// because anyone chose it, so an existing install is moved to windowed once.
+// Anyone who wants fullscreen ticks it again and it stays.
+function migrateConfig(raw) {
+  if (!raw || typeof raw !== "object") return { config: raw, migrated: false };
+  if (raw.configVersion === CONFIG_VERSION) return { config: raw, migrated: false };
+  return { config: { ...raw, fullscreen: false, configVersion: CONFIG_VERSION }, migrated: true };
 }
 
 // Where the kiosk goes when it opens, or null when it has no server yet.
@@ -253,6 +274,7 @@ function looksLikeScreenGod(html) {
 }
 
 module.exports = {
+  CONFIG_VERSION,
   DEFAULT_PORT,
   START_PAGES,
   normalizeServer,
@@ -261,6 +283,7 @@ module.exports = {
   isDisplayUrl,
   rememberablePath,
   sanitizeConfig,
+  migrateConfig,
   startUrl,
   applySetup,
   consolePath,
