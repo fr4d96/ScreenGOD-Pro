@@ -18,9 +18,9 @@
 //
 // CHANNEL NAMES
 //
-// Callers address channels SEMANTICALLY - "prop.horse-heads", "light.vault" -
+// Callers address channels SEMANTICALLY - "lock.horse-heads", "door.exit" -
 // and the map from name to physical channel number lives in the room's config.
-// Rewiring a prop is then a config edit, not a code change. A bare number as a
+// Rewiring a lock is then a config edit, not a code change. A bare number as a
 // string ("7") is accepted as an escape hatch for the bench tool.
 
 const {
@@ -137,7 +137,9 @@ class LonhandOutputDriver {
     return this.#enqueue(() => this.#send(channel, state));
   }
 
-  // On, wait, off. Used for momentary strikes and prop triggers.
+  // On, wait, off. Only the bench tool's `fire` uses this now: nothing reachable
+  // over the network can pulse, because a pulse ends off and a held maglock
+  // that ends off is an open cabinet.
   //
   // The off frame is sent even if the wait is interrupted, so a crash between
   // the two does not leave a channel energised. That is a software guarantee

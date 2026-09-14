@@ -21,10 +21,6 @@ const { KEEP_EXISTING_PASSWORD } = relayConfigStore;
 //     that the existing `local=1` query parameter is NOT usable for this - it
 //     is a client-supplied flag, fine for deciding where venue audio plays,
 //     useless as a security signal.
-//   * PULSES ARE CLAMPED HERE, not only in the driver. The driver's 30-second
-//     cap is a backstop against a typo; this is the policy. A pulse is
-//     well under a second and nothing reachable over a network needs to ask
-//     for thirty of them.
 //   * THE SAFETY GATE IS NOT RE-IMPLEMENTED HERE. It lives in the config store
 //     and the service consults it on every command. This layer must never grow
 //     its own copy, because two gates disagree eventually and the one that is
@@ -43,10 +39,6 @@ const { KEEP_EXISTING_PASSWORD } = relayConfigStore;
 // be worse than one that admits it does not know.
 
 const LOG_PREFIX = "[Relay]";
-
-// Policy cap, distinct from the driver's 30s safety backstop.
-const MAX_PULSE_MS = 5000;
-const DEFAULT_PULSE_MS = 500;
 
 const MAX_MESSAGE_LENGTH = 300;
 
@@ -206,28 +198,6 @@ async function setRelayChannel(relayService, room, channelId, state, context = {
   }
 }
 
-async function pulseRelayChannel(relayService, room, channelId, ms, context = {}) {
-  if (!relayService) return noService();
-
-  const requested = Number(ms);
-  const duration = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_PULSE_MS;
-  if (duration > MAX_PULSE_MS) {
-    // Refused rather than silently shortened: a caller asking for 30 seconds
-    // has misunderstood something, and quietly giving them 5 hides it.
-    return {
-      ok: false,
-      error: `A pulse of ${duration}ms exceeds the ${MAX_PULSE_MS}ms limit. Hold a channel with a set command instead of a long pulse.`,
-    };
-  }
-
-  try {
-    const result = await relayService.pulseOutput(room, String(channelId || ""), duration, sanitiseContext(context));
-    return result.ok ? result : { ok: false, error: safeMessage(result.error, "The relay command failed.") };
-  } catch (error) {
-    return { ok: false, error: safeMessage(error, "The relay command failed.") };
-  }
-}
-
 // Whatever the transport hands us, only these fields reach the audit log, and
 // `origin` is coerced to one of two known values rather than trusted as text.
 function sanitiseContext(context) {
@@ -250,10 +220,7 @@ module.exports = {
   deleteRelayChannel,
   testRelayConnection,
   setRelayChannel,
-  pulseRelayChannel,
   sanitiseContext,
   safeMessage,
-  MAX_PULSE_MS,
-  DEFAULT_PULSE_MS,
   KEEP_EXISTING_PASSWORD,
 };

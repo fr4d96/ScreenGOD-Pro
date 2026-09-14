@@ -107,37 +107,6 @@ test("commands", async (t) => {
   });
 });
 
-test("pulse is clamped by policy, not only by the driver", async (t) => {
-  await t.test("a pulse within the limit runs", async () => {
-    const { room, service, transports } = makeContext();
-    const result = await relayHandlers.pulseRelayChannel(service, room, "lock.bomb", 200, ON_SITE);
-    assert.equal(result.ok, true);
-    assert.equal(transports[0].frames.length, 2);
-  });
-
-  // Refused, not silently shortened: a caller asking for 30s has misunderstood
-  // something and quietly giving them 5 hides it.
-  await t.test("a pulse over the limit is refused, not trimmed", async () => {
-    const { room, service, transports } = makeContext();
-    const result = await relayHandlers.pulseRelayChannel(service, room, "lock.bomb", 30000, REMOTE);
-    assert.equal(result.ok, false);
-    assert.match(result.error, /exceeds the 5000ms limit/);
-    assert.equal(transports.length, 0, "nothing was sent");
-  });
-
-  await t.test("the limit is well below the driver's own backstop", () => {
-    assert.ok(relayHandlers.MAX_PULSE_MS < 30000);
-  });
-
-  await t.test("a nonsense duration falls back to the default", async () => {
-    const { room, service } = makeContext();
-    for (const bad of [0, -5, NaN, "abc", null, undefined]) {
-      const result = await relayHandlers.pulseRelayChannel(service, room, "lock.bomb", bad, ON_SITE);
-      assert.equal(result.ok, true, `${JSON.stringify(bad)} should fall back`);
-    }
-  });
-});
-
 test("origin is the server's word, not the client's", async (t) => {
   await t.test("anything that is not exactly on-site becomes remote", () => {
     assert.equal(relayHandlers.sanitiseContext({ origin: "on-site" }).origin, "on-site");

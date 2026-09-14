@@ -671,7 +671,7 @@
 
 /* Doors deliberately look like everything else.
  *
- * They used to carry an amber border so a GM could not reach for a prop and
+ * They used to carry an amber border so a GM could not reach for another channel and
  * land on a door. Fred's call to drop it: colour on this strip now carries ONE
  * meaning and only one - whether the lock is holding - and a second use of the
  * same colour for "this is a door" made the first ambiguous. What a channel IS

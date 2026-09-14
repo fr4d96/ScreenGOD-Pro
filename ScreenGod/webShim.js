@@ -669,6 +669,5 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     prepare: () => invoke("relay-prepare"),
 
     set: (channelId, state) => invoke("relay-set", channelId, state),
-    pulse: (channelId, ms) => invoke("relay-pulse", channelId, ms),
   };
 })();

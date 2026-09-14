@@ -264,8 +264,8 @@ and have been expanded to the obvious readings. Confirm them.
     sign-off. Change it to `lock` once somebody has looked at it.
   * **`lock.*`** - Star/Moon, 5 Switches, Mirror and Safe are assumed to be
     held maglocks on cabinets and props, matching every other channel seen at
-    this venue. If any of them is momentary, its control should be a Fire
-    button rather than a Lock/Release toggle - a settings edit, not a bug.
+    this venue. Each is a Lock/Release toggle; there is no Fire control any
+    more (see the 2026-09-14 note).
 
 **Nothing on channels 2-8 has been fired.** Only channel 1 was authorised, and
 only channel 1 has been switched.
@@ -716,7 +716,8 @@ parameter rather than closing over a getter, so `server/localServer.js` can call
 exactly the same logic for web clients instead of duplicating it.
 
 Surface: `getRelayConfig`, `saveRelayConfig`, `testConnection`,
-`fireChannel`, `pulseChannel`, `getRelayStatus`.
+`fireChannel`, `getRelayStatus`. (`pulseChannel` was removed 2026-09-14 - a
+pulse ends off, which would leave a held maglock unlocked.)
 
 Authorisation is the real work here, and it is heavier than the camera
 equivalent. A camera endpoint leaks video. A relay endpoint moves things in a
@@ -725,8 +726,12 @@ room with people in it.
   * `ACCESS_TOKEN` gates it exactly as it gates the rest of the LAN surface.
   * Every command is stamped `on-site` or `remote` from the request's origin,
     not from anything the client sends, and that stamp reaches the audit line.
-  * Pulse durations are clamped server-side. The driver's 30s cap is a backstop,
-    not a policy - a prop pulse is usually well under a second.
+  * Pulse durations were clamped server-side for this. That whole route is
+    gone: `relay-pulse` / `relayHandlers.pulseRelayChannel`, with its 5s
+    MAX_PULSE_MS clamp, was removed 2026-09-14 - a pulse ends off, which would
+    leave a held maglock unlocked. Only `relay-set` reaches a channel over the
+    network now. The driver's `pulseOutput` and its 30s cap remain for the
+    bench tool's `fire` command, which talks to the driver directly.
   * Nothing that identifies or echoes the board password may travel outward,
     and every error string is scrubbed on the way out, as `safeMessage()`
     already does for cameras.
@@ -744,9 +749,10 @@ audio plays) and useless as a security signal. Relay commands use
 `auth.isLoopback(req)` on the socket's real address instead, which is why
 `isLoopback` is now exported.
 
-The two channels that switch a relay live in their own dispatch table, because
-the ordinary one calls `handler(room, ...args)` and cannot tell a handler who
-is asking. Reads and configuration stay in the ordinary table.
+The commands that switch a relay (`relay-set`, `relay-prepare`) live in their
+own dispatch table, because the ordinary one calls `handler(room, ...args)` and
+cannot tell a handler who is asking. (`relay-pulse` was in it too until it was
+removed 2026-09-14.) Reads and configuration stay in the ordinary table.
 
 **Not yet exercised in the running app.** The handler layer is tested; the
 localServer wiring, the webShim surface and main.js construction are not
@@ -758,8 +764,8 @@ covered by automated tests and want a real launch.
 `timer.js`.
 
   * Channels grouped and labelled from config, not hardcoded.
-  * **Props are buttons; locks are toggles.** A prop is momentary and reads
-    **SENT** with a time after firing. A lock is held, so it renders the way the
+  * **Every channel is a Lock/Release toggle - there is no Fire button any
+    more (since retired - see the 2026-09-14 note).** It renders the way the
     vendor app does - a two-state control the GM can see the position of -
     because a GM operating a toggle has to know which way it is currently
     thrown.
@@ -917,7 +923,7 @@ driven by a human pressing something.
 
 The actual payoff. `automation/` already drives Home Assistant; the relay
 becomes a second actuator behind the same idea, so a clue being solved can
-fire a prop without a human pressing anything.
+fire a channel without a human pressing anything.
 
 This is also where relay commands start appearing in the room's event history,
 which is what the leaderboard and staff-insight work downstream wants.
@@ -1001,7 +1007,7 @@ Three rules carried over unchanged, and they gate the code:
 
 1. **Identify them.** Which channels, on which boards, are doors a person
    passes through? The bench sweep (R2) plus a walk of each room. Until a
-   channel is known to be a door it must not be configured as a prop by
+   channel is known to be a door it must not be configured as a lock by
    default - an unknown channel is unknown, not safe.
 2. **Fill in the door register below.** Every row, every column.
 3. **Run the power-cut drill.** Cut power to the board mid-game and confirm
@@ -1051,6 +1057,6 @@ Carried over from the Escape Quest repo, unchanged in force:
   * Maglocks fail open. Loss of power equals unlocked.
   * Software is never the only way out.
 
-Prop channels - lights, magnets, a bomb prop, a pedestal - carry none of this
+Non-door channels - lights, magnets, a bomb prop, a pedestal - carry none of this
 weight. They are the sensible place for this integration to start, and they are
 most of the list above.
