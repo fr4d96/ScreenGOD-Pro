@@ -33,3 +33,14 @@ test("the path the firewall rule names does not change between versions", () => 
 test("the published exe is still named per version", () => {
   assert.match(build.artifactName, /\$\{version\}/);
 });
+
+// The kiosk (kiosk/) is a separate app with its own build, and it lives in this
+// repository only for convenience. electron-builder's "**/*" would otherwise
+// sweep it - and anything built into kiosk/dist - into the server's portable
+// exe.
+test("the server app does not ship the kiosk", () => {
+  assert.ok(
+    build.files.includes("!kiosk${/*}"),
+    "package.json build.files must exclude kiosk/"
+  );
+});

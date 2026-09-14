@@ -1,0 +1,181 @@
+/* The kiosk's own two screens: setup, and "can't reach the server".
+   Matches the console's dark palette so switching between them and a ScreenGOD
+   page does not flash. */
+
+:root {
+  color-scheme: dark;
+  --bg: #121111;
+  --panel: #1b1a1a;
+  --line: #3a342a;
+  --text: #e8e2d4;
+  --muted: #9a8f78;
+  --gold: #d4a93a;
+  --ok: #7fe0a0;
+  --bad: #ff9a8a;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 -apple-system, "Segoe UI", Arial, sans-serif;
+}
+
+body {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+main {
+  width: min(520px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 26px 28px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+}
+
+h1 span {
+  color: var(--gold);
+}
+
+.lede {
+  margin: 0 0 20px;
+  color: var(--muted);
+}
+
+label.field {
+  display: block;
+  margin-bottom: 16px;
+}
+
+label.field > span {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+input[type="text"] {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #4a4336;
+  background: #0e0d0d;
+  color: var(--text);
+  font: inherit;
+}
+
+input[type="text"]:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+fieldset {
+  border: none;
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+legend {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+button {
+  padding: 9px 16px;
+  border-radius: 6px;
+  border: 1px solid #4a4336;
+  background: #2a2723;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #34302a;
+}
+
+button.primary {
+  background: #2d6a4f;
+  border-color: #2d6a4f;
+  color: #fff;
+}
+
+button.primary:hover {
+  background: #40916c;
+}
+
+button[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#status {
+  min-height: 1.45em;
+  margin-top: 14px;
+}
+
+#status.ok {
+  color: var(--ok);
+}
+
+#status.bad {
+  color: var(--bad);
+}
+
+.keys {
+  margin: 22px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid #4a4336;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace;
+  color: var(--text);
+}
+
+.server {
+  font: 14px ui-monospace, Menlo, Consolas, monospace;
+  color: var(--text);
+  word-break: break-all;
+}

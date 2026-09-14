@@ -10,6 +10,8 @@
     "check:vendor": "node scripts/check-vendor.js",
     "prebuild": "npm run check:vendor",
     "build": "electron-builder",
+    "kiosk": "electron kiosk",
+    "build:kiosk": "electron-builder --projectDir kiosk",
     "test": "node --test \"**/*.test.js\""
   },
   "build": {
@@ -27,6 +29,7 @@
       "!**/*.pem",
       "!**/*.key",
       "!vendor/mediamtx${/*}",
+      "!kiosk${/*}",
       "vendor/mediamtx/reader.js"
     ],
     "extraResources": [
