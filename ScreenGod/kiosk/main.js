@@ -128,6 +128,68 @@ async function probe(origin) {
   }
 }
 
+// The server's rooms, as the kiosk's current sign-in sees them.
+//
+// Rooms are only available over ScreenGOD's WebSocket, behind the operator
+// sign-in. The kiosk does not hold the passphrase, so it cannot authenticate
+// itself - but its cookie jar may already be signed in. A WebSocket from the
+// setup page would not carry that cookie: the page is file://, so the request
+// is cross-site and the SameSite=Lax session cookie is withheld.
+//
+// So the question is asked from the server's OWN origin: a hidden window loads
+// the public sign-in page and opens the WebSocket from there, where the cookie
+// is sent exactly as it is for any ScreenGOD page. Nothing is added to the
+// server, and nothing about the protocol beyond list-rooms is assumed.
+//
+// It connects as a preview, the one role that joins nothing it could disturb:
+// not counted as a room's display, and never sent room audio.
+const ROOM_LIST_TIMEOUT_MS = 8000;
+
+async function listRooms(origin) {
+  const hidden = new BrowserWindow({ show: false, webPreferences: REMOTE_PAGE_PREFERENCES });
+  hidden.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  hidden.webContents.on("will-navigate", (event) => event.preventDefault());
+
+  try {
+    await hidden.loadURL(`${origin}/login.html`);
+
+    // A fixed script: nothing typed by a person or sent by the server is
+    // spliced into it.
+    const reply = await hidden.webContents.executeJavaScript(
+      `new Promise((resolve) => {
+        const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(scheme + "//" + location.host + "/ws?role=preview");
+        const finish = (value) => { try { ws.close(); } catch (e) {} resolve(value); };
+        const timer = setTimeout(() => finish({ error: "timeout" }), ${ROOM_LIST_TIMEOUT_MS});
+        ws.onopen = () => ws.send(JSON.stringify({ type: "invoke", id: "kiosk-rooms", channel: "list-rooms", args: [] }));
+        ws.onmessage = (event) => {
+          let msg;
+          try { msg = JSON.parse(event.data); } catch (e) { return; }
+          if (msg.type !== "invoke-reply" || msg.id !== "kiosk-rooms") return;
+          clearTimeout(timer);
+          finish(msg.ok ? { result: msg.result } : { error: msg.error || "refused" });
+        };
+        ws.onclose = (event) => {
+          clearTimeout(timer);
+          finish(event.code === 4401 ? { signedOut: true } : { error: "closed " + event.code });
+        };
+        ws.onerror = () => {};
+      })`,
+      true
+    );
+
+    if (reply && reply.signedOut) return { ok: false, signedOut: true };
+    if (!reply || reply.error) {
+      return { ok: false, error: `The server did not list its rooms (${(reply && reply.error) || "no reply"}).` };
+    }
+    return { ok: true, rooms: config.roomChoices(reply.result) };
+  } catch (error) {
+    return { ok: false, error: `Could not ask ${origin} for its rooms (${error.message}).` };
+  } finally {
+    if (!hidden.isDestroyed()) hidden.destroy();
+  }
+}
+
 function applyKeepAwake() {
   if (current.keepAwake && keepAwakeId === null) {
     keepAwakeId = powerSaveBlocker.start("prevent-display-sleep");
@@ -341,6 +403,42 @@ function registerIpc() {
     applyKeepAwake();
     if (mainWindow.isFullScreen() !== current.fullscreen) mainWindow.setFullScreen(current.fullscreen);
     openServer();
+    return { ok: true };
+  });
+
+  ipcMain.handle("kiosk:list-rooms", async (event, address) => {
+    if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
+    const normalized = config.normalizeServer(address);
+    if (!normalized.ok) return normalized;
+    return listRooms(normalized.origin);
+  });
+
+  // Picking a room in setup: save the form, then open that room's console.
+  // The console becomes the page this screen reopens on.
+  ipcMain.handle("kiosk:open-room", (event, form, roomId) => {
+    if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
+    const result = config.applyRoomChoice(current, form || {}, roomId);
+    if (!result.ok) return result;
+
+    saveConfig(result.config);
+    applyKeepAwake();
+    if (mainWindow.isFullScreen() !== current.fullscreen) mainWindow.setFullScreen(current.fullscreen);
+    mainWindow.loadURL(result.url);
+    return { ok: true };
+  });
+
+  // Signed out, so no room list: save the form and hand over to the server's
+  // own sign-in page, which returns to Rooms afterwards. The kiosk never sees
+  // the passphrase.
+  ipcMain.handle("kiosk:sign-in", (event, form) => {
+    if (!fromKioskPage(event)) return { ok: false, error: "Not allowed." };
+    const result = config.applySetup(current, { ...(form || {}), startPage: "last" });
+    if (!result.ok) return result;
+
+    saveConfig(result.config);
+    applyKeepAwake();
+    if (mainWindow.isFullScreen() !== current.fullscreen) mainWindow.setFullScreen(current.fullscreen);
+    mainWindow.loadURL(`${current.server}/login.html?next=${encodeURIComponent("/rooms.html")}`);
     return { ok: true };
   });
 

@@ -190,6 +190,55 @@ function applySetup(current, form) {
   };
 }
 
+// --- choosing a room ----------------------------------------------------------
+//
+// The rooms come from the server at the moment of choosing - never from this
+// file - so a room added, renamed or removed on the server shows up here with
+// no change to the kiosk.
+
+// A room's console page, or null for an id that could not be one.
+function consolePath(roomId) {
+  if (typeof roomId !== "string" || !roomId || roomId.length > 200) return null;
+  return `/index.html?room=${encodeURIComponent(roomId)}`;
+}
+
+// The server's list-rooms reply, reduced to what the setup page shows. Every
+// field is re-typed here rather than passed through: the setup page has the
+// kiosk bridge, so nothing from the network reaches it unchecked.
+function roomChoices(reply) {
+  const rooms = reply && Array.isArray(reply.rooms) ? reply.rooms : [];
+  return rooms
+    .filter((room) => room && consolePath(room.id))
+    .map((room) => {
+      const timer = room.timer || {};
+      let state = "idle";
+      if (timer.isRunning) state = "running";
+      else if (room.introPlaying) state = "intro";
+      return {
+        id: String(room.id),
+        name: typeof room.name === "string" && room.name.trim() ? room.name : String(room.id),
+        description: typeof room.description === "string" ? room.description : "",
+        state,
+        time: typeof timer.timeString === "string" ? timer.timeString : "",
+      };
+    });
+}
+
+// What picking a room in setup saves: the form's server and preferences, with
+// this room's console as the page to reopen. The start page becomes "where it
+// was last", because a screen someone has just made a room's console should
+// come back as that room's console.
+function applyRoomChoice(current, form, roomId) {
+  const path = consolePath(roomId);
+  if (!path) return { ok: false, error: "That room could not be opened." };
+
+  const result = applySetup(current, { ...form, startPage: "last" });
+  if (!result.ok) return result;
+
+  const config = sanitizeConfig({ ...result.config, lastPath: path });
+  return { ok: true, config, url: `${config.server}${path}` };
+}
+
 // Whether the sign-in page that answered is actually ScreenGOD. Older builds
 // were called Screen Human, and the product name changed in 1.8.0.
 function looksLikeScreenGod(html) {
@@ -207,5 +256,8 @@ module.exports = {
   sanitizeConfig,
   startUrl,
   applySetup,
+  consolePath,
+  roomChoices,
+  applyRoomChoice,
   looksLikeScreenGod,
 };

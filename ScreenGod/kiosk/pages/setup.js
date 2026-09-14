@@ -18,6 +18,7 @@
 
   function busy(isBusy) {
     for (const id of ["save", "test", "cancel"]) $(id).disabled = isBusy;
+    for (const button of document.querySelectorAll("#roomList button")) button.disabled = isBusy;
   }
 
   const current = await window.kiosk.getConfig();
@@ -49,13 +50,113 @@
     `<kbd>${mod}</kbd>+<kbd>Q</kbd> quit` +
     (current && current.version ? ` &nbsp; &middot; v${current.version}` : "");
 
+  function readForm() {
+    const chosen = document.querySelector('input[name="startPage"]:checked');
+    return {
+      server: $("server").value,
+      startPage: chosen ? chosen.value : "last",
+      fullscreen: $("fullscreen").checked,
+      keepAwake: $("keepAwake").checked,
+    };
+  }
+
+  // --- the server's rooms ----------------------------------------------------
+  //
+  // Everything shown here comes from the server and is rendered with
+  // textContent only. This page has the kiosk bridge, so a room name must never
+  // be able to become markup.
+
+  const STATE_LABEL = { running: "running", intro: "intro playing", idle: "idle" };
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function showRoomsMessage(text, action) {
+    const list = $("roomList");
+    list.replaceChildren(element("p", "hint", text));
+    if (action) list.append(action);
+    $("roomsSection").hidden = false;
+  }
+
+  async function loadRooms() {
+    $("roomsSection").hidden = false;
+    showRoomsMessage("Loading the server's rooms...");
+
+    const result = await window.kiosk.listRooms($("server").value);
+
+    if (result.signedOut) {
+      const signIn = element("button", "primary", "Sign in to see the rooms");
+      signIn.type = "button";
+      signIn.addEventListener("click", async () => {
+        busy(true);
+        const outcome = await window.kiosk.signIn(readForm());
+        if (!outcome.ok) {
+          busy(false);
+          say(outcome.error, "bad");
+        }
+      });
+      showRoomsMessage(
+        "This screen is not signed in to that server yet, so it cannot list the rooms. " +
+          "Sign in once and it stays signed in; then come back here with the shortcut below.",
+        signIn
+      );
+      return;
+    }
+
+    if (!result.ok) {
+      showRoomsMessage(result.error || "The rooms could not be listed.");
+      return;
+    }
+    if (!result.rooms.length) {
+      showRoomsMessage("That server has no rooms yet.");
+      return;
+    }
+
+    const list = $("roomList");
+    list.replaceChildren();
+    for (const room of result.rooms) {
+      const button = element("button", `room is-${room.state}`);
+      button.type = "button";
+
+      const head = element("span", "room-head");
+      head.append(element("span", "room-name", room.name));
+      const state = STATE_LABEL[room.state] || room.state;
+      head.append(element("span", "room-state", room.time ? `${state} \u00b7 ${room.time}` : state));
+      button.append(head);
+
+      if (room.description) button.append(element("span", "room-desc", room.description));
+      button.append(element("span", "room-id", room.id));
+
+      button.addEventListener("click", async () => {
+        busy(true);
+        say(`Opening ${room.name}...`);
+        const outcome = await window.kiosk.openRoom(readForm(), room.id);
+        // On success main.js navigates to the console; this page is gone.
+        if (!outcome.ok) {
+          busy(false);
+          say(outcome.error, "bad");
+        }
+      });
+      list.append(button);
+    }
+  }
+
   $("test").addEventListener("click", async () => {
     busy(true);
     say("Checking...");
     const result = await window.kiosk.testServer($("server").value);
     busy(false);
-    if (result.ok) say(`ScreenGOD is answering at ${result.origin}.`, "ok");
-    else say(result.error, "bad");
+    if (result.ok) {
+      say(`ScreenGOD is answering at ${result.origin}.`, "ok");
+      loadRooms();
+    } else {
+      say(result.error, "bad");
+      $("roomsSection").hidden = true;
+    }
   });
 
   $("cancel").addEventListener("click", () => window.kiosk.closeSetup());
@@ -64,13 +165,7 @@
     event.preventDefault();
     busy(true);
     say("Opening...");
-    const chosen = document.querySelector('input[name="startPage"]:checked');
-    const result = await window.kiosk.save({
-      server: $("server").value,
-      startPage: chosen ? chosen.value : "last",
-      fullscreen: $("fullscreen").checked,
-      keepAwake: $("keepAwake").checked,
-    });
+    const result = await window.kiosk.save(readForm());
     // On success main.js navigates away, so there is nothing more to do here.
     if (!result.ok) {
       busy(false);
@@ -80,4 +175,9 @@
 
   $("server").focus();
   $("server").select();
+
+  // Opened again for a server that is already saved - the usual way to switch
+  // this screen to another room - so show the rooms without making anyone
+  // press Test first.
+  if (!firstRun) loadRooms();
 })();

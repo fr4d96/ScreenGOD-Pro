@@ -13,6 +13,9 @@ if (location.protocol === "file:") {
     getConfig: () => ipcRenderer.invoke("kiosk:get-config"),
     testServer: (address) => ipcRenderer.invoke("kiosk:test-server", address),
     save: (form) => ipcRenderer.invoke("kiosk:save", form),
+    listRooms: (address) => ipcRenderer.invoke("kiosk:list-rooms", address),
+    openRoom: (form, roomId) => ipcRenderer.invoke("kiosk:open-room", form, roomId),
+    signIn: (form) => ipcRenderer.invoke("kiosk:sign-in", form),
     retry: () => ipcRenderer.invoke("kiosk:retry"),
     closeSetup: () => ipcRenderer.invoke("kiosk:close-setup"),
   });

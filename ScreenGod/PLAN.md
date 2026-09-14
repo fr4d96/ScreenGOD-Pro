@@ -1118,3 +1118,19 @@ The real ScreenGOD server was found on the tailnet the same day (`DESKTOP-PFKQ9J
 - Both builds are **unsigned**: SmartScreen on Windows ("More info → Run anyway") and Gatekeeper on the Mac (right-click → Open) will warn once.
 
 **Correction to the 2026-09-12 entry above.** It says `local=1` "routes room audio and the native Save menu". Only the second half is true. `local=1` feeds `displayHub.toLocalControl`, which today only the native menu items use (save request, camera settings, documents). Room audio goes through `sendToSecondWindow` → `toDisplay`, which reaches **every** non-preview display client of the room wherever it is running. The kiosk's design rests on the corrected version. The same claim survives in comments in `main.js` (`showDisplayWindow`, the window-open handler) and is worth fixing there.
+
+### 2026-09-14 (later) — the kiosk lists the server's rooms
+
+Flo: *"i want when you test the server ip to have an option which rooms control window you want to open. when you click that this room opens."*
+
+**Done:**
+- [x] **After a successful Test connection, setup lists the server's rooms** - name, state (idle / intro playing / running, with the clock), a two-line description and the id. Clicking one saves the form and opens that room's console, which becomes the page the screen reopens on. **Reopening setup for a saved server lists them straight away**, since that is the usual way to switch a screen to a different room.
+- [x] **Fetched live from the server, never built in.** A room added, renamed or removed on ScreenGOD appears here with no change to the kiosk.
+- [x] **How the list is fetched, and why that way.** Rooms are only available over ScreenGOD's WebSocket, behind the operator sign-in, and the kiosk does not hold the passphrase. A WebSocket from the setup page would not carry the kiosk's sign-in cookie either: the page is `file://`, so the request is cross-site and the `SameSite=Lax` cookie is withheld. A hidden window loads the server's public sign-in page and asks from there - same origin, so the cookie is sent as it is for any ScreenGOD page. It connects as a **preview**, the one role that joins nothing it could disturb: not counted as a room's display and never sent room audio. The script run in that window is fixed; nothing typed or received is spliced into it. **No server change.**
+- [x] **Signed out:** instead of a list, a *Sign in to see the rooms* button that saves the form and hands over to the server's own sign-in page. The kiosk still never sees the passphrase.
+- [x] **Nothing from the network reaches the setup page unchecked.** That page has the kiosk bridge, so every room field is re-typed in `lib/config.js` (`roomChoices`) and rendered with `textContent` only - a room name cannot become markup. Pinned by a test with a hostile name.
+- [x] The setup panel scrolls instead of clipping its top once the list makes it taller than the window (`place-items: center` on a grid cuts the top off an overflowing child, unscrollably).
+
+**Verified** on the rebuilt, packaged Mac app against the real server, signed in: setup reopened for the saved server and listed all three rooms by itself with their state and descriptions. Flo then picked POW in that window by hand, and the kiosk saved `/index.html?room=pow-murder-in-the-prince-of-wales-hotel-2` as the page to reopen on - the whole path, end to end, from a real click. **556 tests pass** (5 new).
+
+**Not yet verified:** the signed-out path - that kiosk is signed in, and signing it out to test would have taken the window away mid-use. The two-line description clamp was added after that run and is not in the running build until the next rebuild.

@@ -121,3 +121,61 @@ test("a guest display goes on a monitor other than the console's", () => {
   assert.deepEqual(placement.guestDisplay(displays, 2), { id: 1 });
   assert.equal(placement.guestDisplay([{ id: 1 }], 1), null);
 });
+
+// --- choosing a room ----------------------------------------------------------
+
+test("a room's console path encodes the id", () => {
+  assert.equal(config.consolePath("gh-gold-heist-in-the-gold-rush"), "/index.html?room=gh-gold-heist-in-the-gold-rush");
+  assert.equal(config.consolePath("a b&c"), "/index.html?room=a%20b%26c");
+  assert.equal(config.consolePath(""), null);
+  assert.equal(config.consolePath(42), null);
+});
+
+test("the server's room list is re-typed before the setup page sees it", () => {
+  const choices = config.roomChoices({
+    rooms: [
+      { id: "gh", name: "GH - Gold Heist", description: "Gold rush", timer: { isRunning: true, timeString: "41:07" } },
+      { id: "jp", name: "", introPlaying: true, timer: { isRunning: false, timeString: "60:00" } },
+      { id: "", name: "no id" },
+      null,
+      { id: "pow", name: "<img src=x onerror=alert(1)>", timer: {} },
+    ],
+  });
+  assert.deepEqual(
+    choices.map((c) => [c.id, c.name, c.state, c.time]),
+    [
+      ["gh", "GH - Gold Heist", "running", "41:07"],
+      ["jp", "jp", "intro", "60:00"],
+      // A hostile name is passed on as text, not stripped or trusted; the page
+      // renders it with textContent.
+      ["pow", "<img src=x onerror=alert(1)>", "idle", ""],
+    ]
+  );
+});
+
+test("a broken room reply gives no choices rather than throwing", () => {
+  for (const junk of [null, {}, { rooms: "nope" }, { rooms: [42] }]) {
+    assert.deepEqual(config.roomChoices(junk), []);
+  }
+});
+
+test("picking a room saves the server and reopens on that room's console", () => {
+  const picked = config.applyRoomChoice(config.sanitizeConfig({}), {
+    server: "100.116.119.57",
+    startPage: "command",
+    fullscreen: true,
+    keepAwake: true,
+  }, "pow-murder-in-the-prince-of-wales-hotel-2");
+
+  assert.equal(picked.ok, true);
+  assert.equal(picked.config.server, SERVER);
+  assert.equal(picked.config.startPage, "last");
+  assert.equal(picked.config.lastPath, "/index.html?room=pow-murder-in-the-prince-of-wales-hotel-2");
+  assert.equal(picked.url, `${SERVER}/index.html?room=pow-murder-in-the-prince-of-wales-hotel-2`);
+  assert.equal(config.startUrl(picked.config), picked.url);
+});
+
+test("picking a room with a bad address or id saves nothing", () => {
+  assert.equal(config.applyRoomChoice(null, { server: "" }, "gh").ok, false);
+  assert.equal(config.applyRoomChoice(null, { server: "100.116.119.57" }, "").ok, false);
+});

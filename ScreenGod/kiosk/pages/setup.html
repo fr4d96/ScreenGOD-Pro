@@ -51,6 +51,14 @@
         <div id="status" role="status" aria-live="polite"></div>
       </form>
 
+      <!-- Filled from the server after a successful test: its rooms right now,
+           not a list the kiosk was built with. -->
+      <section id="roomsSection" class="rooms" hidden>
+        <h2>Open a room's console</h2>
+        <p class="hint" id="roomsHint">This screen will reopen on the room you pick.</p>
+        <div id="roomList" class="room-list"></div>
+      </section>
+
       <p class="keys" id="keys"></p>
     </main>
     <script src="setup.js"></script>

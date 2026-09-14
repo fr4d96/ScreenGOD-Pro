@@ -27,13 +27,20 @@ body {
   font: 15px/1.45 -apple-system, "Segoe UI", Arial, sans-serif;
 }
 
+/* Centred while it fits, scrollable once it does not. `place-items: center` on
+   a grid cuts the TOP off a panel taller than the window - which the room list
+   makes likely - and a clipped top cannot be scrolled back into view. Auto
+   margins in a flex column centre the same way without that. */
 body {
-  display: grid;
-  place-items: center;
+  display: flex;
+  justify-content: center;
+  height: auto;
+  min-height: 100%;
   padding: 24px;
 }
 
 main {
+  margin: auto 0;
   width: min(520px, 100%);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -178,4 +185,100 @@ kbd {
   font: 14px ui-monospace, Menlo, Consolas, monospace;
   color: var(--text);
   word-break: break-all;
+}
+
+/* --- rooms, listed from the server --------------------------------------- */
+
+.rooms {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.rooms h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+
+.room-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+button.room {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  background: #151414;
+  border: 1px solid #3a342a;
+  border-left: 4px solid #4a4336;
+}
+
+button.room:hover {
+  background: #1f1d1a;
+  border-color: var(--gold);
+  border-left-color: var(--gold);
+}
+
+button.room.is-running {
+  border-left-color: var(--ok);
+}
+
+button.room.is-intro {
+  border-left-color: #e6c25a;
+}
+
+.room-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.room-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.room-state {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+button.room.is-running .room-state {
+  color: var(--ok);
+}
+
+/* Two lines. A room's description on the server is the players' story - several
+   paragraphs - and in full it made each button a page tall. Enough to tell two
+   rooms apart is all this list needs. */
+.room-desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  color: var(--text);
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.room-id {
+  color: var(--muted);
+  font: 12px ui-monospace, Menlo, Consolas, monospace;
+}
+
+.rooms .room-list > p {
+  margin: 0;
+}
+
+.rooms .room-list > button.primary {
+  justify-self: start;
+  margin-top: 8px;
 }
