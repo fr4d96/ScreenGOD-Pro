@@ -1,2 +1,356 @@
-# ScreenGod
-Elevating ScreenHuman to ScreenGod
+<p align="center">
+  <img src=".github/screengod-icon.png" alt="" width="128">
+</p>
+
+<h1 align="center">ScreenGOD</h1>
+
+<p align="center">
+  <strong>Game-master control software for multi-room escape venues.</strong>
+</p>
+
+One server PC runs every room at once — clocks, hints, guest screens, camera walls,
+maglocks and doors — and every console, display and tablet in the building is a client
+of it.
+
+ScreenGOD replaces the usual pile of per-room tooling (a local app on each console, a
+browser tab for the cameras, a vendor utility for the relay boards, a spreadsheet for
+results) with a single authoritative server and a set of thin clients that all speak the
+same protocol.
+
+| | |
+|---|---|
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.0.0) |
+| **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
+| **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
+| **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
+| **Ships as** | Unsigned Windows portable `.exe`, published by GitHub Actions |
+
+---
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Design constraints](#design-constraints)
+- [Architecture](#architecture)
+- [The three things you install](#the-three-things-you-install)
+- [Subsystems](#subsystems)
+- [Access control](#access-control)
+- [Getting started](#getting-started)
+- [Running at a venue](#running-at-a-venue)
+- [Configuration](#configuration)
+- [Repository layout](#repository-layout)
+- [Testing](#testing)
+- [Releasing](#releasing)
+- [Documentation map](#documentation-map)
+
+---
+
+## What it does
+
+A game master sits at a console — on the server PC, on a room PC, on a laptop across town,
+or on an iPad — and from that one page can:
+
+- **Run the clock** for a room: start, pause, add or remove time, and finish a game.
+- **Send hints** to the players' screen, from a per-room clue board with images, text and audio.
+- **Watch and steer the cameras**, up to four per room, with pan/tilt/zoom.
+- **Fire the relays**: release a maglock, open an egress door, with the safety rules that
+  distinguish the two.
+- **Drive the guest display**: intro video, background music, volumes, the escaped/failed screen.
+- **Record the game**: team, staff, result, true active-play duration, every hint that actually
+  reached the players — as a durable session record, a leaderboard, and an `.xlsx` workbook.
+- **Watch every room at once** from the command centre: a camera grid plus a live guest-display
+  preview per room, click any room to drop into its real console.
+
+## Design constraints
+
+Three decisions shape everything else, and they are worth stating up front because most of
+the codebase follows from them.
+
+**1. Remote access must never be able to disturb a running game.** Remote desktop tooling
+(RDP, VNC, AnyDesk) is structurally disqualified: that class of tool is known to blank or
+redirect a machine's physical monitor the moment someone connects, which would kill the
+in-room screen exactly when it matters. ScreenGOD instead makes remote control a *web page*
+talking the same WebSocket protocol as a LAN client. The guest display is never in the
+remote operator's data path, so it cannot be hijacked.
+
+**2. On-site operation has zero internet dependency.** The LAN path is the primary path;
+Tailscale remote access is strictly additive. Internet downtime cannot stop a game.
+
+**3. The guest screen is state-synced, not streamed.** A countdown with text and an image
+does not need video encoding. The display page receives events over a WebSocket and renders
+locally — sharp, cheap, and low-latency, where a video stream would be none of those. A
+consequence that recurs throughout the code: *a preview is a mirror*. Preview copies of the
+display page never report state back, or a preview would start the clock.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph SERVER["Server PC — ScreenGOD-server.exe"]
+    MAIN["Electron main process<br/>main.js"]
+    SRV["HTTP + WebSocket server<br/>server/localServer.js"]
+    ROOMS[("data/rooms/&lt;id&gt;/<br/>clues · config · relay · cameras · history")]
+    MTX["MediaMTX<br/>RTSP → WebRTC"]
+    MAIN --> SRV
+    SRV <--> ROOMS
+    MAIN --> MTX
+  end
+
+  subgraph CLIENTS["Clients — all equal, all over HTTP/WS"]
+    CON["Game console<br/>index.html"]
+    DISP["Guest display<br/>secondWindow.html"]
+    CMD["Command centre<br/>command.html"]
+    ADMIN["Rooms admin<br/>rooms.html"]
+  end
+
+  subgraph HW["Room hardware"]
+    CAM["Foscam cameras<br/>RTSP :554"]
+    REL["LonHand relay boards<br/>TCP :8899 / HTTP :80"]
+    HA["Home Assistant"]
+  end
+
+  SRV <--> CON
+  SRV <--> DISP
+  SRV <--> CMD
+  SRV <--> ADMIN
+  CAM --> MTX
+  MTX -.WHEP.-> CON
+  MTX -.WHEP.-> CMD
+  MAIN <--> REL
+  MAIN <--> HA
+```
+
+The Electron main process is a **host**, not a privileged client. Since the cutover to the
+web server there is no `preload.js` and no Electron IPC path: the app's own windows load
+`index.html` over HTTP and talk WebSocket exactly like a browser on another machine
+(`webShim.js` builds the client-side API objects). One code path serves local and remote,
+so a bug fixed for one is fixed for both.
+
+**Rooms are isolated by construction.** Every request and every socket is scoped to a room
+id. Media URLs are `/media/<roomId>/<path>` and resolve only inside that room's folder; a
+room's entire state lives in `data/rooms/<id>/` and is copyable to another machine as a
+self-contained unit. The static file server is an explicit allow-list, not a directory
+mount — `node_modules`, `package.json` and `.env` are not reachable.
+
+## The three things you install
+
+| | File | Where | Notes |
+|---|---|---|---|
+| **Server** | `ScreenGOD-server.exe` | One venue PC | Portable, no install. Runs the server, the rooms, MediaMTX and the local console. |
+| **Room client** | `ScreenGOD-room.exe` | Room PCs, display PCs, operator laptops | A kiosk window onto the server — no address bar, no tabs, no browser warnings. Also `.dmg` for Apple silicon. |
+| **Tablet** | — | iPad | Safari → Share → *Add to Home Screen*. No app needed. |
+
+The kiosk **never needs updating when ScreenGOD changes**: it only knows the server's
+address, and every page and fix arrives from the server. That is why it carries its own
+version, and why most releases ship a byte-identical `ScreenGOD-room.exe`. See
+[`ScreenGod/kiosk/README.md`](ScreenGod/kiosk/README.md) for setup, keyboard shortcuts and
+players'-screen assignment.
+
+## Subsystems
+
+### Rooms
+Each room owns its clue board, config, relay map, camera list, language files and history.
+One machine's local Electron windows follow an **active room** (`ACTIVE_ROOM`, or the last
+one chosen on the Rooms admin page) while the server continues to serve every other room to
+the network.
+
+### Cameras
+Up to four Foscams per room. Identity (name, address, ports) lives in the room folder with
+no secrets, so a room copies cleanly; **passwords live separately**, encrypted with
+`safeStorage` (Keychain / DPAPI) under the user-data folder, because those keys are bound to
+one machine and account. A copied room therefore arrives with its cameras *defined and
+needing passwords* — visible and fixable — rather than silently failing to authenticate.
+
+Passwords are decrypted only in the main process, only when the MediaMTX config is
+generated; the assembled RTSP URL is never stored. Streams are **loopback-only by default** —
+this carries live video and microphone audio of people locked in a room, so exposing it to
+the LAN requires a password, and the app refuses to write a network-bound config without one.
+
+### Relays
+LonHand boards, one per room, driven directly so nobody alt-tabs to a vendor utility
+mid-game. Every channel is typed `lock` or `door`, and that type is enforced, not decorative:
+a `door` channel — an egress a person walks through — is gated by an explicit safety check,
+and a channel whose id starts `door.` may not be re-typed as a lock. On startup each board is
+asserted to its configured resting state, so a restart leaves the rooms in a known
+configuration rather than wherever the last power cut left them.
+
+### Sessions, leaderboard and analytics
+Every game produces one structured record: team, staff, result, accurate active-play
+duration, overtime, and the ordered list of hints that actually reached the players. Surfaced
+as a leaderboard and analytics view in the console, and exported as a human-readable `.xlsx`
+workbook.
+
+### Languages
+A room's translation is a **code** (`nl`), not a file path — so the console can show
+"Nederlands", list what a room actually has, and let a remote operator switch language
+mid-shift without browsing a folder of photos and MP3s.
+
+### Bookings
+Optional: ScreenGOD reads the day's bookings from a Google Sheet via a service account, so
+the Start Game dialog offers a dropdown instead of the GM typing a team name. The sheet stays
+private — the robot account sees only that one sheet. See
+[`ScreenGod/BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md).
+
+### Updates
+The venue PC checks GitHub Releases and **reports** a newer version on the Rooms admin page.
+It does not download and cannot install on its own: applying an update is an admin action,
+gated on every room being clear, and the file swap belongs to the launcher, which runs while
+the app does not. With no update repo configured, the page says update checking is off —
+rather than showing "up to date", which would be a claim nothing had checked.
+
+## Access control
+
+Two secrets with deliberately opposite properties, plus an approval queue.
+
+| | `ACCESS_TOKEN` | `ADMIN_PASSWORD` |
+|---|---|---|
+| **Means** | "You may operate a room" | "You may change what a room *is*" |
+| **Stored?** | Long-lived cookie — a kiosk survives a reboot | **Never.** No cookie, no storage, no file |
+| **Lives in** | The browser | Server memory, keyed to one WebSocket |
+| **Ends when** | You sign out | Reload, tab close, server restart, or 15 idle minutes |
+| **Loopback** | Trusted by default | **Not** trusted — being on the server PC grants nothing |
+
+The server refuses to bind anything other than loopback unless `ACCESS_TOKEN` is set: the
+token also gates the media upload endpoint, which is a remote file write if left open.
+
+Admin actions split into two kinds:
+
+- **Asks for the password, then proceeds** — create a room, set its music or video, add
+  cameras, save Home Assistant links. The server refuses, the UI turns that refusal into a
+  prompt and retries the same call. Small immediate decisions ("play this video tonight")
+  gain nothing from a queue.
+- **Goes through approval** — saving an edited clue board, and every deletion. An operator's
+  work is saved as a **proposal** in the room's `pending/` folder for an admin to approve or
+  reject. A GM fixing a typo mid-shift keeps their work; it just doesn't become the room's
+  reality unreviewed. This holds even for someone already unlocked, so the queue stays a
+  complete record of what changed.
+
+Everything that *runs* a game — timer, hints, clue state, cameras, PTZ, history, documents,
+volumes — is unaffected by admin.
+
+**HTTPS** is supported and recommended for LAN use (`HTTPS_CERT` + `HTTPS_KEY`, typically via
+`mkcert`). Set both or neither: with only one set, ScreenGOD refuses to start rather than
+quietly serving plain HTTP.
+
+## Getting started
+
+Requires **Node 22** (developed on v22.18.0).
+
+```bash
+cd ScreenGod
+npm install
+npm start
+```
+
+Copy `ScreenGod/.env.example` to `ScreenGod/.env` and fill in what you need — it is the
+reference for every setting and explains the reasoning behind each one. On a packaged build
+with no `.env` anywhere, one is **generated** beside the exe with a fresh admin password,
+shown once on that run; a fresh install that silently had no protection at all was the worse
+alternative.
+
+Useful scripts, all from `ScreenGod/`:
+
+```bash
+npm start              # run the server + console
+npm run kiosk          # run the room-PC kiosk from source
+npm test               # the full suite (node --test)
+npm run build          # ScreenGOD-server.exe   (electron-builder)
+npm run build:kiosk -- --win --x64   # ScreenGOD-room.exe
+```
+
+## Running at a venue
+
+1. Give the server PC a **fixed IP** (a DHCP reservation).
+2. Put `ScreenGOD-server.exe` in its own folder; `.env` and `data/` live beside it and
+   survive updates.
+3. Set `ACCESS_TOKEN` and `LOCAL_SERVER_HOST=0.0.0.0` so room PCs can reach it, and
+   `ADMIN_PASSWORD` to protect configuration.
+4. Install `ScreenGOD-room.exe` on each room PC and display PC, point it at the server once.
+5. Allow the app through **Windows Firewall** on first launch. The portable build
+   deliberately unpacks to a fixed `%TEMP%\ScreenGOD` so that one *Allow* keeps working
+   across launches and versions — see [`ScreenGod/README.md`](ScreenGod/README.md) for why,
+   and for the one-copy-per-PC rule that follows from it.
+
+Remote operators join the venue's tailnet; on-site clients always use the LAN address
+directly and never touch the internet.
+
+## Repository layout
+
+```
+ScreenGod/
+├── main.js                  Electron host: windows, env bootstrap, hardware services
+├── webShim.js               Client-side API over the WebSocket (the only transport)
+├── index.html               Game master console
+├── rooms.html               Rooms admin: create, activate, approve, update
+├── command.html             Command centre: every room at once
+├── secondWindow.html        Guest-facing display
+│
+├── server/                  HTTP+WS server, rooms, auth, timers, updater, TLS
+├── control_section/         Console UI modules (timer, cameras, relay, leaderboard, …)
+├── clues_section/           Clue board model and rendering
+├── camera/                  Foscam PTZ, MediaMTX config and process supervision
+├── relay/                   LonHand protocol, TCP + HTTP drivers, config, startup assert
+├── ipc/                     Request handlers shared by every transport
+├── analytics/               Sessions, staff, analytics
+├── storage/                 Session store and Excel export
+├── automation/              Home Assistant client and UI
+├── kiosk/                   The room-PC app — its own Electron project and version
+├── scripts/                 Soak tests, benchmarks, vendor checks
+├── test/                    Cross-cutting tests (unit tests sit beside their modules)
+└── data/rooms/<id>/         Per-room state: clues, config, cameras, relay, history
+```
+
+## Testing
+
+```bash
+cd ScreenGod && npm test
+```
+
+44 test files run under `node --test`, most sitting directly beside the module they cover.
+
+> **Test on Windows.** CI runs the suite on `windows-latest`, and the venue is a Windows
+> venue. A green run on macOS is encouraging, not proof — path handling, `safeStorage` and
+> the packaging tests are exactly where the two diverge.
+
+A release will not publish a failing suite: the workflow runs `npm test` before it builds.
+
+## Releasing
+
+Work flows **branch → `main` → `release`**. `main` is the integration branch; `release` is a
+deliberate promotion, not a train that leaves on every commit — the venue must never track a
+branch that is still being worked on.
+
+1. Merge the feature branch into `main`.
+2. Bump `version` in `ScreenGod/package.json` and commit it as **`ScreenGOD: X.Y.Z`**.
+3. `git push origin main:release`.
+
+The version is the gate: the tag comes from `package.json`, and pushing to `release` without
+a bump **fails the build loudly** rather than silently replacing what a venue already has.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the tests, builds
+both exes on Windows, and publishes `ScreenGOD-server.exe`, `ScreenGOD-room.exe` and a
+`SHA256SUMS` in `sha256sum`'s own format so a staged download verifies with standard tools.
+
+Both exes are **unsigned**: SmartScreen warns on Windows (*More info → Run anyway*), and
+macOS needs *right-click → Open* the first time.
+
+## Documentation map
+
+The planning documents are written as reasoning, not changelogs — they record why each
+decision was taken and what was measured. Read the relevant one before changing a subsystem.
+
+| Document | Covers |
+|---|---|
+| [`PLAN.md`](ScreenGod/PLAN.md) | **Source of truth.** Multi-room architecture, phases 0–8, progress log |
+| [`CAMERA_PLAN.md`](ScreenGod/CAMERA_PLAN.md) | Camera pipeline, MediaMTX, credential split |
+| [`RELAY_PLAN.md`](ScreenGod/RELAY_PLAN.md) | LonHand boards, protocol, channel safety model |
+| [`LEADERBOARD_PLAN.md`](ScreenGod/LEADERBOARD_PLAN.md) | Sessions, analytics, leaderboard design |
+| [`LEADERBOARD_INTEGRATION.md`](ScreenGod/LEADERBOARD_INTEGRATION.md) | How it landed in the console |
+| [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
+| [`CAMERA_HARDWARE_BRIEF.md`](ScreenGod/CAMERA_HARDWARE_BRIEF.md) | Hardware selection and constraints |
+| [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
+| [`kiosk/README.md`](ScreenGod/kiosk/README.md) | Room-PC app: install, setup, shortcuts, logs |
+| [`ScreenGod/README.md`](ScreenGod/README.md) | Dev setup and the Windows firewall / portable-path story |
+
+---
+
+<sub>Private venue software. Not licensed for redistribution.</sub>
