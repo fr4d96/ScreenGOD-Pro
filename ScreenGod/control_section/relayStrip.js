@@ -23,6 +23,17 @@
 
   const REFRESH_INTERVAL_MS = 4000;
 
+  // How hard we chase the board after sending a command. A relay does not move
+  // the instant the frame lands - the board's own web page polls at 1500ms for
+  // exactly this reason - so one read straight after a command usually still
+  // reports the OLD state.
+  //
+  // Bounded on purpose: this stops the moment the board agrees, and gives up
+  // after SETTLE_ATTEMPTS regardless, so a board that never agrees costs a
+  // fixed handful of reads rather than an open-ended poll.
+  const SETTLE_ATTEMPTS = 4;
+  const SETTLE_GAP_MS = 400;
+
   const state = { els: null, timer: null, busy: new Set(), channels: [] };
 
   function els() {
@@ -84,7 +95,7 @@
     const e = els();
     e.items.innerHTML = "";
 
-    // Same order as the panel: doors first, then locks, then props.
+    // Same order as the panel: doors first, then locks.
     for (const group of fmt().groupChannels(channels)) {
       for (const channel of group.channels) e.items.appendChild(chipFor(channel));
     }
@@ -99,9 +110,17 @@
     // name, not by competing for the same signal.
 
     const described = fmt().describeCommanded(channel);
-    const held = channel.kind === "prop" ? null : fmt().describeHeldState(channel, channel.commandedState);
 
-    if (described.isUnknown) chip.classList.add("is-unknown");
+    // The chip's colour is the one place this strip should show the truest
+    // answer available, not just our memory of what we sent - so it is driven
+    // by authoritativeState (board first, our own command as a fallback),
+    // while the tooltip keeps using describeCommanded's wording because that
+    // text is specifically about what WE sent, and must not quietly start
+    // describing the board instead.
+    const authoritative = fmt().authoritativeState(channel);
+    const held = fmt().describeHeldState(channel, authoritative.state);
+
+    if (authoritative.state === "unknown") chip.classList.add("is-unknown");
     else if (held === "Released") chip.classList.add("is-released");
     else chip.classList.add("is-locked");
 
@@ -110,9 +129,18 @@
 
     // The honest wording lives here, where there is room for it. The icon
     // carries only the three-way distinction.
-    chip.title = reason
+    let title = reason
       ? `${channel.label || channel.id} - ${reason}`
       : `${channel.label || channel.id} (ch${channel.channel}) - ${described.text}`;
+
+    // A disagreement is not a bug to hide in the tooltip - it is the whole
+    // reason observedState exists. Spell out both sides rather than just the
+    // word "disagrees", because a GM glancing at a tooltip needs to know
+    // which one to trust, not just that there is a discrepancy.
+    if (fmt().statesDisagree(channel)) {
+      title += ` (disagrees: board says ${channel.observedState}, last sent ${channel.commandedState})`;
+    }
+    chip.title = title;
 
     chip.appendChild(powerIcon());
 
@@ -141,6 +169,36 @@
   // A channel whose state is unknown LOCKS rather than releases: with nothing
   // established, "put it back where it belongs" is the safer reading of a
   // press, and releasing something by accident is the worse of the two.
+  // Ask the board, then repaint. Safe against an older shim that has no
+  // readBoardState - that just falls through to a memory-only repaint.
+  async function readThenRefresh() {
+    const relay = api();
+    if (relay && relay.readBoardState) {
+      try {
+        await relay.readBoardState();
+      } catch {
+        // A board that is off, unreachable or refusing the web password leaves
+        // observedState "unknown", which refresh() renders honestly. The strip
+        // reports nothing here; the panel is where errors belong.
+      }
+    }
+    await refresh();
+  }
+
+  // Keep asking until the board reports what we just sent, or until we run out
+  // of patience. Returns whether it agreed.
+  async function settle(channelId, wanted) {
+    for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
+      await readThenRefresh();
+      const channel = state.channels.find((c) => c.id === channelId);
+      if (channel && channel.observedState === wanted) return true;
+      if (attempt < SETTLE_ATTEMPTS - 1) {
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_GAP_MS));
+      }
+    }
+    return false;
+  }
+
   async function toggle(channelId) {
     if (state.busy.has(channelId)) return;
     const relay = api();
@@ -148,42 +206,45 @@
 
     state.busy.add(channelId);
     try {
-      // Fresh state before deciding anything.
-      await refresh();
+      // Ask the BOARD before deciding anything, not just our own memory of what
+      // we sent. Two reasons, and the second is the important one: Fred's ask is
+      // that pressing a control acts on what is true right now, and if someone
+      // released a lock from the vendor app then commandedState is stale and we
+      // would toggle the wrong way - re-locking something instead of opening it.
+      await readThenRefresh();
 
       const channel = state.channels.find((c) => c.id === channelId);
       if (!channel) return; // deleted from config while the strip was open
       if (fmt().blockedReason(channel)) return;
 
-      if (channel.kind === "prop") {
-        await relay.pulse(channel.id);
-        return;
-      }
-
       const resting = channel.restingState === "off" ? "off" : "on";
       const released = resting === "on" ? "off" : "on";
-      const currentlyLocked = channel.commandedState === resting;
-      await relay.set(channel.id, currentlyLocked ? released : resting);
+      // authoritativeState, not commandedState: the board beats our memory.
+      const currentlyLocked = fmt().authoritativeState(channel).state === resting;
+      const wanted = currentlyLocked ? released : resting;
+      await relay.set(channel.id, wanted);
+
+      // And chase it until the board confirms, so the chip flips on its own
+      // rather than waiting for somebody to press refresh by hand.
+      await settle(channelId, wanted);
     } finally {
       state.busy.delete(channelId);
       refresh();
     }
   }
 
-  // Lock everything on load, not only when the Relays panel opens. Fred's
-  // call, twice over.
+  // Read the board on load, not only when the Relays panel opens.
   //
-  // What this means in practice, written down because it is the consequence
-  // rather than the intent: after a ScreenGod restart the service's memory of
-  // what it commanded is empty, so every held channel reads unknown and every
-  // one of them is locked - including the venue's main entrance/exit. If that
-  // restart happens mid-game, a team's opened cabinets close again.
+  // This used to LOCK everything on load - every held channel reading "unknown"
+  // was driven to its resting state, so a ScreenGod restart mid-game closed
+  // cabinets a team had already opened, including the venue's main entrance.
+  // Changed 2026-09-17 on Fred's ask: prepare() now reads the board instead of
+  // asserting, so opening the console shows the truth and changes nothing.
   //
-  // The onlyUnknown guard still does real work here. It makes this idempotent
-  // across clients: the first page to load locks the unknowns, and every other
-  // control PC, Electron window and browser tab that loads afterwards finds
-  // nothing unknown left and sends nothing. Without it, four clients loading
-  // would mean four rounds of relay commands.
+  // The idempotence that mattered before matters less now, because a read is
+  // harmless to repeat: the first page to load reads, and every other control
+  // PC, Electron window and browser tab that loads afterwards reads again. Four
+  // clients loading means four status reads, not four rounds of relay commands.
   async function prepareOnLoad() {
     const relay = api();
     if (!relay || !relay.prepare) return;
@@ -197,9 +258,18 @@
     }
   }
 
-  // A read, not a command: it re-reads what ScreenGod knows and sends nothing
-  // to the board. The spin exists because a refresh that changes nothing would
-  // otherwise look like a dead button.
+  // This is now the one place in the strip that talks to the board rather
+  // than to ScreenGod's memory of it - a deliberate asymmetry with the
+  // automatic timer below, which stays memory-only. A GM pressing this button
+  // is asking "what does the board actually think right now", and answering
+  // that with our own commandedState would defeat the point of having asked.
+  //
+  // The board read happens BEFORE refresh() so that getStatus() picks up
+  // whatever observedState the read just produced. If the shim is too old to
+  // have readBoardState, or the board read comes back { ok: false }, that is
+  // not a reason to leave the strip unpainted - it just means observedState
+  // stays "unknown" and refresh() falls through to the same commanded-only
+  // picture it always drew.
   async function manualRefresh() {
     const e = els();
     if (!e.refresh) return;
@@ -208,6 +278,10 @@
     void e.refresh.offsetWidth; // restart the animation
     e.refresh.classList.add("is-busy");
     try {
+      const relay = api();
+      if (relay && relay.readBoardState) {
+        await relay.readBoardState();
+      }
       await refresh();
     } finally {
       e.refresh.disabled = false;
@@ -220,6 +294,9 @@
     // Paint what we already know first - prepare() talks to a board and takes
     // a moment, and an empty bar while it does looks broken.
     await refresh();
+    // Deliberately refresh(), never readBoardState(): polling actual hardware
+    // on a timer is a separate decision nobody has taken, so only the manual
+    // refresh button is allowed to ask the board.
     if (!state.timer) state.timer = setInterval(refresh, REFRESH_INTERVAL_MS);
     await prepareOnLoad();
   });

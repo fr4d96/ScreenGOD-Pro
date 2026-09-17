@@ -16,6 +16,21 @@ const playBtnMusic = document.getElementById("play-btn-music");
 const muteBtnMusic = document.getElementById("mute-btn-music");
 
 //#region event listeners
+// The strip starts collapsed (the markup ships with .is-collapsed) so the
+// player display gets the height. Not persisted: a fresh console always opens
+// the same way.
+const mediaSection = document.getElementById("media-section");
+const mediaCollapseToggle = document.getElementById("media-collapse-toggle");
+if (mediaSection && mediaCollapseToggle) {
+  mediaCollapseToggle.addEventListener("click", () => {
+    const collapsed = mediaSection.classList.toggle("is-collapsed");
+    mediaCollapseToggle.setAttribute("aria-expanded", String(!collapsed));
+    mediaCollapseToggle.title = collapsed
+      ? "Show music, sound and video controls"
+      : "Hide music, sound and video controls";
+  });
+}
+
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     // Remove "active" from all tabs

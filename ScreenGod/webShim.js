@@ -81,11 +81,32 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
   window.currentRoomId = roomId || null;
 
-  const ws = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
+  // wss:// on an https:// page. A page served over HTTPS may not open a plain
+  // ws:// socket at all - the browser blocks it as mixed content, so the page
+  // would load and then never receive a single update.
+  const socketUrl =
+    `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}` +
+    `/ws?role=${role}${roomParam}${localParam}`;
+
+  const ws = new WebSocket(socketUrl);
 
   let nextId = 0;
   const pending = new Map();
   const listeners = new Map(); // channel -> Set<callback>
+
+  // Events that arrived before anyone listened for them.
+  //
+  // The server hands a newcomer the room's state the instant its socket
+  // opens - clock, clue board, audio state - and that burst lands while the
+  // page's other scripts are still loading (the whole chain takes ~10ms on
+  // localhost, and the socket is opened by the first of them). A listener
+  // registered by a later script had already missed its event: the music
+  // button showed "play" over a room that was playing. Held per channel until
+  // the first listener for it arrives, then replayed to it in order. Cleared
+  // at window load, by which point every script has registered whatever it
+  // is going to - a channel this page never listens for must not pile up.
+  const early = new Map(); // channel -> data[]
+  window.addEventListener("load", () => early.clear());
 
   const ready = new Promise((resolve) => ws.addEventListener("open", resolve));
 
@@ -107,6 +128,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     } else if (msg.type === "event") {
       const set = listeners.get(msg.channel);
       if (set) set.forEach((cb) => cb(msg.data));
+      else if (document.readyState !== "complete") {
+        if (!early.has(msg.channel)) early.set(msg.channel, []);
+        early.get(msg.channel).push(msg.data);
+      }
     }
   });
 
@@ -160,7 +185,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // and the server may serve HTTP while refusing upgrades.
     let socket;
     try {
-      socket = new WebSocket(`ws://${location.host}/ws?role=${role}${roomParam}${localParam}`);
+      socket = new WebSocket(socketUrl);
     } catch {
       return scheduleProbe();
     }
@@ -260,6 +285,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   function on(channel, callback) {
     if (!listeners.has(channel)) listeners.set(channel, new Set());
     listeners.get(channel).add(callback);
+
+    const missed = early.get(channel);
+    if (missed) {
+      early.delete(channel);
+      missed.forEach((data) => callback(data));
+    }
   }
 
   // Minimal in-page notice. Deliberately NOT alert(): native dialogs are
@@ -468,6 +499,16 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     saveTimes: (start, end, time) => invoke("save-times", start, end, time),
     onTranslationLoaded: (callback) => on("translation-loaded", callback),
 
+    // The language this room is being played in. `listLanguages` reports what
+    // the room folder actually holds; `setLanguage(null)` goes back to the
+    // original clues. Both take the room from this socket, so a console only
+    // ever changes its own room's language.
+    listLanguages: () => invoke("list-languages"),
+    setLanguage: (code) => invoke("set-language", null, code),
+    // Fired for EVERY console on the room, including the one that made the
+    // change, so two GMs on one room never disagree about the language.
+    onLanguageChanged: (callback) => on("language-changed", callback),
+
     loadHALinks: () => invoke("load-ha-links"),
     saveHALinks: (links) => invoke("save-ha-links", links),
     getHAEntities: () => invoke("get-ha-entities"),
@@ -501,6 +542,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     reject: (roomId, id) => invoke("reject-pending", roomId, id),
     pendingCount: () => invoke("pending-count"),
     onPendingCount: (callback) => on("pending-count", callback),
+  };
+
+  // The hidden update button (control_section/updateButton.js). Availability
+  // is open to any console; installing goes through invoke() so the admin
+  // password is asked for.
+  window.updateAPI = {
+    available: () => rawInvoke("update-available"),
+    install: () => invoke("update-install"),
   };
 
   // Stage 2: the session / authoritative-clock channels, over WS. Mirrors
@@ -638,6 +687,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // that the board understood anything - the reply says so itself.
     testConnection: () => invoke("test-relay-connection"),
 
+    // The one call here that ASKS THE BOARD. Comes back with what its relays
+    // are actually doing, over the HTTP bridge on port 80 rather than the
+    // command socket. Still only the coil: a channel reading "on" means the
+    // relay is energised, never that a door is shut.
+    readBoardState: () => invoke("read-relay-board-state"),
+
     // The tail of this room's relay log, newest first. What was SENT, and when.
     getAudit: (limit) => invoke("get-relay-audit", limit),
 
@@ -654,6 +709,5 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     prepare: () => invoke("relay-prepare"),
 
     set: (channelId, state) => invoke("relay-set", channelId, state),
-    pulse: (channelId, ms) => invoke("relay-pulse", channelId, ms),
   };
 })();

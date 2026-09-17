@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="ScreenGod" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-    <!-- <title>Screen Human</title> -->
+    <!-- <title>ScreenGOD</title> -->
     <link rel="stylesheet" href="styles/global.css" />
     <link rel="stylesheet" href="styles/clues.css" />
     <link rel="stylesheet" href="styles/popup.css" />
@@ -347,11 +347,38 @@
               </div>
             </div>
 
-            <div class="media-section">
+            <!-- Starts collapsed so the player display above it gets the
+                 height; control_section/media.js owns the toggle. -->
+            <div class="media-section is-collapsed" id="media-section">
               <div class="tabs">
                 <div class="tab" data-tab="music">Music</div>
                 <div class="tab active" data-tab="sound">Sound</div>
                 <div class="tab" data-tab="video">Video</div>
+                <!-- The ping is the one media control a GM reaches for mid-game,
+                     so it lives in this row rather than the Sound row: visible
+                     whether the strip is open or collapsed. Volume and the file
+                     stay behind the toggle. -->
+                <button
+                  id="play-btn-sound"
+                  class="media-btn ping-btn"
+                  type="button"
+                  title="Ping"
+                >
+                  📢
+                </button>
+                <!-- Last in the tab row so opening the strip costs no extra
+                     row; when collapsed it is the only thing on screen. -->
+                <button
+                  class="media-collapse-toggle"
+                  id="media-collapse-toggle"
+                  type="button"
+                  title="Show music, sound and video controls"
+                  aria-controls="media-section"
+                  aria-expanded="false"
+                >
+                  <span class="media-collapse-label">Media</span>
+                  <span class="media-collapse-arrow" aria-hidden="true">&#9660;</span>
+                </button>
               </div>
 
               <div class="media-row hidden" id="media-row-music">
@@ -428,16 +455,6 @@
                     max="100"
                     value="50"
                   />
-                </div>
-
-                <div class="media-buttons">
-                  <button
-                    id="play-btn-sound"
-                    class="media-btn ping-btn"
-                    title="Ping"
-                  >
-                    📢
-                  </button>
                 </div>
 
                 <div class="file-label">
@@ -660,6 +677,25 @@
            name from the server and falls back to the id in the URL. -->
       <span class="console-dock-room" id="console-dock-room">Room</span>
 
+      <!-- Which language this room's hints go out in. Next to the room name
+           rather than among the buttons on the right, because it is STATE -
+           something this room currently is - and not a route out of the page.
+
+           Hidden until control_section/languageBar.js finds out whether the
+           room has any translations at all; most rooms have none, and an empty
+           dropdown would be a control that does nothing. `hidden` rather than a
+           class so it cannot be half-shown by a stylesheet that loaded late. -->
+      <span class="console-dock-language" id="console-dock-language-wrap" hidden>
+        <label class="console-dock-language-label" for="console-dock-language">
+          Language
+        </label>
+        <select
+          class="console-dock-language-select"
+          id="console-dock-language"
+          title="The language hints are sent to the players in"
+        ></select>
+      </span>
+
       <div class="console-dock-actions">
         <!-- The only route a browser tab has to each screen; Electron also has
              Cameras -> Camera Settings and the Documents menu. -->
@@ -683,7 +719,7 @@
           class="camera-btn is-small console-dock-action"
           id="relay-open"
           type="button"
-          title="Switch this room's props, locks and doors"
+          title="Switch this room's locks and doors"
         >
           Relays
         </button>
@@ -695,36 +731,23 @@
           href="/rooms.html"
           >&#8592; Rooms</a
         >
-
-        <!-- Puts the dock away. Last in the row so it reads as acting on the
-             bar rather than on any one button in it. The arrow points the way
-             the bar goes. -->
-        <button
-          class="console-dock-toggle"
-          id="console-dock-hide"
-          type="button"
-          title="Hide this bar"
-          aria-controls="console-dock"
-          aria-expanded="true"
-        >
-          &#9650;
-        </button>
       </div>
     </div>
 
-    <!-- The only way back once the dock is down, which is why it is always
-         rendered rather than revealed on hover: a touchscreen has no hover, so
-         a hover-only affordance there is simply gone. -->
+    <!-- Hides and shows the dock. ONE floating button rather than a hide
+         arrow inside the bar plus a separate handle: it never moves, so the
+         finger that put the bar away is already on the control that brings it
+         back. Always rendered - a touchscreen has no hover to reveal it. The
+         arrow points the way the bar will go. -->
     <button
-      class="console-dock-handle"
-      id="console-dock-show"
+      class="console-dock-toggle"
+      id="console-dock-toggle"
       type="button"
-      title="Show the room bar"
+      title="Hide the room bar"
       aria-controls="console-dock"
-      aria-expanded="false"
-      hidden
+      aria-expanded="true"
     >
-      &#9660;
+      &#9650;
     </button>
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
@@ -1597,7 +1620,7 @@
             <p class="relay-settings-hint">
               What each relay channel is wired to. Channel numbers come from the
               bench run at the venue - see RELAY_PLAN.md Phase R2. Names are
-              lowercase and dot-separated: <code>prop.horse-heads</code>,
+              lowercase and dot-separated: <code>lock.horse-heads</code>,
               <code>lock.piano-door</code>, <code>door.exit.maglock</code>.
             </p>
             <table class="relay-table">
@@ -1626,7 +1649,7 @@
               <h4 id="relay-channel-form-title">Add a channel</h4>
               <div class="relay-grid">
                 <label for="relay-field-id">Name</label>
-                <input type="text" id="relay-field-id" autocomplete="off" placeholder="prop.horse-heads" />
+                <input type="text" id="relay-field-id" autocomplete="off" placeholder="lock.horse-heads" />
 
                 <label for="relay-field-label">Label</label>
                 <input type="text" id="relay-field-label" autocomplete="off" placeholder="Horse Heads" />
@@ -1676,6 +1699,7 @@
 
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
+    <script src="control_section/languageBar.js"></script>
     <script src="control_section/consoleDock.js"></script>
     <!-- Before timer.js on purpose: timer.js asks it for the official game
          duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->
@@ -1693,6 +1717,8 @@
          record can never disagree about what a result means. Must load BEFORE
          clues.js, which asks it for the message to send. -->
     <script src="control_section/gameResults.js"></script>
+    <!-- Before clues.js: Start asks it whether the room has a guest display. -->
+    <script src="control_section/displayWindow.js"></script>
     <script src="clues_section/clues.js"></script>
     <script src="clues_section/popup.js"></script>
     <script src="clues_section/clue-class.js"></script>
@@ -1751,5 +1777,17 @@
          what the service already computed; the clock formatter it reuses is
          window.gameResults.formatClock (control_section/gameResults.js). -->
     <script src="control_section/leaderboard.js"></script>
+    <!-- The hidden update button, the same one the Rooms page shows. After
+         webShim.js, which provides window.updateAPI and the toast. -->
+    <script src="control_section/updateButton.js"></script>
+    <script>
+      UpdateButton.mount({
+        available: window.updateAPI.available,
+        install: window.updateAPI.install,
+        notify: window.showRoomToast,
+        // Inline in the dock, ahead of "Rooms" - see updateButton.js.
+        before: document.querySelector(".console-dock-rooms"),
+      });
+    </script>
   </body>
 </html>

@@ -46,14 +46,17 @@ class ClueContainer {
     const arrowUp = document.createElement("button");
     arrowUp.classList.add("btn-arrow");
     arrowUp.id = "btn-arrow-up";
-    arrowUp.textContent = "⮝";
+    // U+25B2/25BC rather than the heavier U+2B9D/2B9F this used: those are
+    // missing from iPadOS fonts, so Safari drew both as empty boxes. These two
+    // are in every system font, and the console's dock arrows already use them.
+    arrowUp.textContent = "\u25B2";
     arrowUp.title = "Move up";
 
     // Create arrow down button
     const arrowDown = document.createElement("button");
     arrowDown.classList.add("btn-arrow");
     arrowDown.id = "btn-arrow-down";
-    arrowDown.textContent = "⮟";
+    arrowDown.textContent = "\u25BC";
     arrowDown.title = "Move down";
 
     // Append the buttons to their container, then to the header

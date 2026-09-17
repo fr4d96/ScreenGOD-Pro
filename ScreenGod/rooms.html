@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="ScreenGod" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
-    <title>Screen Human - Rooms</title>
+    <title>Escape Quest Rooms</title>
     <style>
       :root {
         --bg: #121111;
@@ -34,7 +34,19 @@
         font-family: Arial, Helvetica, sans-serif;
       }
       h1 { margin: 0 0 4px; font-size: 24px; }
-      .sub { color: var(--muted); margin-bottom: 24px; font-size: 14px; }
+      .title-bar { align-items: center; }
+      .title-bar h1 { margin: 0 4px 0 0; }
+      /* Square icon buttons beside the title. */
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        line-height: 1;
+      }
       .bar {
         display: flex;
         gap: 8px;
@@ -78,7 +90,6 @@
         margin-bottom: 10px;
       }
       .room-name { font-size: 18px; font-weight: bold; }
-      .room-id { color: var(--muted); font-size: 13px; font-family: monospace; }
       .badge {
         background: var(--green);
         color: #fff;
@@ -178,6 +189,27 @@
         margin-bottom: 8px;
       }
       .media-list { display: grid; gap: 4px; margin-bottom: 8px; }
+      /* display:grid above would otherwise beat the hidden attribute. */
+      .media-list[hidden] { display: none; }
+      /* The file count doubles as the toggle for the list under it. */
+      .media-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: transparent;
+        border: none;
+        padding: 2px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .media-toggle:hover:not(:disabled) { color: var(--text); }
+      .media-toggle:disabled { cursor: default; }
+      .media-toggle .arrow {
+        display: inline-block;
+        font-size: 10px;
+        transition: transform 120ms ease;
+      }
+      .media-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
       .media-item {
         display: flex;
         align-items: center;
@@ -223,6 +255,40 @@
         width: 100%;
         margin: 4px 0 12px;
       }
+      /* Long text: a room description runs to several paragraphs. */
+      dialog#ask:has(#ask-textarea:not([hidden])) { width: min(720px, 92vw); max-width: none; }
+      dialog#ask textarea {
+        width: 100%;
+        min-height: 320px;
+        margin: 4px 0 12px;
+        padding: 10px 12px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        color: var(--text);
+        font: 14px/1.5 Arial, Helvetica, sans-serif;
+        resize: vertical;
+      }
+
+      /* A room's description on its card. Clamped to three lines until shown
+         in full, so three rooms' stories do not push everything off screen. */
+      .room-desc { margin: -4px 0 12px; }
+      .room-desc-text {
+        white-space: pre-wrap;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #d8d8d8;
+        margin: 0 0 6px;
+      }
+      .room-desc-text.is-clamped {
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .room-desc-empty { color: var(--muted); font-size: 13px; font-style: italic; margin: 0 0 6px; }
+      .room-desc-actions { display: flex; gap: 6px; }
+      .room-desc-actions button { padding: 3px 10px; font-size: 12px; }
       .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
       .offline {
@@ -269,6 +335,32 @@
         color: #b9a97e;
         flex: 1 1 auto;
         min-width: 0;
+      }
+      #admin-firstrun {
+        border: 1px solid #7a6a2a;
+        background: #2b2412;
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin: 10px 0 0;
+      }
+      .firstrun-lead {
+        margin: 0 0 8px;
+        color: #e8d9a8;
+      }
+      .firstrun-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      #firstrun-password {
+        font-size: 18px;
+        letter-spacing: 1px;
+        background: #14120d;
+        border: 1px solid #4a4030;
+        border-radius: 4px;
+        padding: 6px 10px;
+        user-select: all;
       }
       .admin-h2 {
         font-size: 15px;
@@ -499,25 +591,30 @@
     </style>
   </head>
   <body>
-    <h1>Rooms</h1>
-    <div class="sub">
-      Each room owns its own folder under <code>data/rooms/</code> - config, clue
-      files, media and Home Assistant links are fully isolated per room.
-      <br />
-      Point each room's control PC and display PC at their URLs below. If the
-      server requires a passphrase, append
-      <code>&amp;token=&lt;passphrase&gt;</code> once - the machine stores a
-      cookie and stays signed in across reboots.
-      <br />
-      Other machines can only reach this server if it is bound to the network:
-      set <code>LOCAL_SERVER_HOST=0.0.0.0</code> and <code>ACCESS_TOKEN</code>
-      in <code>.env</code>, then restart.
-    </div>
-
-    <div class="bar">
-      <input type="text" id="new-room-name" placeholder="New room name (e.g. Pirate Ship)" />
-      <button class="primary" id="create-room">Create room</button>
-      <button id="refresh">Refresh</button>
+    <!-- Title row: the page name, then its two actions as icons beside it.
+         The setup notes that used to sit under the title (where room folders
+         live, the ?token= passphrase, binding to the LAN) are in README.md and
+         .env.example; on screen they pushed every room below the fold. -->
+    <div class="bar title-bar">
+      <h1>Escape Quest Rooms</h1>
+      <button
+        class="icon-btn primary"
+        id="create-room"
+        type="button"
+        title="Create a room"
+        aria-label="Create a room"
+      >
+        &#43;
+      </button>
+      <button
+        class="icon-btn"
+        id="refresh"
+        type="button"
+        title="Refresh"
+        aria-label="Refresh"
+      >
+        &#8635;
+      </button>
       <!-- One screen, every room at once - for an operator covering a shift
            from somewhere else. See command.html. -->
       <a class="cc-entry" href="/command.html">Command centre &rarr;</a>
@@ -538,6 +635,24 @@
         <span id="admin-state">checking...</span>
         <button id="admin-unlock">Unlock</button>
         <button id="admin-lock" hidden>Lock</button>
+      </div>
+
+      <!-- First run only. The password ScreenGod generated for this machine,
+           shown until someone confirms they have recorded it. The server sends
+           it only to a browser on the server PC itself - see isLoopback in
+           server/auth.js - so a LAN operator never receives it. -->
+      <div id="admin-firstrun" hidden>
+        <p class="firstrun-lead">
+          No <code>.env</code> existed, so ScreenGod generated an admin password
+          for this machine and wrote it to <code id="firstrun-path">.env</code>.
+          <strong>Record it now.</strong> It is not shown again - after this it
+          only exists in that file.
+        </p>
+        <div class="firstrun-row">
+          <code id="firstrun-password"></code>
+          <button id="firstrun-copy">Copy</button>
+          <button id="firstrun-ack">I have saved this</button>
+        </div>
       </div>
       <div id="admin-panel" hidden>
         <div class="admin-info" id="admin-info"></div>
@@ -565,17 +680,21 @@
       <h2 id="ask-title"></h2>
       <div id="ask-body"></div>
       <input type="text" id="ask-input" hidden />
+      <textarea id="ask-textarea" hidden></textarea>
       <div class="ask-actions">
         <button id="ask-cancel">Cancel</button>
         <button id="ask-ok" class="danger">Confirm</button>
       </div>
     </dialog>
 
+    <script src="control_section/updateButton.js"></script>
     <script>
       // Minimal WebSocket client speaking the same envelope as webShim.js.
       // Kept separate from webShim on purpose: this page administers rooms
       // rather than acting as a control/display client for one of them.
-      const ws = new WebSocket(`ws://${location.host}/ws?role=control`);
+      const ws = new WebSocket(
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?role=control`
+      );
       const pending = new Map();
       let nextId = 0;
 
@@ -701,8 +820,18 @@
             body.append(node);
           }
 
-          field.hidden = !input;
-          if (input) {
+          // `input.multiline` swaps the one-line field for a textarea.
+          const textarea = document.getElementById("ask-textarea");
+          const multiline = Boolean(input && input.multiline);
+          const oneLine = field;
+          textarea.hidden = !multiline;
+          if (multiline) {
+            textarea.value = input.value || "";
+            textarea.placeholder = input.placeholder || "";
+          }
+
+          field.hidden = !input || multiline;
+          if (input && !multiline) {
             // type=password for the admin unlock, and autocomplete="new-password"
             // so no browser offers to remember it - the whole point of this
             // secret is that it is never stored anywhere.
@@ -723,17 +852,24 @@
             // that could reach the page - which would undo the whole point of
             // never storing it.
             field.value = "";
+            textarea.value = "";
             dlg.close();
             resolve(value);
           };
 
-          ok.onclick = () => finish(input ? field.value.trim() || null : true);
+          // A textarea returns its text as-is, empty included - clearing a
+          // description is a real answer, distinct from Cancel's null.
+          ok.onclick = () =>
+            finish(
+              multiline ? textarea.value : input ? oneLine.value.trim() || null : true
+            );
           cancel.onclick = () => finish(input ? null : false);
           // Esc closes the dialog without going through the buttons.
           dlg.onclose = () => resolve(input ? null : false);
 
           dlg.showModal();
-          if (input) field.focus();
+          if (multiline) textarea.focus();
+          else if (input) field.focus();
         });
       }
 
@@ -848,6 +984,13 @@
         slot.append(wrap);
       }
 
+      // Rooms whose media list is open. The list starts collapsed - a room
+      // holds dozens of clue images, and every card was one long scroll - but
+      // render() rebuilds every card after an upload or delete, so the open
+      // state is kept here or deleting one file would snap the list shut.
+      // Not persisted: a fresh load starts tidy.
+      const openMediaRooms = new Set();
+
       // Media lives in the room's own folder; uploading here puts the file on
       // the server PC, which is the whole point - a remote operator has no file
       // dialog on that machine.
@@ -857,7 +1000,14 @@
         slot.textContent = "";
 
         const head = el("div", "media-head");
-        head.append(el("span", null, `Media: ${files.length} file(s)`));
+        const open = openMediaRooms.has(room.id) && files.length > 0;
+        const toggle = el("button", "media-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.disabled = !files.length;
+        toggle.append(el("span", "arrow", "\u25B6"));
+        toggle.append(el("span", null, `Media: ${files.length} file(s)`));
+        head.append(toggle);
 
         const picker = document.createElement("input");
         picker.type = "file";
@@ -926,6 +1076,17 @@
         if (!files.length) return;
 
         const list = el("div", "media-list");
+        list.id = `media-list-${room.id}`;
+        list.hidden = !open;
+        toggle.setAttribute("aria-controls", list.id);
+        toggle.onclick = () => {
+          const nowOpen = list.hidden;
+          list.hidden = !nowOpen;
+          toggle.setAttribute("aria-expanded", String(nowOpen));
+          if (nowOpen) openMediaRooms.add(room.id);
+          else openMediaRooms.delete(room.id);
+        };
+
         for (const file of files) {
           const row = el("div", "media-item");
 
@@ -974,6 +1135,67 @@
         slot.append(list);
       }
 
+      // Rooms whose description is shown in full. Kept across render() for the
+      // same reason as openMediaRooms.
+      const expandedDescriptions = new Set();
+
+      function renderDescription(room) {
+        const wrap = el("div", "room-desc");
+        const text = room.description || "";
+
+        if (text) {
+          const body = el("p", "room-desc-text", text);
+          const expanded = expandedDescriptions.has(room.id);
+          body.classList.toggle("is-clamped", !expanded);
+          wrap.append(body);
+        } else {
+          wrap.append(el("p", "room-desc-empty", "No description yet."));
+        }
+
+        const actions = el("div", "room-desc-actions");
+
+        if (text) {
+          const more = el("button", null, expandedDescriptions.has(room.id) ? "Show less" : "Show more");
+          more.type = "button";
+          more.onclick = () => {
+            const body = wrap.querySelector(".room-desc-text");
+            const nowExpanded = body.classList.contains("is-clamped");
+            body.classList.toggle("is-clamped", !nowExpanded);
+            more.textContent = nowExpanded ? "Show less" : "Show more";
+            if (nowExpanded) expandedDescriptions.add(room.id);
+            else expandedDescriptions.delete(room.id);
+          };
+          actions.append(more);
+          // Hidden again once laid out if the text fits in three lines anyway.
+          requestAnimationFrame(() => {
+            const body = wrap.querySelector(".room-desc-text");
+            if (body && body.classList.contains("is-clamped") && body.scrollHeight <= body.clientHeight + 1) {
+              more.hidden = true;
+            }
+          });
+        }
+
+        const editBtn = el("button", null, text ? "Edit description" : "Add description");
+        editBtn.type = "button";
+        editBtn.onclick = guard(async () => {
+          const value = await ask({
+            title: `Description for ${room.name}`,
+            okLabel: "Save",
+            input: { multiline: true, value: text, placeholder: "The room's story, as players are told it." },
+          });
+          if (value === null) return;
+
+          const result = await invoke("set-room-description", room.id, value);
+          if (!result.success) return setStatus(result.error, "error");
+          setStatus(`Saved the description for ${room.name}`, "ok");
+          render();
+        });
+        actions.append(editBtn);
+
+        wrap.append(actions);
+        return wrap;
+      }
+
       async function render() {
         const { rooms, activeRoomId } = await invoke("list-rooms");
         const activeRoom = rooms.find((r) => r.id === activeRoomId);
@@ -986,9 +1208,10 @@
 
           const head = el("div", "room-head");
           head.append(el("span", "room-name", room.name));
-          head.append(el("span", "room-id", room.id));
           if (room.id === activeRoomId) head.append(el("span", "badge", "active"));
           card.append(head);
+
+          card.append(renderDescription(room));
 
           const meta = el("div", "meta");
           card.append(meta);
@@ -1150,9 +1373,26 @@
           control.target = "_blank";
           row.append(control);
 
+          // Its own small window, not a tab: the display is something to put
+          // on a screen and watch, not a page to browse. In Electron this
+          // reaches main.js, which opens a display window (fullscreen on a
+          // second monitor). Named per room, so pressing it again brings the
+          // same window forward. The href stays for middle-click and a browser
+          // that blocks the popup.
           const display = el("a", "link", "Open display");
           display.href = `/secondWindow.html?room=${encodeURIComponent(room.id)}`;
           display.target = "_blank";
+          display.onclick = (event) => {
+            const opened = window.open(
+              display.href,
+              `screengod-display-${room.id}`,
+              "popup,width=800,height=450"
+            );
+            // Electron reports null because main.js opens the window itself;
+            // a browser reports null when it blocked the popup, and then the
+            // plain link below is the fallback.
+            if (opened || navigator.userAgent.includes("Electron")) event.preventDefault();
+          };
           row.append(display);
 
           card.append(row);
@@ -1160,15 +1400,20 @@
         }
       }
 
+      // The + beside the title. The name is asked for in the page's own dialog
+      // rather than window.prompt(), which Electron does not support and kiosk
+      // browsers suppress - see ask() above.
       document.getElementById("create-room").onclick = guard(async () => {
-        const input = document.getElementById("new-room-name");
-        const name = input.value.trim();
-        if (!name) return setStatus("Enter a room name first", "error");
+        const name = await ask({
+          title: "Create a room",
+          okLabel: "Create room",
+          input: { placeholder: "Room name (e.g. Pirate Ship)" },
+        });
+        if (!name) return;
 
         const result = await invoke("create-room", name);
         if (result.success) {
-          input.value = "";
-          setStatus(`Created room "${result.room.name}" (${result.room.id})`, "ok");
+          setStatus(`Created room "${result.room.name}"`, "ok");
           render();
         } else {
           setStatus(result.error, "error");
@@ -1237,6 +1482,22 @@
         const unlockBtn = document.getElementById("admin-unlock");
         const lockBtn = document.getElementById("admin-lock");
         const panel = document.getElementById("admin-panel");
+
+        // A password this machine generated for itself, on the one run that
+        // can still show it. It renders ABOVE the lock rather than replacing
+        // it: admin is genuinely configured now, so hiding the normal controls
+        // would be a lie. The server withholds this from every client that is
+        // not on the server PC, so an empty value here is normal and not an
+        // error worth reporting.
+        const firstRun = document.getElementById("admin-firstrun");
+        const generated = status.generatedPassword;
+        firstRun.hidden = !generated;
+        if (generated) {
+          document.getElementById("firstrun-password").textContent =
+            generated.password;
+          document.getElementById("firstrun-path").textContent =
+            generated.path || ".env";
+        }
 
         if (!status.configured) {
           // Saying so plainly beats showing a lock that is not locked.
@@ -1366,10 +1627,16 @@
 
         renderUpdateGate(card, status.safety);
 
-        if (!status.canApply) {
+        if (status.canApply) {
+          card.append(
+            el("div", "update-note", "Install it with the update button in the top-right corner.")
+          );
+        } else if (status.updateAvailable) {
           card.append(el("div", "update-note", status.applyUnavailableReason));
         }
       }
+
+
 
       // Percent-encode each path segment, matching server/mediaUrl.js. A clue
       // image named "clue #3.png" otherwise produces a URL the browser cuts at
@@ -1583,6 +1850,32 @@
         }
       }
 
+      document.getElementById("firstrun-copy").onclick = guard(async () => {
+        const password =
+          document.getElementById("firstrun-password").textContent;
+        try {
+          await navigator.clipboard.writeText(password);
+          setStatus("Copied the admin password", "ok");
+        } catch {
+          setStatus(
+            "Could not copy - select the password and copy it manually",
+            "error"
+          );
+        }
+      });
+
+      // Deliberately one-way: the server forgets the password on ack, so a
+      // reload will not bring this panel back. That is what makes the button
+      // mean something rather than being a thing to click past.
+      document.getElementById("firstrun-ack").onclick = guard(async () => {
+        await rawInvoke("admin-ack-generated");
+        await refreshAdmin();
+        setStatus(
+          "Dismissed - the admin password lives in the .env file from now on",
+          "ok"
+        );
+      });
+
       document.getElementById("admin-unlock").onclick = guard(() =>
         promptForAdmin("Unlock the admin area to review changes and manage rooms.")
       );
@@ -1636,6 +1929,13 @@
           /* transient - the next tick will retry */
         }
       }
+
+      // See control_section/updateButton.js.
+      UpdateButton.mount({
+        available: () => rawInvoke("update-available"),
+        install: () => invoke("update-install"),
+        notify: setStatus,
+      });
 
       render()
         .then(() => refreshAdmin())

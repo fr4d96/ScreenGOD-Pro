@@ -5,6 +5,7 @@ const path = require("path");
 const { RelayConfigStore } = require("./relayConfigStore.js");
 const { LonhandOutputDriver } = require("./lonhandDriver.js");
 const { createTcpRelayTransport } = require("./lonhandTcp.js");
+const { createHttpStatusReader } = require("./lonhandHttp.js");
 
 // Phase R4 (RELAY_PLAN.md): the relay service.
 //
@@ -44,6 +45,10 @@ const LOG_PREFIX = "[Relay]";
 
 // A reachability probe is a TCP connect and nothing else, so it can be short.
 const CONNECT_TIMEOUT_MS = 2000;
+
+// The board's web server, where the status read lives. Not board.port - that is
+// the command socket on 8899, which cannot be asked anything.
+const HTTP_STATUS_PORT = 80;
 
 const AUDIT_FILENAME = "relay-audit.jsonl";
 
@@ -94,12 +99,14 @@ class RelayService {
     userDataPath,
     safeStorage = null,
     createTransport = createTcpRelayTransport,
+    createStatusReader = createHttpStatusReader,
     probe = tcpProbe,
     now = () => new Date(),
   } = {}) {
     this.userDataPath = userDataPath;
     this.safeStorage = safeStorage;
     this.createTransport = createTransport;
+    this.createStatusReader = createStatusReader;
     this.probe = probe;
     this.now = now;
 
@@ -119,6 +126,24 @@ class RelayService {
     // meant every restart made every channel unknown, and the lock sweep then
     // re-locked cabinets a team had already opened.
     this.commanded = new Map();
+
+    // roomId -> { outputs, mask, modes, at } | { error, at }
+    //
+    // THE OTHER KIND OF FACT. Where `commanded` remembers what we SENT, this
+    // holds what the BOARD SAID when it was last asked - over the HTTP bridge
+    // on port 80, not the command socket on 8899. See lonhandStatus.js.
+    //
+    // The two are deliberately kept apart and never merged. They disagree for
+    // real reasons worth seeing: someone drove a channel from the vendor app, a
+    // Mode 2 input button flipped a relay in firmware underneath us, or the
+    // board lost power and came back. Collapsing them into one "state" would
+    // throw that disagreement away, and the disagreement is the useful part.
+    //
+    // It is still only the COIL. A set bit means a relay is energised. It is not
+    // a sensor and it cannot tell you a door opened.
+    //
+    // Never read by applyRestingStates(). See the comment there.
+    this.observed = new Map();
 
     // roomIds whose memory has been rebuilt from disk. Rebuilding is a file
     // read, so it happens once per room per process, not per call.
@@ -241,9 +266,18 @@ class RelayService {
 
   // Bring every held channel to its resting state.
   //
-  // HUMAN-INITIATED ONLY. R4's rule that this service never acts on its own
-  // still stands: nothing here runs on a timer, at app start, or off the game
-  // clock. This runs because somebody opened the relay screen.
+  // Called by a human opening the relay screen, AND once at app start
+  // (relay/startupAssert.js) so a restart leaves each room in its known state
+  // instead of whatever the boards happened to be latched to. That startup
+  // call reverses R4's original "never acts on its own" rule - deliberately,
+  // on the operator's ask. Nothing here runs on a timer or off the game clock.
+  //
+  // It does NOT consult this.observed, and must not be changed to. A board
+  // reading is the truth about a coil right now, which sounds like exactly what
+  // this wants and is exactly the wrong input. A power blip reads as "every
+  // maglock is off"; feeding that here would make a restart re-lock every door a
+  // team had earned, which is the failure this method already exists to avoid.
+  // Resting states answer "what did we intend", and intent lives in `commanded`.
   //
   // `onlyUnknown` is the whole safety of it. A channel ScreenGod has already
   // commanded this session is left alone, so opening the panel mid-game to
@@ -252,8 +286,9 @@ class RelayService {
   // asserted, which is exactly the case where "everything is locked" is a
   // useful thing to establish and a harmless one to establish.
   //
-  // Props are never included: restingStates() omits them, and firing every
-  // prop when a screen opens would set the whole room off.
+  // At app start every channel reads unknown, so the startup call asserts all
+  // of them. That is the intent there, and it is also why restarting mid-game
+  // is not a neutral act: a door a team had earned goes back to resting.
   async applyRestingStates(room, context = {}, { onlyUnknown = true } = {}) {
     const store = this.storeFor(room);
     const wanted = store.restingStates();
@@ -300,12 +335,59 @@ class RelayService {
       : { ok: false, error: result.error, ms: result.ms };
   }
 
+  // Ask the board what state its relays are actually in.
+  //
+  // This is the one thing in this service that READS. It goes out over the
+  // board's HTTP bridge on port 80 - a different path entirely from the command
+  // socket on 8899, which has no status read - and caches the answer in
+  // this.observed for getStatus() to report. See lonhandStatus.js for the wire
+  // format and for why only UWHEXVAL=0 may ever be sent.
+  //
+  // Never throws: a board that is off, unreachable or rejecting credentials is a
+  // Tuesday, and the panel needs a message rather than an exception.
+  //
+  // The credential is the SAME board password used for the 8899 handshake. On
+  // this hardware the web login and the command-socket password are the same
+  // "device password", but that is an assumption, not a measurement - if a board
+  // ever 401s while commands still work, that is the assumption breaking, and
+  // the config store needs a second field rather than a workaround here.
+  async readBoardState(room) {
+    const store = this.storeFor(room);
+    const board = store.getBoard();
+    if (!board) return { ok: false, error: "No relay board is configured for this room." };
+
+    const built = store.buildDriverOptions();
+    if (!built.ok) return { ok: false, error: built.error };
+
+    const reader = this.createStatusReader({
+      host: board.host,
+      // Port 80, not board.port. board.port is the command socket; the status
+      // bridge is the board's ordinary web server and is not configurable in
+      // its firmware.
+      port: HTTP_STATUS_PORT,
+      password: built.options.password,
+    });
+
+    const result = await reader.read();
+    const at = this.now().toISOString();
+
+    if (!result.ok) {
+      this.observed.set(room.id, { error: result.error, at });
+      return { ok: false, error: result.error, at };
+    }
+
+    const entry = { outputs: result.outputs, mask: result.mask, modes: result.modes, at };
+    this.observed.set(room.id, entry);
+    return { ok: true, ...entry };
+  }
+
   // Everything a renderer needs, and nothing it must not have. No password, no
   // ciphertext, no host credentials of any kind.
   getStatus(room) {
     const store = this.storeFor(room);
     const board = store.getBoard();
     const commanded = this.#commandedFor(room);
+    const observed = this.observed.get(room.id) || null;
 
     return {
       roomId: room.id,
@@ -313,6 +395,8 @@ class RelayService {
       enabled: store.isServiceEnabled(),
       hasPassword: store.hasPassword(),
       board: board ? { name: board.name, host: board.host, port: board.port, mac: board.mac } : null,
+      observedAt: observed ? observed.at : null,
+      observedError: observed && observed.error ? observed.error : null,
       channels: store.listChannels().map((channel) => {
         const last = commanded.get(channel.id) || null;
         return {
@@ -321,6 +405,14 @@ class RelayService {
           // what we last SENT. Nothing here has ever read a board.
           commandedState: last ? last.state : "unknown",
           commandedAt: last ? last.at : null,
+          // What the board said when last asked, or "unknown" if it has not been
+          // asked, the read failed, or this channel is past the eight the HTTP
+          // bridge reports. A separate field from commandedState on purpose -
+          // see this.observed in the constructor.
+          observedState:
+            observed && observed.outputs && observed.outputs[channel.channel]
+              ? observed.outputs[channel.channel]
+              : "unknown",
           canFire: store.canFire(channel.id).ok,
         };
       }),

@@ -1,4 +1,106 @@
-require("dotenv").config();
+// WHERE .env LIVES: BESIDE THE EXE, next to the data folder.
+//
+// dotenv's default is process.cwd(), which for a portable build is wherever
+// the app happened to be launched from - a double-click, a shortcut with a
+// "Start in" field, a Startup-folder entry and a scheduled task can all give
+// different answers, and the exe itself unpacks and runs from %TEMP%. Worse,
+// a missing .env is SILENT: the app boots with no ACCESS_TOKEN and no
+// ADMIN_PASSWORD, which looks exactly like a normal start.
+//
+// So the search is explicit, it follows the same rule path.js uses for the
+// data folder - a portable app's own folder is the one place that survives an
+// update - and it says on stdout which file it used. cwd stays last so an
+// existing install that relied on the old behaviour keeps working.
+//
+// And if the search comes up empty, one is WRITTEN rather than warned about.
+// A fresh install used to produce a data folder and no .env, which reads as a
+// finished setup right up until someone looks for the admin area and finds it
+// unprotected, with no file to edit and no hint that one is missing. See
+// envBootstrap.js for what goes into the generated file.
+const { app: electronApp } = require("electron");
+const envBootstrap = require("./envBootstrap.js");
+
+// The product was renamed from "Screen Human" to "ScreenGOD", and Electron
+// names the userData folder after productName. Left alone, the first start of
+// a renamed build would open an empty %APPDATA%\ScreenGOD: every saved camera
+// and relay password gone, and the booking sheet key with them. Worse than
+// empty, in fact - safeStorage's key lives in that folder too, so copying the
+// credential files across by hand would still leave them unreadable. The
+// folder keeps its old name; only what people see was renamed.
+if (electronApp.isPackaged) {
+  electronApp.setPath(
+    "userData",
+    require("path").join(electronApp.getPath("appData"), "Screen Human")
+  );
+}
+
+// Set only on a start that had to generate a .env, and held in memory alone:
+// the admin password is offered on the run that created it and never again.
+// After that the file on disk is the record, which is the only place it should
+// have to live.
+let firstRunEnv = null;
+
+// The folder the .env came from. Relative paths in it (HTTPS_CERT, HTTPS_KEY)
+// mean "next to .env", not "wherever the app happened to be launched from".
+let envDir = null;
+
+(() => {
+  const { join, dirname } = require("path");
+  const dotenv = require("dotenv");
+
+  // Deduplicated: in development three of these are the same folder, and a
+  // warning that lists it three times reads like a bug in the warning.
+  const candidates = envBootstrap.candidateDirs({
+    // Portable build: the folder the .exe sits in. Set by the launcher.
+    portableDir: process.env.PORTABLE_EXECUTABLE_DIR,
+    // Any other packaged build: beside the executable.
+    execDir: dirname(process.execPath),
+    // Development (`npm start`): the project folder.
+    appDir: __dirname,
+    // What dotenv did before this, kept so nothing that worked stops working.
+    cwd: process.cwd(),
+  });
+
+  for (const dir of candidates) {
+    const file = join(dir, ".env");
+    if (!dotenv.config({ path: file }).error) {
+      console.log(`[env] Loaded ${file}`);
+      envDir = dir;
+      return;
+    }
+  }
+
+  // Nothing to load, so seed one. The target deliberately mirrors
+  // getDataFolderPath() rather than reusing the first search candidate: in
+  // development that candidate is Electron's own binary folder inside
+  // node_modules, which is the one place a generated .env must never land.
+  const targetDir = electronApp.isPackaged
+    ? process.env.PORTABLE_EXECUTABLE_DIR || dirname(electronApp.getPath("exe"))
+    : __dirname;
+
+  const seeded = envBootstrap.ensureEnvFile({
+    dirs: candidates,
+    targetDir,
+    templatePath: join(__dirname, envBootstrap.TEMPLATE_FILENAME),
+  });
+
+  if (seeded.created) {
+    dotenv.config({ path: seeded.path });
+    firstRunEnv = seeded;
+    envDir = dirname(seeded.path);
+    console.log(
+      `[env] No .env found - generated ${seeded.path} with a new admin ` +
+        `password and access token. The Rooms page shows the password once.`
+    );
+    return;
+  }
+
+  console.warn(
+    `[env] No .env found, and none could be written (${seeded.reason}) - the ` +
+      "app is starting with NO access token and NO admin password. Looked " +
+      `in:\n  ${candidates.join("\n  ")}`
+  );
+})();
 
 const {
   app,
@@ -7,6 +109,7 @@ const {
   Menu,
   powerMonitor,
   safeStorage,
+  session,
 } = require("electron");
 const path = require("path");
 const net = require("net");
@@ -18,12 +121,16 @@ const sessionStore = require("./storage/sessionStore.js");
 const { ensureConfigDefaults } = require("./fileManager.js");
 const { CameraService } = require("./camera/cameraService.js");
 const { RelayService } = require("./relay/relayService.js");
+const relayStartup = require("./relay/startupAssert.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
+const tlsConfig = require("./server/tlsConfig.js");
 const updater = require("./server/updater.js");
+const applyUpdate = require("./server/applyUpdate.js");
+const displayPlacement = require("./displayPlacement.js");
 
 // Diagnostics for the recurring unattended self-close. Started before
 // app.whenReady() so process-level events are covered from the very start.
@@ -65,9 +172,60 @@ auth.configure({
 // than pretending to be locked.
 auth.configureAdmin(process.env.ADMIN_PASSWORD);
 
+// Bring every relay to its configured resting state when the app starts.
+//
+// ON by default, which is what the venue asked for: after a restart the rooms
+// should be in their known state without somebody walking round pressing eight
+// buttons each. Set RELAY_ASSERT_ON_STARTUP=false to go back to the old
+// behaviour, where the boards keep whatever they were latched to.
+//
+// Worth knowing what this means with a restart that is not a cold start: the
+// update button restarts the app, so installing an update re-asserts every
+// room's resting state. Channels a Game Master had deliberately released
+// mid-game go back to resting - which is the point of the feature, and a
+// reason not to update mid-game.
+const RELAY_ASSERT_ON_STARTUP = process.env.RELAY_ASSERT_ON_STARTUP !== "false";
+
+// A generated password is worth nothing if nobody ever reads it, so the run
+// that created one hands it to auth, which offers it to the Rooms page until
+// the operator confirms they have written it down. It is never persisted and
+// never survives a restart - see envBootstrap.js.
+if (firstRunEnv) {
+  auth.noteGeneratedAdminPassword(firstRunEnv.adminPassword, firstRunEnv.path);
+}
+
 // Works around GPU compositor crashes (white/blank windows) on remote-desktop
 // and virtualized displays, where hardware-accelerated rendering is unstable.
 app.disableHardwareAcceleration();
+
+// A right-click menu for text. Electron shows none of its own, so right-click ->
+// Paste - the way most people paste on the venue's Windows PCs - did nothing in
+// any field. Every window gets it, the HA links editor included, and it only
+// offers what applies: editing actions in a text field, Copy on selected text,
+// nothing at all anywhere else.
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("context-menu", (_e, params) => {
+    const { isEditable, selectionText, editFlags } = params;
+    let template = [];
+
+    if (isEditable) {
+      template = [
+        { role: "undo", enabled: editFlags.canUndo },
+        { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut },
+        { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll", enabled: editFlags.canSelectAll },
+      ];
+    } else if (selectionText && selectionText.trim()) {
+      template = [{ role: "copy" }];
+    }
+
+    if (template.length) Menu.buildFromTemplate(template).popup();
+  });
+});
 
 let mainWindow;
 let secondWindow;
@@ -123,11 +281,35 @@ mediamtxConfig.configureStreamAccess({
   pass: process.env.CAMERA_STREAM_PASSWORD,
 });
 
+// HTTPS (server/tlsConfig.js). Loaded here, before anything is written or
+// started, but a bad configuration is only REPORTED once the app is ready -
+// see the check at the top of app.whenReady(). The camera WHEP endpoint gets the
+// same certificate: an https:// page cannot fetch video from http://.
+let serverTls = null;
+let serverTlsError = null;
+try {
+  serverTls = tlsConfig.loadTls({
+    certPath: process.env.HTTPS_CERT,
+    keyPath: process.env.HTTPS_KEY,
+    baseDir: envDir || __dirname,
+  });
+  mediamtxConfig.configureWebrtcTls(serverTls || {});
+  console.log(`[https] ${tlsConfig.describeTls(serverTls)}`);
+  if (serverTls && serverTls.expired) {
+    console.warn(
+      "[https] The certificate has EXPIRED. Room PCs will refuse to connect until it is\n" +
+        "  replaced - run the same mkcert command again and restart ScreenGOD."
+    );
+  }
+} catch (error) {
+  serverTlsError = error;
+}
+
 // app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
-// No preload: the windows load their pages over HTTP now, so webShim.js sets up
-// window.clueAPI/electronAPI/mediaAPI over the WebSocket exactly as it does for
-// any browser client.
+// No preload: the windows load their pages from the local server now, so
+// webShim.js sets up window.clueAPI/electronAPI/mediaAPI over the WebSocket
+// exactly as it does for any browser client.
 const WEB_PREFERENCES = {
   contextIsolation: true,
   nodeIntegration: false,
@@ -155,6 +337,169 @@ function quitBecause(message) {
   app.exit(1);
 }
 
+// What the CONTROL window shows when the app is first opened.
+//
+// Not the active room's console. A machine that is not a fixed room console -
+// the office PC, a laptop, whichever machine someone happens to open the app
+// on - has no business assuming it should be driving whatever room was last
+// made active. Opening on the room list makes the first action a choice rather
+// than a room silently acquiring another controller.
+//
+// The exception is a machine that has DECLARED which room it runs, with
+// ACTIVE_ROOM in .env. That setting already means "this install always comes up
+// on this room" (see roomRegistry's precedence list), and the three venue
+// consoles use it - asking those to pick a room on every boot would be the
+// wrong end of the same argument.
+//
+// The DISPLAY window is unaffected either way: it is the guest-facing screen,
+// and a room's TV showing a room chooser would be worse than useless.
+function loadStartupPages() {
+  const pinnedRoom = (process.env.ACTIVE_ROOM || "").trim();
+  if (pinnedRoom) {
+    console.log(`[rooms] ACTIVE_ROOM is set - opening straight into "${pinnedRoom}".`);
+    return loadRoomIntoWindows();
+  }
+
+  const room = roomRegistry.getActiveRoom();
+  mainWindow?.loadURL(`${localServer.origin}/rooms.html`);
+  secondWindow?.loadURL(
+    `${localServer.origin}/secondWindow.html?room=${encodeURIComponent(room.id)}&local=1`
+  );
+  // Not applyWindowTitle(): that names the ACTIVE room, and this window is not
+  // showing a room yet. Saying so beats naming a room nobody has chosen.
+  mainWindow?.setTitle("ScreenGOD - Rooms");
+}
+
+// The guest display window.
+//
+// Fullscreen on a second monitor when there is one - that is the room's TV.
+// Otherwise a small framed window on the primary display, which is what a
+// single-screen machine gets when it asks for one: the old 800x600 test window,
+// now opened on demand rather than at every startup.
+function createDisplayWindow() {
+  const external = displayPlacement.guestDisplay(
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay().id
+  );
+
+  secondWindow = new BrowserWindow(
+    external
+      ? {
+          x: external.bounds.x,
+          y: external.bounds.y,
+          width: external.bounds.width,
+          height: external.bounds.height,
+          frame: false,
+          fullscreen: true,
+          // Shown inactive below: the console keeps focus, so a GM who has
+          // just opened it can type straight away.
+          show: false,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          webPreferences: WEB_PREFERENCES,
+        }
+      : {
+          width: 800,
+          height: 600,
+          frame: true,
+          skipTaskbar: false,
+          webPreferences: WEB_PREFERENCES,
+        }
+  );
+
+  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
+  secondWindow.on("closed", () => {
+    secondWindow = null;
+  });
+  // `fullscreen: true` in the options is not always honoured for a window
+  // created off the primary monitor, so it is applied again explicitly.
+  if (external) {
+    placeOnDisplay(secondWindow, external);
+    secondWindow.showInactive();
+  }
+  return secondWindow;
+}
+
+// Makes `win` fullscreen on `display`. A window already covering it is left
+// alone: re-applying fullscreen makes the guest screen flicker.
+//
+// A fullscreen window cannot be moved, so one on the wrong monitor - or the
+// small window a single-screen machine opened before a TV was plugged in -
+// comes out of fullscreen, moves, and goes back in.
+function placeOnDisplay(win, display) {
+  if (win.isFullScreen() && displayPlacement.coversDisplay(win.getBounds(), display)) return;
+
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.setBounds(display.bounds);
+  win.setAlwaysOnTop(true);
+  win.setSkipTaskbar(true);
+  win.setFullScreen(true);
+}
+
+// Opening a room's console brings that room's guest screen up on the second
+// monitor, fullscreen, without taking focus from the console.
+//
+// No second monitor: nothing. A fullscreen guest window on the only screen
+// would cover the console it was opened from. (Start still opens a display
+// when the room has none - see control_section/displayWindow.js.)
+//
+// The same room already on screen is not reloaded, for the reason
+// showDisplayWindow gives: it would restart an intro in front of the players.
+function showGuestScreenFor(roomId) {
+  const external = displayPlacement.guestDisplay(
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay().id
+  );
+  if (!external) {
+    console.log("[windows] No second monitor - not opening the guest screen for this console.");
+    return;
+  }
+
+  const url = `${localServer.origin}/secondWindow.html?room=${encodeURIComponent(roomId)}&local=1`;
+
+  if (!secondWindow || secondWindow.isDestroyed()) {
+    createDisplayWindow().loadURL(url);
+    return;
+  }
+
+  if (displayPlacement.displayRoom(secondWindow.webContents.getURL()) !== roomId) {
+    secondWindow.loadURL(url);
+  }
+  if (secondWindow.isMinimized()) secondWindow.restore();
+  placeOnDisplay(secondWindow, external);
+  if (!secondWindow.isVisible()) secondWindow.showInactive();
+}
+
+// Shows the display for the room in `url`, opening the window if it is closed.
+//
+// An open window is only re-pointed when it is showing a DIFFERENT room.
+// Reloading the same room's display would restart an intro in front of the
+// players, and "Open display" on a room already on screen should just bring
+// it forward.
+function showDisplayWindow(url) {
+  const target = new URL(url);
+  // Same reason as the console links below: local=1 routes room audio here.
+  target.searchParams.set("local", "1");
+
+  if (secondWindow && !secondWindow.isDestroyed()) {
+    let currentRoom = null;
+    try {
+      currentRoom = new URL(secondWindow.webContents.getURL()).searchParams.get("room");
+    } catch {
+      // Not loaded yet - fall through and load it.
+    }
+    if (currentRoom !== target.searchParams.get("room")) {
+      secondWindow.loadURL(target.toString());
+    }
+    if (secondWindow.isMinimized()) secondWindow.restore();
+    secondWindow.show();
+    secondWindow.focus();
+    return;
+  }
+
+  createDisplayWindow().loadURL(target.toString());
+}
+
 // Points both windows at the active room's pages on the local server.
 // Re-navigating (rather than reloading) is what makes an active-room switch
 // take effect: the room is in the URL now.
@@ -176,7 +521,7 @@ function applyWindowTitle() {
   const relativePath = room.loadConfig().lastOpenedFile;
   const fileLabel = relativePath ? path.parse(relativePath).name : "No file selected";
 
-  mainWindow.setTitle(`Screen Human - ${room.name} - ${fileLabel}`);
+  mainWindow.setTitle(`ScreenGOD - ${room.name} - ${fileLabel}`);
 }
 
 app.whenReady().then(async () => {
@@ -188,6 +533,29 @@ app.whenReady().then(async () => {
       `Port ${LOCAL_SERVER_PORT} is already in use - ScreenGod is probably ` +
         `already running.\n  Close the other copy, or set LOCAL_SERVER_PORT in .env.`
     );
+  }
+
+  // Refused rather than falling back to HTTP: every room shortcut points at an
+  // https:// address, and a server quietly answering http:// instead would
+  // leave them all broken with nothing on the server PC saying why.
+  if (serverTlsError) {
+    return quitBecause(serverTlsError.message);
+  }
+
+  // This machine's own windows load from https://localhost, and the camera
+  // tiles in them fetch from https://localhost:<webrtcPort>. Chromium on Windows
+  // already trusts the certificate when `mkcert -install` was run on this PC,
+  // but the console must not go blank because that step was skipped - so
+  // THIS certificate, and only this one, is accepted on the loopback names.
+  // Every other host keeps Chromium's normal verification (-3).
+  if (serverTls) {
+    const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+    session.defaultSession.setCertificateVerifyProc((request, callback) => {
+      const ours =
+        loopbackNames.has(request.hostname) &&
+        tlsConfig.matchesCertificate(serverTls, request.certificate && request.certificate.data);
+      callback(ours ? 0 : -3);
+    });
   }
 
   // Initialize Home Assistant client
@@ -338,16 +706,22 @@ app.whenReady().then(async () => {
     getHaClient: () => haClient,
     getCameraService: () => cameraService,
     getRelayService: () => relayService,
+    installUpdate,
+    tls: serverTls,
   });
 
   // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at
-  // any time - it reads the GitHub API and writes nothing. Applying one is not
-  // built yet, and when it is it will not live here: the swap belongs to the
-  // launcher, which runs when this process does not.
+  // any time - it reads the GitHub API and writes nothing. Installing one is
+  // an admin pressing the update button; see installUpdate() below.
   //
   // app.getVersion() rather than package.json: in a packaged build it is the
   // version that was actually shipped.
-  updater.configure({ currentVersion: app.getVersion() });
+  updater.configure({
+    currentVersion: app.getVersion(),
+    applyUnavailableReason: portableExePath()
+      ? null
+      : "Updates can only be installed from the packaged portable build.",
+  });
   updater.start();
 
   // Get the primary display (screen)
@@ -391,30 +765,29 @@ app.whenReady().then(async () => {
   // Makes sure the room and file name are in the window title
   applyWindowTitle();
 
-  // Create the second window
-  // If there is a second display the second window will go there in full size, else will be small window on primary display for test
-  const secondWindowOptions = secondDisplay
-    ? {
-        x: secondDisplay.bounds.x,
-        y: secondDisplay.bounds.y,
-        width: secondDisplay.bounds.width,
-        height: secondDisplay.bounds.height,
-        frame: false,
-        fullscreen: true,
-        alwaysOnTop: true,
-        skipTaskbar: true,
-        webPreferences: WEB_PREFERENCES,
-      }
-    : {
-        width: 800,
-        height: 600,
-        frame: true,
-        // alwaysOnTop: true,
-        skipTaskbar: false,
-        webPreferences: WEB_PREFERENCES,
-      };
+  // The guest display window.
+  //
+  // ONLY when there is a second monitor to put it on. With one monitor this
+  // used to open an 800x600 window on top of the console - the comment here
+  // called it "for test", and on a real single-screen machine it is just a
+  // window in the way at every startup.
+  //
+  // Nothing is lost by not creating it. Since PLAN.md Phase 3 these windows
+  // are ordinary WebSocket clients of the local server, so the guest screen is
+  // reachable at /secondWindow.html from any browser or display PC - which is
+  // how a venue drives a TV on another machine anyway. DISPLAY_WINDOW=always
+  // brings the local test window back.
+  const forceDisplayWindow = process.env.DISPLAY_WINDOW === "always";
 
-  secondWindow = new BrowserWindow(secondWindowOptions);
+  if (secondDisplay || forceDisplayWindow) {
+    createDisplayWindow();
+  } else {
+    console.log(
+      "[windows] No second monitor - not opening a guest display window.\n" +
+        `  The guest screen is served at ${localServer.origin}/secondWindow.html?room=<id>\n` +
+        "  Set DISPLAY_WINDOW=always in .env to open a local one anyway."
+    );
+  }
 
   // PLAN.md Phase 3: these are now ordinary clients of the local server, exactly
   // like a LAN display PC or a remote operator's browser - same URLs, same
@@ -426,7 +799,7 @@ app.whenReady().then(async () => {
   // windows are now WS clients.
   localServer.ready
     .then(() => {
-      loadRoomIntoWindows();
+      loadStartupPages();
     })
     .catch((error) => {
       // Without the local server there is no app: every window loads its page
@@ -449,11 +822,55 @@ app.whenReady().then(async () => {
 
   if (isDev) {
     mainWindow.webContents.openDevTools(); // Open dev tools for debugging
-    secondWindow.webContents.openDevTools();
+    secondWindow?.webContents.openDevTools();
   }
 
+  // The Rooms page's "Open control" / "Open display" links carry target=_blank,
+  // which is right in a browser and dead in Electron - window.open is denied by
+  // default, so those links did nothing at all in this window. That did not
+  // matter while the app opened straight into a room; now that it opens ON the
+  // room list, they are the whole point of the page.
+  //
+  // Same-origin links navigate THIS window instead of opening another. Anything
+  // else is denied outright rather than handed to a new BrowserWindow - a
+  // console that can be made to open arbitrary pages is a console with a
+  // browser in it.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    // The guest display is the exception: it gets its own window, as it did
+    // before the single-monitor change stopped opening one at startup. Asked
+    // for by the Rooms page's "Open display" and by Start when the room has no
+    // display (control_section/displayWindow.js). Navigating THIS window to it
+    // would have replaced the console with the players' screen.
+    if (url.startsWith(`${localServer.origin}/`) && new URL(url).pathname === "/secondWindow.html") {
+      showDisplayWindow(url);
+      return { action: "deny" };
+    }
+
+    if (url.startsWith(`${localServer.origin}/`)) {
+      // `local=1` marks a client as being ON the server PC, which is what
+      // routes room audio and the native Save menu to it (displayHub's
+      // toLocalControl). loadRoomIntoWindows() adds it; a link does not, so a
+      // console opened this way would look right and silently play no sound.
+      const target = new URL(url);
+      target.searchParams.set("local", "1");
+      mainWindow.loadURL(target.toString());
+    } else {
+      console.warn(`[main] Refused to open a window for ${url}`);
+    }
+    return { action: "deny" };
+  });
+
+  // Whenever this window lands on a room's console - a Rooms page link, the
+  // command centre, ACTIVE_ROOM at startup, an active-room switch - that room's
+  // guest screen comes up on the second monitor. Hooked on the navigation
+  // rather than on each way of opening a console, so a new way cannot forget.
+  mainWindow.webContents.on("did-navigate", (_event, url) => {
+    const room = displayPlacement.consoleRoom(url, localServer.origin);
+    if (room === null) return;
+    showGuestScreenFor(room || roomRegistry.getActiveRoom().id);
+  });
+
   lifecycleLogger.watchWindow(mainWindow, "mainWindow");
-  lifecycleLogger.watchWindow(secondWindow, "secondWindow");
 
   // Switching the active room re-points this machine's windows. In Phase 2 this
   // was a reload, because the room was implicit; now the room is in the URL, so
@@ -467,15 +884,74 @@ app.whenReady().then(async () => {
     lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
     app.quit();
   });
-  secondWindow.on("closed", () => {
-    secondWindow = null;
-  });
 
   // Started last so a slow/failing MediaMTX never delays the UI coming up.
   // cameraService.start() never throws - a missing or broken MediaMTX logs
   // loudly and leaves the rest of ScreenGod fully functional.
   await cameraService.start();
+
+  // Put every room's relays back to their resting state.
+  //
+  // NOT awaited. A board that is switched off or unplugged would otherwise
+  // hold the console up for its whole timeout, and the room is operable by
+  // hand either way - the same position it was in before this existed. See
+  // relay/startupAssert.js for why this reverses R4's no-automatic-behaviour
+  // rule, and RELAY_ASSERT_ON_STARTUP in .env.example for turning it off.
+  if (RELAY_ASSERT_ON_STARTUP) {
+    relayStartup
+      .assertAllRooms(relayService, roomRegistry.listRooms())
+      .catch((error) => console.warn(`[relay] Startup assertion failed: ${error.message}`));
+  } else {
+    console.log("[relay] RELAY_ASSERT_ON_STARTUP is off - leaving every board latched as it was.");
+  }
 });
+
+// ============================================================
+// SOFTWARE UPDATE
+// ============================================================
+
+// The exe the venue double-clicks. Set by electron-builder's portable
+// launcher; process.execPath is the copy it unpacked into %TEMP%, which is
+// deleted on exit and is not the file to replace.
+function portableExePath() {
+  return app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE || null : null;
+}
+
+let installingUpdate = false;
+
+// Called by the "update-install" channel, which has already checked the admin
+// password and that every room is clear. Downloads FIRST, while the app is
+// still running, so a dropped connection costs nothing; only a verified exe
+// gets as far as closing the app.
+async function installUpdate() {
+  const currentExe = portableExePath();
+  if (!currentExe) {
+    return { success: false, error: "Updates can only be installed from the packaged portable build." };
+  }
+  if (installingUpdate) return { success: false, error: "An update is already being installed." };
+  installingUpdate = true;
+
+  try {
+    const dataDir = getDataFolderPath();
+    const stagedExe = await updater.downloadLatest(path.join(dataDir, "update"));
+    const plan = applyUpdate.planSwap({ currentExe, stagedExe, dataDir });
+    const helper = applyUpdate.launchSwap(plan);
+
+    // Nothing is closed until the helper has proved it is running. If it
+    // never does, this throws and the app stays up - see applyUpdate.js.
+    await applyUpdate.waitForHelper(plan, helper);
+    console.log(`[update] Swap started: ${currentExe} -> ${plan.targetExe}, backup ${plan.backupExe}`);
+
+    // Long enough for this reply to reach the page that asked; the swap
+    // script waits for this process to exit before it touches anything.
+    setTimeout(() => app.quit(), 1500);
+    return { success: true, backupExe: plan.backupExe, targetExe: plan.targetExe };
+  } catch (error) {
+    installingUpdate = false;
+    console.error(`[update] Install failed: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+}
 
 // ============================================================
 // APP LIFECYCLE

@@ -14,11 +14,11 @@ const { RelayProtocolError } = require("./lonhandProtocol.js");
 // for the test. The real numbers are unknown until the Phase R2 bench test -
 // see RELAY_PLAN.md. Nothing here should be copied into a room config.
 const CHANNELS = {
-  "prop.horse-heads": 1,
-  "prop.card-readers": 2,
-  "prop.piano-door": 3,
-  "prop.bomb": 4,
-  "prop.pedestal": 5,
+  "lock.horse-heads": 1,
+  "lock.card-readers": 2,
+  "lock.piano-door": 3,
+  "lock.bomb": 4,
+  "lock.pedestal": 5,
 };
 
 function makeDriver(overrides = {}) {
@@ -35,7 +35,7 @@ function makeDriver(overrides = {}) {
 test("LonhandOutputDriver", async (t) => {
   await t.test("sends a well-formed frame for a semantic channel", async () => {
     const { driver, transport } = makeDriver();
-    await driver.setOutput("prop.horse-heads", "on");
+    await driver.setOutput("lock.horse-heads", "on");
     assert.deepEqual(transport.frames, ["55 aa 00 03 00 02 01 06"]);
   });
 
@@ -68,7 +68,7 @@ test("LonhandOutputDriver", async (t) => {
 
   await t.test("pulses on then off", async () => {
     const { driver, transport } = makeDriver();
-    await driver.pulseOutput("prop.bomb", 250);
+    await driver.pulseOutput("lock.bomb", 250);
     assert.deepEqual(transport.frames, ["55 aa 00 03 00 02 04 09", "55 aa 00 03 00 01 04 08"]);
   });
 
@@ -79,7 +79,7 @@ test("LonhandOutputDriver", async (t) => {
         waits.push(ms);
       },
     });
-    await driver.pulseOutput("prop.bomb", 750);
+    await driver.pulseOutput("lock.bomb", 750);
     assert.deepEqual(waits, [750]);
   });
 
@@ -90,20 +90,20 @@ test("LonhandOutputDriver", async (t) => {
         throw new Error("interrupted");
       },
     });
-    await assert.rejects(() => driver.pulseOutput("prop.bomb", 100), /interrupted/);
+    await assert.rejects(() => driver.pulseOutput("lock.bomb", 100), /interrupted/);
     assert.deepEqual(transport.frames, ["55 aa 00 03 00 02 04 09", "55 aa 00 03 00 01 04 08"]);
   });
 
   await t.test("refuses a pulse longer than the safety limit", async () => {
     const { driver, transport } = makeDriver();
-    await assert.rejects(() => driver.pulseOutput("prop.bomb", 30001), RelayProtocolError);
+    await assert.rejects(() => driver.pulseOutput("lock.bomb", 30001), RelayProtocolError);
     assert.deepEqual(transport.frames, []);
   });
 
   await t.test("refuses a non-positive or nonsense pulse", async () => {
     const { driver } = makeDriver();
     for (const bad of [0, -1, NaN, Infinity]) {
-      await assert.rejects(() => driver.pulseOutput("prop.bomb", bad), RelayProtocolError);
+      await assert.rejects(() => driver.pulseOutput("lock.bomb", bad), RelayProtocolError);
     }
   });
 
@@ -121,8 +121,8 @@ test("LonhandOutputDriver", async (t) => {
       sleep: () => gate,
     });
 
-    const pulse = driver.pulseOutput("prop.horse-heads", 100);
-    const other = driver.setOutput("prop.bomb", "on");
+    const pulse = driver.pulseOutput("lock.horse-heads", 100);
+    const other = driver.setOutput("lock.bomb", "on");
     release();
     await Promise.all([pulse, other]);
 
@@ -141,7 +141,7 @@ test("relay audit log", async (t) => {
       audit: (e) => entries.push(e),
       now: () => new Date("2026-09-09T18:53:19.000Z"),
     });
-    await driver.setOutput("prop.piano-door", "on");
+    await driver.setOutput("lock.piano-door", "on");
 
     // Two lines per frame: the intent, then how it turned out.
     assert.equal(entries.length, 2);
@@ -151,7 +151,7 @@ test("relay audit log", async (t) => {
     const { id, outcome, boardState, ...record } = entries[1];
     assert.equal(boardState, null, "the recording transport acknowledges nothing");
     assert.deepEqual(record, {
-      semanticChannel: "prop.piano-door",
+      semanticChannel: "lock.piano-door",
       physicalChannel: 3,
       state: "on",
       frameHex: "55 aa 00 03 00 02 03 08",
@@ -173,7 +173,7 @@ test("relay audit log", async (t) => {
       },
     });
 
-    await assert.rejects(() => driver.setOutput("prop.bomb", "on"));
+    await assert.rejects(() => driver.setOutput("lock.bomb", "on"));
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "failed"]);
     assert.match(entries[1].error, /EHOSTUNREACH/);
     assert.equal(entries[1].id, entries[0].id);
@@ -182,7 +182,7 @@ test("relay audit log", async (t) => {
   await t.test("a pulse records both frames, each with its own outcome", async () => {
     const entries = [];
     const { driver } = makeDriver({ audit: (e) => entries.push(e) });
-    await driver.pulseOutput("prop.bomb", 10);
+    await driver.pulseOutput("lock.bomb", 10);
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent", "pending", "sent"]);
     assert.deepEqual(entries.map((e) => e.state), ["on", "on", "off", "off"]);
     assert.notEqual(entries[0].id, entries[2].id, "the two frames are distinguishable");
@@ -199,7 +199,7 @@ test("relay audit log", async (t) => {
         async close() {},
       },
     });
-    driver.setOutput("prop.bomb", "on");
+    driver.setOutput("lock.bomb", "on");
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(entries.map((e) => e.outcome), ["pending"]);
   });
@@ -208,7 +208,7 @@ test("relay audit log", async (t) => {
     const entries = [];
     const { driver } = makeDriver({ audit: (e) => entries.push(e) });
     const session = driver.withContext({ actor: "ana", origin: "remote", reason: "team stuck" });
-    await session.setOutput("prop.bomb", "on");
+    await session.setOutput("lock.bomb", "on");
     // Both lines carry the context, so either one stands on its own.
     for (const entry of entries) {
       assert.equal(entry.actor, "ana");
@@ -222,7 +222,7 @@ test("relay audit log", async (t) => {
     const { driver } = makeDriver({ transport });
     const a = driver.withContext({ actor: "a" });
     const b = driver.withContext({ actor: "b" });
-    await Promise.all([a.pulseOutput("prop.horse-heads", 10), b.setOutput("prop.bomb", "on")]);
+    await Promise.all([a.pulseOutput("lock.horse-heads", 10), b.setOutput("lock.bomb", "on")]);
     assert.deepEqual(transport.frames, [
       "55 aa 00 03 00 02 01 06",
       "55 aa 00 03 00 01 01 05",
@@ -251,7 +251,7 @@ test("acknowledgements", async (t) => {
       transport: acking({ channel: 4, state: "on" }),
       audit: (e) => entries.push(e),
     });
-    await driver.setOutput("prop.bomb", "on");
+    await driver.setOutput("lock.bomb", "on");
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "confirmed"]);
     assert.equal(entries[1].boardState, "on");
   });
@@ -259,7 +259,7 @@ test("acknowledgements", async (t) => {
   await t.test("a transport that acknowledges nothing still reads as sent", async () => {
     const entries = [];
     const { driver } = makeDriver({ audit: (e) => entries.push(e) });
-    await driver.setOutput("prop.bomb", "on");
+    await driver.setOutput("lock.bomb", "on");
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "sent"]);
     assert.equal(entries[1].boardState, null);
   });
@@ -272,7 +272,7 @@ test("acknowledgements", async (t) => {
       transport: acking({ channel: 9, state: "on" }),
       audit: (e) => entries.push(e),
     });
-    await assert.rejects(() => driver.setOutput("prop.bomb", "on"), /acknowledged channel 9/);
+    await assert.rejects(() => driver.setOutput("lock.bomb", "on"), /acknowledged channel 9/);
     assert.deepEqual(entries.map((e) => e.outcome), ["pending", "failed"]);
   });
 });
@@ -296,7 +296,7 @@ test("what an acknowledgement still does not prove", async (t) => {
         async close() {},
       },
     });
-    await assert.rejects(() => driver.setOutput("prop.bomb", "on"), /EHOSTUNREACH/);
+    await assert.rejects(() => driver.setOutput("lock.bomb", "on"), /EHOSTUNREACH/);
   });
 
   await t.test("closes the transport", async () => {

@@ -47,8 +47,8 @@
     // Channel ids with a command in flight.
     //
     // Per channel, NOT one global flag. A global flag silently swallowed a
-    // click on a different channel while any command was running - press Fire
-    // on a prop, immediately press Release on a lock, and the lock did nothing
+    // click on a different channel while any command was running - press Lock
+    // on one cabinet, immediately press Release on another, and the lock did nothing
     // with no feedback at all. The driver already serialises commands to a
     // board, so two channels in flight at once is safe; what has to be stopped
     // is double-firing the SAME one.
@@ -225,7 +225,7 @@
     stateEl.textContent = described.text;
     row.appendChild(stateEl);
 
-    row.appendChild(channel.kind === "prop" ? fireButton(channel, reason) : segmentControl(channel, reason));
+    row.appendChild(segmentControl(channel, reason));
 
     if (reason) {
       const note = document.createElement("p");
@@ -235,16 +235,6 @@
     }
 
     return row;
-  }
-
-  function fireButton(channel, reason) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "relay-fire";
-    button.textContent = "Fire";
-    button.disabled = !!reason;
-    button.addEventListener("click", () => pulse(channel));
-    return button;
   }
 
   function segmentControl(channel, reason) {
@@ -295,10 +285,6 @@
     // relayFormat.js. The gate that matters is the sign-off in the store, made
     // once in settings, not a modal in the middle of a game.
     await send(channel.id, () => api().set(channel.id, wanted));
-  }
-
-  async function pulse(channel) {
-    await send(channel.id, () => api().pulse(channel.id));
   }
 
   async function send(channelId, run) {

@@ -41,7 +41,7 @@ console, and as a human-readable `.xlsx` workbook.
 | Official clock | Starts when the **countdown actually begins**; official elapsed = wall clock − pauses; `+1`/`-1` logged separately as `DisplayAdjustmentSeconds`. |
 | Staff | **In-app staff manager modal**, seeded empty. |
 | Clue identity | **Container name + clue-text snapshot** captured at send time; clue ID stored but not trusted for grouping. |
-| Stop behaviour | Stop pauses the clock and opens the Finish dialog. Player screen changes **only after** the GM picks a result. |
+| Stop behaviour | Stop pauses the clock and opens the Finish dialog. The player screen shows **ESCAPED! with the time at once** (changed 2026-09-14 at the venue's request); choosing Failed or Aborted replaces it, and Resume Session restores what was on screen. |
 | Hint counting | Re-showing a previously used clue **counts again**. Clearing a hint is **not** recorded. Start/Stop system messages are **not** hints. |
 | Orphan sessions | Prompt on next startup to finalize or abort (no preference given; taking the recommendation). |
 

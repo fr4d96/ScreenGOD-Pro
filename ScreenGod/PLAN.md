@@ -1040,3 +1040,161 @@ Both failures were `test/startStopFlow.test.js` asserting the auto team name `03
 - **Deliberately not "fixed" by setting `TZ=Pacific/Auckland` in CI.** That would have made the suite pass by making the runner lie about where it is, and hidden this whole class of bug from every future run. A test that only holds in one timezone should say so or stop depending on it.
 - **Other suites carry the same latent shape** - `gameSessionService`, `gameFinish`, `gameSetup` and `hintEvents` all base their clocks on UTC instants. They pass today because none of them asserts a locally-rendered string. Left alone: rewriting passing tests on suspicion is how a fixture gets broken for real.
 - **The build step is still unproven.** The run failed before it. `npm ci` and the Node setup worked on `windows-latest`; whether electron-builder rebuilds `sharp` for the Electron ABI there, and how the 55 MB vendored MediaMTX behaves, is what the next run answers.
+
+### 2026-09-12 — v1.1.0 built, and the checksum named a file that does not exist
+
+The third run went green: **[v1.1.0](https://github.com/WebTZ-dev/ScreenGod/releases/tag/v1.1.0)** carries the portable exe (101 MB) and a `SHA256SUMS`. The build step is proven on `windows-latest` - electron-builder, `sharp` and the vendored MediaMTX all survive a clean runner, which was the open question.
+
+**A defect found by reading the output rather than trusting the green tick.** `SHA256SUMS` says `Screen Human-v1.1.0-portable.exe`; GitHub publishes the asset as `Screen.Human-v1.1.0-portable.exe`, replacing the space with a dot on upload. The bytes and the hash are right, but `sha256sum -c` fails on the name - and the staging slice was about to be built on top of that.
+
+**Done:**
+- [x] **`artifactName` drops the space**: `ScreenHuman-v${version}-portable.exe`. `productName` stays *Screen Human* - it names the app, its windows and its `userData` folder, and only the FILE needed fixing. It also matches the fixed `ScreenHuman.exe` the launcher will swap.
+
+**Notes:**
+- **The real lesson is for the staging slice, not the workflow: verify by HASH, not by name.** A checksum file is a mapping from name to hash, and the name is the half a distribution channel is free to rewrite. Comparing the SHA-256 of the downloaded bytes against the published hash is the check that actually means something; `sha256sum -c` adds a filename assertion that is not the property being tested.
+- v1.1.0 keeps the old name and is fine to install by hand - the hash matches the bytes. The clean name arrives with the next release.
+
+### 2026-09-12 — where `.env` lives, and the build was packaging it
+
+Flo, holding the first CI-built exe: *"where is the .env file that is supposed to work for the .exe file?"* The honest answer was "it depends", which is the bug.
+
+**Two defects, the second worse than the first.**
+
+**1. `.env` was resolved from `process.cwd()`.** `require("dotenv").config()` with no path looks in the working directory, and for a portable build that is wherever the app was launched from - a double-click, a shortcut with a "Start in" field, a Startup-folder entry and a scheduled task can all give different answers, and the exe unpacks and runs itself from `%TEMP%`. **A missing `.env` was completely silent**, so the failure mode is a venue booting with no `ACCESS_TOKEN` and no `ADMIN_PASSWORD` and looking entirely normal while doing it.
+
+**2. `files: ["**/*"]` had no `!.env`, so a LOCAL build packaged the builder's own `.env` into `app.asar`.** CI builds are clean - the file is gitignored, so a fresh checkout never has one - but every exe built on a machine that has a working `.env` shipped that machine's access token, admin password and camera credentials inside it. The venue's current exe was built that way.
+
+**Done:**
+- [x] **`.env` lives beside the exe**, the same rule `path.js` uses for the data folder: a portable app's own folder is the one place that survives an update. The search is explicit - `PORTABLE_EXECUTABLE_DIR`, then `dirname(process.execPath)`, then `__dirname`, then `cwd` last so nothing that worked stops working - and **it logs which file it loaded**.
+- [x] **A missing `.env` warns loudly**, naming every folder it looked in.
+- [x] **`"!.env"` added to the build's `files`.**
+
+**Verified:** `[env] Loaded …/ScreenGod/.env` on a normal start; with the file moved away, the warning listed the candidates and the app carried on unauthenticated as before. 470 tests pass.
+
+**Notes:**
+- **Treat the exe built before this as carrying secrets.** Anyone holding a copy of it holds the venue's `ACCESS_TOKEN`, `ADMIN_PASSWORD` and camera stream password. Rotating them is the safe move, and it is cheap: both are `.env` lines and a restart.
+- The same reasoning that put the data folder beside the exe puts `.env` there. Both are per-installation config, and neither belongs anywhere an update can replace.
+
+### 2026-09-12 — the app opens on the room list
+
+Flo: *"can you make it that when the electron app opens it doesnt load into the active room but the rooms page?"*
+
+**Done:**
+- [x] **The control window opens on `/rooms.html`.** A machine that is not a fixed room console - the office PC, a laptop, whatever someone happens to open the app on - has no business assuming it should drive whatever room was last made active. The first action is now a choice rather than a room quietly acquiring another controller.
+- [x] **The display window is unaffected.** It is the guest-facing screen; a room's TV showing a room chooser would be worse than useless, so it still opens on the active room.
+- [x] **`ACTIVE_ROOM` in `.env` still boots straight into its room.** That setting already means "this install always comes up on this room" - it is what the three venue consoles will use - and asking those to pick a room every boot would be the wrong end of the same argument.
+- [x] **The window title says "Rooms"** rather than naming a room nobody has chosen.
+
+**The part that was not in the request, and had to be:** the Rooms page's "Open control" / "Open display" links carry `target="_blank"`, which is right in a browser and **dead in Electron** - `window.open` is denied by default, so those links did nothing at all in this window. It did not matter while the app opened straight into a room; opening *on* the room list would have landed on a page whose main action silently failed. A `setWindowOpenHandler` now navigates same-origin links in this window and denies everything else outright - a console that can be talked into opening arbitrary pages is a console with a browser in it.
+
+It also re-adds **`local=1`**, which `loadRoomIntoWindows()` sets and a plain link does not. That flag is what marks a client as being ON the server PC, and it routes room audio and the native Save menu (`displayHub.toLocalControl`). Without it a console opened from the link would have looked correct and silently played no sound.
+
+**Verified:** on restart the windows connect as `control` (no room, not local - the Rooms page's signature) and `display, local` on the active room, and no pinned-room startup was logged. The handler is registered synchronously at window creation, before the deferred startup load, so it cannot miss an early click. 450 tests pass.
+
+### 2026-09-14 — ScreenGOD Kiosk: a browser with no browser around it
+
+Flo: *"currently we would have a browser tab to open the url, but because it is http not https it will keep a pop up its not safe. Could we make a wrapper for the browser? so it is a browser but it has no ui its just the screen. this way we only have to make that once and whenever we update anything on the server it doesnt need a new electron app."*
+
+The real ScreenGOD server was found on the tailnet the same day (`DESKTOP-PFKQ9JK`, `100.116.119.57`, three rooms), so this was built and tested against it.
+
+**Done - `kiosk/`, a separate app with its own build:**
+- [x] **A window onto one server and nothing else.** No address bar, menus or tabs, so no "Not secure" chip. Over Tailscale that warning was never true anyway - the tunnel is encrypted - but it was on screen.
+- [x] **Built once.** The kiosk knows only the server's address, typed on first launch and kept in `kiosk.json` in its data folder. Pages, features and fixes all come from the server, so a ScreenGOD release reaches every kiosk on its next page load. Nothing about rooms or pages is hard-wired.
+- [x] **Setup that forgives how people type addresses.** A bare IP gets port 4173; an explicit port is kept even when it is `:443` or `:80`, which `new URL()` cannot distinguish from no port at all; a whole pasted page address yields both the server and the page, so a guest-screen PC is set up by pasting its display URL. **Test connection** checks the answer is actually ScreenGOD, not just that something answered.
+- [x] **Remembers where it was.** Reopens on the last page after a restart or power cut - never the sign-in page or a served file.
+- [x] **Never stores a credential.** `token` is stripped from anything it remembers, and so is `local`, since a kiosk is by definition not on the server PC. Sign-in is the server's own page; Electron keeps the cookie.
+- [x] **Stays on its server.** Navigation and popups to anywhere else are refused. Same-origin `target=_blank` opens in the window.
+- [x] **A message instead of Chromium's error page** when the server is down, retrying every 5 s - and it probes before navigating, so a server that is still down updates the message rather than flashing an error page at whoever is looking. Renderer crashes reload after 2 s.
+- [x] **Guest displays open only when a page asks.** Start with no display (`control_section/displayWindow.js`) and Rooms' *Open display* both call `window.open` and, inside Electron, expect a real display window - refusing it would leave Start waiting 15 s and then declining to start the game. Fullscreen on the other monitor if there is one, a normal window if not.
+- [x] **Deliberately NOT ScreenGOD's auto guest screen.** The server app puts a guest screen on any second monitor when a console opens. That is right on a room PC and wrong on an operator's laptop plugged into a monitor, because **room audio plays from every guest display of that room** - it would put the room's screen and sound on the operator's desk.
+- [x] Permissions limited to what the pages use (fullscreen, clipboard write for Rooms' Copy buttons), for this server only. Fullscreen and keep-awake by default, both switchable. Single instance. Autoplay allowed, since an unattended display has nobody to click.
+- [x] `npm run kiosk` (from source), `npm run build:kiosk -- --win --x64` / `--mac`. The Windows portable exe builds from a Mac - electron-builder fetched its own wine for resource editing. The server app's build excludes `kiosk/`, pinned by a test.
+
+**Verified against the real server, driving the kiosk over Chromium's remote-debugging port:** first launch showed setup; **Test connection** refused an empty address, a refused connection and a non-ScreenGOD answer, and accepted `100.116.119.57`; **Save** wrote only `server / startPage / lastPath / fullscreen / keepAwake` and landed on the real server's sign-in page with `next=/command.html`. The kiosk was then signed in by hand in its own window - not by the test driver - and remembered `/rooms.html` from that browsing. On a live, signed-in page, `window.open("https://example.com")` returned null and `location.href = "https://example.com"` was refused - both logged, the page unchanged. The **packaged** Mac app was launched separately with its own data folder and ran correctly from its asar: setup page, bridge present, server test OK. Package contents are exactly the code and pages, no tests. 72 MB portable exe, 95 MB dmg. **551 tests pass** (21 new).
+
+**Not verified, honestly:**
+- **The Windows exe has not been run on Windows.** It is a valid PE / NSIS portable, built from a Mac. First run on a venue PC is the real test.
+- **The guest-display window and the offline page were not exercised live.** Opening a display on the real server would have joined a real room as a display client - with its audio - and the offline test would have taken the window away while Flo was using it. Both are covered by construction and by the pure-logic tests, not by a run.
+- Both builds are **unsigned**: SmartScreen on Windows ("More info → Run anyway") and Gatekeeper on the Mac (right-click → Open) will warn once.
+
+**Correction to the 2026-09-12 entry above.** It says `local=1` "routes room audio and the native Save menu". Only the second half is true. `local=1` feeds `displayHub.toLocalControl`, which today only the native menu items use (save request, camera settings, documents). Room audio goes through `sendToSecondWindow` → `toDisplay`, which reaches **every** non-preview display client of the room wherever it is running. The kiosk's design rests on the corrected version. The same claim survives in comments in `main.js` (`showDisplayWindow`, the window-open handler) and is worth fixing there.
+
+### 2026-09-14 (later) — the kiosk lists the server's rooms
+
+Flo: *"i want when you test the server ip to have an option which rooms control window you want to open. when you click that this room opens."*
+
+**Done:**
+- [x] **After a successful Test connection, setup lists the server's rooms** - name, state (idle / intro playing / running, with the clock), a two-line description and the id. Clicking one saves the form and opens that room's console, which becomes the page the screen reopens on. **Reopening setup for a saved server lists them straight away**, since that is the usual way to switch a screen to a different room.
+- [x] **Fetched live from the server, never built in.** A room added, renamed or removed on ScreenGOD appears here with no change to the kiosk.
+- [x] **How the list is fetched, and why that way.** Rooms are only available over ScreenGOD's WebSocket, behind the operator sign-in, and the kiosk does not hold the passphrase. A WebSocket from the setup page would not carry the kiosk's sign-in cookie either: the page is `file://`, so the request is cross-site and the `SameSite=Lax` cookie is withheld. A hidden window loads the server's public sign-in page and asks from there - same origin, so the cookie is sent as it is for any ScreenGOD page. It connects as a **preview**, the one role that joins nothing it could disturb: not counted as a room's display and never sent room audio. The script run in that window is fixed; nothing typed or received is spliced into it. **No server change.**
+- [x] **Signed out:** instead of a list, a *Sign in to see the rooms* button that saves the form and hands over to the server's own sign-in page. The kiosk still never sees the passphrase.
+- [x] **Nothing from the network reaches the setup page unchecked.** That page has the kiosk bridge, so every room field is re-typed in `lib/config.js` (`roomChoices`) and rendered with `textContent` only - a room name cannot become markup. Pinned by a test with a hostile name.
+- [x] The setup panel scrolls instead of clipping its top once the list makes it taller than the window (`place-items: center` on a grid cuts the top off an overflowing child, unscrollably).
+
+**Verified** on the rebuilt, packaged Mac app against the real server, signed in: setup reopened for the saved server and listed all three rooms by itself with their state and descriptions. Flo then picked POW in that window by hand, and the kiosk saved `/index.html?room=pow-murder-in-the-prince-of-wales-hotel-2` as the page to reopen on - the whole path, end to end, from a real click. **556 tests pass** (5 new).
+
+**Not yet verified:** the signed-out path - that kiosk is signed in, and signing it out to test would have taken the window away mid-use. The two-line description clamp was added after that run and is not in the running build until the next rebuild.
+
+**Follow-up, same day:** Flo - *"the rooms just can be a simple button, not the whole description. the one that uses this kiosk is the game master and they know the whole story."* Each room is now one line: its name, plus a running / intro marker only when it is in play. The description and id are gone, and `roomChoices` no longer carries the description at all. Checked on the rebuilt Mac app: three 48 px buttons.
+
+### 2026-09-14 (later still) — the kiosk runs a room PC's two screens
+
+Flo: *"when i open a rooms console in that kiosk, that will be the PC running the actual room, can you also make sure it opens a second kiosk which is the one for the second display? and for the first time let me drag it to the monitor that is the second display and remember this and remember which is the first display. if the second display is ever different it will remember the first and then sees the other so that is the second."*
+
+This reverses the kiosk's original "never open a guest screen by itself" rule, on purpose and with its reason kept: that rule existed because room audio plays from every guest display, so an operator's laptop with a second monitor would get the room's screen and sound. The safeguard now lives in the first-time question instead.
+
+**Done - kiosk 1.1.0:**
+- [x] **Opening a room's console also opens that room's players' screen** on the other monitor, fullscreen and without taking focus. Hooked on the navigation, so setup, Rooms, the command centre and reopening-where-it-was all do it.
+- [x] **First time on a two-screen computer: a small window asks.** It appears on the screen the console is not on; the Game Master drags it onto the TV and presses *This is the players' screen*. The answer is read from where the window actually is when pressed - not from the page - and a press while it is still on the console's screen is refused with a message. **Both monitors are remembered**, and the console comes back up on its own monitor at the next start.
+- [x] **Recognising a monitor again** (`lib/screens.js`): by id, then by name (only when exactly one monitor has it - two identical TVs share a model name), then by exact position and size. Windows does not promise a monitor keeps its id.
+- [x] **Flo's rule for a changed screen:** the console's screen is remembered, and whichever other screen is connected is the players' screen - saved, so it is recognised next time. The mirror case holds too: a recognised TV with an unrecognised console screen makes the console "the other one".
+- [x] **The safeguard:** the same window offers *This computer has no players' screen*, remembered, so a laptop with an extra monitor is asked once and never given a guest screen. **One screen:** never, since it would cover the console. **A page that asks** for a display (Start with none connected) always gets one - as an ordinary window when there is no players' screen - or Start waits 15 s and refuses. Closing the question window without answering drops a console's request (asked again next time) but not a page's.
+- [x] **A monitor unplugged mid-shift:** Windows moves windows off a disconnected monitor onto one still there, which would put the players' fullscreen screen over the console. A guest window with nowhere left to be is closed, and reopens when its screen returns. Screen events are debounced 1.5 s.
+- [x] Setup shows whether a players' screen is remembered, with *Choose the players' screen again*.
+
+**Verified live on this one-screen Mac:** a room console opened with no guest window and no question; a page-requested display (for a room id that does not exist, so no real room was joined) opened as an ordinary window and closed cleanly; setup's section rendered with the reset hidden while nothing is chosen; the question page loaded in the wrong window had both answers refused and saved nothing; the question window was rendered at its real size and enlarged for a Windows title bar. **13 new tests** in `lib/screens.test.js` cover every screen case above - first time, remembered, renumbered TV, replaced TV, replaced console screen, unplugged TV, "no players' screen", two identical TVs, both memories collapsing onto one monitor, and the setup form not forgetting the screens. **569 tests pass.** Both builds rebuilt as 1.1.0; the exe contains the new files.
+
+**Not verified - it needs two screens:** the question window's drag-and-confirm on real monitors, fullscreen placement on the TV, the console returning to its monitor at start, and the unplug/replug handling. All of it rests on the resolution logic that is tested, but none of it has been watched. **The first room PC with its TV connected is the test.**
+
+### 2026-09-14 (evening) — the intro stopped halfway on the players' screen
+
+Flo, on the first room PC: *"it worked and i got the second screen, however, the video stopped about half way, while on the console screen it looks like it still goes?"*
+
+**Not reproduced** - this Mac has one screen, and by the time it was reported the server showed the room reset. The server still treating the intro as playing (the console's preview carried on) points at the players'-screen window on the room PC rather than the server. The guest page's `toggle-play` is a toggle, so anything that repeats it, reloads the page or closes the window stops the intro. Three ways the kiosk itself could do that were found by reading its code, and all three are fixed; none is confirmed as the cause.
+
+**Done - kiosk 1.1.1:**
+- [x] **A fullscreen feedback loop on Windows.** `placeOnDisplay` judged "already in place" by exact pixel bounds. With display scaling a fullscreen window's bounds need not match its monitor's exactly, so a correct window was taken out of fullscreen and put back; that shows and hides the taskbar, which Windows reports as `display-metrics-changed` (`workArea`), which ran the placement again. Now judged by *which monitor* the window is on, and work-area-only changes are ignored entirely.
+- [x] **Closing on an HDMI blip.** A TV re-syncs when a video starts or its refresh rate changes, and Windows can report that as the monitor being removed and re-added. The players' screen was closed after 1.5 s without it; it now waits **8 s** and checks again, and is kept if the TV came back.
+- [x] **Chromium deciding the players' screen is hidden.** A fullscreen window on another monitor, shown without focus, is the kind Chromium can misjudge, and it suspends or pauses media in pages it thinks nobody sees. `--disable-background-media-suspend` everywhere, and Windows' native occlusion tracking (`CalculateNativeWinOcclusion`) off. **Checked that the kiosk's `disable-features` merges with Electron's own defaults rather than replacing them** - a throwaway app's renderer got both.
+- [x] **A log file, `kiosk.log`,** with *Show the log file* in setup. It records startup (version, monitors, remembered screens), every players'-screen decision and window event (requested, opening, placing fullscreen, leaving fullscreen, page loaded, closed), what that page reports (warnings and errors; Electron's http:// security notices filtered out), media playing/paused, renderer crashes, failed loads and monitor events with the metrics that changed. Rotates at 1 MB. **The next time the intro stops, this file says why.**
+
+**Found while verifying the log:** the guest page **reloads itself whenever its WebSocket closes** (webShim's reconnect). Opened for a room id the server does not know, it reloaded about every 0.7 s. On a real room, a brief network drop mid-intro would reload the players' screen in the same way - a fourth candidate for this report, on the server side, and one the new log would show as repeated `page loaded` lines.
+
+**Also this session - a mistake of mine, caught before it left this machine.** Checking what the Windows exe contained, I ran `asar extract-file … package.json` from the app folder. It extracts *into the current folder*, so it overwrote the server app's `package.json` with the kiosk's, and my clean-up then deleted it. The next `git add -A` committed the deletion. It surfaced when the test run could not find `package.json`. Restored byte-for-byte from `d3e1b5c` and folded into that commit before it was ever pushed, so the published history never contains it. Extractions now go to the scratchpad. **`git add -A` after running tools in the project folder is how a stray write becomes a commit** - worth a `git status` read first.
+
+**Verified:** the log is written at startup and records a page-requested display end to end; the media switch reaches the page processes; the disable-features merge keeps Electron's defaults; 569 tests pass; both builds are 1.1.1 and the exe contains `lib/log.js` and the new screen code. **Not verified:** whether any of these was the cause. That needs the log from the room PC.
+
+### 2026-09-14 (evening) — the console is windowed; the players' screen stays fullscreen
+
+Flo: *"the screen of the kiosk is windowed and not full screen, just the screen on the second display is not windowed and full screen."*
+
+**Done - kiosk 1.1.2:**
+- [x] **The console opens as a normal, maximised window by default.** On a room PC it is the Game Master's own screen - moved, switched away from, looked at beside other things. **The players' screen on the TV is always fullscreen**, independent of this setting. Setup's tick-box is now *Fullscreen console*, with a note saying so; F11 still toggles it.
+- [x] **Existing installs are moved to windowed once.** Kiosks 1.0.0-1.1.1 wrote `fullscreen: true` into every config because it was the default, not because anyone chose it, so changing the default alone would have left every PC already set up unchanged. Configs now carry `configVersion`; `migrateConfig()` runs only on what is read from disk, sets windowed once, and stamps version 2 - after which a fullscreen console someone ticks stays fullscreen. It must never run on settings being saved, or ticking the box would be undone; pinned by a test.
+
+**Verified** on this Mac's own kiosk, which was still saved as fullscreen from 1.1.1: the 1.1.2 build logged `settings updated from an older kiosk`, and the file now reads `fullscreen: false`, `configVersion: 2`, with server and last page unchanged. 572 tests pass (3 new). Both builds are 1.1.2.
+
+### 2026-09-14 (evening) — "Not allowed." on a second room PC
+
+Flo, setting up another room PC: *"im trying to log in with a different room pc and it says not allowed?"* - and, same session, the server's venue address: *"the ip is 192.168.178.66"*.
+
+**Cause, found in the kiosk's own code:** "Not allowed." is the kiosk refusing a call from its setup page, not the server. main.js accepted a call only if the sender's `file://` URL started with the pages folder's URL **as Node spelt it**. Windows lets one folder be written several ways, and Node and Chromium need not agree: Chromium's file URLs always say `C:` while the path the app started from can say `c:`; paths are case-insensitive; and a `%TEMP%` of `C:\Users\FLORIA~1\...` is the same folder as the long name. Worked on the Mac and the first room PC; on this one, every setup button was refused. **Not confirmed on that PC** - no access - but it is the only code that says "Not allowed.", and those spellings are exactly the ways it can fail.
+
+**Done - kiosk 1.1.3:**
+- [x] **Compare locations, not spellings** (`lib/pagesPath.js`): the URL is turned back into a path, the on-disk part of both sides is resolved through the filesystem (expanding short names; the pages sit inside `app.asar`, a file, so only the part before it), and on Windows the comparison ignores case, as Windows does. Seven tests cover drive-letter case, folder case, an 8.3 short name, a `..` climb out, a sibling folder that merely starts with `pages`, network URLs, and a Mac staying case-sensitive.
+- [x] **A refusal now logs both locations** - the sender's URL and the pages folder - so if a PC still refuses, `kiosk.log` names the mismatch. (*Show the log file* is itself behind the same check, so on an affected PC the file is opened by hand: `%APPDATA%\ScreenGOD Kiosk\kiosk.log`.)
+- [x] README: at the venue the server is **`192.168.178.66`**; confirmed as ScreenGOD from this Mac.
+
+**Verified** on the packaged 1.1.3 Mac build, where the pages are inside the app bundle: its setup page's calls were accepted, and Test connection reached `http://192.168.178.66:4173`. 579 tests pass. Not verified on Windows.
+
+**Worth knowing:** a sign-in belongs to the address it was made on. This Mac's kiosk, signed in over `100.116.119.57`, reported itself **signed out** on `192.168.178.66` - the same server, but a different origin to the browser. A PC moved from the Tailscale address to the venue one signs in once more.

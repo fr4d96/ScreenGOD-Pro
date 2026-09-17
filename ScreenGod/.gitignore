@@ -8,6 +8,13 @@ logs
 # Ignore environment files (if using any)
 .env
 
+# HTTPS certificates and keys (server/tlsConfig.js). mkcert writes them next to
+# .env, and a private key has no business in the repository. The throwaway
+# test certificate is the one exception.
+*.pem
+*.key
+!test/fixtures/tls/*.pem
+
 # Optional: OS/editor junk
 .DS_Store
 *.swp

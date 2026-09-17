@@ -36,7 +36,6 @@
   const DEFAULT_PORT = 8899;
 
   const KINDS = [
-    { value: "prop", label: "Prop - momentary, fires once" },
     { value: "lock", label: "Lock - held, e.g. a cabinet maglock" },
     { value: "door", label: "Door - a person walks through it" },
   ];
@@ -169,7 +168,6 @@
   }
 
   function describeKind(channel) {
-    if (channel.kind === "prop") return channel.enabled ? "Prop" : "Prop (disabled)";
     const resting = channel.restingState === "off" ? "rests off" : "rests on";
     if (channel.kind === "lock") return `Lock, ${resting}`;
     return channel.signedOff ? `Door, ${resting}, signed off` : `Door, ${resting}, NOT signed off`;
@@ -242,16 +240,15 @@
     state.editingId = null;
   }
 
-  // Resting state is meaningless for a momentary prop, and sign-off only
-  // applies to a door. Showing either where it does not belong invites someone
-  // to set it and wonder why nothing happened.
+  // Resting state needs a kind chosen first, and sign-off only applies to a
+  // door. Showing either where it does not belong invites someone to set it
+  // and wonder why nothing happened.
   function onKindChange() {
     const e = els();
     const kind = e.fieldKind.value;
     e.restingRow.classList.toggle("hidden", kind !== "lock" && kind !== "door");
     e.signOffRow.classList.toggle("hidden", kind !== "door");
-    if (kind === "prop") e.fieldResting.value = "off";
-    else if (!e.fieldResting.value || e.fieldResting.value === "off") e.fieldResting.value = "on";
+    if (!e.fieldResting.value) e.fieldResting.value = "on";
   }
 
   async function saveChannel() {

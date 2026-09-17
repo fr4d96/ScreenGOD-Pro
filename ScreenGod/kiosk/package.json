@@ -1,0 +1,44 @@
+{
+  "name": "screengod-kiosk",
+  "productName": "ScreenGOD Kiosk",
+  "version": "1.1.3",
+  "description": "A window onto a ScreenGOD server: no address bar, no browser chrome, nothing to update when the server changes.",
+  "main": "main.js",
+  "author": "Thrillzone",
+  "license": "UNLICENSED",
+  "private": true,
+  "build": {
+    "appId": "tristan.screengod.kiosk",
+    "productName": "ScreenGOD Kiosk",
+    "electronVersion": "34.5.8",
+    "npmRebuild": false,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "pages/**/*",
+      "!**/*.test.js"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "ScreenGOD-room.exe",
+      "unpackDirName": "ScreenGODKiosk"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.png",
+      "category": "public.app-category.utilities",
+      "identity": null
+    },
+    "dmg": {
+      "artifactName": "ScreenGOD-room-mac-${arch}.dmg"
+    }
+  }
+}

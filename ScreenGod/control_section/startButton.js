@@ -1,6 +1,12 @@
 // control_section/startButton.js
 //
-// The Start button is unusable while a game is running.
+// The Start button is unusable while a game is running, and the Stop button is
+// unusable while one is not.
+//
+// Stop with no game used to be pressable, and it was not harmless: it still
+// reset the guest display's video, paused the clock and opened the Finish
+// dialog for a game that did not exist. Both buttons are driven by the same
+// answer, so they can never both be enabled or both be disabled.
 //
 // WHY THIS IS A FILE AND NOT A BOOLEAN
 //   The obvious implementation - set a flag when Start is pressed, clear it
@@ -49,6 +55,7 @@
 
   const state = {
     button: null,
+    stopButton: null,
     // The last state actually applied, so a poll that changes nothing does not
     // rewrite the DOM twice a second.
     disabled: null,
@@ -61,12 +68,28 @@
   const ENABLED_TITLE = "Play video and timer";
   const DISABLED_TITLE =
     "A game is already running - press Stop to finish it first";
+  const STOP_ENABLED_TITLE = "End game";
+  const STOP_DISABLED_TITLE = "No game is running - press Start to begin one";
 
-  function apply(disabled) {
-    if (!state.button || state.disabled === disabled) return;
-    state.disabled = disabled;
-    state.button.disabled = disabled;
-    state.button.title = disabled ? DISABLED_TITLE : ENABLED_TITLE;
+  // `disabled` is Start's state; Stop is always the opposite.
+  //
+  // One exception: when the session could not be read at all (`failOpen`),
+  // BOTH are enabled. Start fails open for the reason given in refresh(), and
+  // Stop must too - locking the GM out of ending a game that may well be
+  // running, because a read failed, is the worse mistake.
+  function apply(disabled, failOpen = false) {
+    const key = failOpen ? "fail-open" : disabled;
+    if (!state.button || state.disabled === key) return;
+    state.disabled = key;
+
+    state.button.disabled = failOpen ? false : disabled;
+    state.button.title = disabled && !failOpen ? DISABLED_TITLE : ENABLED_TITLE;
+
+    if (state.stopButton) {
+      const stopDisabled = failOpen ? false : !disabled;
+      state.stopButton.disabled = stopDisabled;
+      state.stopButton.title = stopDisabled ? STOP_DISABLED_TITLE : STOP_ENABLED_TITLE;
+    }
   }
 
   async function refresh() {
@@ -78,6 +101,7 @@
     state.inFlight = true;
     try {
       let active = null;
+      let failed = false;
       try {
         active = await window.gameSession.getActiveSession();
       } catch (error) {
@@ -85,8 +109,9 @@
         // An unreadable session is not a reason to lock the GM out of starting
         // a game. Fail OPEN: the main process still refuses a real duplicate.
         active = null;
+        failed = true;
       }
-      apply(Boolean(active));
+      apply(Boolean(active), failed);
     } finally {
       state.inFlight = false;
     }
@@ -102,6 +127,7 @@
     if (!container) return; // a page without the game controls
     state.button = container.querySelector(".btn-start");
     if (!state.button) return;
+    state.stopButton = container.querySelector(".btn-stop");
 
     if (!window.gameSession) {
       console.error(

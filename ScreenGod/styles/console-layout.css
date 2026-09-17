@@ -158,6 +158,82 @@
   flex: 0 0 auto;
 }
 
+/* --- Media strip collapse -------------------------------------------------
+ *
+ * Collapsed by default. The toggle is the last item in the tab row: open, it
+ * is a small arrow beside Music/Sound/Video and costs no row of its own;
+ * collapsed, the tabs and rows go and it stretches into a one-line "Media"
+ * bar. The ping button sits in the same row and stays in both states. The
+ * player display is the flexible row above, so it takes the height.
+ * media.js toggles .hidden on the rows for tab switching; .is-collapsed wins
+ * over that without touching it, so the chosen tab survives a collapse. */
+.media-collapse-toggle {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #333;
+  color: #cfc4ad;
+  border-radius: 4px;
+  font-size: 0.9rem;
+}
+
+.media-collapse-toggle:hover {
+  color: #fff;
+  background: #444;
+}
+
+.media-collapse-label {
+  display: none;
+}
+
+/* media-control.css gives the ping a fixed 138px from when it had the Sound
+   row to itself; in the tab row that squeezed Music/Sound/Video. */
+.media-section .tabs .ping-btn {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 4px 14px;
+}
+
+.media-section.is-collapsed {
+  padding: 4px;
+}
+
+.media-section.is-collapsed .tabs {
+  margin-bottom: 0;
+}
+
+.media-section.is-collapsed .tab,
+.media-section.is-collapsed .media-row {
+  display: none;
+}
+
+/* Collapsed, the ping is the bigger target: it is the control a GM actually
+   presses mid-game, and the Media bar is only the way to the rest. Two parts
+   to one, with a larger icon, rather than a fixed width - the bar is as wide
+   as the player display, which changes with the window. */
+.media-section.is-collapsed .ping-btn {
+  flex: 2 1 0;
+  font-size: 1.4rem;
+  padding: 2px 14px;
+}
+
+.media-section.is-collapsed .media-collapse-toggle {
+  flex: 1 1 0;
+}
+
+.media-section.is-collapsed .media-collapse-label {
+  display: inline;
+}
+
+/* The arrow points the way the strip will go. */
+.media-section:not(.is-collapsed) .media-collapse-arrow {
+  display: inline-block;
+  transform: rotate(180deg);
+}
+
 /* --- Column B: timer, Start/Stop, clue, Remove Hint ---------------------- */
 
 .command-column {
@@ -344,8 +420,31 @@
     min-height: 44px;
   }
 
-  .camera-controls button {
+  /* The pad's keys are NOT given a min-height. They sit in fixed-height grid
+     rows, and a 32px floor on an 18px row made each key spill into the row
+     below - on the iPad the pad came out as overlapping blue tiles. Instead the
+     strip gets taller and the pad fills it (see .ptz-pad in cameras.css), so
+     the keys are big because the box is, not because they overflow it. */
+  .camera-controls {
+    height: clamp(170px, 22dvh, 220px);
+  }
+
+  .camera-controls button:not(.ptz-btn) {
     min-height: 32px;
+  }
+
+  .camera-controls .camera-gear {
+    width: 32px;
+    height: 32px;
+    font-size: 1rem;
+  }
+
+  .ptz-pad {
+    gap: 6px;
+  }
+
+  .ptz-btn {
+    font-size: 1.6rem;
   }
 
   /* Comfortably tappable without changing the grid's proportions. */
@@ -410,11 +509,30 @@
   --dock-height: 44px;
 }
 
+/* global.css pins the body to `height: 100vh`. iPad Safari measures vh with its
+   toolbars COLLAPSED, so with the address and tab bars showing the page was
+   taller than the visible area and overflow:hidden cut the bottom of both
+   panels off - game history and the clue board. dvh is the height that is
+   actually visible right now; browsers without it ignore the line and keep vh.
+   Scoped to the side-by-side layout: below 1024px the page scrolls and the
+   tablet block sets `height: auto`, which this must not override. */
+@media (min-width: 1024px) {
+  body {
+    height: 100dvh;
+  }
+}
+
 body {
   /* env() is 0 everywhere except a device with a notch or status bar that the
      page draws under, where it is the strip the system reserves - without it
      the dock's contents sit beneath it and are awkward to read and hit. */
   padding-top: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
+  transition: padding-top 160ms ease;
+}
+
+/* Hiding the dock hands its strip back to the console. */
+body.dock-hidden {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .console-dock {
@@ -427,7 +545,10 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: calc(env(safe-area-inset-top, 0px)) 10px 0 10px;
+  /* The right padding is the floating toggle's lane, so the last dock
+     button never sits under it. */
+  padding: calc(env(safe-area-inset-top, 0px)) calc(var(--dock-toggle-size) + 20px)
+    0 10px;
   height: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
 
   background: rgba(24, 23, 23, 0.82);
@@ -450,6 +571,47 @@ body {
   min-width: 0;
 }
 
+/* The language selector. Sits with the room name on the left - it says what
+   this room IS right now, like the name does, rather than being a way out of
+   the page. */
+.console-dock-language {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.console-dock-language-label {
+  color: #9c9382;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.console-dock-language-select {
+  max-width: 190px;
+  padding: 3px 6px;
+
+  background: rgba(24, 23, 23, 0.9);
+  color: #e8e2d4;
+  border: 1px solid #5a5348;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.console-dock-language-select:hover {
+  border-color: #8a7f68;
+}
+
+/* A dropdown that is mid-request is disabled by languageBar.js. Showing that
+   matters here: the GM has just changed the language of a live game and the
+   next thing they may do is send a hint. */
+.console-dock-language-select:disabled {
+  opacity: 0.6;
+}
+
 .console-dock-actions {
   display: flex;
   align-items: center;
@@ -468,13 +630,18 @@ body {
 
 /* --- hiding the dock -------------------------------------------------------
  *
- * Asked for so the dock can be got out of the way. It slides up rather than
- * being removed, and leaves a handle behind: a control whose only "off" state
- * is invisible is one an operator cannot turn back on.
+ * It slides up rather than being removed, and the console takes its strip
+ * back (body.dock-hidden above) - the reason to hide it is the height.
  *
- * Hiding does NOT remove the body padding. The strip it occupies stays
- * reserved, because reclaiming it would reflow the entire console - clue
- * boxes moving under a finger - every time someone peeked. */
+ * The toggle is ONE floating button, fixed in the top-right corner and
+ * vertically centred on the dock. It does not move when the dock goes, so the
+ * way back is exactly where the way out was, and it is always rendered: a
+ * touchscreen has no hover, so a hover-only affordance there is simply gone.
+ * The dock's right padding keeps its last button out from under it. */
+:root {
+  --dock-toggle-size: 32px;
+}
+
 .console-dock.is-hidden {
   transform: translateY(-100%);
 }
@@ -484,47 +651,34 @@ body {
 }
 
 .console-dock-toggle {
-  flex: 0 0 auto;
-  background: transparent;
-  color: #9a8f78;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.console-dock-toggle:hover {
-  color: #e8e2d4;
-  border-color: #5a5348;
-}
-
-/* The handle: the only way back once the dock is up, so it is deliberately
-   always present rather than appearing on hover - a touchscreen has no hover
-   and a hidden affordance there is simply gone. */
-.console-dock-handle {
   position: fixed;
   right: 10px;
-  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  top: calc(
+    env(safe-area-inset-top, 0px) + (var(--dock-height) - var(--dock-toggle-size)) / 2
+  );
   z-index: 41;
+
+  width: var(--dock-toggle-size);
+  height: var(--dock-toggle-size);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 
   background: rgba(24, 23, 23, 0.9);
   color: #cfc4ad;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  padding: 3px 12px;
+  border: 1px solid #5a5348;
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   font-size: 13px;
+  line-height: 1;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
 }
 
-.console-dock-handle[hidden] {
-  display: none;
-}
-
-.console-dock-handle:hover {
+.console-dock-toggle:hover {
   color: #fff;
-  border-color: #5a5348;
+  border-color: #8a7f68;
 }
 
 /* A finger needs more than a mouse does - same reasoning as the touch block
@@ -532,11 +686,14 @@ body {
 @media (pointer: coarse) {
   :root {
     --dock-height: 52px;
+    --dock-toggle-size: 40px;
   }
 
-  .console-dock-action,
-  .console-dock-toggle,
-  .console-dock-handle {
+  .console-dock-action {
+    min-height: 36px;
+  }
+
+  .console-dock-language-select {
     min-height: 36px;
   }
 }

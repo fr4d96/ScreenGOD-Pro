@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'"
+    />
+    <title>ScreenGOD Kiosk - Waiting for the server</title>
+    <link rel="stylesheet" href="kiosk.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Screen<span>GOD</span> is not answering</h1>
+      <p class="lede">
+        This screen will reconnect by itself as soon as the server is back. Nothing needs to be done
+        here.
+      </p>
+      <p class="server" id="server"></p>
+      <div id="status" class="bad" role="status" aria-live="polite"></div>
+      <div class="actions">
+        <button type="button" class="primary" id="retry">Try again now</button>
+        <button type="button" id="setup">Change server</button>
+      </div>
+    </main>
+    <script src="offline.js"></script>
+  </body>
+</html>

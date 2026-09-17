@@ -97,6 +97,30 @@ window.electronAPI.onFromMain("audio-control", ({ track, action, value } = {}) =
   reportAudioState(track);
 });
 
+// Start the music without being asked.
+//
+// Not in a preview: it is a muted mirror, and a looping track in every
+// command-centre tile buys nothing but decode work. Electron's default
+// autoplay policy needs no gesture, and a kiosk Chromium launched the way
+// PLAN.md says (--autoplay-policy=no-user-gesture-required) is the same. In
+// any other browser play() rejects, so rather than leave the room silent for
+// the whole game, start on the first click or key the page sees. The console
+// learns either way: the element's own play event reports the state.
+function autoplayMusic() {
+  if (IS_PREVIEW) return;
+
+  audioMusic.play().catch((err) => {
+    console.warn("Music autoplay blocked - starting on first interaction:", err);
+    const start = () => {
+      window.removeEventListener("pointerdown", start);
+      window.removeEventListener("keydown", start);
+      audioMusic.play().catch(() => {});
+    };
+    window.addEventListener("pointerdown", start);
+    window.addEventListener("keydown", start);
+  });
+}
+
 for (const [name, el] of [["music", audioMusic], ["sound", audioSound]]) {
   el.addEventListener("play", () => reportAudioState(name));
   el.addEventListener("pause", () => reportAudioState(name));
@@ -175,8 +199,33 @@ function reportVideoEnded() {
   window.electronAPI.sendToMain("to-main-window", { channel: "video-ended", data: {} });
 }
 
-window.electronAPI.onFromMain("video-control", ({ action, value }) => {
+// Resolved once DOMContentLoaded has given the <video> its src.
+//
+// Video commands wait for it. The page used to act on one the instant it
+// arrived, and a display that had just (re)loaded had no src yet - so a Start
+// pressed while it loaded, or the server's catch-up for an intro already
+// running, took the "no video configured" branch below and reported the intro
+// over at once: the clock started with the intro still to play. Chained on one
+// promise, so commands still run in the order they arrived.
+let markMediaReady;
+const mediaReady = new Promise((resolve) => {
+  markMediaReady = resolve;
+});
+
+window.electronAPI.onFromMain("video-control", (message) => {
+  mediaReady.then(() => handleVideoControl(message || {}));
+});
+
+function handleVideoControl({ action, value }) {
   switch (action) {
+    // "play" is the idempotent form: the server's catch-up for a display that
+    // joins mid-intro (see display-ready in server/localServer.js). A toggle
+    // there could land on an intro this page had ALREADY started from a Start
+    // that arrived while it loaded - and pause it, so it never ended and the
+    // clock never started.
+    case "play":
+      if (!secondVideo.paused) break;
+    // falls through
     case "toggle-play":
       videoDisplay.classList.remove("hidden");
       // No video configured for this room: report "ended" straight away
@@ -238,11 +287,18 @@ window.electronAPI.onFromMain("video-control", ({ action, value }) => {
       secondVideo.volume = value;
       break;
   }
-});
+}
 
 window.addEventListener("DOMContentLoaded", async () => {
   background = document.querySelector(".timer-and-text");
-  const mediaPaths = await window.mediaAPI.getMediaConfig();
+  let mediaPaths = {};
+  try {
+    mediaPaths = (await window.mediaAPI.getMediaConfig()) || {};
+  } catch (error) {
+    // Still mark ready below: a page that never did would hold every video
+    // command forever, which is the failure this ordering exists to prevent.
+    console.error("Could not load this room's media:", error);
+  }
 
   if (mediaPaths.wallpaper) {
     background.style.backgroundImage = `url("${mediaPaths.wallpaper.replace(
@@ -264,6 +320,21 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (mediaPaths.sound) audioSound.src = mediaPaths.sound;
   audioMusic.volume = (mediaPaths.volume_music ?? 50) / 100;
   audioSound.volume = (mediaPaths.volume_sound ?? 50) / 100;
+
+  // The ambient bed starts by itself, so a room has its music from the
+  // moment the display is up rather than from whenever an operator remembers
+  // the play button. Music only: the sound track is a one-shot cue, and a
+  // reload firing it at random would be a fault, not a feature.
+  if (mediaPaths.music) autoplayMusic();
+
+  markMediaReady();
+
+  // Ask for the intro only now. The server used to push it the moment this
+  // page's socket connected, which on a reload is before the page can use it:
+  // while secondWindow.js is still downloading there is no listener and the
+  // event is simply dropped - the intro never resumed, never ended, and the
+  // clock never started. Asking once ready cannot arrive too early.
+  window.electronAPI.sendToMain("display-ready", {});
 });
 
 secondVideo.addEventListener("ended", () => {

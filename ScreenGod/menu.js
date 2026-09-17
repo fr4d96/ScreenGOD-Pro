@@ -8,7 +8,7 @@ const fs = require("fs");
 const info_text = `
 DATA FOLDER
 - Stores all data: configuration, clue JSON files, photos, sounds, videos, etc.
-- Must always be in the same folder as the app’s .exe (inside the "Screen Human" folder).
+- Must always be in the same folder as the app’s .exe (inside the "ScreenGOD" folder).
 - If missing, the data folder will be automatically created.
 - The config file is also auto-generated if missing.
 - Any selected images, videos, or sounds are automatically copied into this folder.
@@ -107,7 +107,7 @@ const createMenu = (mainWindow, secondWindow, origin) => {
                 fileManager.updateConfig("lastOpenedFile", relativePath);
 
                 mainWindow.setTitle(
-                  `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
+                  `ScreenGOD - ${activeRoom().name} - ${path.parse(relativePath).name}`
                 );
 
                 displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
@@ -136,7 +136,7 @@ const createMenu = (mainWindow, secondWindow, origin) => {
             fileManager.updateConfig("lastOpenedFile", relativePath);
 
             mainWindow.setTitle(
-              `Screen Human - ${activeRoom().name} - ${path.parse(relativePath).name}`
+              `ScreenGOD - ${activeRoom().name} - ${path.parse(relativePath).name}`
             );
 
             displayHub.toControl("load-file-after-reload", relativePath, activeRoom());
@@ -155,6 +155,27 @@ const createMenu = (mainWindow, secondWindow, origin) => {
         displayHub.toLocalControl("save-clues-request", null, activeRoom());
         // Reset label back to "Save" after 1 second
       },
+    },
+    // Copy, paste and friends. Replacing Electron's default menu with this
+    // template dropped its Edit menu, and on macOS that is what makes Cmd+C,
+    // Cmd+V, Cmd+X, Cmd+A and Cmd+Z work in a text field at all - without it
+    // they did nothing anywhere in the app, so a room description could not be
+    // pasted in. The roles are Electron's own, so each does the platform's
+    // native thing and shows its usual shortcut.
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "pasteAndMatchStyle" },
+        { role: "delete" },
+        { type: "separator" },
+        { role: "selectAll" },
+      ],
     },
     {
       label: "Media",
@@ -307,45 +328,14 @@ const createMenu = (mainWindow, secondWindow, origin) => {
         },
       ],
     },
-    {
-      label: "Language",
-      submenu: [
-        {
-          label: "Select translation",
-          async click() {
-            const relativePath = await selectFile(
-              mainWindow,
-              [{ name: "Translation", extensions: ["json"] }],
-              "Select Translated File"
-            );
-
-            if (!relativePath) return; // user canceled
-
-            const room = activeRoom();
-            const translationData = room.loadTranslationFile(relativePath);
-
-            if (translationData) {
-              // Record the choice on the room BEFORE broadcasting, so a
-              // console that reloads a second later gets the same answer as
-              // one that was listening. The language a team is being played
-              // in is room state, not something one renderer remembers.
-              room.setTranslationFile(relativePath);
-              displayHub.toControl("translation-loaded", translationData, room);
-              console.log(`[room:${room.id}] Translation set to:`, relativePath);
-            }
-          },
-        },
-        {
-          label: "Remove translation",
-          click() {
-            const room = activeRoom();
-            room.setTranslationFile(null);
-            displayHub.toControl("translation-loaded", null, room);
-            console.log(`[room:${room.id}] Translation removed.`);
-          },
-        },
-      ],
-    },
+    // The "Language" submenu that used to be here - "Select translation" /
+    // "Remove translation", driven by a native file dialog - is gone. It lived
+    // on the venue PC only, so a remote console could not change the language of
+    // a game it was running, and it made the GM pick a FILE out of the room
+    // folder with nothing checking that the file belonged to the room's clue
+    // set. The console dock now has a dropdown of the translations the room
+    // actually holds (control_section/languageBar.js), which every console has,
+    // including this window - it loads the same index.html.
     {
       label: "History",
       click() {
@@ -360,8 +350,8 @@ const createMenu = (mainWindow, secondWindow, origin) => {
       click() {
         dialog.showMessageBox(mainWindow, {
           type: "info",
-          title: "About Screen Human",
-          message: "Screen Human",
+          title: "About ScreenGOD",
+          message: "ScreenGOD",
           detail: info_text,
           buttons: ["OK"],
         });

@@ -30,7 +30,7 @@
 //   Nothing switches a relay without an explicit --confirm. Run `fire` and
 //   `sweep` ONLY against a channel wired to an LED, never a channel wired to
 //   anything a person interacts with, and never during a live game. Every
-//   channel identified so far at this venue is a prop - see RELAY_PLAN.md -
+//   channel identified so far at this venue is a lock or a door - see RELAY_PLAN.md -
 //   but a sweep walks channels whose wiring nobody has written down yet.
 
 const { execFileSync } = require("child_process");
@@ -468,7 +468,7 @@ function cmdReport() {
     console.log(`| ${ch} | | | | | | |`);
   }
   console.log(`
-  Semantic names are lowercase, dot-separated: prop.horse-heads, light.vault.
+  Semantic names are lowercase, dot-separated: lock.horse-heads, door.exit.
   Any row that turns out to be a door a person walks through stops being an
   ordinary output - see the safety gate in RELAY_PLAN.md before wiring it.
 `);

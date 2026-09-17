@@ -1,4 +1,5 @@
 const http = require("http");
+const https = require("https");
 const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
@@ -14,6 +15,7 @@ const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
+const languages = require("./languages.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 const pendingChanges = require("./pendingChanges.js");
@@ -243,6 +245,7 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // board is not that, and stays a proposal.
 const ADMIN_ONLY_CHANNELS = new Set([
   "create-room",
+  "set-room-description",
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
@@ -260,7 +263,14 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // one day restart the place.
   "update-status",
   "update-check",
+  // Downloads a release, closes ScreenGod and replaces its exe. Never from an
+  // operator: this ends every game on every console connected to the venue.
+  "update-install",
 ]);
+
+// Generous - a room's story runs to a few paragraphs - but bounded, because it
+// is written into config.json and sent with every list-rooms reply.
+const MAX_ROOM_DESCRIPTION_CHARS = 10000;
 
 // Actions an operator may START but not COMPLETE. Without the admin password
 // these become proposals (server/pendingChanges.js) rather than refusals: a
@@ -296,13 +306,14 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-clues",
   "to-second-window",
   "to-main-window",
+  "display-ready",
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
   "history-record",
   "history-clear",
   "assign-room-media",
-  "hold-end-screen",
+  "end-result-shown",
 ]);
 
 // A room's own bookkeeping. These are not media and not clue files: they must
@@ -594,7 +605,9 @@ function handleLogin(req, res) {
       return redirect(res, `/login.html?error=1&next=${encodeURIComponent(target)}`);
     }
 
-    redirect(res, target, { "Set-Cookie": auth.sessionCookieHeader() });
+    redirect(res, target, {
+      "Set-Cookie": auth.sessionCookieHeader({ secure: Boolean(req.socket.encrypted) }),
+    });
   });
 }
 
@@ -632,7 +645,7 @@ function handleHttpRequest(req, res, { appRootPath }) {
     url.searchParams.delete("token");
     const query = url.searchParams.toString();
     return redirect(res, `${url.pathname}${query ? `?${query}` : ""}`, {
-      "Set-Cookie": auth.sessionCookieHeader(),
+      "Set-Cookie": auth.sessionCookieHeader({ secure: Boolean(req.socket.encrypted) }),
     });
   }
 
@@ -736,7 +749,7 @@ function adaptSessionInvokes(map) {
   );
 }
 
-function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService }) {
+function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, installUpdate }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
   const relayService = () => (getRelayService ? getRelayService() : null);
 
@@ -810,6 +823,8 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       relayHandlers.testRelayConnection(relayService(), room),
     "get-relay-audit": async (room, limit) =>
       relayHandlers.getRelayAudit(relayService(), room, limit),
+    "read-relay-board-state": async (room) =>
+      relayHandlers.readRelayBoardState(relayService(), room),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //
@@ -989,12 +1004,24 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
 
     // ---- software update (PLAN.md Phase 8a) ------------------------------
     //
-    // Read-only in this build: updater.js has no download and no way to
-    // restart anything. The rooms are passed IN rather than read inside the
-    // updater, so "is this room busy" is answered from the same toJSON() the
-    // admin page and the command centre already read - one definition, not a
-    // second one that can drift from what an operator is looking at.
+    // The rooms are passed IN rather than read inside the updater, so "is this
+    // room busy" is answered from the same toJSON() the admin page and the
+    // command centre already read - one definition, not a second one that can
+    // drift from what an operator is looking at.
     "update-status": async () => updater.getStatus(roomsForUpdater()),
+
+    // Open to every console: just "is there a newer build", so the update
+    // button can stay hidden until there is. See updater.getSummary().
+    "update-available": async () => updater.getSummary(),
+
+    // The gate is re-checked HERE, at the moment of pressing, not trusted from
+    // whatever the page last rendered: a game can start between the two.
+    "update-install": async () => {
+      if (!installUpdate) return { success: false, error: "Installing updates is not available here." };
+      const status = updater.getStatus(roomsForUpdater());
+      if (!status.canApply) return { success: false, error: status.applyUnavailableReason };
+      return installUpdate();
+    },
 
     // An admin asking now rather than waiting out UPDATE_POLL_MINUTES.
     "update-check": async () => {
@@ -1014,6 +1041,33 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
       }
     },
 
+    // A room's description: its story, entered on the Rooms page. Stored in
+    // the room's own config.json, so it travels with the room folder like the
+    // rest of what the room is. Admin-only for the same reason as create-room -
+    // it changes what a room IS, not how a game in it runs.
+    "set-room-description": async (room, roomId, text) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      if (typeof text !== "string") return { success: false, error: "The description must be text" };
+
+      // Line endings normalised so a description typed on Windows and one
+      // typed on an iPad are stored alike; trailing blank lines dropped.
+      const description = text.replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+      if (description.length > MAX_ROOM_DESCRIPTION_CHARS) {
+        return {
+          success: false,
+          error: `The description is too long - keep it under ${MAX_ROOM_DESCRIPTION_CHARS} characters.`,
+        };
+      }
+
+      try {
+        target.updateConfig("description", description);
+      } catch (error) {
+        return safeFailure(target, "Saving the description", error);
+      }
+      return { success: true, room: target.toJSON() };
+    },
+
     "set-active-room": async (room, roomId) => {
       const activated = roomRegistry.setActiveRoom(roomId);
       if (!activated) return { success: false, error: `Unknown room: ${roomId}` };
@@ -1021,20 +1075,77 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService })
     },
 
     // Clue files available to assign: any .json in the room's folder that
-    // isn't the room's own config or its HA links file.
+    // isn't the room's own config, its HA links file, or a translation of the
+    // clue file it already has.
+    //
+    // Translations are excluded because assigning one as the clue file is never
+    // what an operator means: the board would come up in Dutch with no way back
+    // to the original, and every analytics row would be keyed off translated
+    // text (see hintDetails.js's identity decision). They belong in the
+    // language selector, which is where they now appear.
     "list-clue-files": async (room, roomId) => {
       const target = roomId ? roomRegistry.getRoom(roomId) : room;
       if (!target) return [];
 
       try {
+        const clueFile = target.loadConfig().lastOpenedFile;
         return fs
           .readdirSync(target.folderPath)
           .filter((entry) => entry.toLowerCase().endsWith(".json"))
-          .filter((entry) => !isRoomSystemFile(entry, target));
+          .filter((entry) => !isRoomSystemFile(entry, target))
+          .filter((entry) => !languages.parseTranslationFileName(entry, clueFile));
       } catch (error) {
         console.error(`[room:${target.id}] Error listing clue files:`, error);
         return [];
       }
+    },
+
+    // ---- languages -------------------------------------------------------
+    //
+    // The console's language dropdown. Both channels are plain invokes on the
+    // room, so they work identically for the venue PC's own windows and for a
+    // remote console - which is the whole reason this stopped being an Electron
+    // menu item (server/languages.js explains the rest).
+
+    "list-languages": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { languages: [], activeCode: null, baseName: null };
+
+      const base = target.baseLanguage;
+      return {
+        languages: target.listLanguages(),
+        activeCode: target.activeLanguageCode(),
+        // What to call the untranslated clues. Null means "Original" - the room
+        // has not said what language it is written in, and the app will not
+        // guess on its behalf.
+        baseName: base ? base.name : null,
+      };
+    },
+
+    "set-language": async (room, roomId, code) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      let result;
+      try {
+        result = target.setLanguage(code);
+      } catch (error) {
+        return safeFailure(target, "Setting the language", error);
+      }
+      if (!result.success) return result;
+
+      // Persist BEFORE broadcasting, so a console that reloads a second later
+      // gets the same answer as one that was listening. This ordering is the
+      // reason the setting moved onto the room in the first place.
+      //
+      // Two events, because they answer different questions: the clue board
+      // needs the translated CLUES, and every console's dropdown needs to know
+      // WHICH language is now running - including the consoles that did not
+      // make the change.
+      displayHub.toControl("translation-loaded", target.activeTranslation(), target);
+      displayHub.toControl("language-changed", { code: result.code }, target);
+      console.log(`[room:${target.id}] Language set to:`, result.code || "original");
+      return result;
     },
 
     "assign-clue-file": async (room, roomId, fileName) => {
@@ -1294,15 +1405,14 @@ function buildEventHandlers() {
     // it would be trying to overwrite a running game's state.
     "timer-command": ({ action, ...payload } = {}, ctx) =>
       roomTimer.command(ctx.room, action, payload),
-    // The end screen has been shown and the players are reading it: hold it,
-    // then put the room back to empty. Sent by applyGameFinish, not stopGame -
-    // that timing decision belongs to the session work and is kept: the wait is
-    // time the players actually spend looking at the result, and arming it at
-    // Stop could blank the display while the Finish dialog is still open.
+    // The Finish dialog has put the result on the guest screen. The five-minute
+    // clear is NOT armed here any more - Stop arms it (withIntroLatch below) -
+    // so this only matters when the result arrives after that clear has
+    // already happened. See endResultShown in server/roomTimer.js.
     //
-    // Named for what it does rather than joining the game-* family, which the
+    // Named for what happened rather than joining the game-* family, which the
     // session layer owns (ipc/sessionHandlers.js).
-    "hold-end-screen": (_data, ctx) => roomTimer.scheduleEndReset(ctx.room),
+    "end-result-shown": (_data, ctx) => roomTimer.endResultShown(ctx.room),
 
     "to-second-window": ({ channel, data }, ctx) => {
       // Remember whether the intro video is on the guest screen, so a display
@@ -1316,6 +1426,27 @@ function buildEventHandlers() {
         else if (action === "reset") ctx.room.videoPlaying = false;
       }
       displayHub.toDisplay(channel, data, ctx.room);
+    },
+
+    // A display or preview page has loaded its media and wants whatever it
+    // missed. Only the intro needs it: the clock and clue arrive on connect,
+    // and those are rendered as state, so an early one is merely redrawn.
+    //
+    // The intro used to be pushed on connect too, and that was the bug where
+    // the clock did not start after some intros. A display that reloaded
+    // mid-intro received it before it could act on it - dropped outright while
+    // its scripts were still downloading, or handled before the video had a
+    // src, which reports the intro over at once. Either way this latch was
+    // answered wrongly: never, or immediately.
+    //
+    // The position is not replayed - the server does not know it - so a late
+    // viewer sees the video from the start, and the clock waits for that
+    // replay to end. Later than it should, but it starts.
+    //
+    // "play", not "toggle-play": idempotent, so it cannot pause an intro the
+    // page already started from a Start that arrived while it loaded.
+    "display-ready": (_data, ctx) => {
+      if (ctx.room.videoPlaying) ctx.reply("video-control", { action: "play" });
     },
 
     "to-main-window": ({ channel, data }, ctx) => {
@@ -1332,6 +1463,12 @@ function buildEventHandlers() {
           console.log(`[room:${ctx.room.id}] Intro finished - starting the clock.`);
           roomTimer.command(ctx.room, "start");
         }
+      }
+      // Likewise only the real display reports audio-state (a preview never
+      // does), so it is the room's real playback state. Remembered so a
+      // console that connects later shows it - see the WS connect handler.
+      if (channel === "audio-state" && data && data.track) {
+        ctx.room.audioState[data.track] = data;
       }
       displayHub.toControl(channel, data, ctx.room);
     },
@@ -1421,6 +1558,12 @@ function withIntroLatch(handlers) {
   // where it also survives the console closing.
   also("game-stopped", (_data, ctx) => {
     ctx.room.startTimerAfterVideo = false;
+
+    // And the room goes back to empty five minutes from now. From Stop, not
+    // from the Finish dialog being saved: the GM's paperwork must not decide
+    // how long a room sits on its end screen. The pause stopGame() sends next
+    // does not cancel it; a Start, a reset or Resume Session does.
+    roomTimer.scheduleEndReset(ctx.room);
   });
 
   return handlers;
@@ -1443,8 +1586,6 @@ function buildRelayCommandHandlers({ getRelayService }) {
   return {
     "relay-set": async (ctx, room, channelId, state) =>
       relayHandlers.setRelayChannel(relayService(), room, channelId, state, ctx),
-    "relay-pulse": async (ctx, room, channelId, ms) =>
-      relayHandlers.pulseRelayChannel(relayService(), room, channelId, ms, ctx),
     // Fires relays, so it belongs in THIS table: its commands are stamped with
     // the connection's real origin like any other.
     "relay-prepare": async (ctx, room) => relayHandlers.prepareRelayScreen(relayService(), room, ctx),
@@ -1458,14 +1599,27 @@ function startLocalServer({
   getHaClient,
   getCameraService,
   getRelayService,
+  installUpdate,
+  // { cert, key } from server/tlsConfig.js, or null for plain HTTP. HTTPS is
+  // one server on the same port, not a second listener beside HTTP: a room
+  // shortcut left on http:// should fail visibly, not quietly keep working
+  // unencrypted.
+  tls = null,
 }) {
-  const invokeHandlers = buildInvokeHandlers({ getHaClient, getCameraService, getRelayService });
+  const invokeHandlers = buildInvokeHandlers({
+    getHaClient,
+    getCameraService,
+    getRelayService,
+    installUpdate,
+  });
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
-  const httpServer = http.createServer((req, res) =>
-    handleHttpRequest(req, res, { appRootPath })
-  );
+  const scheme = tls ? "https" : "http";
+  const onRequest = (req, res) => handleHttpRequest(req, res, { appRootPath });
+  const httpServer = tls
+    ? https.createServer({ cert: tls.cert, key: tls.key }, onRequest)
+    : http.createServer(onRequest);
 
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
 
@@ -1539,17 +1693,17 @@ function startLocalServer({
       // untranslated board mid-game.
       const translation = room.activeTranslation();
       if (translation) displayHub.sendEventToClient(ws, "translation-loaded", translation);
+      // And what the room's audio is doing, so the music button does not show
+      // "play" over a track the display started before this console opened.
+      for (const state of Object.values(room.audioState)) {
+        displayHub.sendEventToClient(ws, "audio-state", state);
+      }
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);
 
-      // And the intro, if it is running. The position is not replayed - the
-      // server does not know it - so a late viewer sees the video from the
-      // start. That is a mirror being slightly behind, which is worth far more
-      // than a blank screen while a room watches its intro.
-      if (room.videoPlaying) {
-        displayHub.sendEventToClient(ws, "video-control", { action: "toggle-play" });
-      }
+      // The intro, if one is running, is NOT sent here. The page asks for it
+      // with display-ready once it can use it - see that handler.
     }
 
     ws.on("message", async (raw) => {
@@ -1615,10 +1769,34 @@ function startLocalServer({
               // "Not configured" is a different answer from "locked", and the
               // admin area says which.
               configured: auth.adminEnabled(),
+              // Offered once, and only to a browser on the server PC itself.
+              // An operator who can reach a room over the LAN has every
+              // right to run it and none to read the password that governs
+              // what rooms ARE, so this uses the socket.s real address
+              // rather than the client-supplied local=1 flag.
+              generatedPassword: auth.isLoopback(req)
+                ? auth.generatedAdminPassword()
+                : null,
               elevated: auth.isElevated(ws),
               expiresInMs: auth.elevationRemainingMs(ws),
               idleTimeoutMs: auth.ADMIN_IDLE_MS,
             },
+          })
+        );
+      }
+
+      // "I have written it down." Dismissing is deliberately NOT an admin
+      // action: the whole point of the generated password is that nobody has
+      // used it yet, so requiring elevation to clear it would be a lock whose
+      // key is the thing behind it. Loopback-only, matching the reveal.
+      if (msg.channel === "admin-ack-generated") {
+        if (auth.isLoopback(req)) auth.clearGeneratedAdminPassword();
+        return ws.send(
+          JSON.stringify({
+            type: "invoke-reply",
+            id: msg.id,
+            ok: true,
+            result: { success: true },
           })
         );
       }
@@ -1773,7 +1951,7 @@ function startLocalServer({
 
     httpServer.once("error", reject);
     httpServer.listen(port, host, () => {
-      console.log(`[localServer] Listening on http://${host}:${port} - ${auth.describe(host)}`);
+      console.log(`[localServer] Listening on ${scheme}://${host}:${port} - ${auth.describe(host)}`);
       resolve();
     });
   });
@@ -1781,8 +1959,10 @@ function startLocalServer({
   return {
     ready,
     // Always loopback: this is what the Electron windows load from, and they
-    // run on this machine. Binding 0.0.0.0 does not change that.
-    origin: `http://localhost:${port}`,
+    // run on this machine. Binding 0.0.0.0 does not change that. `localhost`
+    // rather than 127.0.0.1 is also what the HTTPS certificate is expected to
+    // name for this machine - see server/tlsConfig.js.
+    origin: `${scheme}://localhost:${port}`,
     httpServer,
     wss,
     stop: () =>

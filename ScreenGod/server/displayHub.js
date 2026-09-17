@@ -29,9 +29,25 @@ function registerWsClient(ws, role, room, { local = false } = {}) {
   set.add(ws);
   ws.on("close", () => {
     room.controlClients.delete(ws);
-    room.displayClients.delete(ws);
+    const wasDisplay = room.displayClients.delete(ws);
     room.previewClients.delete(ws);
+    if (wasDisplay) sendDisplayStatus(room);
   });
+
+  // Start waits for a guest display (control_section/displayWindow.js), so a
+  // console has to know whether this room has one: told on connect, and again
+  // whenever a display comes or goes. Previews do not count - a mirror in a
+  // console is not a screen the players can see.
+  if (role === "display") sendDisplayStatus(room);
+  else if (role !== "preview") sendEvent(ws, "display-status", displayStatus(room));
+}
+
+function displayStatus(room) {
+  return { displays: room.displayClients.size };
+}
+
+function sendDisplayStatus(room) {
+  toControl("display-status", displayStatus(room), room);
 }
 
 function sendEvent(ws, channel, data) {

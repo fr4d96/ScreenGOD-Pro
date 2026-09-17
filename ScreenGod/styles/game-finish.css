@@ -17,6 +17,27 @@
  * Start, the other follows Stop.
  */
 
+/* --- where it opens ------------------------------------------------------ */
+
+/* Bottom-left, where the Start dialog opens, so both ends of a game are
+ * answered in the same place - over the camera wall rather than the clue list.
+ *
+ * Only the POSITION is shared. The Start dialog is modeless (clicks pass
+ * through to the console); this one stays a modal, scrim and all. A result
+ * that is left unanswered while the next game is started would later be sent
+ * to the guest screen over that new game, so the console waits for it. The
+ * room itself does not: the five-minute clear-down has run since Stop. */
+#finish-game-dialog.game-setup-overlay {
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 16px;
+}
+
+#finish-game-dialog .game-setup-panel {
+  width: min(440px, 92vw);
+  max-height: min(88vh, 620px);
+}
+
 /* --- the frozen numbers -------------------------------------------------- */
 
 /* Read-only on purpose, and styled to look it: no borders, no inputs, muted

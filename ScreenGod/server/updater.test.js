@@ -202,13 +202,12 @@ test("no UPDATE_REPO is its own answer, not 'up to date'", () => {
   assert.strictEqual(status.latest, null);
 });
 
-test("this build says plainly that it cannot apply anything", () => {
+test("with nothing to install, canApply is false for a stated reason", () => {
   withSessions(fakeSessions());
   const status = updater.getStatus([]);
 
   assert.strictEqual(status.canApply, false);
   assert.ok(status.applyUnavailableReason, "a false with no reason is a silent dead end");
-  assert.strictEqual(status.staged, null);
 });
 
 test("a failed check keeps the last known release and records the failure", async () => {
@@ -285,4 +284,127 @@ test("a release older than the running build is not an update", async () => {
   const status = updater.getStatus([]);
   assert.strictEqual(status.updateAvailable, false);
   assert.strictEqual(status.latest.version, "1.2.0", "still reported, just not as an update");
+});
+
+// ---- installing -------------------------------------------------------------
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const EXE_BYTES = Buffer.from("pretend this is a portable exe");
+const EXE_NAME = "ScreenHuman-v1.2.0-portable.exe";
+const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+
+// A GitHub that redirects asset downloads to a storage host, as the real one
+// does. Records every request so the tests can see where the token went.
+function fakeGitHub({ sums = `${sha256(EXE_BYTES)}  ${EXE_NAME}\n`, exe = EXE_BYTES, withSums = true } = {}) {
+  const requests = [];
+  const assets = [{ name: EXE_NAME, size: EXE_BYTES.length, url: "https://api.github.com/assets/1" }];
+  if (withSums) assets.push({ name: "SHA256SUMS", size: 90, url: "https://api.github.com/assets/2" });
+
+  const fetchImpl = async (url, options = {}) => {
+    requests.push({ url, headers: options.headers || {} });
+    if (url.endsWith("/releases/latest")) {
+      return new Response(JSON.stringify({ tag_name: "v1.2.0", assets }), { status: 200 });
+    }
+    if (url === "https://api.github.com/assets/1") {
+      return new Response(null, { status: 302, headers: { location: "https://storage.example/exe" } });
+    }
+    if (url === "https://api.github.com/assets/2") {
+      return new Response(null, { status: 302, headers: { location: "https://storage.example/sums" } });
+    }
+    if (url === "https://storage.example/exe") return new Response(exe, { status: 200 });
+    if (url === "https://storage.example/sums") return new Response(sums, { status: 200 });
+    return new Response("", { status: 404 });
+  };
+  return { fetchImpl, requests };
+}
+
+async function withRelease(github, extra = {}) {
+  updater.resetForTests();
+  updater.configure({
+    repo: "owner/name",
+    token: "secret-token",
+    currentVersion: "1.0.0",
+    applyUnavailableReason: null,
+    sessions: fakeSessions(),
+    fetchImpl: github.fetchImpl,
+    ...extra,
+  });
+  await updater.checkNow();
+}
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "sg-update-"));
+}
+
+test("a verified download lands in staging, and the token never leaves GitHub", async () => {
+  const github = fakeGitHub();
+  await withRelease(github);
+  const dir = tempDir();
+
+  const file = await updater.downloadLatest(dir);
+
+  assert.strictEqual(file, path.join(dir, EXE_NAME));
+  assert.deepStrictEqual(fs.readFileSync(file), EXE_BYTES);
+  assert.deepStrictEqual(fs.readdirSync(dir), [EXE_NAME], "no .part file left behind");
+
+  for (const request of github.requests) {
+    const sentToken = Boolean(request.headers.Authorization);
+    assert.strictEqual(sentToken, request.url.startsWith("https://api.github.com/"), request.url);
+  }
+});
+
+test("a download that does not match SHA256SUMS is thrown away", async () => {
+  await withRelease(fakeGitHub({ exe: Buffer.from("tampered exe, same length!!!!!") }));
+  const dir = tempDir();
+
+  await assert.rejects(updater.downloadLatest(dir), /does not match SHA256SUMS/);
+  assert.deepStrictEqual(fs.readdirSync(dir), [], "neither the exe nor its .part may remain");
+});
+
+test("a release without SHA256SUMS cannot be installed", async () => {
+  await withRelease(fakeGitHub({ withSums: false }));
+
+  assert.strictEqual(updater.getStatus([]).canApply, false);
+  assert.match(updater.getStatus([]).applyUnavailableReason, /SHA256SUMS/);
+  await assert.rejects(updater.downloadLatest(tempDir()), /SHA256SUMS/);
+});
+
+test("a busy room blocks installing, and is named", async () => {
+  await withRelease(fakeGitHub(), {
+    sessions: fakeSessions({ active: { jackpot: { paused: false } } }),
+  });
+
+  const idle = updater.getStatus([idleRoom("pirate", "Pirate Ship")]);
+  assert.strictEqual(idle.canApply, true);
+  assert.strictEqual(idle.applyUnavailableReason, null);
+
+  const busy = updater.getStatus([idleRoom("jackpot", "Jackpot")]);
+  assert.strictEqual(busy.canApply, false);
+  assert.match(busy.applyUnavailableReason, /Jackpot \(a game is running\)/);
+});
+
+test("outside the portable build, installing is refused with its reason", async () => {
+  await withRelease(fakeGitHub(), { applyUnavailableReason: "Only in the portable build." });
+  assert.strictEqual(updater.getStatus([]).applyUnavailableReason, "Only in the portable build.");
+});
+
+test("the summary any console can read names no repo and no notes", async () => {
+  await withRelease(fakeGitHub());
+  assert.deepStrictEqual(updater.getSummary(), {
+    success: true,
+    updateAvailable: true,
+    version: "1.2.0",
+    download: null,
+  });
+});
+
+test("SHA256SUMS lines are matched by exact file name, CRLF or not", () => {
+  const hash = "a".repeat(64);
+  const sums = `${"b".repeat(64)}  other.exe\r\n${hash}  ${EXE_NAME}\r\n`;
+  assert.strictEqual(updater.checksumFor(sums, EXE_NAME), hash);
+  assert.strictEqual(updater.checksumFor(sums, "missing.exe"), null);
 });

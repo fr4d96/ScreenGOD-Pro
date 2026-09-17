@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+    />
+    <title>ScreenGOD Kiosk - Setup</title>
+    <link rel="stylesheet" href="kiosk.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Screen<span>GOD</span> Kiosk</h1>
+      <p class="lede" id="lede">Which ScreenGOD server should this screen show?</p>
+
+      <form id="form" novalidate>
+        <label class="field">
+          <span>Server address</span>
+          <input
+            type="text"
+            id="server"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="100.116.119.57"
+          />
+          <span class="hint">
+            The server's IP or name. Port 4173 is added if you leave it off. You can also paste a
+            whole page address, such as a room's guest display.
+          </span>
+        </label>
+
+        <fieldset>
+          <legend>Open at</legend>
+          <label class="choice"><input type="radio" name="startPage" value="last" /> Where this screen was last</label>
+          <label class="choice"><input type="radio" name="startPage" value="rooms" /> Rooms</label>
+          <label class="choice"><input type="radio" name="startPage" value="command" /> Command centre</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Screen</legend>
+          <label class="choice"><input type="checkbox" id="fullscreen" /> Fullscreen console</label>
+          <span class="hint">The players' screen on the TV is always fullscreen.</span>
+          <label class="choice"><input type="checkbox" id="keepAwake" /> Keep the screen awake</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Players' screen</legend>
+          <span class="hint" id="screensState"></span>
+          <button type="button" id="resetScreens" hidden>Choose the players' screen again</button>
+        </fieldset>
+
+        <div class="actions">
+          <button type="submit" class="primary" id="save">Save and open</button>
+          <button type="button" id="test">Test connection</button>
+          <button type="button" id="cancel" hidden>Cancel</button>
+        </div>
+        <div id="status" role="status" aria-live="polite"></div>
+      </form>
+
+      <!-- Filled from the server after a successful test: its rooms right now,
+           not a list the kiosk was built with. -->
+      <section id="roomsSection" class="rooms" hidden>
+        <h2>Open a room's console</h2>
+        <p class="hint" id="roomsHint">This screen will reopen on the room you pick.</p>
+        <div id="roomList" class="room-list"></div>
+      </section>
+
+      <p class="keys" id="keys"></p>
+      <p class="keys">
+        Something went wrong on this screen?
+        <button type="button" id="showLog">Show the log file</button>
+      </p>
+    </main>
+    <script src="setup.js"></script>
+  </body>
+</html>

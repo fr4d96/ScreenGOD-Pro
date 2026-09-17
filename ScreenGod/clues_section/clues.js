@@ -32,6 +32,11 @@ let stoppedStartTime = null;
 // that the player-screen message sent AFTER the Finish dialog still shows the
 // time the game actually ended on rather than whatever the clock says by then.
 let finishTimeText = "0:00";
+// What the player screen was showing when Stop put "ESCAPED!" over it - the
+// last hint, or null. Resume Session puts it back: the game is going on, and
+// the players must not be left looking at a result for a game they are still
+// playing.
+let clueBeforeStop = null;
 
 let popup;
 let containerNamePopup;
@@ -329,8 +334,16 @@ startAndStop.addEventListener("click", (event) => {
     // the wire before the dialog's own `get-active-session` - which is what
     // lets the dialog show the real session id and the real auto name instead
     // of computing a second opinion of either.
-    startGame();
-    if (window.startGameDialog) window.startGameDialog.open();
+    //
+    // Both wait for a guest display, opening one if the room has none - the
+    // intro and the clock run there (control_section/displayWindow.js). With a
+    // display already connected this is immediate, exactly as before.
+    const begin = () => {
+      startGame();
+      if (window.startGameDialog) window.startGameDialog.open();
+    };
+    if (window.displayWindow) window.displayWindow.whenDisplayReady(begin);
+    else begin();
   } else if (target.classList.contains("btn-stop")) {
     stopGame();
   }
@@ -949,11 +962,25 @@ function stopGame() {
     startTime = null;
   }
 
-  // NOTHING reaches the player screen here, and the 2-minute reset is NOT
-  // armed yet. Both wait for the result: the plan's "Stop behaviour" decision
-  // is that the player screen changes only after the GM picks one, and arming
-  // the reset now would let it clear the display out from under a dialog that
-  // is still open.
+  // The players see "ESCAPED!" and their time straight away, rather than
+  // waiting for the GM to get through the Finish dialog. Stage 5 held the
+  // screen back until a result was chosen; the venue asked for escaped-by-
+  // default instead, since that is how nearly every stopped game ends. Saving
+  // Failed or Aborted replaces it (applyGameFinish), Decide Later leaves it,
+  // and Resume Session takes it back. The five-minute clear-down is already
+  // counting - the server armed it on `game-stopped` above.
+  clueBeforeStop = currentClueObject;
+  const stopMessage = window.gameResults
+    ? window.gameResults.playerMessage(window.gameResults.DEFAULT_STOP_RESULT, {
+        formattedTime: finishTimeText,
+      })
+    : null;
+  if (stopMessage) {
+    currentClueObject = { type: "text", text: stopMessage };
+    // System, for the same reason as applyGameFinish: not a hint.
+    sendCurrentClue({ system: true });
+  }
+
   // The live session is closed, so Start is usable again. Ordered behind the
   // `game-stopped` event above on both transports, so the re-read it triggers
   // sees the session already gone.
@@ -973,7 +1000,9 @@ function stopGame() {
  * The player screen's half of finishing a game, run once the result is known.
  *
  * Called by the Finish dialog on Save, by its Decide Later path (with no
- * result, so nothing is announced), and directly by stopGame() as a fallback.
+ * result, so the ESCAPED stopGame() already put up stays), and directly by
+ * stopGame() as a fallback. Saving ESCAPED re-sends the same text, which the
+ * players cannot see change.
  * Never called for an orphan being finalized from a previous launch - that game
  * ended hours ago and its display has long since been reset.
  *
@@ -1000,20 +1029,19 @@ function applyGameFinish(finish) {
     sendCurrentClue({ system: true });
   }
 
-  // Hold the end screen, then clear it.
+  // Tell the room the result is on screen.
   //
-  // Armed from HERE rather than from stopGame() - that decision is kept intact
-  // from the session work: the wait is time the PLAYERS spend looking at the
-  // end-of-game message, and arming it at Stop would let it blank the display
-  // out from under a Finish dialog that is still open.
+  // The five-minute clear-down is NOT armed here any more. It was, so the wait
+  // would be time the players spent reading the result - but that also meant a
+  // Finish dialog left open held the room on its end screen indefinitely. The
+  // GM asked for it to run from Stop instead, so the server arms it on
+  // `game-stopped`, at the five minutes Flo asked for.
   //
-  // What changed is where the clock for it runs. As a setTimeout in this page
-  // it survived only as long as this renderer - reload the console, close the
-  // tab, or let the machine sleep, and the room sat on the end screen until
-  // somebody noticed. The room holds it now, at the five minutes Flo asked for
-  // (it was two). See scheduleEndReset in server/roomTimer.js; the server
-  // clears the board and the clock itself, so there is nothing to do here.
-  window.electronAPI.sendToMain("hold-end-screen", {});
+  // What this still does: if the dialog was saved after those five minutes
+  // were up, the room has already been cleared and the result just landed on
+  // an empty screen - the server clears it again. See endResultShown in
+  // server/roomTimer.js.
+  window.electronAPI.sendToMain("end-result-shown", {});
 
   notifySessionChanged();
 }
@@ -1028,10 +1056,10 @@ function applyGameFinish(finish) {
  * `timer-resumed` the toggle below fires finds no open pause and is correctly
  * ignored rather than resurrecting the pause Stage 2 deliberately drops.
  *
- * Nothing is sent to the player screen. Stop sends nothing either - Stage 5
- * moved the end-of-game message behind the GM's choice of result - so there is
- * nothing on the display to undo, and a resume the guests can see is a resume
- * that tells them the GM made a mistake.
+ * Stop put "ESCAPED!" on the player screen, so this puts back whatever was
+ * there before it - the last hint, or an empty screen. The players do see the
+ * result come and go; leaving it up for a game they are still playing would be
+ * worse.
  */
 function resumeGameAfterStop() {
   // The post-stop reset may already be armed - Decide Later, then Stop again,
@@ -1047,6 +1075,10 @@ function resumeGameAfterStop() {
   // that happened, and history.txt is append-only legacy.)
   if (!startTime && stoppedStartTime) startTime = stoppedStartTime;
   stoppedStartTime = null;
+
+  currentClueObject = clueBeforeStop;
+  clueBeforeStop = null;
+  sendCurrentClue({ system: true });
 
   // Resume the countdown. `isRunning` is false because stopGame() paused it;
   // the guard is for the case where it was already paused before Stop, where

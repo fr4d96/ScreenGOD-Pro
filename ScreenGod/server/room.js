@@ -1,6 +1,8 @@
 const fs = require("fs");
 const path = require("path");
 
+const languages = require("./languages.js");
+
 // PLAN.md Phase 2: a Room owns everything that used to be a module-level
 // singleton - its own folder under data/rooms/<id>/, its own config, clue
 // file, HA links, history, thumbnails and media, and its own sets of
@@ -136,9 +138,18 @@ class Room {
     // to-second-window handler in server/localServer.js.
     this.videoPlaying = false;
 
+    // The display's last audio-state report, per track ("music", "sound").
+    // Kept for the same reason as videoPlaying: audio-state is an event, and
+    // a console that connects after the display started its music never
+    // hears it - it showed a play button over a room that was already
+    // playing. See the to-main-window handler in server/localServer.js.
+    this.audioState = {};
+
     // Set while the end screen is being held after a game; see
     // server/roomTimer.js.
     this.endResetTimer = null;
+    // "pending" | "done" | null - see endResultShown in server/roomTimer.js.
+    this.endResetState = null;
 
     // A game has been started and its clock is waiting for the intro video to
     // finish. Room state, not console state - the console that pressed Start
@@ -382,10 +393,205 @@ class Room {
     this.updateConfig("translationFile", relativePath || null);
   }
 
-  // The parsed translation for the configured file, or null when there is
-  // none (or the file has gone missing - a stale config entry must not stop
-  // the room loading).
+  // ---- languages ---------------------------------------------------------
+  //
+  // The language a room is being played in is now a CODE (`nl`), not a path.
+  // See server/languages.js for why, and for the two file-name shapes a
+  // translation may have.
+  //
+  // `config.translationFile` above is still read as a fallback so a room
+  // configured by the old native file picker keeps playing in the language it
+  // was left in. Choosing a language writes the code and clears the path, so a
+  // config migrates the first time a GM uses the dropdown - there is no
+  // migration step to run, and nothing to go wrong on a venue PC that is
+  // mid-season.
+
+  /** The language code this room is running, or null for the original clues. */
+  get languageCode() {
+    return languages.normaliseCode(this.loadConfig().language);
+  }
+
+  /**
+   * The language the room's own clue file is written in, used to label the
+   * first entry in the selector. Optional: with no `baseLanguage` in config the
+   * original is called "Original", which is true of every room. Guessing
+   * "English" would be a lie in a room whose clues are written in Dutch.
+   */
+  get baseLanguage() {
+    return languages.describe(this.loadConfig().baseLanguage);
+  }
+
+  /**
+   * Every language this room can be played in, discovered from the files next
+   * to its clue file - not from a manifest.
+   *
+   * Deliberately the same decision the documents folder took (see
+   * DOCUMENT_CATEGORIES above): the file IS the translation, so a manifest
+   * would be a second source of truth that desyncs the moment someone copies a
+   * file in by hand. Dropping `Gold Heist.es.json` into the room folder is all
+   * it takes to add Spanish.
+   *
+   * Each entry reports COVERAGE - how many of the room's clues the file
+   * actually translates. A clue with no match is sent in the original language
+   * (clues.js:sendCurrentClue), silently; surfacing the count in the selector
+   * is how a GM finds that out before a game instead of during one.
+   *
+   * @returns {Array<{code: string, name: string, file: string, translated: number, total: number}>}
+   */
+  listLanguages() {
+    const clueFile = this.loadConfig().lastOpenedFile;
+    if (!clueFile) return [];
+
+    let entries = [];
+    try {
+      entries = fs.readdirSync(this.folderPath);
+    } catch (err) {
+      console.error(`[room:${this.id}] Error listing translations:`, err);
+      return [];
+    }
+
+    const clueIds = this.clueIdSet();
+    const found = new Map();
+
+    for (const entry of entries) {
+      const code = languages.parseTranslationFileName(entry, clueFile);
+      if (!code) continue;
+
+      const described = languages.describe(code);
+      if (!described) continue;
+
+      // Canonical spelling wins when a folder holds both shapes for one
+      // language, so a half-finished rename cannot produce two "Nederlands"
+      // rows pointing at different files.
+      const canonical = entry.toLowerCase().endsWith(`.${code}.json`);
+      if (found.has(code) && !canonical) continue;
+
+      found.set(code, {
+        code,
+        name: described.name,
+        english: described.english,
+        file: entry,
+        translated: this.countTranslated(entry, clueIds),
+        total: clueIds.size,
+      });
+    }
+
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Every clue uniqueID in the room's own clue file, as strings. */
+  clueIdSet() {
+    const ids = new Set();
+    for (const container of this.readClues()) {
+      for (const clue of container.clues || []) {
+        if (clue && clue.uniqueID !== undefined && clue.uniqueID !== null) {
+          ids.add(String(clue.uniqueID));
+        }
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * How many of `clueIds` the translation file covers. Matching is by
+   * `uniqueID` and as strings, exactly as the send path matches
+   * (clues.js:sendCurrentClue), so the count cannot promise coverage the send
+   * would not deliver.
+   */
+  countTranslated(relativePath, clueIds) {
+    const data = this.loadTranslationFile(relativePath);
+    if (!Array.isArray(data)) return 0;
+
+    let hits = 0;
+    for (const container of data) {
+      for (const clue of (container && container.clues) || []) {
+        if (!clue || clue.uniqueID === undefined || clue.uniqueID === null) continue;
+        if (clueIds.has(String(clue.uniqueID))) hits += 1;
+      }
+    }
+    return Math.min(hits, clueIds.size);
+  }
+
+  /**
+   * Which language the selector should show as active.
+   *
+   * Falls back to reading the code out of a legacy `translationFile` path, so a
+   * room the old file picker left in Dutch shows "Nederlands" rather than
+   * "Original" while playing Dutch clues - a selector that disagrees with the
+   * board is worse than no selector.
+   */
+  activeLanguageCode() {
+    const code = this.languageCode;
+    if (code) return code;
+
+    const legacyPath = this.translationFile;
+    if (!legacyPath) return null;
+
+    const clueFile = this.loadConfig().lastOpenedFile;
+    return languages.parseTranslationFileName(path.basename(legacyPath), clueFile);
+  }
+
+  /** The discovered file for a code, or null when the room has no such translation. */
+  languageFile(code) {
+    const normalised = languages.normaliseCode(code);
+    if (!normalised) return null;
+    const match = this.listLanguages().find((entry) => entry.code === normalised);
+    return match ? match.file : null;
+  }
+
+  /**
+   * Play this room in `code`, or in its original clues when given null.
+   *
+   * Refuses a code the room has no file for rather than storing it: a config
+   * naming a language that cannot be loaded is how the old path-based setting
+   * failed, and the whole point of the code is that it can be checked.
+   *
+   * @returns {{success: boolean, code: string|null, error?: string}}
+   */
+  setLanguage(code) {
+    if (code === null || code === undefined || code === "") {
+      const config = this.loadConfig();
+      config.language = null;
+      // Cleared together, or an old path-based setting would come back the
+      // next time activeTranslation() fell through to it.
+      config.translationFile = null;
+      this.saveConfig(config);
+      return { success: true, code: null };
+    }
+
+    const normalised = languages.normaliseCode(code);
+    if (!normalised) return { success: false, code: null, error: `Invalid language code: ${code}` };
+
+    if (!this.languageFile(normalised)) {
+      return {
+        success: false,
+        code: null,
+        error: `This room has no ${normalised} translation of its clue file`,
+      };
+    }
+
+    const config = this.loadConfig();
+    config.language = normalised;
+    config.translationFile = null;
+    this.saveConfig(config);
+    return { success: true, code: normalised };
+  }
+
+  // The parsed translation for the configured language, or null when the room
+  // is running its original clues (or the file has gone missing - a stale
+  // config entry must not stop the room loading).
   activeTranslation() {
+    const code = this.languageCode;
+    if (code) {
+      const file = this.languageFile(code);
+      if (!file) {
+        console.warn(`[room:${this.id}] Configured language ${code} has no translation file.`);
+        return null;
+      }
+      return this.loadTranslationFile(file);
+    }
+
+    // Legacy: a room last set through the old native file picker.
     const relativePath = this.translationFile;
     if (!relativePath) return null;
 
@@ -490,6 +696,8 @@ class Room {
     return {
       id: this.id,
       name: this.name,
+      // The room's story as players are told it, entered on the Rooms page.
+      description: typeof config.description === "string" ? config.description : "",
       clueFile: config.lastOpenedFile || null,
       haLinksFile: config.haLinksFile || "ha-links.json",
       controlClients: this.controlClients.size,

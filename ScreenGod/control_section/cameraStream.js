@@ -40,6 +40,74 @@
   const activeStreams = new Set();
 
   // -------------------------------------------------------------------------
+  // Stream quality: substream or main stream
+  // -------------------------------------------------------------------------
+  //
+  // Every Foscam publishes the same picture twice - a small `videoSub` and a
+  // full-resolution `videoMain` - and every page that shows a wall of cameras
+  // runs on the substream, because a screenful of simultaneous main streams is
+  // exactly the load the camera architecture exists to avoid (CAMERA_PLAN.md).
+  // But "small" costs real detail, so each page lets the operator lift one
+  // picture at a time.
+  //
+  // Which URL that means, and remembering the answer, is the same problem on
+  // the console wall and the command centre - so it lives here with the reader
+  // rather than being written twice. What is NOT here is the button: the two
+  // pages draw and place it differently, and this file stays UI-agnostic.
+  const QUALITY_SUB = "sub";
+  const QUALITY_MAIN = "main";
+
+  function whepUrlFor(streamInfo, quality) {
+    if (!streamInfo) return null;
+    return quality === QUALITY_MAIN ? streamInfo.mainWhepUrl : streamInfo.subWhepUrl;
+  }
+
+  // A per-DEVICE record of which cameras the operator lifted to the main
+  // stream, under `storageKey`.
+  //
+  // Per device and not per venue on purpose: a room PC on a thin link and a
+  // console on the switch want different answers, and the camera record has no
+  // business holding either. localStorage is exactly the "lightweight
+  // per-viewer convenience" case - it can throw or come back empty (private
+  // window, cleared data), so every read and write is guarded and a page that
+  // cannot remember anything still works for the session it is in.
+  //
+  // `key` is whatever identifies a camera on the calling page: a camera id on a
+  // single-room page, "<roomId>/<cameraId>" on one showing several rooms. The
+  // store never parses it, so the caller cannot key two pages into collision by
+  // accident.
+  function createQualityStore(storageKey) {
+    let quality;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      const stored = raw ? JSON.parse(raw) : null;
+      quality = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+    } catch {
+      quality = {};
+    }
+
+    return {
+      // What this camera should be showing. A camera with no main stream
+      // configured has no choice to make, so it always answers "sub" - the
+      // same fallback the console's expanded view uses.
+      get(key, streamInfo) {
+        if (!streamInfo || !streamInfo.mainWhepUrl) return QUALITY_SUB;
+        return quality[key] === QUALITY_MAIN ? QUALITY_MAIN : QUALITY_SUB;
+      },
+
+      set(key, value) {
+        quality[key] = value === QUALITY_MAIN ? QUALITY_MAIN : QUALITY_SUB;
+        try {
+          window.localStorage.setItem(storageKey, JSON.stringify(quality));
+        } catch {
+          /* a screen that cannot remember still switches for this session */
+        }
+        return quality[key];
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // The server hands back WHEP URLs built against ITS OWN loopback, which is
   // only correct for the Electron windows running on the server PC. A room PC
   // or a remote operator must reach MediaMTX on the machine serving ScreenGod,
@@ -386,5 +454,9 @@
     attachFrozenFrame,
     STATE_LABELS,
     activeStreams,
+    QUALITY_SUB,
+    QUALITY_MAIN,
+    whepUrlFor,
+    createQualityStore,
   };
 })();
