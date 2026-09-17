@@ -147,6 +147,53 @@ function makeRoom(id, clueIds, translations = {}) {
   return room;
 }
 
+/**
+ * Like makeRoom, but each entry in clueSpecs may be a bare uniqueID (a text
+ * clue, exactly as makeRoom writes it) or { uniqueID, type: "image" } for a
+ * picture clue that has no text to translate.
+ */
+function makeRoomWithClueTypes(id, clueSpecs, translations = {}) {
+  const room = roomRegistry.createRoom(id);
+  const clues = [
+    {
+      uniqueID: "1",
+      name: "Section",
+      clues: clueSpecs.map((spec) => {
+        if (typeof spec === "object" && spec.type === "image") {
+          return {
+            uniqueID: spec.uniqueID,
+            container: 1,
+            value: 1,
+            type: "image",
+            path: `images/${spec.uniqueID}.png`,
+          };
+        }
+        return { uniqueID: spec, container: 1, value: 1, type: "text", text: `Original ${spec}` };
+      }),
+    },
+  ];
+  fs.writeFileSync(path.join(room.folderPath, "clues.json"), JSON.stringify(clues));
+  room.updateConfig("lastOpenedFile", "clues.json");
+
+  for (const [fileName, ids] of Object.entries(translations)) {
+    const translated = [
+      {
+        uniqueID: "1",
+        name: "Sectie",
+        clues: ids.map((uniqueID) => ({
+          uniqueID,
+          container: 1,
+          value: 1,
+          type: "text",
+          text: `Vertaald ${uniqueID}`,
+        })),
+      },
+    ];
+    fs.writeFileSync(path.join(room.folderPath, fileName), JSON.stringify(translated));
+  }
+  return room;
+}
+
 test("languages are discovered from the folder, not from a manifest", () => {
   const room = makeRoom("discovery", [1, 2, 3], {
     "clues.nl.json": [1, 2, 3],
@@ -184,6 +231,53 @@ test("coverage counts only clues the room actually has", () => {
   const [dutch] = room.listLanguages();
   assert.equal(dutch.translated, 2);
   assert.equal(dutch.total, 2);
+});
+
+test("a picture clue is never counted against coverage - it is sent as authored either way", () => {
+  // sendCurrentClue only swaps in a translation for type "text"; an image clue
+  // goes out untouched regardless of language. Counting it toward `total` would
+  // leave a fully-translated room reading as forever incomplete.
+  const room = makeRoomWithClueTypes(
+    "mixed-clues",
+    [1, 2, { uniqueID: 3, type: "image" }, { uniqueID: 4, type: "image" }],
+    { "clues.nl.json": [1, 2] }
+  );
+
+  const [dutch] = room.listLanguages();
+  assert.equal(dutch.total, 2);
+  assert.equal(dutch.translated, 2);
+});
+
+test("a translation entry for a picture clue's uniqueID earns no credit", () => {
+  // A translation file can carry stray entries (leftover from a clue that used
+  // to be text, or copied from another room). Those must not inflate coverage
+  // past the number of clues that can actually show a translation.
+  const room = makeRoomWithClueTypes(
+    "translated-image-id",
+    [1, 2, { uniqueID: 3, type: "image" }],
+    { "clues.nl.json": [1, 2, 3] }
+  );
+
+  const [dutch] = room.listLanguages();
+  assert.equal(dutch.total, 2);
+  assert.equal(dutch.translated, 2);
+});
+
+test("a room that is all pictures has nothing to translate, not an incomplete language", () => {
+  // With zero translatable clues, a discovered translation file must report as
+  // fully covered (0 of 0), not as a permanently incomplete language.
+  const room = makeRoomWithClueTypes(
+    "all-images",
+    [
+      { uniqueID: 1, type: "image" },
+      { uniqueID: 2, type: "image" },
+    ],
+    { "clues.nl.json": [1, 2] }
+  );
+
+  const [dutch] = room.listLanguages();
+  assert.equal(dutch.total, 0);
+  assert.equal(dutch.translated, 0);
 });
 
 test("choosing a language stores the CODE, and the translation loads", () => {

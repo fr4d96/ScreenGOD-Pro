@@ -431,10 +431,13 @@ class Room {
    * file in by hand. Dropping `Gold Heist.es.json` into the room folder is all
    * it takes to add Spanish.
    *
-   * Each entry reports COVERAGE - how many of the room's clues the file
+   * Each entry reports COVERAGE - how many of the room's TEXT clues the file
    * actually translates. A clue with no match is sent in the original language
    * (clues.js:sendCurrentClue), silently; surfacing the count in the selector
-   * is how a GM finds that out before a game instead of during one.
+   * is how a GM finds that out before a game instead of during one. Photo hints
+   * are left out of both halves of the fraction on purpose - nothing in them is
+   * translatable, so including them would report a gap no file could close
+   * (translatableClueIdSet below).
    *
    * @returns {Array<{code: string, name: string, file: string, translated: number, total: number}>}
    */
@@ -450,7 +453,7 @@ class Room {
       return [];
     }
 
-    const clueIds = this.clueIdSet();
+    const clueIds = this.translatableClueIdSet();
     const found = new Map();
 
     for (const entry of entries) {
@@ -479,14 +482,31 @@ class Room {
     return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Every clue uniqueID in the room's own clue file, as strings. */
-  clueIdSet() {
+  /**
+   * The uniqueIDs of the clues a translation can actually cover, as strings.
+   *
+   * TEXT CLUES ONLY, because those are the only ones the send path translates:
+   * clues.js:sendCurrentClue swaps in a translated clue for `type === "text"`
+   * and sends everything else exactly as authored. A photo hint has no words in
+   * it to translate - it is the same picture in every language - so counting
+   * one as untranslated would be reporting a gap that no translation file could
+   * ever close.
+   *
+   * That is not a rounding detail. Coverage is shown only when it is
+   * INCOMPLETE (control_section/languageBar.js), so a room whose hints are
+   * mostly photos would sit permanently at "Nederlands - 23 of 43" with a
+   * finished translation, and the one warning a GM gets about a clue that will
+   * go out in the original language becomes the state they always see and learn
+   * to read past. Counting only what a translation can fix keeps the number
+   * meaning what the dropdown says it means.
+   */
+  translatableClueIdSet() {
     const ids = new Set();
     for (const container of this.readClues()) {
       for (const clue of container.clues || []) {
-        if (clue && clue.uniqueID !== undefined && clue.uniqueID !== null) {
-          ids.add(String(clue.uniqueID));
-        }
+        if (!clue || clue.uniqueID === undefined || clue.uniqueID === null) continue;
+        if (clue.type !== "text") continue;
+        ids.add(String(clue.uniqueID));
       }
     }
     return ids;
