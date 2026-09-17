@@ -236,6 +236,15 @@ const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // CONFIGURATION is here because it holds credentials and is not something a
 // shift needs to touch.
 //
+// reorder-cameras is the exception that proves that rule, and it used to be on
+// this list by association with the other camera channels. It carries no
+// credentials and defines nothing: its whole payload is a list of camera ids
+// the room already has, and the only thing it changes is which order the wall
+// is drawn in on the operator's own screen. Dragging a tile is how a GM makes
+// the wall match the room in front of them, mid-shift, and asking for the
+// admin password to do it was friction protecting nothing. It is pinned to the
+// connected room instead - see ROOM_LOCKED_CHANNELS.
+//
 // A refusal here is not a dead end. Both the Rooms page and the console turn a
 // `needsAdmin` reply into a password prompt and retry the same call, so an
 // admin standing at any console can do the thing immediately. That is the
@@ -251,7 +260,6 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "assign-clue-file",
   "assign-room-media",
   "save-camera",
-  "reorder-cameras",
   "restart-camera-service",
   "save-ha-links",
   "list-pending",
@@ -310,6 +318,14 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
+  // Rearranges a room's camera wall. Not a live-game channel, but it stopped
+  // being admin-only (see ADMIN_ONLY_CHANNELS), and the room override was only
+  // ever safe there because an admin was holding it. Any operator can send this
+  // now, so pin it: a GM rearranges the wall of the room they are looking at,
+  // not one down the corridor that another GM is mid-game on. The only caller
+  // is that room's own console (control_section/cameras.js), so nothing needs
+  // the override.
+  "reorder-cameras",
   "history-record",
   "history-clear",
   "assign-room-media",
@@ -1983,4 +1999,14 @@ function startLocalServer({
 // buildEventHandlers is exported for the tests only: it is a pure factory, so
 // the intro/clock handshake can be driven message by message without standing
 // up a server or a socket. See test/introVideoStop.test.js.
-module.exports = { startLocalServer, buildEventHandlers };
+// The channel gates are exported so a test can pin WHICH channels they hold.
+// Both lists are judgement calls about what an unaccompanied operator may do on
+// a live venue, and the reasoning lives in the comments above them - a test is
+// what stops a channel being added to either one by association with its
+// neighbours. See test/channelGates.test.js.
+module.exports = {
+  startLocalServer,
+  buildEventHandlers,
+  ADMIN_ONLY_CHANNELS,
+  ROOM_LOCKED_CHANNELS,
+};
