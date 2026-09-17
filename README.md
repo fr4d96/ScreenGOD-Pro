@@ -346,7 +346,6 @@ decision was taken and what was measured. Read the relevant one before changing 
 | [`LEADERBOARD_PLAN.md`](ScreenGod/LEADERBOARD_PLAN.md) | Sessions, analytics, leaderboard design |
 | [`LEADERBOARD_INTEGRATION.md`](ScreenGod/LEADERBOARD_INTEGRATION.md) | How it landed in the console |
 | [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
-| [`CAMERA_HARDWARE_BRIEF.md`](ScreenGod/CAMERA_HARDWARE_BRIEF.md) | Hardware selection and constraints |
 | [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
 | [`kiosk/README.md`](ScreenGod/kiosk/README.md) | Room-PC app: install, setup, shortcuts, logs |
 | [`ScreenGod/README.md`](ScreenGod/README.md) | Dev setup and the Windows firewall / portable-path story |
