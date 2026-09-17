@@ -28,10 +28,20 @@ test("the path the firewall rule names does not change between versions", () => 
   }
 });
 
-// The one place a version SHOULD appear: the file a release publishes, which
-// is what an admin downloads and what data/backup keeps a copy of.
-test("the published exe is still named per version", () => {
-  assert.match(build.artifactName, /\$\{version\}/);
+// The startup shortcut, pinned.
+//
+// The server PC and every room PC start ScreenGOD from a shortcut in
+// shell:startup, and a shortcut names one file. A version in that file name is
+// a different file on every release, so each update would quietly leave the
+// venue with a shortcut pointing at a build that is no longer there - noticed
+// the next morning, by whoever opens.
+//
+// The version has not gone anywhere. electron-builder writes it into the exe's
+// own version resource, so right-click - Properties - Details still says which
+// build this is. It is simply not in the name any more.
+test("the published exe is named the same in every version", () => {
+  assert.equal(build.artifactName, "ScreenGOD-server.exe");
+  assert.doesNotMatch(build.artifactName, /\$\{version\}|\d/);
 });
 
 // The kiosk (kiosk/) is a separate app with its own build, and it lives in this

@@ -822,6 +822,8 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, i
       relayHandlers.testRelayConnection(relayService(), room),
     "get-relay-audit": async (room, limit) =>
       relayHandlers.getRelayAudit(relayService(), room, limit),
+    "read-relay-board-state": async (room) =>
+      relayHandlers.readRelayBoardState(relayService(), room),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //
@@ -1520,8 +1522,6 @@ function buildRelayCommandHandlers({ getRelayService }) {
   return {
     "relay-set": async (ctx, room, channelId, state) =>
       relayHandlers.setRelayChannel(relayService(), room, channelId, state, ctx),
-    "relay-pulse": async (ctx, room, channelId, ms) =>
-      relayHandlers.pulseRelayChannel(relayService(), room, channelId, ms, ctx),
     // Fires relays, so it belongs in THIS table: its commands are stamped with
     // the connection's real origin like any other.
     "relay-prepare": async (ctx, room) => relayHandlers.prepareRelayScreen(relayService(), room, ctx),

@@ -22,12 +22,11 @@
   "use strict";
 
   // Order matters: doors first, because they are the ones a GM must not reach
-  // for by accident, and burying them under a list of props is how that
+  // for by accident, and burying them under a list of locks is how that
   // happens.
   const GROUPS = [
     { kind: "door", title: "Doors" },
     { kind: "lock", title: "Locks" },
-    { kind: "prop", title: "Props" },
   ];
 
   function groupChannels(channels) {
@@ -76,14 +75,45 @@
     const when = formatSentTime(channel.commandedAt, now);
     const suffix = when ? `, sent ${when}` : ", sent";
 
-    if (channel.kind === "prop") {
-      // A prop is momentary; what matters is that it fired, not what it rests
-      // at. Saying "off" about a prop invites reading it as a state.
-      return { text: `Fired${when ? ` ${when}` : ""}`, isUnknown: false };
-    }
-
     const held = describeHeldState(channel, state);
     return { text: `${held}${suffix}`, isUnknown: false };
+  }
+
+  // What a GM should actually believe about a channel, when both a memory and
+  // a measurement are on the table.
+  //
+  // observedState is the board's own answer, asked for over the HTTP bridge -
+  // the closest thing this system has to ground truth about the relay coil,
+  // though even that is not evidence a door is shut, only that the coil is
+  // where the board says it is. commandedState is only ever our memory of what
+  // we last told it. When the board has spoken, believe the board: it can see
+  // things we cannot, such as someone flipping the relay from the vendor app,
+  // a firmware input button, or the board rebooting and forgetting everything.
+  // Only fall back to commandedState when nobody has asked the board yet this
+  // session, or the ask failed - and even then, call it what it is.
+  function authoritativeState(channel) {
+    const observed = channel.observedState;
+    if (observed === "on" || observed === "off") {
+      return { state: observed, source: "observed" };
+    }
+    const commanded = channel.commandedState;
+    if (commanded === "on" || commanded === "off") {
+      return { state: commanded, source: "commanded" };
+    }
+    return { state: "unknown", source: "none" };
+  }
+
+  // True only when the board and our memory both have an opinion AND those
+  // opinions conflict. Not a bug to hide - it is exactly the situation a GM
+  // needs flagged, because it means something touched this channel outside
+  // ScreenGod's own commands. Silent whenever either side is still unknown,
+  // because "we haven't asked" and "we disagree" are not the same fact.
+  function statesDisagree(channel) {
+    const observed = channel.observedState;
+    const commanded = channel.commandedState;
+    const observedKnown = observed === "on" || observed === "off";
+    const commandedKnown = commanded === "on" || commanded === "off";
+    return observedKnown && commandedKnown && observed !== commanded;
   }
 
   // The two segments of a held channel's control. `commanded` marks which one
@@ -163,6 +193,8 @@
     formatSentTime,
     describeHeldState,
     describeCommanded,
+    authoritativeState,
+    statesDisagree,
     segmentsFor,
     blockedReason,
     confirmationFor,

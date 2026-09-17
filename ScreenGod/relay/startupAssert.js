@@ -1,50 +1,43 @@
-// Bringing every relay to its resting state when ScreenGod starts.
+// Reading every board's actual relay state when ScreenGod starts.
+//
+// WHAT THIS USED TO DO, AND WHY IT CHANGED - 2026-09-17
+//
+// Until today this file SENT. It drove every channel to its configured
+// restingState at startup, because the board could not be asked what state it
+// was in and "establish a known state" was the only option available.
+//
+// The board can now be asked. relay/lonhandStatus.js found a status read on the
+// board's HTTP bridge, so startup reads instead of writing, on Fred's ask. That
+// is a strictly smaller action: reading changes nothing physical, where the old
+// behaviour re-locked every held channel - including, after a mid-game restart,
+// cabinets and doors a team had already earned.
+//
+// WHAT IT GIVES UP, SAID OUT LOUD
+//
+// ScreenGod no longer guarantees "everything is locked" after a restart. A lock
+// left released by the previous session stays released. That is a real change
+// in guarantee and it was made deliberately: the GM panel now SHOWS which
+// channels are released, so an open cabinet is visible rather than silently
+// closed. Visible truth was judged better than an invisible corrective action -
+// particularly one that fires relays as a side effect of an app launch.
+//
+// The startup log names every channel it finds OFF for the same reason.
+//
+// WHAT IT SENDS: nothing. The only traffic is the status read, which is the
+// same request the board's own web page makes every 1.5 seconds. See
+// lonhandStatus.js for why only UWHEXVAL=0 may ever be sent that way.
+//
+// The module and the RELAY_ASSERT_ON_STARTUP env flag keep their old names on
+// purpose: room PCs already have that name in their .env, and renaming it would
+// silently turn this off on machines that are already installed.
 //
 // WHY THIS IS A SEPARATE FILE
 //
 // It reverses a deliberate rule, and a reversal should be visible rather than
 // buried in main.js. RELAY_PLAN.md R4 says the relay service never acts on its
-// own - "no automatic behaviour of any kind - no startup assertion". That was
-// the right call while the protocol was unproven: it kept a untested board from
-// being driven by anything except a human pressing something.
-//
-// The boards have since been driven at the venue, and the operator's ask is the
-// opposite one: after a restart, the room should be in its known state without
-// somebody walking round pressing eight buttons per room.
-//
-// WHAT IT ACTUALLY SENDS
-//
-// Each channel's OWN `restingState`, not a blanket "on". Those happen to be
-// identical today - every channel in both rooms rests on - but they are not the
-// same instruction. `restingState` is a fact about a channel that the config
-// has always carried; blanket-on is an assumption that stops being true the
-// first time a channel is configured to rest off. Sending the config means this
-// keeps working without anybody remembering this file exists.
-//
-// Props are excluded by restingStates() itself - firing every prop at startup
-// would set the whole room off - and gated doors are skipped rather than
-// attempted.
-//
-// `onlyUnknown: false`, AND WHY THAT IS THE SHARP EDGE
-//
-// RelayService remembers what it commanded, and rebuilds that memory from the
-// audit log on restart precisely so a restart does NOT re-assert - its own
-// comment says the earlier in-memory version "meant every restart made every
-// channel unknown, and the lock sweep then re-locked cabinets a team had
-// already opened".
-//
-// "Always set the relays at startup" is a request to do exactly that thing on
-// purpose. With onlyUnknown:true nothing would fire on a venue that has ever
-// run before, because every channel is already remembered - measured on the
-// real config: 0 sent, 15 skipped as "already commanded this session".
-//
-// So this passes false, and the consequence is real: restart ScreenGod during
-// a game and every signed-off door and lock goes back to resting, including
-// ones a team has already earned. The update button restarts the app, so that
-// covers installing an update mid-game.
-//
-// What still cannot happen: an unsigned door is refused by canFire() no matter
-// what is passed here. That gate is not ours to override.
+// own. Reading is a far smaller reversal than writing was, but it is still the
+// app doing something no human asked for in that moment, so it stays here where
+// it can be seen.
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -65,48 +58,41 @@ async function assertRoom(relayService, room, { timeoutMs = DEFAULT_TIMEOUT_MS }
   });
 
   try {
-    const outcome = await Promise.race([
-      relayService.applyRestingStates(room, { source: "startup" }, { onlyUnknown: false }),
-      timeout,
-    ]);
+    const outcome = await Promise.race([relayService.readBoardState(room), timeout]);
 
     if (outcome && outcome.timedOut) {
       // A venue board that is switched off or unplugged. Worth a line, never
       // worth delaying the console for - the room is still fully operable by
       // hand, which is exactly what it was before this existed.
-      console.warn(`${label} Resting states not confirmed within ${timeoutMs}ms - continuing.`);
-      return { roomId: room.id, timedOut: true, sent: 0, skipped: 0, failed: 0 };
+      console.warn(`${label} Board state not read within ${timeoutMs}ms - continuing.`);
+      return { roomId: room.id, timedOut: true, read: false, sent: 0, skipped: 0, failed: 0 };
     }
 
-    const results = Array.isArray(outcome) ? outcome : [];
-    const skipped = results.filter((r) => r.skipped).length;
-    const failed = results.filter((r) => !r.skipped && r.ok === false).length;
-    const sent = results.length - skipped - failed;
-
-    if (results.length === 0) {
-      // No board configured for this room. Not a fault - most rooms will not
-      // have one until somebody wires it.
-      return { roomId: room.id, sent: 0, skipped: 0, failed: 0 };
+    if (!outcome || outcome.ok !== true) {
+      // A board that is off, unreachable, or rejecting the web password. Not
+      // fatal and not worth acting on: an unread board leaves every channel
+      // reading "unknown", which is the truth.
+      const why = outcome && outcome.error ? outcome.error : "no board configured";
+      console.log(`${label} Board state not read: ${why}`);
+      return { roomId: room.id, read: false, error: why, sent: 0, skipped: 0, failed: 0 };
     }
 
-    console.log(
-      `${label} Startup resting states: ${sent} sent` +
-        `${skipped ? `, ${skipped} skipped` : ""}${failed ? `, ${failed} FAILED` : ""}`
-    );
+    const on = Object.values(outcome.outputs || {}).filter((v) => v === "on").length;
+    const off = Object.values(outcome.outputs || {}).filter((v) => v === "off").length;
+    console.log(`${label} Board state read: ${on} on, ${off} off (mask ${outcome.mask})`);
 
-    // WHY a channel was skipped, not just how many. "7 skipped" tells an
-    // operator nothing; "door.exit is a door and has not been signed off"
-    // tells them the exact thing standing between them and a working startup.
-    for (const r of results) {
-      if (r.skipped) console.log(`${label}   skipped ${r.channel}: ${r.skipped}`);
-      else if (r.ok === false) console.warn(`${label}   FAILED ${r.channel}: ${r.error || "unknown error"}`);
+    // WHICH channels are sitting released, not just how many. A count tells an
+    // operator nothing; naming the channel tells them what to walk over and
+    // check before a team goes in.
+    for (const [channel, value] of Object.entries(outcome.outputs || {})) {
+      if (value === "off") console.log(`${label}   channel ${channel} is OFF (released)`);
     }
-    return { roomId: room.id, sent, skipped, failed };
+    return { roomId: room.id, read: true, on, off, sent: 0, skipped: 0, failed: 0 };
   } catch (error) {
     // Never fatal. A relay problem must not stop the console coming up; a room
     // with no relays still runs a game.
-    console.warn(`${label} Could not apply resting states: ${error.message}`);
-    return { roomId: room.id, error: error.message, sent: 0, skipped: 0, failed: 0 };
+    console.warn(`${label} Could not read board state: ${error.message}`);
+    return { roomId: room.id, read: false, error: error.message, sent: 0, skipped: 0, failed: 0 };
   } finally {
     clearTimeout(timer);
   }

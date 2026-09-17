@@ -233,27 +233,6 @@
   cursor: default;
 }
 
-/* ---- momentary props --------------------------------------------------- */
-
-.relay-fire {
-  background: #3f5a70;
-  border: 1px solid #567;
-  color: white;
-  border-radius: 4px;
-  padding: 6px 16px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-.relay-fire:hover:not(:disabled) {
-  background: #4a6a85;
-}
-
-.relay-fire:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 /* ---- doors ------------------------------------------------------------- */
 
 /* Doors look like every other row. Colour in this feature carries one meaning -
@@ -692,7 +671,7 @@
 
 /* Doors deliberately look like everything else.
  *
- * They used to carry an amber border so a GM could not reach for a prop and
+ * They used to carry an amber border so a GM could not reach for another channel and
  * land on a door. Fred's call to drop it: colour on this strip now carries ONE
  * meaning and only one - whether the lock is holding - and a second use of the
  * same colour for "this is a door" made the first ambiguous. What a channel IS

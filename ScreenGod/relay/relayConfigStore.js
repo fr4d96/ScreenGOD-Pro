@@ -38,13 +38,13 @@ const {
 //
 // THE SAFETY-RELEVANT PART
 //
-// Every channel carries a `kind`: "prop" or "door". That field is not
+// Every channel carries a `kind`: "lock" or "door". That field is not
 // decoration and it is not cosmetic. canFire() refuses a "door" channel that
 // has not been signed off, and no amount of correct-looking configuration gets
 // past it. See the safety gate at the foot of RELAY_PLAN.md.
 //
-// A channel whose id begins "door." may not be typed as a prop. Someone
-// renaming a door to look like a prop is far likelier to be a mistake than an
+// A channel whose id begins "door." may not be typed as a lock. Someone
+// renaming a door to look like a lock is far likelier to be a mistake than an
 // intention, and the store refuses it rather than quietly obeying.
 
 const LOG_PREFIX = "[Relay]";
@@ -61,11 +61,15 @@ const KEEP_EXISTING_PASSWORD = "__SCREENGOD_KEEP_EXISTING_PASSWORD__";
 // venue's boards - see RELAY_PLAN.md Phase R2.
 const DEFAULT_PORT = 8899;
 
-// prop - momentary. Fire it, something happens, done.
 // lock - HELD. Energised continuously (a cabinet maglock), released to open.
 //        Has a restingState; the service re-asserts it at game start.
 // door  - an egress door a person passes through. Gated by canFire().
-const CHANNEL_KINDS = ["prop", "lock", "door"];
+//
+// There is no "prop" kind. It existed while the venue's channels were believed
+// to be momentary; every one of them turned out to be a held maglock, so a
+// stored "prop" is migrated to a lock when the file loads - see
+// migrateLegacyProp() below.
+const CHANNEL_KINDS = ["lock", "door"];
 
 const RESTING_STATES = ["on", "off"];
 
@@ -96,7 +100,7 @@ function getRoomStorePath(roomFolderPath) {
 // Validation helpers
 // ---------------------------------------------------------------------------
 
-// Semantic channel ids are dotted and lowercase: prop.horse-heads,
+// Semantic channel ids are dotted and lowercase: lock.horse-heads,
 // light.vault, door.entrance.maglock. The dot is required - a namespace makes
 // the channel list legible at a glance and makes the "door." rule below
 // possible in the first place.
@@ -175,10 +179,10 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
   const record = input && typeof input === "object" ? input : {};
 
   const finalId = asString(id === null || id === undefined ? record.id : id).toLowerCase();
-  if (!finalId) errors.push("Channel id is required (for example prop.horse-heads).");
+  if (!finalId) errors.push("Channel id is required (for example lock.horse-heads).");
   else if (!CHANNEL_ID_PATTERN.test(finalId))
     errors.push(
-      `"${finalId}" is not a valid channel id. Use lowercase, dot-separated names such as prop.horse-heads or door.entrance.maglock.`,
+      `"${finalId}" is not a valid channel id. Use lowercase, dot-separated names such as lock.horse-heads or door.entrance.maglock.`,
     );
   else if (finalId.length > MAX_ID_LENGTH)
     errors.push(`Channel id must be ${MAX_ID_LENGTH} characters or fewer.`);
@@ -193,23 +197,23 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
 
   // Deliberately REQUIRED, with no default.
   //
-  // It defaulted to "prop" while this venue was believed to have no doors. It
-  // has doors (RELAY_PLAN.md R9), and a default of "prop" means a door channel
-  // added without a kind silently becomes something that fires freely - which
-  // is precisely what canFire()'s gate exists to prevent. An unknown channel is
+  // It once defaulted to "prop" while this venue was believed to have no
+  // doors. It has doors (RELAY_PLAN.md R9), and a default that is not "door"
+  // means a door channel added without a kind silently becomes something that
+  // fires freely - which is precisely what canFire()'s gate exists to prevent. An unknown channel is
   // unknown, not safe. The "door.*" naming rule below catches a well-named
   // door; this catches the badly-named one.
   const kind = asString(record.kind).toLowerCase();
   if (!kind) {
     errors.push(
-      `Channel kind is required for "${finalId}": "prop" (momentary), "lock" (held, e.g. a cabinet maglock) or "door" (a person walks through it).`,
+      `Channel kind is required for "${finalId}": "lock" (held, e.g. a cabinet maglock) or "door" (a person walks through it).`,
     );
   } else if (!CHANNEL_KINDS.includes(kind)) {
     errors.push(`Channel kind must be one of: ${CHANNEL_KINDS.join(", ")}.`);
   }
 
   // A channel named "door.*" may not be typed as anything else. Renaming a
-  // door to look like a prop is far likelier to be an error than an intention,
+  // door to look like a lock is far likelier to be an error than an intention,
   // and it is exactly what would bypass the gate in canFire().
   if (finalId.startsWith("door.") && kind !== "door") {
     errors.push(`"${finalId}" is named as a door, so its kind must be "door".`);
@@ -222,21 +226,15 @@ function validateChannel(input, { existingIds = new Set(), id = null } = {}) {
 
   // The relay state this channel holds while a game is running.
   //
-  // A prop rests off - it is momentary and has nothing to hold. A lock or a
-  // door rests ON by default, because the common wiring energises to hold, but
+  // A lock or a door rests ON by default, because the common wiring energises to hold, but
   // that depends on NO/NC and so is recorded per channel rather than inferred.
   //
   // This is a RELAY state, not a semantic one. "on" does not mean "locked"; it
   // means the relay is closed. Which of those equals locked is a wiring fact
   // that belongs in the channel table in RELAY_PLAN.md.
-  const restingDefault = kind === "prop" ? "off" : "on";
-  const restingState = (asString(record.restingState) || restingDefault).toLowerCase();
+  const restingState = (asString(record.restingState) || "on").toLowerCase();
   if (!RESTING_STATES.includes(restingState)) {
     errors.push(`Channel resting state must be one of: ${RESTING_STATES.join(", ")}.`);
-  }
-  if (kind === "prop" && restingState !== "off") {
-    // A prop that rests on is almost certainly a lock that was typed wrong.
-    errors.push(`"${finalId}" is a prop, so its resting state must be "off". A channel that is held should have kind "lock".`);
   }
 
   // The name printed in the vendor app, kept so the two can be reconciled by a
@@ -411,6 +409,12 @@ class RelayConfigStore {
     }
 
     this.config = normalizeStoredConfig(parsed);
+    // Write a migration back straight away, so relay.json on disk says what
+    // the app is actually driving instead of waiting for the next edit.
+    if (this.config.migrated) {
+      delete this.config.migrated;
+      this.save();
+    }
     this.loadCredentials();
     this.loaded = true;
     return this.config;
@@ -553,14 +557,10 @@ class RelayConfigStore {
   // way to know a cabinet is locked is to have just told it to be, and a board
   // that lost power between games is sitting there open with nothing in
   // software able to see it.
-  //
-  // Props are omitted - a prop has no resting state worth re-asserting, and
-  // firing every prop at game start would be a room full of noise.
   restingStates() {
     const states = {};
     for (const channel of this.ensureLoaded().channels) {
       if (!channel.enabled) continue;
-      if (channel.kind === "prop") continue;
       states[channel.id] = channel.restingState;
     }
     return states;
@@ -741,7 +741,7 @@ function defaultConfig() {
 
 // Defensive normalisation of whatever was on disk: a hand-edited or
 // half-written file must not be able to crash startup, and must not be able to
-// smuggle a door through as a prop.
+// smuggle a door through as a lock.
 function normalizeStoredConfig(parsed) {
   const config = defaultConfig();
   if (!parsed || typeof parsed !== "object") return config;
@@ -766,7 +766,12 @@ function normalizeStoredConfig(parsed) {
 
   for (const raw of channels) {
     if (!raw || typeof raw !== "object") continue;
-    const result = validateChannel(raw, { existingIds: seenIds });
+    const migrated = migrateLegacyProp(raw);
+    if (migrated !== raw) {
+      config.migrated = true;
+      console.log(`${LOG_PREFIX} Migrated prop channel "${raw.id}" to lock "${migrated.id}".`);
+    }
+    const result = validateChannel(migrated, { existingIds: seenIds });
     if (!result.ok) {
       console.error(
         `${LOG_PREFIX} Ignoring an invalid relay channel in configuration: ${result.errors.join(" ")}`,
@@ -785,6 +790,26 @@ function normalizeStoredConfig(parsed) {
   }
 
   return config;
+}
+
+// A channel written while "prop" was a kind becomes a lock: prop.bomb ->
+// lock.bomb, resting on. Only the "prop." namespace is renamed - a door is
+// never touched, and a "door.*" id typed as a prop still fails the naming rule
+// in validateChannel() rather than being quietly re-typed.
+//
+// Resting state is reset to "on" rather than kept: a prop was forced to rest
+// "off", which for a maglock means released - and a lock that rests released
+// is an open cabinet all game.
+function migrateLegacyProp(raw) {
+  if (asString(raw.kind).toLowerCase() !== "prop") return raw;
+  const id = asString(raw.id).toLowerCase();
+  if (id.startsWith("door.")) return raw;
+  return {
+    ...raw,
+    id: id.startsWith("prop.") ? `lock.${id.slice("prop.".length)}` : id,
+    kind: "lock",
+    restingState: "on",
+  };
 }
 
 // Pulls one room's ciphertext out of the machine-wide file, ignoring anything

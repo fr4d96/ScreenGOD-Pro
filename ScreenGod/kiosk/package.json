@@ -28,7 +28,7 @@
       "icon": "build/icon.ico"
     },
     "portable": {
-      "artifactName": "ScreenGOD-Kiosk-v${version}-portable.exe",
+      "artifactName": "ScreenGOD-room.exe",
       "unpackDirName": "ScreenGODKiosk"
     },
     "mac": {
@@ -38,7 +38,7 @@
       "identity": null
     },
     "dmg": {
-      "artifactName": "ScreenGOD-Kiosk-v${version}-mac-${arch}.dmg"
+      "artifactName": "ScreenGOD-room-mac-${arch}.dmg"
     }
   }
 }

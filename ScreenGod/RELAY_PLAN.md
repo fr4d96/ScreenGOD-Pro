@@ -110,9 +110,16 @@ part of a fixed preamble is a COMMAND CODE, and `00` is "switch".
 | cmd 0x01-0x04, switch-shaped | `...ff 00` | `0xff` is an error marker |
 | state 0x00 | `...ff 00` | invalid state, same marker |
 | **state 0x03** | switch-shaped ack, ch1 went on -> off | **almost certainly TOGGLE** |
-| **state 0x04** | `00 84 00`, IDENTICAL for all 8 channels | accepted, ignores the channel, returns a constant. Not a read |
+| **state 0x04** | `00 84 00`, IDENTICAL for all 8 channels | **ALL OFF - it drops every relay on the board.** Identical for all 8 because it is not a per-channel command. NOT a constant, NOT a read. See the 2026-09-17 correction. |
 | state 0xff | silence | |
 | channel 0x00 | `00 00 00` | a different error shape |
+
+> **Do not send state 0x04 to a board.** The row above originally read
+> "accepted, ignores the channel, returns a constant. Not a read." That was
+> wrong, and on 2026-09-17 it was acted on and unlocked a whole room. Every
+> state byte in this table other than 0x01 and 0x02 should be treated as a
+> write until proven otherwise, and probed only on a bench board with nothing
+> wired to it.
 
 Two things worth keeping:
 
@@ -264,8 +271,8 @@ and have been expanded to the obvious readings. Confirm them.
     sign-off. Change it to `lock` once somebody has looked at it.
   * **`lock.*`** - Star/Moon, 5 Switches, Mirror and Safe are assumed to be
     held maglocks on cabinets and props, matching every other channel seen at
-    this venue. If any of them is momentary, its control should be a Fire
-    button rather than a Lock/Release toggle - a settings edit, not a bug.
+    this venue. Each is a Lock/Release toggle; there is no Fire control any
+    more (see the 2026-09-14 note).
 
 **Nothing on channels 2-8 has been fired.** Only channel 1 was authorised, and
 only channel 1 has been switched.
@@ -464,6 +471,10 @@ fine, and is genuinely what a GM needs to operate a toggle, but it is worth
 being clear-eyed that the colour is a memory, not a measurement. If the board
 loses power, the app goes on showing green over an unlocked cabinet.
 
+> Contradicted 2026-09-17. Fred pressed refresh in the vendor Control app and it
+> showed the true state of the board. Whatever it uses to do that, this paragraph
+> is not a safe thing to rely on. See the 2026-09-17 correction below.
+
 ### The boards latch. Closing the software does not drop the relays.
 
 Tested by Fred, 2026-09-10: with the LonHand Windows app **closed**, the
@@ -597,20 +608,24 @@ visible and fixable, rather than silently failing to authenticate.
       "board": { "name": "PoW Room 2", "mac": "D8-B0-4C-C6-8E-60",
                  "host": "192.168.x.x", "port": 8899 },
       "channels": {
-        "prop.horse-heads": { "channel": 1, "kind": "prop", "label": "Horse Heads" },
+        "lock.horse-heads": { "channel": 1, "kind": "lock", "label": "Horse Heads" },
         "lock.piano-door":  { "channel": 3, "kind": "lock", "label": "Piano Door",
                              "restingState": "on" }
       }
     }
 
-`kind` is `prop`, `lock` or `door`, and it is not decoration.
+`kind` is `lock` or `door`, and it is not decoration.
+
+**There is no `prop` kind any more** - Fred, 2026-09-14: the venue has no
+momentary props, every non-door channel is a held maglock. A stored
+`kind: "prop"` loads as a lock (`prop.x` becomes `lock.x`, resting on) and
+`relay.json` is rewritten; a `door.*` id stored as a prop is still dropped.
 
   * `door` is the safety-relevant one: `canFire()` refuses a door that has not
     been signed off, and no configuration gets past that.
   * `lock` means "held, not fired": it has a `restingState` the service must
     re-assert at game start, and the UI shows it as held rather than as a
     button that does something once.
-  * `prop` is momentary and stateless.
 
 `restingState` is the RELAY state, not the semantic one - for a maglock wired
 to energise-to-lock, resting is `"on"`. Which way round it goes depends on the
@@ -712,7 +727,8 @@ parameter rather than closing over a getter, so `server/localServer.js` can call
 exactly the same logic for web clients instead of duplicating it.
 
 Surface: `getRelayConfig`, `saveRelayConfig`, `testConnection`,
-`fireChannel`, `pulseChannel`, `getRelayStatus`.
+`fireChannel`, `getRelayStatus`. (`pulseChannel` was removed 2026-09-14 - a
+pulse ends off, which would leave a held maglock unlocked.)
 
 Authorisation is the real work here, and it is heavier than the camera
 equivalent. A camera endpoint leaks video. A relay endpoint moves things in a
@@ -721,8 +737,12 @@ room with people in it.
   * `ACCESS_TOKEN` gates it exactly as it gates the rest of the LAN surface.
   * Every command is stamped `on-site` or `remote` from the request's origin,
     not from anything the client sends, and that stamp reaches the audit line.
-  * Pulse durations are clamped server-side. The driver's 30s cap is a backstop,
-    not a policy - a prop pulse is usually well under a second.
+  * Pulse durations were clamped server-side for this. That whole route is
+    gone: `relay-pulse` / `relayHandlers.pulseRelayChannel`, with its 5s
+    MAX_PULSE_MS clamp, was removed 2026-09-14 - a pulse ends off, which would
+    leave a held maglock unlocked. Only `relay-set` reaches a channel over the
+    network now. The driver's `pulseOutput` and its 30s cap remain for the
+    bench tool's `fire` command, which talks to the driver directly.
   * Nothing that identifies or echoes the board password may travel outward,
     and every error string is scrubbed on the way out, as `safeMessage()`
     already does for cameras.
@@ -740,9 +760,10 @@ audio plays) and useless as a security signal. Relay commands use
 `auth.isLoopback(req)` on the socket's real address instead, which is why
 `isLoopback` is now exported.
 
-The two channels that switch a relay live in their own dispatch table, because
-the ordinary one calls `handler(room, ...args)` and cannot tell a handler who
-is asking. Reads and configuration stay in the ordinary table.
+The commands that switch a relay (`relay-set`, `relay-prepare`) live in their
+own dispatch table, because the ordinary one calls `handler(room, ...args)` and
+cannot tell a handler who is asking. (`relay-pulse` was in it too until it was
+removed 2026-09-14.) Reads and configuration stay in the ordinary table.
 
 **Not yet exercised in the running app.** The handler layer is tested; the
 localServer wiring, the webShim surface and main.js construction are not
@@ -754,8 +775,8 @@ covered by automated tests and want a real launch.
 `timer.js`.
 
   * Channels grouped and labelled from config, not hardcoded.
-  * **Props are buttons; locks are toggles.** A prop is momentary and reads
-    **SENT** with a time after firing. A lock is held, so it renders the way the
+  * **Every channel is a Lock/Release toggle - there is no Fire button any
+    more (since retired - see the 2026-09-14 note).** It renders the way the
     vendor app does - a two-state control the GM can see the position of -
     because a GM operating a toggle has to know which way it is currently
     thrown.
@@ -913,7 +934,7 @@ driven by a human pressing something.
 
 The actual payoff. `automation/` already drives Home Assistant; the relay
 becomes a second actuator behind the same idea, so a clue being solved can
-fire a prop without a human pressing anything.
+fire a channel without a human pressing anything.
 
 This is also where relay commands start appearing in the room's event history,
 which is what the leaderboard and staff-insight work downstream wants.
@@ -997,7 +1018,7 @@ Three rules carried over unchanged, and they gate the code:
 
 1. **Identify them.** Which channels, on which boards, are doors a person
    passes through? The bench sweep (R2) plus a walk of each room. Until a
-   channel is known to be a door it must not be configured as a prop by
+   channel is known to be a door it must not be configured as a lock by
    default - an unknown channel is unknown, not safe.
 2. **Fill in the door register below.** Every row, every column.
 3. **Run the power-cut drill.** Cut power to the board mid-game and confirm
@@ -1038,6 +1059,167 @@ Performed, not reasoned about. Repeat after any significant change.
 | Unplug the board's network mid-game | Same | | | |
 | Physical release on each door, from inside | Door opens with no power and no PC | | | |
 
+### State 0x04 is ALL OFF. It is not a status read. 2026-09-17
+
+Fred asked why ScreenGod shows `unknown` after a restart when the vendor Control
+app knows the true state after a refresh. Working from the probe table above, the
+0x04 row looked like a whole-board status read that had been misfiled as a
+constant: it ignored the channel, it returned a well-formed checksummed reply
+where unknown commands drew silence and malformed ones drew `ff 00`, and its
+`0x84` carried the same acknowledgement bit a switch ack uses. A read-only probe
+tool was written on that reading, refusing 0x01 and 0x02 as the only states the
+table said could move a relay.
+
+Fred turned every channel ON in the vendor app, ran the probe against Gold Heist
+(192.168.178.123), and every channel went OFF.
+
+**0x04 is ALL OFF.** It ignores the channel field because it addresses the whole
+board. Its reply `00 84 00` has a 3-byte payload with no channel field at all -
+unlike a switch ack's 4 bytes - and the trailing `00` is the resulting state, not
+a bitmask. The board's own web page at `/indexen.html` carries **All OFF** and
+**All ON** buttons; that is what this command drives, and the screenshot showing
+those buttons had been in hand for two days before anyone connected them to it.
+
+On maglocks, off is unpowered is unlocked. For as long as that frame took to
+land, every lock and door on the Gold Heist board was released.
+
+Three things to carry forward:
+
+**The missing channel field was read backwards.** A reply with nowhere to put a
+channel was taken as evidence of a board-wide *answer*. It was a board-wide
+*command*. The same structural clue fitted both readings and only the hoped-for
+one was considered.
+
+**"Not a read" in a probe table is not a safety claim.** The table recorded what
+came back on the wire. It did not record whether anyone watched the relays while
+it was sent. Those are different observations and this document did not
+distinguish them.
+
+**There is still no confirmed status read on TCP 8899** - but the vendor app
+plainly manages it, so the question is open, not closed. The next step is the
+capture this document proposed and never performed: Wireshark on the venue PC,
+filter `tcp.port == 8899`, press refresh in the Control app. Observation, not
+guesswork, and nothing sent. No further opcode probing against a board with
+anything wired to it.
+
+Answered the same afternoon, and not where anyone was looking. See below.
+
+### The status read exists. It is on port 80. 2026-09-17
+
+Not on 8899. The September probe was right about the port it tested and wrong
+only in concluding the board could not be asked at all.
+
+#### How it was found
+
+By reading the board's own web page, not by trying things on it. `view-source:`
+on `http://<board>/indexen.html` - the page a browser had been authenticated to
+all along - and the answer is in the last twenty lines of it:
+
+    function send(str) {
+      cmd = "httpapi.json?&sndtime=" + Math.random();
+      cmd += "&";
+      cmd +="CMD=UART_WRITE&UWHEXVAL=";
+      cmd += str;
+      createRequest(cmd,sendContents);
+    }
+      send("0");
+    timerid=window.setInterval('send("0")',1500);
+
+That is the whole mechanism. The page asks once on load and then every 1500ms,
+which is why it shows a true picture without anyone pressing anything.
+
+**The method mattered more than the result.** Reading the page's JavaScript is
+safe; guessing URLs would not have been. On this hardware the state-changing
+actions are plain GETs - `send("17")` is All OFF and it is a GET - so trying
+candidate URLs to see which returns state is exactly the mistake made with
+opcodes that morning, wearing different clothes.
+
+#### The second control path
+
+The board runs two independent ways in, and they speak different languages:
+
+| Path | Port | Vocabulary |
+|---|---|---|
+| Command socket | 8899 | the `55 aa` binary frames in lonhandProtocol.js |
+| HTTP-to-UART bridge | 80 | single hex values via `CMD=UART_WRITE&UWHEXVAL=` |
+
+On the bridge: **`0` reads**, `1`-`8` switch that channel, `17` is All OFF, `18`
+is All ON. Only `0` may ever be sent from ScreenGod, and lonhandStatus.js is
+written so nothing else can be.
+
+#### The wire format
+
+    GET /httpapi.json?&sndtime=<nonce>&CMD=UART_WRITE&UWHEXVAL=0
+
+A live reply from Gold Heist, 2026-09-17:
+
+    INIT::22222122223
+
+| Part | Meaning |
+|---|---|
+| chars 0-5 | the literal prefix `INIT::` |
+| chars 6-13 | the working mode of inputs IN-1..IN-8, one digit each |
+| chars 14+ | a DECIMAL integer, the state bitmask |
+
+Decoded from the page's own `AllUpdateColor()`: `(0x0001<<i) & mask`, so **bit 0
+is channel 1, LSB first, and a set bit means ON**. Bits 8 and above carry the
+inputs, with the colours inverted and disabled pins greyed. For the sample
+above: modes `22222122`, mask `223` = `0b11011111`, so channels 1-5, 7 and 8 on
+and **channel 6 off** - Bookshelf, sitting released, which is what it was.
+
+**The decode was cross-checked against something already known.** Those mode
+digits say IN-6 is Mode 1 and the other seven are Mode 2, which is exactly what
+the vendor app's own screen had shown days earlier. A parser that independently
+reproduces a fact you already had is a parser worth trusting.
+
+#### What it still does not give
+
+The coil, not the door. A set bit means a relay is energised. It cannot tell you
+a cabinet swung open, and the rule at lonhandProtocol.js lines 33-37 is unchanged
+by any of this: anything a human reads as the state of a DOOR must still come
+from a sensor, and there are still no sensors.
+
+#### Authentication
+
+HTTP Basic, realm "DEVICE". In practice the same device password as the 8899
+handshake - ScreenGod reuses the stored board password and it works on both Gold
+Heist and Jackpot. That is an observation, not a guarantee; a board that 401s
+while its commands still work is that assumption breaking, and the fix is a
+second field in the config store rather than a workaround.
+
+Worth recording plainly: the board speaks **plain HTTP with no TLS**, so those
+credentials cross the LAN base64-encoded and effectively in the clear. Base64 is
+encoding, not encryption. The board password stops a guest idly clicking All
+OFF; it is not a control against anyone already on the network.
+
+#### What was built on it
+
+  * `relay/lonhandStatus.js` - the query and the parser, pure and tested.
+  * `relay/lonhandHttp.js` - the transport, written so a credential cannot reach
+    an error string.
+  * `RelayService.readBoardState()` and an `observed` cache, reported as
+    `observedState` - a SEPARATE field from `commandedState` all the way to the
+    renderer, never overwriting it. They disagree for real reasons and the
+    disagreement is the useful part.
+  * `applyRestingStates()` deliberately does NOT consult it. A power blip reads
+    as "every maglock is off", and feeding that in would make a restart re-lock
+    every door a team had earned.
+
+#### What changed in behaviour
+
+Startup and opening the relay panel now READ instead of asserting resting
+states. Opening a console is a look, not an action, and the old behaviour fired
+relays as a side effect of an app launch.
+
+The cost, stated rather than buried: ScreenGod no longer establishes "everything
+is locked" after a restart. A lock left released stays released. That was judged
+the better trade because the panel now SHOWS it - visible truth in place of an
+invisible corrective - and the startup log names every channel it finds off.
+
+Pressing a channel now reads before deciding, so a lock someone released from
+the vendor app is not toggled the wrong way, and chases the board afterwards
+until it confirms rather than waiting for a manual refresh.
+
 ## Safety gate
 
 Carried over from the Escape Quest repo, unchanged in force:
@@ -1045,8 +1227,10 @@ Carried over from the Escape Quest repo, unchanged in force:
   * A sent frame is NEVER evidence a door moved. The protocol is write-only.
     The UI may say UNLOCK SENT and may not say OPEN until a sensor exists.
   * Maglocks fail open. Loss of power equals unlocked.
+  * Never send an undocumented state byte to a board in a room. 0x03 is toggle
+    and 0x04 is ALL OFF; both move relays. Probe on a bench board only.
   * Software is never the only way out.
 
-Prop channels - lights, magnets, a bomb prop, a pedestal - carry none of this
+Non-door channels - lights, magnets, a bomb prop, a pedestal - carry none of this
 weight. They are the sensible place for this integration to start, and they are
 most of the list above.

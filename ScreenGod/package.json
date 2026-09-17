@@ -17,7 +17,7 @@
   "build": {
     "appId": "tristan.screen.human",
     "productName": "ScreenGOD",
-    "artifactName": "ScreenGOD-v${version}-portable.exe",
+    "artifactName": "ScreenGOD-server.exe",
     "directories": {
       "buildResources": "assets"
     },
