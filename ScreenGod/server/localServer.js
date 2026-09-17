@@ -1464,6 +1464,12 @@ function buildEventHandlers() {
           roomTimer.command(ctx.room, "start");
         }
       }
+      // Likewise only the real display reports audio-state (a preview never
+      // does), so it is the room's real playback state. Remembered so a
+      // console that connects later shows it - see the WS connect handler.
+      if (channel === "audio-state" && data && data.track) {
+        ctx.room.audioState[data.track] = data;
+      }
       displayHub.toControl(channel, data, ctx.room);
     },
     // Clue state is owned by the room, not by a control page. Controls send
@@ -1687,6 +1693,11 @@ function startLocalServer({
       // untranslated board mid-game.
       const translation = room.activeTranslation();
       if (translation) displayHub.sendEventToClient(ws, "translation-loaded", translation);
+      // And what the room's audio is doing, so the music button does not show
+      // "play" over a track the display started before this console opened.
+      for (const state of Object.values(room.audioState)) {
+        displayHub.sendEventToClient(ws, "audio-state", state);
+      }
     } else {
       // Displays and previews alike render the clue, not the control state.
       displayHub.sendEventToClient(ws, "display-clue", room.gameState.clue);

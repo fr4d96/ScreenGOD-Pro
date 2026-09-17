@@ -138,6 +138,13 @@ class Room {
     // to-second-window handler in server/localServer.js.
     this.videoPlaying = false;
 
+    // The display's last audio-state report, per track ("music", "sound").
+    // Kept for the same reason as videoPlaying: audio-state is an event, and
+    // a console that connects after the display started its music never
+    // hears it - it showed a play button over a room that was already
+    // playing. See the to-main-window handler in server/localServer.js.
+    this.audioState = {};
+
     // Set while the end screen is being held after a game; see
     // server/roomTimer.js.
     this.endResetTimer = null;
