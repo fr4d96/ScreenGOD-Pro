@@ -23,7 +23,14 @@ const hubId = require.resolve("../server/displayHub.js");
 require.cache[hubId] = new Module(hubId, null);
 require.cache[hubId].filename = hubId;
 require.cache[hubId].loaded = true;
-require.cache[hubId].exports = { toRoom() {}, sendEventToClient() {} };
+require.cache[hubId].exports = {
+  toRoom() {},
+  // The clock becoming running also stops the room's intro video - see the
+  // becoming-running hook in server/roomTimer.js, and test/introVideoStop.test.js
+  // for what it sends.
+  toDisplay() {},
+  sendEventToClient() {},
+};
 
 // Capture what roomTimer tells the session service.
 const calls = [];

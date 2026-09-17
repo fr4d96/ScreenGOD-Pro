@@ -198,8 +198,31 @@ function command(room, action, payload) {
     //     so a check on the action name alone would miss it.
     //   - the intro latch has been answered; nothing later should start the
     //     clock a second time.
+    //   - the intro itself is over. Every display in the room played its OWN
+    //     copy of it, and nothing used to stop them: a video ended only by
+    //     reaching its own end, on the page playing it. So the FIRST display
+    //     to finish started the clock and the rest played on in front of the
+    //     guests with the countdown already running. A room has more than one
+    //     display more often than it looks - Start opens a guest display when
+    //     display-status reports none, and one that has not registered yet
+    //     reports as none; and display-ready replays the intro FROM THE START
+    //     for a display that joined mid-video, so a screen can be seconds
+    //     into an intro that is, for the room, already finished.
+    //
+    //     Sent from here rather than from the video-ended handler because the
+    //     clock also starts by routes that never touch it - an operator's
+    //     play button (which arrives as "toggle", not "start"), or Resume
+    //     Session. Whichever route it took, the clock is running, so the room
+    //     shows the clock and not an intro.
+    //
+    //     "reset" hides the video, rewinds it and pauses it, and reports
+    //     nothing back (handleVideoControl in control_section/secondWindow.js)
+    //     - so it cannot re-enter the video-ended path that a4b4360 fixed, and
+    //     a display already in that state simply stays there.
     cancelEndReset(room);
     room.startTimerAfterVideo = false;
+    displayHub.toDisplay("video-control", { action: "reset" }, room);
+    room.videoPlaying = false;
 
     notifySession("notifyTimerRunning", room);
   } else if (!state.isRunning && wasRunning) {

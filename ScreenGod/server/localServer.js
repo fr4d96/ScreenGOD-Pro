@@ -1461,6 +1461,11 @@ function buildEventHandlers() {
         if (ctx.room.startTimerAfterVideo) {
           ctx.room.startTimerAfterVideo = false;
           console.log(`[room:${ctx.room.id}] Intro finished - starting the clock.`);
+
+          // Stopping the intro on every OTHER display is roomTimer's job, not
+          // this handler's: the clock starting is what ends the intro, and it
+          // can start by routes that never come through here. See the
+          // becoming-running hook in server/roomTimer.js.
           roomTimer.command(ctx.room, "start");
         }
       }
@@ -1975,4 +1980,7 @@ function startLocalServer({
   };
 }
 
-module.exports = { startLocalServer };
+// buildEventHandlers is exported for the tests only: it is a pure factory, so
+// the intro/clock handshake can be driven message by message without standing
+// up a server or a socket. See test/introVideoStop.test.js.
+module.exports = { startLocalServer, buildEventHandlers };
