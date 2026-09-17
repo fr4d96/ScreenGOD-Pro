@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const build = require("../package.json").build;
+const kioskBuild = require("../kiosk/package.json").build;
 
 // The venue's firewall prompt, pinned.
 //
@@ -53,4 +54,29 @@ test("the server app does not ship the kiosk", () => {
     build.files.includes("!kiosk${/*}"),
     "package.json build.files must exclude kiosk/"
   );
+});
+
+// The kiosk's firewall prompt and startup shortcut, pinned - the same two
+// hazards as above, for the same reasons.
+//
+// The kiosk runs on room PCs, display PCs and operators' laptops, started
+// from its own shell:startup shortcut, and it earns its own Windows Firewall
+// allow-rule keyed on %TEMP%\<unpackDirName>\<productName>.exe. The kiosk's
+// README says the exe's file name does not change between releases; this
+// test is what keeps that true.
+test("the kiosk's published exe is named the same in every version", () => {
+  assert.equal(kioskBuild.portable.artifactName, "ScreenGOD-room.exe");
+
+  for (const name of [kioskBuild.productName, kioskBuild.portable.unpackDirName]) {
+    assert.doesNotMatch(name, /\d/, `${name} must not carry a version number`);
+  }
+});
+
+// The server and the kiosk are both published as assets on the same GitHub
+// Release. GitHub Releases keys assets by file name, so if the two artifact
+// names ever matched, publishing the second would silently overwrite the
+// first on the release page - and whoever grabs the exe for a server gets
+// the kiosk, or the other way round.
+test("the kiosk and server published exes cannot collide on one release", () => {
+  assert.notEqual(kioskBuild.portable.artifactName, build.artifactName);
 });
