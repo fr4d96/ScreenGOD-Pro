@@ -677,6 +677,25 @@
            name from the server and falls back to the id in the URL. -->
       <span class="console-dock-room" id="console-dock-room">Room</span>
 
+      <!-- Which language this room's hints go out in. Next to the room name
+           rather than among the buttons on the right, because it is STATE -
+           something this room currently is - and not a route out of the page.
+
+           Hidden until control_section/languageBar.js finds out whether the
+           room has any translations at all; most rooms have none, and an empty
+           dropdown would be a control that does nothing. `hidden` rather than a
+           class so it cannot be half-shown by a stylesheet that loaded late. -->
+      <span class="console-dock-language" id="console-dock-language-wrap" hidden>
+        <label class="console-dock-language-label" for="console-dock-language">
+          Language
+        </label>
+        <select
+          class="console-dock-language-select"
+          id="console-dock-language"
+          title="The language hints are sent to the players in"
+        ></select>
+      </span>
+
       <div class="console-dock-actions">
         <!-- The only route a browser tab has to each screen; Electron also has
              Cameras -> Camera Settings and the Documents menu. -->
@@ -1680,6 +1699,7 @@
 
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
+    <script src="control_section/languageBar.js"></script>
     <script src="control_section/consoleDock.js"></script>
     <!-- Before timer.js on purpose: timer.js asks it for the official game
          duration while initializing (LEADERBOARD_PLAN.md Stage 2). -->

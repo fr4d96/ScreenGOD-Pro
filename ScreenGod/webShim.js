@@ -475,6 +475,16 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     saveTimes: (start, end, time) => invoke("save-times", start, end, time),
     onTranslationLoaded: (callback) => on("translation-loaded", callback),
 
+    // The language this room is being played in. `listLanguages` reports what
+    // the room folder actually holds; `setLanguage(null)` goes back to the
+    // original clues. Both take the room from this socket, so a console only
+    // ever changes its own room's language.
+    listLanguages: () => invoke("list-languages"),
+    setLanguage: (code) => invoke("set-language", null, code),
+    // Fired for EVERY console on the room, including the one that made the
+    // change, so two GMs on one room never disagree about the language.
+    onLanguageChanged: (callback) => on("language-changed", callback),
+
     loadHALinks: () => invoke("load-ha-links"),
     saveHALinks: (links) => invoke("save-ha-links", links),
     getHAEntities: () => invoke("get-ha-entities"),

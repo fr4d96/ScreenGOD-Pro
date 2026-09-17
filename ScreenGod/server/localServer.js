@@ -15,6 +15,7 @@ const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
 const { DOCUMENT_CATEGORIES } = require("./room.js");
+const languages = require("./languages.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 const pendingChanges = require("./pendingChanges.js");
@@ -1074,20 +1075,77 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, i
     },
 
     // Clue files available to assign: any .json in the room's folder that
-    // isn't the room's own config or its HA links file.
+    // isn't the room's own config, its HA links file, or a translation of the
+    // clue file it already has.
+    //
+    // Translations are excluded because assigning one as the clue file is never
+    // what an operator means: the board would come up in Dutch with no way back
+    // to the original, and every analytics row would be keyed off translated
+    // text (see hintDetails.js's identity decision). They belong in the
+    // language selector, which is where they now appear.
     "list-clue-files": async (room, roomId) => {
       const target = roomId ? roomRegistry.getRoom(roomId) : room;
       if (!target) return [];
 
       try {
+        const clueFile = target.loadConfig().lastOpenedFile;
         return fs
           .readdirSync(target.folderPath)
           .filter((entry) => entry.toLowerCase().endsWith(".json"))
-          .filter((entry) => !isRoomSystemFile(entry, target));
+          .filter((entry) => !isRoomSystemFile(entry, target))
+          .filter((entry) => !languages.parseTranslationFileName(entry, clueFile));
       } catch (error) {
         console.error(`[room:${target.id}] Error listing clue files:`, error);
         return [];
       }
+    },
+
+    // ---- languages -------------------------------------------------------
+    //
+    // The console's language dropdown. Both channels are plain invokes on the
+    // room, so they work identically for the venue PC's own windows and for a
+    // remote console - which is the whole reason this stopped being an Electron
+    // menu item (server/languages.js explains the rest).
+
+    "list-languages": async (room, roomId) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { languages: [], activeCode: null, baseName: null };
+
+      const base = target.baseLanguage;
+      return {
+        languages: target.listLanguages(),
+        activeCode: target.activeLanguageCode(),
+        // What to call the untranslated clues. Null means "Original" - the room
+        // has not said what language it is written in, and the app will not
+        // guess on its behalf.
+        baseName: base ? base.name : null,
+      };
+    },
+
+    "set-language": async (room, roomId, code) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      let result;
+      try {
+        result = target.setLanguage(code);
+      } catch (error) {
+        return safeFailure(target, "Setting the language", error);
+      }
+      if (!result.success) return result;
+
+      // Persist BEFORE broadcasting, so a console that reloads a second later
+      // gets the same answer as one that was listening. This ordering is the
+      // reason the setting moved onto the room in the first place.
+      //
+      // Two events, because they answer different questions: the clue board
+      // needs the translated CLUES, and every console's dropdown needs to know
+      // WHICH language is now running - including the consoles that did not
+      // make the change.
+      displayHub.toControl("translation-loaded", target.activeTranslation(), target);
+      displayHub.toControl("language-changed", { code: result.code }, target);
+      console.log(`[room:${target.id}] Language set to:`, result.code || "original");
+      return result;
     },
 
     "assign-clue-file": async (room, roomId, fileName) => {
