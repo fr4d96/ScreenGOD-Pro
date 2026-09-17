@@ -1102,6 +1102,124 @@ filter `tcp.port == 8899`, press refresh in the Control app. Observation, not
 guesswork, and nothing sent. No further opcode probing against a board with
 anything wired to it.
 
+Answered the same afternoon, and not where anyone was looking. See below.
+
+### The status read exists. It is on port 80. 2026-09-17
+
+Not on 8899. The September probe was right about the port it tested and wrong
+only in concluding the board could not be asked at all.
+
+#### How it was found
+
+By reading the board's own web page, not by trying things on it. `view-source:`
+on `http://<board>/indexen.html` - the page a browser had been authenticated to
+all along - and the answer is in the last twenty lines of it:
+
+    function send(str) {
+      cmd = "httpapi.json?&sndtime=" + Math.random();
+      cmd += "&";
+      cmd +="CMD=UART_WRITE&UWHEXVAL=";
+      cmd += str;
+      createRequest(cmd,sendContents);
+    }
+      send("0");
+    timerid=window.setInterval('send("0")',1500);
+
+That is the whole mechanism. The page asks once on load and then every 1500ms,
+which is why it shows a true picture without anyone pressing anything.
+
+**The method mattered more than the result.** Reading the page's JavaScript is
+safe; guessing URLs would not have been. On this hardware the state-changing
+actions are plain GETs - `send("17")` is All OFF and it is a GET - so trying
+candidate URLs to see which returns state is exactly the mistake made with
+opcodes that morning, wearing different clothes.
+
+#### The second control path
+
+The board runs two independent ways in, and they speak different languages:
+
+| Path | Port | Vocabulary |
+|---|---|---|
+| Command socket | 8899 | the `55 aa` binary frames in lonhandProtocol.js |
+| HTTP-to-UART bridge | 80 | single hex values via `CMD=UART_WRITE&UWHEXVAL=` |
+
+On the bridge: **`0` reads**, `1`-`8` switch that channel, `17` is All OFF, `18`
+is All ON. Only `0` may ever be sent from ScreenGod, and lonhandStatus.js is
+written so nothing else can be.
+
+#### The wire format
+
+    GET /httpapi.json?&sndtime=<nonce>&CMD=UART_WRITE&UWHEXVAL=0
+
+A live reply from Gold Heist, 2026-09-17:
+
+    INIT::22222122223
+
+| Part | Meaning |
+|---|---|
+| chars 0-5 | the literal prefix `INIT::` |
+| chars 6-13 | the working mode of inputs IN-1..IN-8, one digit each |
+| chars 14+ | a DECIMAL integer, the state bitmask |
+
+Decoded from the page's own `AllUpdateColor()`: `(0x0001<<i) & mask`, so **bit 0
+is channel 1, LSB first, and a set bit means ON**. Bits 8 and above carry the
+inputs, with the colours inverted and disabled pins greyed. For the sample
+above: modes `22222122`, mask `223` = `0b11011111`, so channels 1-5, 7 and 8 on
+and **channel 6 off** - Bookshelf, sitting released, which is what it was.
+
+**The decode was cross-checked against something already known.** Those mode
+digits say IN-6 is Mode 1 and the other seven are Mode 2, which is exactly what
+the vendor app's own screen had shown days earlier. A parser that independently
+reproduces a fact you already had is a parser worth trusting.
+
+#### What it still does not give
+
+The coil, not the door. A set bit means a relay is energised. It cannot tell you
+a cabinet swung open, and the rule at lonhandProtocol.js lines 33-37 is unchanged
+by any of this: anything a human reads as the state of a DOOR must still come
+from a sensor, and there are still no sensors.
+
+#### Authentication
+
+HTTP Basic, realm "DEVICE". In practice the same device password as the 8899
+handshake - ScreenGod reuses the stored board password and it works on both Gold
+Heist and Jackpot. That is an observation, not a guarantee; a board that 401s
+while its commands still work is that assumption breaking, and the fix is a
+second field in the config store rather than a workaround.
+
+Worth recording plainly: the board speaks **plain HTTP with no TLS**, so those
+credentials cross the LAN base64-encoded and effectively in the clear. Base64 is
+encoding, not encryption. The board password stops a guest idly clicking All
+OFF; it is not a control against anyone already on the network.
+
+#### What was built on it
+
+  * `relay/lonhandStatus.js` - the query and the parser, pure and tested.
+  * `relay/lonhandHttp.js` - the transport, written so a credential cannot reach
+    an error string.
+  * `RelayService.readBoardState()` and an `observed` cache, reported as
+    `observedState` - a SEPARATE field from `commandedState` all the way to the
+    renderer, never overwriting it. They disagree for real reasons and the
+    disagreement is the useful part.
+  * `applyRestingStates()` deliberately does NOT consult it. A power blip reads
+    as "every maglock is off", and feeding that in would make a restart re-lock
+    every door a team had earned.
+
+#### What changed in behaviour
+
+Startup and opening the relay panel now READ instead of asserting resting
+states. Opening a console is a look, not an action, and the old behaviour fired
+relays as a side effect of an app launch.
+
+The cost, stated rather than buried: ScreenGod no longer establishes "everything
+is locked" after a restart. A lock left released stays released. That was judged
+the better trade because the panel now SHOWS it - visible truth in place of an
+invisible corrective - and the startup log names every channel it finds off.
+
+Pressing a channel now reads before deciding, so a lock someone released from
+the vendor app is not toggled the wrong way, and chases the board afterwards
+until it confirms rather than waiting for a manual refresh.
+
 ## Safety gate
 
 Carried over from the Escape Quest repo, unchanged in force:
