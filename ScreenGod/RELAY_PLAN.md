@@ -110,9 +110,16 @@ part of a fixed preamble is a COMMAND CODE, and `00` is "switch".
 | cmd 0x01-0x04, switch-shaped | `...ff 00` | `0xff` is an error marker |
 | state 0x00 | `...ff 00` | invalid state, same marker |
 | **state 0x03** | switch-shaped ack, ch1 went on -> off | **almost certainly TOGGLE** |
-| **state 0x04** | `00 84 00`, IDENTICAL for all 8 channels | accepted, ignores the channel, returns a constant. Not a read |
+| **state 0x04** | `00 84 00`, IDENTICAL for all 8 channels | **ALL OFF - it drops every relay on the board.** Identical for all 8 because it is not a per-channel command. NOT a constant, NOT a read. See the 2026-09-17 correction. |
 | state 0xff | silence | |
 | channel 0x00 | `00 00 00` | a different error shape |
+
+> **Do not send state 0x04 to a board.** The row above originally read
+> "accepted, ignores the channel, returns a constant. Not a read." That was
+> wrong, and on 2026-09-17 it was acted on and unlocked a whole room. Every
+> state byte in this table other than 0x01 and 0x02 should be treated as a
+> write until proven otherwise, and probed only on a bench board with nothing
+> wired to it.
 
 Two things worth keeping:
 
@@ -463,6 +470,10 @@ never reports anything. It is the app remembering what it last SENT. Which is
 fine, and is genuinely what a GM needs to operate a toggle, but it is worth
 being clear-eyed that the colour is a memory, not a measurement. If the board
 loses power, the app goes on showing green over an unlocked cabinet.
+
+> Contradicted 2026-09-17. Fred pressed refresh in the vendor Control app and it
+> showed the true state of the board. Whatever it uses to do that, this paragraph
+> is not a safe thing to rely on. See the 2026-09-17 correction below.
 
 ### The boards latch. Closing the software does not drop the relays.
 
@@ -1048,6 +1059,49 @@ Performed, not reasoned about. Repeat after any significant change.
 | Unplug the board's network mid-game | Same | | | |
 | Physical release on each door, from inside | Door opens with no power and no PC | | | |
 
+### State 0x04 is ALL OFF. It is not a status read. 2026-09-17
+
+Fred asked why ScreenGod shows `unknown` after a restart when the vendor Control
+app knows the true state after a refresh. Working from the probe table above, the
+0x04 row looked like a whole-board status read that had been misfiled as a
+constant: it ignored the channel, it returned a well-formed checksummed reply
+where unknown commands drew silence and malformed ones drew `ff 00`, and its
+`0x84` carried the same acknowledgement bit a switch ack uses. A read-only probe
+tool was written on that reading, refusing 0x01 and 0x02 as the only states the
+table said could move a relay.
+
+Fred turned every channel ON in the vendor app, ran the probe against Gold Heist
+(192.168.178.123), and every channel went OFF.
+
+**0x04 is ALL OFF.** It ignores the channel field because it addresses the whole
+board. Its reply `00 84 00` has a 3-byte payload with no channel field at all -
+unlike a switch ack's 4 bytes - and the trailing `00` is the resulting state, not
+a bitmask. The board's own web page at `/indexen.html` carries **All OFF** and
+**All ON** buttons; that is what this command drives, and the screenshot showing
+those buttons had been in hand for two days before anyone connected them to it.
+
+On maglocks, off is unpowered is unlocked. For as long as that frame took to
+land, every lock and door on the Gold Heist board was released.
+
+Three things to carry forward:
+
+**The missing channel field was read backwards.** A reply with nowhere to put a
+channel was taken as evidence of a board-wide *answer*. It was a board-wide
+*command*. The same structural clue fitted both readings and only the hoped-for
+one was considered.
+
+**"Not a read" in a probe table is not a safety claim.** The table recorded what
+came back on the wire. It did not record whether anyone watched the relays while
+it was sent. Those are different observations and this document did not
+distinguish them.
+
+**There is still no confirmed status read on TCP 8899** - but the vendor app
+plainly manages it, so the question is open, not closed. The next step is the
+capture this document proposed and never performed: Wireshark on the venue PC,
+filter `tcp.port == 8899`, press refresh in the Control app. Observation, not
+guesswork, and nothing sent. No further opcode probing against a board with
+anything wired to it.
+
 ## Safety gate
 
 Carried over from the Escape Quest repo, unchanged in force:
@@ -1055,6 +1109,8 @@ Carried over from the Escape Quest repo, unchanged in force:
   * A sent frame is NEVER evidence a door moved. The protocol is write-only.
     The UI may say UNLOCK SENT and may not say OPEN until a sensor exists.
   * Maglocks fail open. Loss of power equals unlocked.
+  * Never send an undocumented state byte to a board in a room. 0x03 is toggle
+    and 0x04 is ALL OFF; both move relays. Probe on a bench board only.
   * Software is never the only way out.
 
 Non-door channels - lights, magnets, a bomb prop, a pedestal - carry none of this
