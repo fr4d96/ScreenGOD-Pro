@@ -97,6 +97,30 @@ window.electronAPI.onFromMain("audio-control", ({ track, action, value } = {}) =
   reportAudioState(track);
 });
 
+// Start the music without being asked.
+//
+// Not in a preview: it is a muted mirror, and a looping track in every
+// command-centre tile buys nothing but decode work. Electron's default
+// autoplay policy needs no gesture, and a kiosk Chromium launched the way
+// PLAN.md says (--autoplay-policy=no-user-gesture-required) is the same. In
+// any other browser play() rejects, so rather than leave the room silent for
+// the whole game, start on the first click or key the page sees. The console
+// learns either way: the element's own play event reports the state.
+function autoplayMusic() {
+  if (IS_PREVIEW) return;
+
+  audioMusic.play().catch((err) => {
+    console.warn("Music autoplay blocked - starting on first interaction:", err);
+    const start = () => {
+      window.removeEventListener("pointerdown", start);
+      window.removeEventListener("keydown", start);
+      audioMusic.play().catch(() => {});
+    };
+    window.addEventListener("pointerdown", start);
+    window.addEventListener("keydown", start);
+  });
+}
+
 for (const [name, el] of [["music", audioMusic], ["sound", audioSound]]) {
   el.addEventListener("play", () => reportAudioState(name));
   el.addEventListener("pause", () => reportAudioState(name));
@@ -296,6 +320,12 @@ window.addEventListener("DOMContentLoaded", async () => {
   if (mediaPaths.sound) audioSound.src = mediaPaths.sound;
   audioMusic.volume = (mediaPaths.volume_music ?? 50) / 100;
   audioSound.volume = (mediaPaths.volume_sound ?? 50) / 100;
+
+  // The ambient bed starts by itself, so a room has its music from the
+  // moment the display is up rather than from whenever an operator remembers
+  // the play button. Music only: the sound track is a one-shot cue, and a
+  // reload firing it at random would be a fault, not a feature.
+  if (mediaPaths.music) autoplayMusic();
 
   markMediaReady();
 
