@@ -822,6 +822,8 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, i
       relayHandlers.testRelayConnection(relayService(), room),
     "get-relay-audit": async (room, limit) =>
       relayHandlers.getRelayAudit(relayService(), room, limit),
+    "read-relay-board-state": async (room) =>
+      relayHandlers.readRelayBoardState(relayService(), room),
 
     // ---- cameras (Phase C4) ----------------------------------------------
     //

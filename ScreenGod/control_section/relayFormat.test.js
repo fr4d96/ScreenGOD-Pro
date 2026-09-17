@@ -120,6 +120,51 @@ test("held channels", async (t) => {
   });
 });
 
+test("authoritative state - the board beats our memory", async (t) => {
+  await t.test("an observed on/off wins even when commanded disagrees", () => {
+    const channel = lock({ commandedState: "on", observedState: "off" });
+    assert.deepEqual(fmt.authoritativeState(channel), { state: "off", source: "observed" });
+  });
+
+  await t.test("falls back to commanded when the board has not been asked", () => {
+    const channel = lock({ commandedState: "on", observedState: "unknown" });
+    assert.deepEqual(fmt.authoritativeState(channel), { state: "on", source: "commanded" });
+  });
+
+  await t.test("falls back to commanded when observedState is absent entirely", () => {
+    // A channel object from before this session ever called readBoardState().
+    const channel = lock({ commandedState: "off" });
+    assert.deepEqual(fmt.authoritativeState(channel), { state: "off", source: "commanded" });
+  });
+
+  await t.test("unknown/none when neither side has an opinion", () => {
+    const channel = lock({ commandedState: "unknown", observedState: "unknown" });
+    assert.deepEqual(fmt.authoritativeState(channel), { state: "unknown", source: "none" });
+  });
+});
+
+test("states disagree - flagged, never papered over", async (t) => {
+  await t.test("true when both sides are known and differ", () => {
+    assert.equal(fmt.statesDisagree(lock({ commandedState: "on", observedState: "off" })), true);
+  });
+
+  await t.test("false when both sides are known and agree", () => {
+    assert.equal(fmt.statesDisagree(lock({ commandedState: "on", observedState: "on" })), false);
+  });
+
+  await t.test("false when the board has not been asked, even if it would differ", () => {
+    assert.equal(fmt.statesDisagree(lock({ commandedState: "on", observedState: "unknown" })), false);
+  });
+
+  await t.test("false when commandedState itself is unknown", () => {
+    assert.equal(fmt.statesDisagree(lock({ commandedState: "unknown", observedState: "off" })), false);
+  });
+
+  await t.test("false when neither side has an opinion", () => {
+    assert.equal(fmt.statesDisagree(lock()), false);
+  });
+});
+
 test("doors", async (t) => {
   await t.test("an unsigned door explains what would unblock it", () => {
     const reason = fmt.blockedReason(door());

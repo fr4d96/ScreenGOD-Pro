@@ -653,6 +653,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // that the board understood anything - the reply says so itself.
     testConnection: () => invoke("test-relay-connection"),
 
+    // The one call here that ASKS THE BOARD. Comes back with what its relays
+    // are actually doing, over the HTTP bridge on port 80 rather than the
+    // command socket. Still only the coil: a channel reading "on" means the
+    // relay is energised, never that a door is shut.
+    readBoardState: () => invoke("read-relay-board-state"),
+
     // The tail of this room's relay log, newest first. What was SENT, and when.
     getAudit: (limit) => invoke("get-relay-audit", limit),
 

@@ -72,6 +72,28 @@ function getRelayStatus(relayService, room) {
   }
 }
 
+// Ask the board what its relays are actually doing, over the HTTP bridge.
+//
+// The ONLY read in this file that reaches hardware. Everything else here either
+// reports what ScreenGod remembers sending or writes configuration.
+//
+// Never rejects: the panel calls this on a button press and needs a message it
+// can show, not an exception. A board that is off, unplugged or rejecting the
+// password all come back as { ok: false, error }.
+//
+// Safe to expose: the reply carries channel states, the raw mask and the input
+// modes - no password, no Authorization header, no host credentials. The
+// transport is written so a credential cannot reach an error string.
+async function readRelayBoardState(relayService, room) {
+  if (!relayService) return noService();
+  try {
+    return await relayService.readBoardState(room);
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not read the board state:`, error.message);
+    return { ok: false, error: safeMessage(error, "Could not read the board state.") };
+  }
+}
+
 // The tail of the room's relay log, newest first, for the GM panel.
 //
 // Safe to expose: an audit entry carries the frame, the channel, the origin and
@@ -158,26 +180,28 @@ async function testRelayConnection(relayService, room) {
 //   1. Re-authenticate. Drops the room's cached driver so the next command
 //      rebuilds it and re-reads the stored password. Nothing is deleted - this
 //      is for a board that was power-cycled, or a password changed elsewhere.
-//   2. Lock what is not already known. Asserts the resting state of every held
-//      channel still reading "unknown", so opening the screen establishes a
-//      known board rather than a wall of question marks.
+//   2. Read the board. Asks what its relays are ACTUALLY doing and caches it,
+//      so opening the screen shows the truth rather than a wall of question
+//      marks.
 //
-// This FIRES RELAYS as a side effect of opening a screen, which is unusual
-// enough to be worth saying out loud - so every command it sends is stamped
-// with a reason, and the audit log says why it happened.
+// Until 2026-09-17 step 2 ASSERTED instead: it drove every held channel still
+// reading "unknown" to its resting state, which meant opening a screen fired
+// relays. Fred's ask, and the right one - opening a panel is a look, not an
+// action, and a GM opening it mid-game could re-lock what a team had earned.
+// Reading gives the same answer without touching anything.
+//
+// The { ok, applied, errors } shape is kept for the panel that renders it.
+// `applied` is now always empty: nothing is applied any more.
 async function prepareRelayScreen(relayService, room, context = {}) {
   if (!relayService) return noService();
   try {
     await relayService.invalidate(room.id);
-    const applied = await relayService.applyRestingStates(room, {
-      ...sanitiseContext(context),
-      reason: "relay screen opened",
-    });
-    const failed = applied.filter((entry) => entry.ok === false);
+    const read = await relayService.readBoardState(room);
     return {
-      ok: failed.length === 0,
-      applied,
-      errors: failed.map((entry) => safeMessage(entry.error, "A channel could not be locked.")),
+      ok: read.ok === true,
+      applied: [],
+      observed: read.ok === true ? read : null,
+      errors: read.ok === true ? [] : [safeMessage(read.error, "Could not read the board state.")],
     };
   } catch (error) {
     return { ok: false, applied: [], errors: [safeMessage(error, "Could not prepare the relay screen.")] };
@@ -213,6 +237,7 @@ function sanitiseContext(context) {
 
 module.exports = {
   getRelayStatus,
+  readRelayBoardState,
   prepareRelayScreen,
   getRelayAudit,
   saveRelayBoard,
