@@ -94,6 +94,20 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   const pending = new Map();
   const listeners = new Map(); // channel -> Set<callback>
 
+  // Events that arrived before anyone listened for them.
+  //
+  // The server hands a newcomer the room's state the instant its socket
+  // opens - clock, clue board, audio state - and that burst lands while the
+  // page's other scripts are still loading (the whole chain takes ~10ms on
+  // localhost, and the socket is opened by the first of them). A listener
+  // registered by a later script had already missed its event: the music
+  // button showed "play" over a room that was playing. Held per channel until
+  // the first listener for it arrives, then replayed to it in order. Cleared
+  // at window load, by which point every script has registered whatever it
+  // is going to - a channel this page never listens for must not pile up.
+  const early = new Map(); // channel -> data[]
+  window.addEventListener("load", () => early.clear());
+
   const ready = new Promise((resolve) => ws.addEventListener("open", resolve));
 
   ws.addEventListener("message", (event) => {
@@ -114,6 +128,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     } else if (msg.type === "event") {
       const set = listeners.get(msg.channel);
       if (set) set.forEach((cb) => cb(msg.data));
+      else if (document.readyState !== "complete") {
+        if (!early.has(msg.channel)) early.set(msg.channel, []);
+        early.get(msg.channel).push(msg.data);
+      }
     }
   });
 
@@ -267,6 +285,12 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   function on(channel, callback) {
     if (!listeners.has(channel)) listeners.set(channel, new Set());
     listeners.get(channel).add(callback);
+
+    const missed = early.get(channel);
+    if (missed) {
+      early.delete(channel);
+      missed.forEach((data) => callback(data));
+    }
   }
 
   // Minimal in-page notice. Deliberately NOT alert(): native dialogs are
