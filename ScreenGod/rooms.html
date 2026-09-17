@@ -846,6 +846,7 @@
           const finish = (value) => {
             ok.onclick = null;
             cancel.onclick = null;
+            field.onkeydown = null;
             dlg.onclose = null;
             // Blank the field before resolving. Without this the admin password
             // sat in the DOM for the rest of the session, readable by anything
@@ -866,6 +867,23 @@
           cancel.onclick = () => finish(input ? null : false);
           // Esc closes the dialog without going through the buttons.
           dlg.onclose = () => resolve(input ? null : false);
+
+          // Enter submits the one-line field. There is no <form> in this
+          // dialog, so the browser gives Enter no meaning by itself - you had
+          // to type the admin password and then reach for the mouse, every
+          // time, which is not how anyone types a password.
+          //
+          // Bound to the field rather than the dialog, and only the one-line
+          // one: in the textarea (a room description) Enter is a new line and
+          // must stay one. Cleared in finish() beside the button handlers, so
+          // a later ask() cannot inherit this one's resolve.
+          if (input && !multiline) {
+            field.onkeydown = (event) => {
+              if (event.key !== "Enter" || event.shiftKey) return;
+              event.preventDefault();
+              ok.click();
+            };
+          }
 
           dlg.showModal();
           if (multiline) textarea.focus();
@@ -1629,7 +1647,7 @@
 
         if (status.canApply) {
           card.append(
-            el("div", "update-note", "Install it with the update button in the top-right corner.")
+            el("div", "update-note", "Install it with the download button beside \"Check now\" above.")
           );
         } else if (status.updateAvailable) {
           card.append(el("div", "update-note", status.applyUnavailableReason));
@@ -1931,10 +1949,24 @@
       }
 
       // See control_section/updateButton.js.
+      //
+      // `before` puts it inline beside "Check now" in the Software update
+      // heading rather than floating it in the window's top-right corner,
+      // which is where it used to live on this page.
+      //
+      // That corner was the wrong place for it twice over. Installing needs
+      // the admin password, so for everyone else the button was an invitation
+      // to a prompt they could not answer; and it floated over every page
+      // state, including the locked one, advertising a venue-wide restart to
+      // whoever happened to be standing at the screen. Inside #admin-panel it
+      // inherits the lock: that element is hidden unless the connection is
+      // elevated (see refreshAdmin), so the control now appears exactly when
+      // the person looking at it can actually use it.
       UpdateButton.mount({
         available: () => rawInvoke("update-available"),
         install: () => invoke("update-install"),
         notify: setStatus,
+        before: document.getElementById("update-check"),
       });
 
       render()
