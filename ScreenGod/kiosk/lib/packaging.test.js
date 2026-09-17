@@ -24,3 +24,12 @@ test("the kiosk's Electron matches the server app's, so both behave the same", (
   const serverElectron = require("../../node_modules/electron/package.json").version;
   assert.equal(pkg.build.electronVersion, serverElectron);
 });
+
+test("the published exe is named the same in every version, so a startup shortcut keeps working", () => {
+  // Same reason as the server app's test/packaging.test.js: room PCs start the
+  // kiosk from a shortcut in shell:startup, and a shortcut names one file. A
+  // version in that file name would make every update a different file, and
+  // the shortcut would quietly point at a build that is no longer there.
+  assert.equal(pkg.build.portable.artifactName, "ScreenGOD-room.exe");
+  assert.doesNotMatch(pkg.build.portable.artifactName, /\$\{version\}|\d/);
+});

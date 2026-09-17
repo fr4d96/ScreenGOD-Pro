@@ -8,8 +8,8 @@ A window onto a ScreenGOD server with no address bar, tabs or menus — just the
 
 | Machine | File | First run |
 |---|---|---|
-| Windows | `ScreenGOD-Kiosk-v1.1.3-portable.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
-| Mac (Apple silicon) | `ScreenGOD-Kiosk-v1.1.3-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
+| Windows | `ScreenGOD-room.exe` | No install. SmartScreen may warn because the exe is unsigned: **More info → Run anyway**. |
+| Mac (Apple silicon) | `ScreenGOD-room-mac-arm64.dmg` | Drag to Applications. It is unsigned, so the first time **right-click → Open**. |
 | iPad | Not needed | Safari → Share → **Add to Home Screen** already gives a full-screen app. |
 
 ## First launch
@@ -26,7 +26,7 @@ From then on it reopens on the same page, even after a power cut.
 
 **A computer with one screen** never opens a players' screen by itself.
 
-To start the kiosk with Windows, put a shortcut to the exe in `shell:startup`.
+To start the kiosk with Windows, put a shortcut to the exe in `shell:startup`. The exe's file name does not change between releases, so that shortcut keeps pointing at the right file through every update. The version it is running is still there - right-click the exe, **Properties → Details**.
 
 ## Keys
 
