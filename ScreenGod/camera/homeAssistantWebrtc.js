@@ -84,10 +84,17 @@ class HomeAssistantWebrtcSessions {
       let liveEntry = null;
       const candidates = [];
 
+      // Neither startup timer is unref()'d. A fake or dead socket may leave
+      // nothing else holding the event loop open, and an unref'd timer is the
+      // one Node will not wait for - so the process could exit with the
+      // startup still pending (1.6.0's release run died of exactly this; see
+      // b462583). They cannot hold anything open for long either way:
+      // clearTimers() runs the moment startup settles, and it settles within
+      // timeoutMs by construction. The reaper below is different - it is hours
+      // long and must never keep the app from quitting.
       const overallTimer = setTimeout(() => {
         failStartup(new Error(`Timed out waiting for the Home Assistant WebRTC answer (entity ${entityId})`));
       }, timeoutMs);
-      if (overallTimer.unref) overallTimer.unref();
 
       const clearTimers = () => {
         clearTimeout(overallTimer);
@@ -171,7 +178,6 @@ class HomeAssistantWebrtcSessions {
             answerSdp = event.answer;
             clearTimeout(overallTimer);
             settleTimer = setTimeout(finishStartup, candidateWindowMs);
-            if (settleTimer.unref) settleTimer.unref();
             return;
           case "candidate":
             if (settled) return;
