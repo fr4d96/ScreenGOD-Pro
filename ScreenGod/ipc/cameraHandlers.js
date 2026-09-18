@@ -4,6 +4,7 @@ const net = require("net");
 const mediamtxConfig = require("../camera/mediamtxConfig.js");
 const foscamPtz = require("../camera/foscamPtz.js");
 const cameraConfigStore = require("../camera/cameraConfigStore.js");
+const homeAssistantCamera = require("../camera/homeAssistantCamera.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
 
@@ -190,13 +191,31 @@ function getCameraStatus(cameraService, room) {
   return { service: serviceState, serviceError, cameras };
 }
 
-// Safe playback information for one camera: WHEP URLs and MediaMTX path names,
-// nothing else. This is what Phase C5's <video> elements consume, and it is the
-// reason camera video never needs to touch localServer — the renderer talks to
-// MediaMTX directly.
+// Reads Home Assistant's connection settings the same way main.js does when
+// it constructs the long-lived HomeAssistantClient (main.js ~562-567). This
+// module has no access to that instance - a camera stream resolve is a
+// one-shot request (see camera/homeAssistantCamera.js), not something worth
+// plumbing the persistent client through for - so it is read straight from
+// the environment, same as main.js. A caller that already has a config (or
+// wants to test this without the environment) can pass one in instead of
+// getStreamInfo reaching for process.env itself.
+function haConfigFromEnv(env = process.env) {
+  return {
+    host: env.HA_HOST,
+    port: parseInt(env.HA_PORT),
+    token: env.HA_TOKEN,
+    ssl: env.HA_SSL === "true",
+  };
+}
+
+// Safe playback information for one camera. For a mediamtx camera this is
+// WHEP URLs and MediaMTX path names, nothing else — the renderer talks to
+// MediaMTX directly and camera video never needs to touch localServer. For a
+// Home Assistant camera there is no MediaMTX path at all, so this instead
+// resolves a live HLS/MJPEG url through homeAssistantCamera.js.
 //
 // Returns null when there is no such camera.
-function getStreamInfo(cameraService, room, id) {
+async function getStreamInfo(cameraService, room, id, haConfig) {
   const cameraId = typeof id === "string" ? id.trim().toLowerCase() : "";
   if (!cameraId) return null;
 
@@ -216,7 +235,7 @@ function getStreamInfo(cameraService, room, id) {
   // ScreenGod on (see control_section/cameras.js), so the same payload works
   // on the server, across the LAN and over Tailscale without the server having
   // to guess which interface the client came in on.
-  return {
+  const common = {
     id: camera.id,
     name: camera.name,
     enabled: !!camera.enabled,
@@ -228,9 +247,169 @@ function getStreamInfo(cameraService, room, id) {
     // the vendored WHEP reader already builds the Authorization header from
     // them.
     streamAuth: mediamtxConfig.streamCredentials(),
+  };
+
+  if (camera.source === "homeassistant") {
+    // No WHEP url ever - a Home Assistant camera's stream does not touch
+    // MediaMTX, so there is no MediaMTX path to build one from.
+    try {
+      const config = haConfig || haConfigFromEnv();
+
+      // WebRTC beats HLS/MJPEG whenever the entity actually offers it: lower
+      // latency, and go2rtc (behind Home Assistant) talks straight to the
+      // browser instead of the poll-a-playlist dance HLS needs. There is no
+      // per-entity capability call exposed here, so the same listing the
+      // camera-picker settings screen uses is reused; a WebRTC-capable entry
+      // short-circuits before resolveStream() is ever called, since there is
+      // no URL for WebRTC to resolve - the renderer negotiates its own
+      // offer/answer through startWebrtc()/closeWebrtc() below, which hand
+      // the SDP straight to camera/homeAssistantWebrtc.js.
+      const entities = await homeAssistantCamera.listCameraEntities(config);
+      const entity = entities.find((candidate) => candidate.entityId === camera.haEntityId);
+
+      if (entity && entity.supportsWebRtc) {
+        return {
+          ...common,
+          source: "homeassistant",
+          streamKind: "webrtc",
+          haEntityId: camera.haEntityId,
+          streamUrl: null,
+          expiresInMs: null,
+          subWhepUrl: null,
+          mainWhepUrl: null,
+        };
+      }
+
+      const resolved = await homeAssistantCamera.resolveStream(config, camera.haEntityId);
+      return {
+        ...common,
+        subWhepUrl: null,
+        mainWhepUrl: null,
+        streamKind: resolved.kind,
+        streamUrl: resolved.url,
+        expiresInMs: resolved.expiresInMs,
+        source: "homeassistant",
+      };
+    } catch (error) {
+      // Mirrors how the rest of this module reports an unavailable camera
+      // (OFFLINE_REASON / getCameraStatus above): never let a resolve failure
+      // crash the handler, and never let the HA token reach the message.
+      console.error(`${LOG_PREFIX} Could not resolve Home Assistant stream for "${camera.id}":`, error.message);
+      return {
+        ...common,
+        subWhepUrl: null,
+        mainWhepUrl: null,
+        streamKind: null,
+        streamUrl: null,
+        expiresInMs: null,
+        source: "homeassistant",
+        state: "offline",
+        lastError: safeMessage(error.message, "Home Assistant stream unavailable."),
+      };
+    }
+  }
+
+  return {
+    ...common,
     subWhepUrl: `${base}/${subPathName}/whep`,
     mainWhepUrl: mainPathName ? `${base}/${mainPathName}/whep` : null,
+    streamKind: "whep",
+    source: "mediamtx",
   };
+}
+
+// Lists the Home Assistant camera entities available to pick from, for the
+// camera settings screen's picker - so an operator chooses "FI9900E" off a
+// list instead of typing "camera.fi9900e" by hand. Read-only: it never
+// touches cameraService or the store, only Home Assistant itself, and it
+// returns entity ids/names/capabilities, nothing that could authenticate as
+// anything.
+//
+// Same optional-config shape as getStreamInfo above, for the same reason: a
+// caller (tests, or a future multi-config caller) can pass a config in, and
+// production code omits it and falls back to haConfigFromEnv().
+async function listHomeAssistantCameras(haConfig) {
+  const config = haConfig || haConfigFromEnv();
+
+  if (!config.token) {
+    // Distinguished from a connection failure below - this is the operator
+    // action ("go set HA_TOKEN"), not a network problem to retry.
+    return { ok: false, error: "Home Assistant is not configured.", cameras: [] };
+  }
+
+  try {
+    const entities = await homeAssistantCamera.listCameraEntities(config);
+    return {
+      ok: true,
+      cameras: entities.map((entity) => ({
+        entityId: entity.entityId,
+        name: entity.name,
+        supportsWebRtc: !!entity.supportsWebRtc,
+        supportsHls: !!entity.supportsHls,
+      })),
+    };
+  } catch (error) {
+    // Mirrors getStreamInfo's catch below: never let this crash, and never
+    // let the HA token (or anything else about the connection) reach the
+    // renderer in the message.
+    console.error(`${LOG_PREFIX} Could not list Home Assistant cameras:`, error.message);
+    return { ok: false, error: safeMessage(error.message, "Could not reach Home Assistant."), cameras: [] };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Home Assistant WebRTC signalling
+// ---------------------------------------------------------------------------
+//
+// `sessions` is a camera/homeAssistantWebrtc.js HomeAssistantWebrtcSessions,
+// constructed once in main.js from the same env config as the persistent HA
+// client and threaded through exactly like cameraService is. These two
+// functions are SIGNALLING ONLY - an SDP offer/answer and ICE candidates,
+// never a video frame - so they stay in this module's "never a URL that
+// carries a credential, never a token" contract even though nothing here
+// touches mediamtxConfig at all.
+
+// Starts a new Home Assistant WebRTC session for one camera. `offerSdp` is
+// the renderer's own RTCPeerConnection offer; the session id, answer SDP and
+// any candidates HA/go2rtc already trickled come straight back so the
+// renderer can finish the handshake itself. Never touches mediamtx and never
+// resolves a stream URL - there isn't one for WebRTC.
+async function startWebrtc(cameraService, room, id, offerSdp, sessions, haConfig) {
+  if (!sessions) {
+    return { ok: false, error: "Home Assistant WebRTC is not available." };
+  }
+
+  const cameraId = typeof id === "string" ? id.trim().toLowerCase() : "";
+  const camera = getCameras(cameraService, room).find((entry) => entry.id === cameraId);
+  if (!camera) return { ok: false, error: "That camera no longer exists." };
+  if (camera.source !== "homeassistant" || !camera.haEntityId) {
+    return { ok: false, error: "That camera does not offer a Home Assistant WebRTC stream." };
+  }
+
+  try {
+    const { sessionId, answerSdp, candidates } = await sessions.startSession(camera.haEntityId, offerSdp);
+    return { ok: true, sessionId, answerSdp, candidates };
+  } catch (error) {
+    // Same posture as getStreamInfo's catch below: never let the HA token, or
+    // anything else about the HA connection, reach the renderer in the message.
+    console.error(`${LOG_PREFIX} Could not start Home Assistant WebRTC session for "${camera.id}":`, error.message);
+    return { ok: false, error: safeMessage(error.message, "Could not start the camera stream.") };
+  }
+}
+
+// Tears down one session. Idempotent by construction - closeSession() on an
+// unknown id is a no-op in camera/homeAssistantWebrtc.js - so a renderer that
+// closes twice (tab close racing an explicit "stop watching") never sees an
+// error for it.
+async function closeWebrtc(sessions, sessionId) {
+  if (sessions) {
+    try {
+      sessions.closeSession(sessionId);
+    } catch (error) {
+      console.error(`${LOG_PREFIX} Error closing Home Assistant WebRTC session:`, error.message);
+    }
+  }
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -810,6 +989,9 @@ module.exports = {
   getCameras,
   getCameraStatus,
   getStreamInfo,
+  listHomeAssistantCameras,
+  startWebrtc,
+  closeWebrtc,
   saveCamera,
   deleteCamera,
   testCamera,

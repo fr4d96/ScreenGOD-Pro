@@ -116,6 +116,7 @@ const net = require("net");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
+const { HomeAssistantWebrtcSessions } = require("./camera/homeAssistantWebrtc.js");
 const { startLocalServer } = require("./server/localServer.js");
 const sessionStore = require("./storage/sessionStore.js");
 const { ensureConfigDefaults } = require("./fileManager.js");
@@ -230,6 +231,7 @@ app.on("web-contents-created", (_event, contents) => {
 let mainWindow;
 let secondWindow;
 let haClient;
+let haWebrtcSessions;
 let localServer;
 
 // Phase C1/C3 (CAMERA_PLAN.md): managed MediaMTX runtime plus the persistent
@@ -566,6 +568,19 @@ app.whenReady().then(async () => {
     ssl: process.env.HA_SSL === "true",
   });
 
+  // Same Home Assistant connection details, but a second, separate object:
+  // haClient is the long-lived reconnecting client for state/events/services,
+  // while this one only ever opens short-lived sockets to negotiate a
+  // camera's WebRTC session (ipc/cameraHandlers.js startWebrtc/closeWebrtc).
+  // One instance for the whole app, same as cameraService/relayService above,
+  // so every room's sessions are tracked (and torn down) in one place.
+  haWebrtcSessions = new HomeAssistantWebrtcSessions({
+    host: process.env.HA_HOST,
+    port: parseInt(process.env.HA_PORT),
+    token: process.env.HA_TOKEN,
+    ssl: process.env.HA_SSL === "true",
+  });
+
   // Handle Home Assistant events
   haClient.on("event", async (event) => {
     console.log("Home Assistant event:", event);
@@ -706,6 +721,7 @@ app.whenReady().then(async () => {
     getHaClient: () => haClient,
     getCameraService: () => cameraService,
     getRelayService: () => relayService,
+    getHaWebrtcSessions: () => haWebrtcSessions,
     installUpdate,
     tls: serverTls,
   });
@@ -1002,6 +1018,14 @@ async function shutdownServices() {
 
   if (haClient) {
     await runShutdownStep("Disconnecting from Home Assistant", 5000, () => haClient.disconnect());
+  }
+  if (haWebrtcSessions) {
+    // Synchronous (closeAll() just calls .close() on each socket), but routed
+    // through the same runShutdownStep/withTimeout machinery as every other
+    // step here so a hung socket can never be the thing that stalls quit.
+    await runShutdownStep("Closing Home Assistant WebRTC sessions", 5000, () =>
+      haWebrtcSessions.closeAll()
+    );
   }
   updater.stop();
   if (localServer) {

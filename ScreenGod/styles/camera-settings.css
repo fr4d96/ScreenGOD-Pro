@@ -265,3 +265,21 @@
   font-size: 0.78rem;
 }
 
+
+/* The two source-specific field groups exist only so a whole set of fields can
+   be toggled as a unit. They must not become grid items themselves: the form
+   above is a two-column grid, so a wrapper div would take a single cell and
+   squash every label/input pair it contains into that one column. `contents`
+   makes the wrapper pass its children straight through to the form's grid, so
+   the fields line up exactly as they did before they were grouped. The
+   `.hidden` rules below are more specific than the id alone, so hiding a whole
+   group still wins. */
+#camera-field-mediamtx-rows,
+#camera-field-ha-row {
+  display: contents;
+}
+
+#camera-field-mediamtx-rows.hidden,
+#camera-field-ha-row.hidden {
+  display: none;
+}

@@ -451,6 +451,17 @@ class CameraService {
         continue;
       }
 
+      if (camera.source === "homeassistant") {
+        // A Home Assistant camera has no MediaMTX path, so there is nothing
+        // here to configure and nothing to monitor. Registering it anyway made
+        // the path monitor look for a path MediaMTX was never given and report
+        // the camera "offline" / "RTSP source unavailable" forever. Its real
+        // liveness is the renderer's WebRTC session, which reports itself
+        // through CameraStream's onState.
+        console.log(`${LOG_PREFIX} Camera ${label} streams from Home Assistant - no MediaMTX path.`);
+        continue;
+      }
+
       // Carry a known state across a reload so a config change doesn't
       // re-announce "online" for a camera that never went away.
       this.pathStates.set(camera.subPathName, previousStates.get(camera.subPathName) || "unknown");
@@ -586,6 +597,12 @@ class CameraService {
     const expected = new Map();
     for (const camera of this.cameras) {
       if (camera.state === "disabled" || camera.error) continue;
+      // A Home Assistant camera is never written into the MediaMTX config, so
+      // waiting for MediaMTX to report a path for it would never succeed. It
+      // used to time out here and tell the operator the save had half-failed
+      // and to "Save again" - advice that could not possibly help, on a save
+      // that had in fact worked.
+      if (camera.source === "homeassistant") continue;
       expected.set(camera.subPathName, camera.redactedSubSource);
       if (camera.mainPathName) expected.set(camera.mainPathName, camera.redactedMainSource);
     }
@@ -879,6 +896,11 @@ class CameraService {
   _cameraState(camera) {
     if (camera.state === "disabled") return "disabled";
     if (camera.error) return "error";
+    // A Home Assistant camera is deliberately absent from pathStates (see
+    // _loadCameras). The service genuinely cannot say whether it is up - that
+    // is settled by the renderer's WebRTC negotiation - so "connecting" is the
+    // honest answer, and the tile replaces it the moment the stream reports in.
+    if (camera.source === "homeassistant") return "connecting";
     const state = this.pathStates.get(camera.subPathName);
     if (state === "online" || state === "offline") return state;
     return "connecting";

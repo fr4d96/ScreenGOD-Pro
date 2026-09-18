@@ -765,9 +765,16 @@ function adaptSessionInvokes(map) {
   );
 }
 
-function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, installUpdate }) {
+function buildInvokeHandlers({
+  getHaClient,
+  getCameraService,
+  getRelayService,
+  getHaWebrtcSessions,
+  installUpdate,
+}) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
   const relayService = () => (getRelayService ? getRelayService() : null);
+  const haWebrtcSessions = () => (getHaWebrtcSessions ? getHaWebrtcSessions() : null);
 
   return {
     // The leaderboard's session, staff, analytics and workbook channels,
@@ -878,6 +885,25 @@ function buildInvokeHandlers({ getHaClient, getCameraService, getRelayService, i
     "get-camera-status": async (room) => cameraHandlers.getCameraStatus(cameraService(), room),
     "get-camera-stream-info": async (room, id) =>
       cameraHandlers.getStreamInfo(cameraService(), room, id),
+    // Read-only listing of Home Assistant camera entities, for the camera
+    // settings screen's picker - so it can offer "FI9900E" instead of asking
+    // an operator to type "camera.fi9900e". Returns entity ids and names
+    // only, never a credential.
+    "list-ha-cameras": async () => cameraHandlers.listHomeAssistantCameras(),
+    // SIGNALLING ONLY, not video: these two exchange an SDP offer/answer and
+    // ICE candidates for a Home Assistant camera's WebRTC session - the same
+    // few-hundred-byte handshake a <video> element's own RTCPeerConnection
+    // would do if it could reach Home Assistant directly. Once the answer
+    // lands the media itself flows browser<->go2rtc (Home Assistant's stream
+    // backend) over its own connection, never through this process and never
+    // through this WebSocket - so the "no camera video over this WebSocket"
+    // rule above is not being bent, only the negotiation for a stream that
+    // still never touches localServer rides along on the same authenticated
+    // channel the rest of the camera table already uses.
+    "camera-webrtc-offer": async (room, id, offerSdp) =>
+      cameraHandlers.startWebrtc(cameraService(), room, id, offerSdp, haWebrtcSessions(), undefined),
+    "camera-webrtc-close": async (room, sessionId) =>
+      cameraHandlers.closeWebrtc(haWebrtcSessions(), sessionId),
     "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), room, camera),
     "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), room, id),
     "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), room, camera),
@@ -1620,6 +1646,7 @@ function startLocalServer({
   getHaClient,
   getCameraService,
   getRelayService,
+  getHaWebrtcSessions,
   installUpdate,
   // { cert, key } from server/tlsConfig.js, or null for plain HTTP. HTTPS is
   // one server on the same port, not a second listener beside HTTP: a room
@@ -1631,6 +1658,7 @@ function startLocalServer({
     getHaClient,
     getCameraService,
     getRelayService,
+    getHaWebrtcSessions,
     installUpdate,
   });
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });

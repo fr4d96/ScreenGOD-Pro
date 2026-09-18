@@ -656,6 +656,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     deleteCamera: (id) => invoke("delete-camera", id),
     testCamera: (camera) => invoke("test-camera", camera),
     getStreamInfo: (id) => invoke("get-camera-stream-info", id),
+    // Read-only listing of Home Assistant camera entities, for the camera
+    // settings screen's picker - see "list-ha-cameras" in server/localServer.js.
+    listHaCameras: () => invoke("list-ha-cameras"),
+    // Home Assistant WebRTC signalling only - the offer/answer/candidate
+    // exchange for a camera whose getStreamInfo() came back streamKind
+    // "webrtc". No video rides these calls; see the channel comment beside
+    // "camera-webrtc-offer" in server/localServer.js.
+    webrtcOffer: (id, offerSdp) => invoke("camera-webrtc-offer", id, offerSdp),
+    webrtcClose: (sessionId) => invoke("camera-webrtc-close", sessionId),
     restartService: () => invoke("restart-camera-service"),
     ptz: (id, action) => invoke("camera-ptz", id, action),
     // Phase C11: the controls beside the pad. `value` is only meaningful for

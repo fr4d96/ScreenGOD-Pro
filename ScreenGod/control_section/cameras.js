@@ -49,6 +49,20 @@
     createQualityStore,
   } = window.ScreenGodCameraKit;
 
+  // Does this camera have something playable at all?
+  //
+  // A MediaMTX camera advertises itself with a WHEP url, so for years "has a
+  // subWhepUrl" WAS the question. A Home Assistant camera has no url to give:
+  // its stream is negotiated per-connection through webrtcOffer(), so it
+  // announces itself with streamKind "webrtc" and null urls. Asking for a url
+  // here left those tiles permanently blank and "Error" without ever building
+  // a CameraStream, so the question is asked by capability instead.
+  function hasPlayableStream(streamInfo) {
+    if (!streamInfo) return false;
+    if (streamInfo.streamKind === "webrtc") return true;
+    return !!streamInfo.subWhepUrl;
+  }
+
   // How often the Cameras view re-asks the main process for camera status.
   const STATUS_POLL_INTERVAL_MS = 4000;
 
@@ -231,7 +245,7 @@ controlsOpen: false,
 
     // Nothing is streaming, so there is nothing to restart - just repaint the
     // button so the stored choice is still visible.
-    if (!tile.camera.enabled || !streamInfo || !streamInfo.subWhepUrl) {
+    if (!tile.camera.enabled || !hasPlayableStream(streamInfo)) {
       renderTileQuality(tile);
       return;
     }
@@ -248,6 +262,8 @@ controlsOpen: false,
       video: tile.video,
       label: `${tile.id}:${next}`,
       onState: () => renderTileState(tile),
+      id: tile.id,
+      streamKind: streamInfo.streamKind,
     });
     // A tile that was the audible one stays audible across the switch.
     tile.stream.setMuted(view.audibleId !== tile.id);
@@ -354,7 +370,7 @@ controlsOpen: false,
       apiState: camera.enabled ? null : "disabled",
     };
 
-    const enabled = camera.enabled && streamInfo && streamInfo.subWhepUrl;
+    const enabled = camera.enabled && hasPlayableStream(streamInfo);
 
     // The operator's stored choice for this camera, re-applied on every grid
     // rebuild so a configuration change does not quietly drop a tile back to
@@ -367,6 +383,8 @@ controlsOpen: false,
       video,
       label: `${camera.id}:${tile.quality}`,
       onState: () => renderTileState(tile),
+      id: camera.id,
+      streamKind: streamInfo && streamInfo.streamKind,
     });
 
     audioBtn.addEventListener("click", (event) => {
@@ -500,6 +518,8 @@ controlsOpen: false,
       video: view.els.expandedVideo,
       label: `${camera.id}:expanded`,
       onState: () => renderExpandedState(),
+      id: camera.id,
+      streamKind: streamInfo.streamKind,
     });
 
     const zoom = attachZoom(view.els.expandedStage, view.els.expandedVideo, () => {});

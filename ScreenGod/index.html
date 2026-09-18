@@ -884,54 +884,68 @@
           <label for="camera-field-name">Camera Name</label>
           <input type="text" id="camera-field-name" autocomplete="off" />
 
-          <label for="camera-field-host">Camera IP / Hostname</label>
-          <input
-            type="text"
-            id="camera-field-host"
-            placeholder="192.168.1.50"
-            autocomplete="off"
-          />
-
-          <label for="camera-field-rtsp-port">RTSP Port</label>
-          <input type="number" id="camera-field-rtsp-port" min="1" max="65535" />
-
-          <label for="camera-field-http-port">HTTP Port</label>
-          <input type="number" id="camera-field-http-port" min="1" max="65535" />
-          <p class="camera-settings-hint">
-            Optional. Only needed for pan/tilt when the camera answers its web
-            API on a different port from RTSP.
-          </p>
-
-          <label for="camera-field-username">Username</label>
-          <input type="text" id="camera-field-username" autocomplete="off" />
-
-          <label for="camera-field-password">Password</label>
-          <input
-            type="password"
-            id="camera-field-password"
-            autocomplete="new-password"
-          />
-          <p class="camera-settings-hint hidden" id="camera-field-password-hint">
-            A password is already saved for this camera. Leave this field
-            untouched to keep it.
-          </p>
-
-          <label for="camera-field-sub">Substream Path</label>
-          <input type="text" id="camera-field-sub" autocomplete="off" />
-
-          <label for="camera-field-main">Main Stream Path</label>
-          <input type="text" id="camera-field-main" autocomplete="off" />
-          <p class="camera-settings-hint">
-            Leave empty if this camera has no separate main stream.
-          </p>
-
-          <label for="camera-field-transport">Transport</label>
-          <select id="camera-field-transport">
-            <option value="tcp">TCP</option>
-            <option value="udp">UDP</option>
-            <option value="multicast">Multicast</option>
-            <option value="automatic">Automatic</option>
+          <label for="camera-field-source">Stream Source</label>
+          <select id="camera-field-source">
+            <option value="mediamtx">This computer</option>
+            <option value="homeassistant">Home Assistant</option>
           </select>
+
+          <div id="camera-field-ha-row">
+            <label for="camera-field-ha-entity">Home Assistant Camera</label>
+            <select id="camera-field-ha-entity"></select>
+            <p class="camera-settings-hint" id="camera-field-ha-hint"></p>
+          </div>
+
+          <div id="camera-field-mediamtx-rows">
+            <label for="camera-field-host">Camera IP / Hostname</label>
+            <input
+              type="text"
+              id="camera-field-host"
+              placeholder="192.168.1.50"
+              autocomplete="off"
+            />
+
+            <label for="camera-field-rtsp-port">RTSP Port</label>
+            <input type="number" id="camera-field-rtsp-port" min="1" max="65535" />
+
+            <label for="camera-field-http-port">HTTP Port</label>
+            <input type="number" id="camera-field-http-port" min="1" max="65535" />
+            <p class="camera-settings-hint">
+              Optional. Only needed for pan/tilt when the camera answers its web
+              API on a different port from RTSP.
+            </p>
+
+            <label for="camera-field-username">Username</label>
+            <input type="text" id="camera-field-username" autocomplete="off" />
+
+            <label for="camera-field-password">Password</label>
+            <input
+              type="password"
+              id="camera-field-password"
+              autocomplete="new-password"
+            />
+            <p class="camera-settings-hint hidden" id="camera-field-password-hint">
+              A password is already saved for this camera. Leave this field
+              untouched to keep it.
+            </p>
+
+            <label for="camera-field-sub">Substream Path</label>
+            <input type="text" id="camera-field-sub" autocomplete="off" />
+
+            <label for="camera-field-main">Main Stream Path</label>
+            <input type="text" id="camera-field-main" autocomplete="off" />
+            <p class="camera-settings-hint">
+              Leave empty if this camera has no separate main stream.
+            </p>
+
+            <label for="camera-field-transport">Transport</label>
+            <select id="camera-field-transport">
+              <option value="tcp">TCP</option>
+              <option value="udp">UDP</option>
+              <option value="multicast">Multicast</option>
+              <option value="automatic">Automatic</option>
+            </select>
+          </div>
 
           <label for="camera-field-enabled">Enabled</label>
           <div class="camera-settings-checkbox">

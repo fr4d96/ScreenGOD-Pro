@@ -150,6 +150,16 @@ const HOSTNAME_PATTERN =
   /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const STREAM_PATH_PATTERN = /^[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
 
+// The two places a camera's stream can come from. "mediamtx" (the historical,
+// only option) republishes a Foscam's own RTSP; "homeassistant" resolves a
+// live stream through Home Assistant instead (camera/homeAssistantCamera.js).
+const SUPPORTED_SOURCES = ["mediamtx", "homeassistant"];
+const DEFAULT_SOURCE = "mediamtx";
+
+// Same shape homeAssistantCamera.js validates entity ids against - duplicated
+// rather than imported so this store has no dependency on that module.
+const HA_ENTITY_ID_PATTERN = /^camera\.[a-z0-9_]+$/;
+
 function isValidIpv4(value) {
   const parts = value.split(".");
   if (parts.length !== 4) return false;
@@ -193,52 +203,95 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
   if (!name) errors.push("Camera name is required.");
   else if (name.length > MAX_NAME_LENGTH) errors.push(`Camera name must be ${MAX_NAME_LENGTH} characters or fewer.`);
 
-  const host = asString(record.host);
-  if (!host) errors.push("Camera IP address or hostname is required.");
-  else if (!isValidHost(host)) errors.push(`"${host}" is not a valid IP address or hostname.`);
+  // Which stream source this camera uses. Undefined/omitted means "mediamtx" -
+  // that is the whole back-compat guarantee: every camera record written
+  // before this field existed has no `source` and must keep working untouched.
+  const source = record.source === undefined || record.source === null ? DEFAULT_SOURCE : asString(record.source);
+  if (!SUPPORTED_SOURCES.includes(source)) {
+    errors.push(`Source must be one of: ${SUPPORTED_SOURCES.join(", ")}.`);
+  }
+  const isHomeAssistant = source === "homeassistant";
 
-  const rtspPortRaw = record.rtspPort;
-  const rtspPort =
-    typeof rtspPortRaw === "number" ? rtspPortRaw : Number.parseInt(asString(rtspPortRaw), 10);
-  if (!isValidPort(rtspPort)) errors.push("RTSP port must be a whole number between 1 and 65535.");
+  // The Foscam/MediaMTX fields below are meaningless for a Home Assistant
+  // camera - it has no RTSP host, port or credentials here, HA owns all of
+  // that. They are stored as null rather than required, while staying exactly
+  // as strict as before for a mediamtx camera.
+  let host = null;
+  if (!isHomeAssistant) {
+    host = asString(record.host);
+    if (!host) errors.push("Camera IP address or hostname is required.");
+    else if (!isValidHost(host)) errors.push(`"${host}" is not a valid IP address or hostname.`);
+  }
+
+  let rtspPort = null;
+  if (!isHomeAssistant) {
+    const rtspPortRaw = record.rtspPort;
+    rtspPort = typeof rtspPortRaw === "number" ? rtspPortRaw : Number.parseInt(asString(rtspPortRaw), 10);
+    if (!isValidPort(rtspPort)) errors.push("RTSP port must be a whole number between 1 and 65535.");
+  }
 
   // Optional: the port the camera's own HTTP/CGI API answers on, used for
   // pan/tilt (camera/foscamPtz.js). Left unset it falls back to rtspPort, which
   // is correct on the single-port Foscam models where both share port 88.
-  const httpPortRaw = record.httpPort;
   let httpPort = null;
-  if (httpPortRaw !== undefined && httpPortRaw !== null && asString(httpPortRaw) !== "") {
-    httpPort =
-      typeof httpPortRaw === "number" ? httpPortRaw : Number.parseInt(asString(httpPortRaw), 10);
-    if (!isValidPort(httpPort)) {
-      errors.push("HTTP port must be a whole number between 1 and 65535.");
-      httpPort = null;
+  if (!isHomeAssistant) {
+    const httpPortRaw = record.httpPort;
+    if (httpPortRaw !== undefined && httpPortRaw !== null && asString(httpPortRaw) !== "") {
+      httpPort =
+        typeof httpPortRaw === "number" ? httpPortRaw : Number.parseInt(asString(httpPortRaw), 10);
+      if (!isValidPort(httpPort)) {
+        errors.push("HTTP port must be a whole number between 1 and 65535.");
+        httpPort = null;
+      }
     }
   }
 
-  const username = asString(record.username);
-  if (!username) errors.push("Camera username is required.");
-  else if (/[\s\u0000-\u001f]/.test(username))
-    errors.push("Camera username must not contain spaces or control characters.");
+  let username = null;
+  if (!isHomeAssistant) {
+    username = asString(record.username);
+    if (!username) errors.push("Camera username is required.");
+    else if (/[\s\u0000-\u001f]/.test(username))
+      errors.push("Camera username must not contain spaces or control characters.");
+  }
 
-  const subStreamPath = normalizeStreamPath(
-    record.subStreamPath === undefined ? DEFAULT_SUB_STREAM_PATH : record.subStreamPath
-  );
-  if (!subStreamPath) errors.push("Substream path is required (for example videoSub).");
-  else if (!STREAM_PATH_PATTERN.test(subStreamPath)) errors.push(`"${subStreamPath}" is not a valid stream path.`);
+  let subStreamPath = null;
+  if (!isHomeAssistant) {
+    subStreamPath = normalizeStreamPath(
+      record.subStreamPath === undefined ? DEFAULT_SUB_STREAM_PATH : record.subStreamPath
+    );
+    if (!subStreamPath) errors.push("Substream path is required (for example videoSub).");
+    else if (!STREAM_PATH_PATTERN.test(subStreamPath)) errors.push(`"${subStreamPath}" is not a valid stream path.`);
+  }
 
   // The main stream is optional: a camera with no main stream simply gets no
   // cam-<id>-main path, and Phase C5's expanded view falls back to the sub.
-  const mainStreamPath = normalizeStreamPath(
-    record.mainStreamPath === undefined ? DEFAULT_MAIN_STREAM_PATH : record.mainStreamPath
-  );
-  if (mainStreamPath && !STREAM_PATH_PATTERN.test(mainStreamPath)) {
-    errors.push(`"${mainStreamPath}" is not a valid stream path.`);
+  let mainStreamPath = null;
+  if (!isHomeAssistant) {
+    mainStreamPath = normalizeStreamPath(
+      record.mainStreamPath === undefined ? DEFAULT_MAIN_STREAM_PATH : record.mainStreamPath
+    );
+    if (mainStreamPath && !STREAM_PATH_PATTERN.test(mainStreamPath)) {
+      errors.push(`"${mainStreamPath}" is not a valid stream path.`);
+    }
   }
 
-  const transport = (asString(record.transport) || DEFAULT_TRANSPORT).toLowerCase();
-  if (!SUPPORTED_TRANSPORTS.includes(transport)) {
-    errors.push(`Transport must be one of: ${SUPPORTED_TRANSPORTS.join(", ")}.`);
+  let transport = null;
+  if (!isHomeAssistant) {
+    transport = (asString(record.transport) || DEFAULT_TRANSPORT).toLowerCase();
+    if (!SUPPORTED_TRANSPORTS.includes(transport)) {
+      errors.push(`Transport must be one of: ${SUPPORTED_TRANSPORTS.join(", ")}.`);
+    }
+  }
+
+  // The Home Assistant entity id is the mirror image of the fields above:
+  // required and validated only for a Home Assistant camera, null otherwise
+  // so a mediamtx camera never carries a meaningless HA field.
+  let haEntityId = null;
+  if (isHomeAssistant) {
+    haEntityId = asString(record.haEntityId);
+    if (!haEntityId || !HA_ENTITY_ID_PATTERN.test(haEntityId)) {
+      errors.push(`Home Assistant entity id is required and must look like "camera.front_door".`);
+    }
   }
 
   // ID: reuse on edit, derive from the name on create. Either way it must end
@@ -264,6 +317,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
       id: finalId,
       name,
       enabled: record.enabled === undefined ? true : !!record.enabled,
+      source,
       host,
       rtspPort,
       httpPort,
@@ -271,6 +325,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
       subStreamPath,
       mainStreamPath: mainStreamPath || null,
       transport,
+      haEntityId,
       // No encryptedPassword and no roomId: the ciphertext lives in this
       // machine's credential file, and the room is the folder this record is
       // written into. A validated camera is pure identity.
@@ -565,20 +620,30 @@ class CameraConfigStore {
     const validation = validateCamera(input, { existingIds });
     if (!validation.ok) return validation;
 
-    const password = input && input.password;
-    if (password === KEEP_EXISTING_PASSWORD || password === undefined || password === null || password === "") {
-      return { ok: false, errors: ["A password is required when adding a camera."] };
-    }
+    // A Home Assistant camera has no password of its own on this machine.
+    // Home Assistant holds the Foscam's credentials; ScreenGod authenticates to
+    // Home Assistant (HA_TOKEN) and never to the camera. So there is nothing to
+    // encrypt and nothing to write to the credential file - and deliberately no
+    // empty ciphertext either, which would later read as a real stored password.
+    const isHomeAssistant = validation.camera.source === "homeassistant";
 
-    const encrypted = this._encrypt(password);
-    if (!encrypted) {
-      return { ok: false, errors: [this._encryptionUnavailableMessage()] };
+    let encrypted = null;
+    if (!isHomeAssistant) {
+      const password = input && input.password;
+      if (password === KEEP_EXISTING_PASSWORD || password === undefined || password === null || password === "") {
+        return { ok: false, errors: ["A password is required when adding a camera."] };
+      }
+
+      encrypted = this._encrypt(password);
+      if (!encrypted) {
+        return { ok: false, errors: [this._encryptionUnavailableMessage()] };
+      }
     }
 
     // Identity and ciphertext part company here and never meet again on disk.
     const camera = { ...validation.camera };
     this.config.cameras.push(camera);
-    this.credentials[camera.id] = encrypted;
+    if (encrypted) this.credentials[camera.id] = encrypted;
 
     const saved = this.save();
     if (!saved.ok) {
@@ -779,6 +844,17 @@ class CameraConfigStore {
       if (!stored.enabled) {
         // A disabled camera generates NO MediaMTX paths at all.
         description.state = "disabled";
+        cameras.push(description);
+        continue;
+      }
+
+      if (stored.source === "homeassistant") {
+        // A Home Assistant camera's stream is resolved live through
+        // homeAssistantCamera.js (ipc/cameraHandlers.js), never through
+        // MediaMTX - it has no host/rtspPort/username to build an RTSP URL
+        // from, and MediaMTX has no business pulling it. It still gets a
+        // description for status reporting, just never a paths entry.
+        description.state = "unknown";
         cameras.push(description);
         continue;
       }
@@ -1032,10 +1108,23 @@ function normalizeStoredConfig(parsed) {
     const httpPortRaw =
       typeof raw.httpPort === "number" ? raw.httpPort : Number.parseInt(asString(raw.httpPort), 10);
 
+    // The stored `source` has to be read back here as well as written in
+    // validateCamera: this function rebuilds every camera from a whitelist, so
+    // a field it does not name is silently dropped. Leaving `source` out made a
+    // Home Assistant camera come back off disk as a MediaMTX one with no
+    // password. Anything unrecognised - including absent, which is every camera
+    // stored before this field existed - normalises to "mediamtx".
+    const source = asString(raw.source).toLowerCase() === "homeassistant" ? "homeassistant" : "mediamtx";
+    const rawHaEntityId = asString(raw.haEntityId);
+    const haEntityId =
+      source === "homeassistant" && HA_ENTITY_ID_PATTERN.test(rawHaEntityId) ? rawHaEntityId : null;
+
     config.cameras.push({
       id,
       name: asString(raw.name) || id,
       enabled: raw.enabled === undefined ? true : !!raw.enabled,
+      source,
+      haEntityId,
       host: asString(raw.host),
       rtspPort: Number.isInteger(port) ? port : null,
       httpPort: Number.isInteger(httpPortRaw) ? httpPortRaw : null,
@@ -1100,13 +1189,18 @@ function mainPathNameFor(roomId, id) {
 function describeCamera(camera, hasPassword = false, roomId) {
   const subPathName = subPathNameFor(roomId, camera.id);
   const mainPathName = camera.mainStreamPath ? mainPathNameFor(roomId, camera.id) : null;
+  // WHEP is MediaMTX's own protocol - meaningless for a Home Assistant camera,
+  // whose stream never touches MediaMTX. `...toSafeCamera(camera, ...)` below
+  // already carries `source` and `haEntityId` through, since they are plain
+  // fields on the stored record now.
+  const isHomeAssistant = camera.source === "homeassistant";
 
   return {
     ...toSafeCamera(camera, hasPassword),
     subPathName,
     mainPathName,
-    subWhepUrl: `${WEBRTC_BASE}/${subPathName}/whep`,
-    mainWhepUrl: mainPathName ? `${WEBRTC_BASE}/${mainPathName}/whep` : null,
+    subWhepUrl: isHomeAssistant ? null : `${WEBRTC_BASE}/${subPathName}/whep`,
+    mainWhepUrl: isHomeAssistant || !mainPathName ? null : `${WEBRTC_BASE}/${mainPathName}/whep`,
     subPlayerUrl: `${WEBRTC_BASE}/${subPathName}`,
     mainPlayerUrl: mainPathName ? `${WEBRTC_BASE}/${mainPathName}` : null,
     redactedSubSource: null,

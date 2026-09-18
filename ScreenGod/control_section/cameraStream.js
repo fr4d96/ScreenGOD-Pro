@@ -26,6 +26,12 @@
   // noticing (camera pulled, network dropped mid-frame).
   const STALL_CHECK_INTERVAL_MS = 5000;
   const STALL_STRIKES = 2;
+  // The Home Assistant offer/answer exchange is non-trickle (see
+  // HomeAssistantWebrtcReader below) - ICE gathering must finish before the
+  // offer is sent. A LAN peer normally gathers in well under this, so the
+  // timeout only exists to stop a stalled gather from hanging the connection
+  // forever.
+  const ICE_GATHERING_TIMEOUT_MS = 2000;
 
   const STATE_LABELS = {
     live: "● Live",
@@ -133,17 +139,162 @@
     }
   }
 
-  // CameraStream: one WHEP reader bound to one <video>, with reconnection.
+  // -------------------------------------------------------------------------
+  // Home Assistant WebRTC reader
+  // -------------------------------------------------------------------------
+  //
+  // A Home Assistant camera has no MediaMTX/WHEP path - the offer/answer
+  // exchange instead goes through the main process
+  // (window.cameraAPI.webrtcOffer), which forwards it to HA's own WebRTC
+  // signalling and hands back the answer SDP plus whatever ICE candidates HA
+  // gathered. This presents the same small surface CameraStream already
+  // relies on from window.MediaMTXWebRTCReader - a constructor that takes
+  // onTrack/onError callbacks, and an instance with close() - so CameraStream
+  // does not need to know or care which reader it is holding.
+  //
+  // LAN only: no STUN/TURN configured (iceServers: []) - HA and every
+  // ScreenGod client sit on the same network, so there is nothing for a STUN
+  // server to discover (see camera-network-subnet-collision.md).
+  //
+  // Non-trickle by necessity: window.cameraAPI.webrtcOffer is one
+  // request/response, not a signalling channel, so the backend cannot receive
+  // candidates sent after the offer. Gathering has to finish - or hit
+  // ICE_GATHERING_TIMEOUT_MS - BEFORE the offer goes out, unlike WHEP's own
+  // incremental exchange.
+  class HomeAssistantWebrtcReader {
+    constructor({ cameraId, onTrack, onError }) {
+      this.cameraId = cameraId;
+      this.onTrack = typeof onTrack === "function" ? onTrack : function () {};
+      this.onError = typeof onError === "function" ? onError : function () {};
+
+      this.sessionId = null;
+      this.closed = false;
+
+      this.pc = new RTCPeerConnection({ iceServers: [] });
+      this.pc.addEventListener("track", (event) => {
+        if (this.closed) return;
+        this.onTrack(event);
+      });
+      // Reports connection loss the same way the WHEP reader's onError does,
+      // so it lands on CameraStream.fail() and the existing reconnect
+      // backoff takes over - this reader does not run its own retry loop.
+      this.pc.addEventListener("iceconnectionstatechange", () => {
+        if (this.closed) return;
+        const state = this.pc.iceConnectionState;
+        if (state === "failed" || state === "disconnected") {
+          this.onError(`Home Assistant stream ${state}`);
+        }
+      });
+
+      this.negotiate();
+    }
+
+    async negotiate() {
+      try {
+        const pc = this.pc;
+        // recvonly for both: the WHEP path takes audio too
+        // (vendor/mediamtx/reader.js addTransceiver("audio", ...)), so match
+        // it rather than silently dropping camera audio for HA sources.
+        pc.addTransceiver("video", { direction: "recvonly" });
+        pc.addTransceiver("audio", { direction: "recvonly" });
+
+        await pc.setLocalDescription(await pc.createOffer());
+        await this.waitForIceGatheringComplete();
+        if (this.closed) return;
+
+        const result = await window.cameraAPI.webrtcOffer(this.cameraId, pc.localDescription.sdp);
+        if (this.closed) return;
+
+        if (!result || !result.ok) {
+          this.onError((result && result.error) || "Home Assistant WebRTC offer was refused");
+          return;
+        }
+
+        this.sessionId = result.sessionId;
+        await pc.setRemoteDescription({ type: "answer", sdp: result.answerSdp });
+        if (this.closed) return;
+
+        const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+        for (const candidate of candidates) {
+          try {
+            await pc.addIceCandidate(candidate);
+          } catch (error) {
+            // One bad candidate must not kill a stream the rest of the
+            // answer is happy with - log and keep going.
+            console.warn(`[cameras] Home Assistant ICE candidate rejected for ${this.cameraId}:`, error);
+          }
+        }
+      } catch (error) {
+        if (this.closed) return;
+        this.onError(error && error.message ? error.message : String(error));
+      }
+    }
+
+    waitForIceGatheringComplete() {
+      const pc = this.pc;
+      if (pc.iceGatheringState === "complete") return Promise.resolve();
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          pc.removeEventListener("icegatheringstatechange", onChange);
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const onChange = () => {
+          if (pc.iceGatheringState === "complete") finish();
+        };
+        pc.addEventListener("icegatheringstatechange", onChange);
+        const timer = window.setTimeout(finish, ICE_GATHERING_TIMEOUT_MS);
+      });
+    }
+
+    // Safe to call twice - CameraStream's closeReader() and a second close
+    // from a fenced callback racing it must not double-send webrtcClose.
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      try {
+        this.pc.close();
+      } catch (error) {
+        /* already gone */
+      }
+      if (this.sessionId != null) {
+        const sessionId = this.sessionId;
+        this.sessionId = null;
+        try {
+          const result = window.cameraAPI.webrtcClose(sessionId);
+          if (result && typeof result.catch === "function") {
+            result.catch((error) => {
+              console.warn(`[cameras] webrtcClose failed for ${this.cameraId}:`, error);
+            });
+          }
+        } catch (error) {
+          console.warn(`[cameras] webrtcClose failed for ${this.cameraId}:`, error);
+        }
+      }
+    }
+  }
+
+  // CameraStream: one reader (WHEP or Home Assistant WebRTC) bound to one
+  // <video>, with reconnection.
   // -------------------------------------------------------------------------
 
   class CameraStream {
-    constructor({ url, auth, video, label, onState }) {
+    constructor({ url, auth, video, label, onState, id, streamKind }) {
       this.url = url;
       // MediaMTX credentials, when camera streams are network-exposed.
       this.auth = auth || null;
       this.video = video;
       this.label = label || "camera";
       this.onState = typeof onState === "function" ? onState : function () {};
+
+      // Additive: which camera this is, and which kind of reader it needs.
+      // Older/unchanged payloads carry no streamKind at all, and mean WHEP -
+      // the only kind that existed before this field did.
+      this.cameraId = id || null;
+      this.streamKind = streamKind || "whep";
 
       this.reader = null;
       this.state = "connecting";
@@ -188,25 +339,58 @@
         fn(arg);
       };
 
-      if (typeof window.MediaMTXWebRTCReader !== "function") {
-        this.fail("The MediaMTX WebRTC reader is not loaded.");
+      if (this.streamKind === "hls") {
+        // Not built yet - fail clearly instead of pretending to connect.
+        // Do not vendor hls.js: index.html's offline comment (see reader.js
+        // above it) rules out adding a library just for this.
+        this.fail("HLS playback is not built yet.");
         return;
       }
 
-      try {
-        this.reader = new window.MediaMTXWebRTCReader({
-          url: this.url,
-          // Present only when camera streams are exposed to the network, in
-          // which case MediaMTX requires HTTP Basic and every session is
-          // otherwise rejected with "failed to authenticate". The reader turns
-          // these into the Authorization header itself.
-          ...(this.auth ? { user: this.auth.user, pass: this.auth.pass } : {}),
-          onTrack: fenced((event) => this.handleTrack(event)),
-          onError: fenced((error) => this.fail(error)),
-        });
-      } catch (error) {
-        this.fail(error && error.message ? error.message : String(error));
+      if (this.streamKind === "mjpeg") {
+        // TODO(camera-mjpeg): an MJPEG source is an <img src>, not a WebRTC
+        // track - handleTrack(), the frozen-frame canvas and the stall
+        // watchdog above are all built around this.video receiving a
+        // MediaStream. Wiring MJPEG in properly means rethinking that shape,
+        // not bolting an <img> on here. Fail clearly instead of half-working.
+        this.fail("MJPEG playback is not wired up yet.");
         return;
+      }
+
+      if (this.streamKind === "webrtc") {
+        try {
+          this.reader = new HomeAssistantWebrtcReader({
+            cameraId: this.cameraId,
+            onTrack: fenced((event) => this.handleTrack(event)),
+            onError: fenced((error) => this.fail(error)),
+          });
+        } catch (error) {
+          this.fail(error && error.message ? error.message : String(error));
+          return;
+        }
+      } else {
+        // "whep" - and anything else/unset, which older payloads mean by
+        // omission (see the constructor).
+        if (typeof window.MediaMTXWebRTCReader !== "function") {
+          this.fail("The MediaMTX WebRTC reader is not loaded.");
+          return;
+        }
+
+        try {
+          this.reader = new window.MediaMTXWebRTCReader({
+            url: this.url,
+            // Present only when camera streams are exposed to the network, in
+            // which case MediaMTX requires HTTP Basic and every session is
+            // otherwise rejected with "failed to authenticate". The reader turns
+            // these into the Authorization header itself.
+            ...(this.auth ? { user: this.auth.user, pass: this.auth.pass } : {}),
+            onTrack: fenced((event) => this.handleTrack(event)),
+            onError: fenced((error) => this.fail(error)),
+          });
+        } catch (error) {
+          this.fail(error && error.message ? error.message : String(error));
+          return;
+        }
       }
 
       // Connected-but-silent is indistinguishable from working until a frame
@@ -450,6 +634,7 @@
 
   window.ScreenGodCameraKit = {
     CameraStream,
+    HomeAssistantWebrtcReader,
     resolveWhepUrl,
     attachFrozenFrame,
     STATE_LABELS,

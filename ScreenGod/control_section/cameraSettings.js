@@ -67,6 +67,13 @@
     pendingDeleteId: null,
     pollTimer: null,
     busy: false,
+    // Home Assistant entity picker. Reset on every openForm() so each form
+    // session gets its own lookup instead of reusing a stale/failed one from
+    // whatever camera was open before it. null means "not loaded" (either
+    // never attempted, or the attempt failed); an array means a successful
+    // listHaCameras() result, even if it is empty.
+    haEntitiesLoaded: false,
+    haEntities: null,
   };
 
   // -------------------------------------------------------------------------
@@ -98,7 +105,13 @@
   }
 
   function addressOf(camera) {
-    if (!camera || !camera.host) return "";
+    if (!camera) return "";
+    // A Home Assistant camera has no host:port of its own - ScreenGod never
+    // dials it. Showing the entity id instead keeps the column answering the
+    // question it is really asking ("which camera is this row?") rather than
+    // sitting blank and looking like a half-configured MediaMTX camera.
+    if (camera.source === "homeassistant") return camera.haEntityId || "Home Assistant";
+    if (!camera.host) return "";
     return camera.rtspPort ? `${camera.host}:${camera.rtspPort}` : camera.host;
   }
 
@@ -264,9 +277,15 @@
     state.editing = camera || null;
     state.passwordTouched = false;
     state.pendingDeleteId = null;
+    // A fresh form session gets its own Home Assistant lookup - see
+    // loadHaEntities, which fetches at most once per open.
+    state.haEntitiesLoaded = false;
+    state.haEntities = null;
 
     const record = camera || {};
+    const source = record.source === "homeassistant" ? "homeassistant" : "mediamtx";
     els.name.value = record.name || "";
+    els.source.value = source;
     els.host.value = record.host || "";
     els.rtspPort.value = record.rtspPort == null ? DEFAULTS.rtspPort : record.rtspPort;
     els.httpPort.value = record.httpPort == null ? "" : record.httpPort;
@@ -281,12 +300,106 @@
 
     show(els.passwordHint, !!(camera && camera.hasPassword));
     clearFieldErrors();
+    applySourceVisibility();
+    if (source === "homeassistant") {
+      // Lazy: fetched only because this camera actually needs the entity
+      // list, so a venue with no Home Assistant integration never pays for a
+      // failed call just by opening the form.
+      loadHaEntities(record.haEntityId || null);
+    } else {
+      els.haEntity.innerHTML = "";
+      els.haHint.textContent = "";
+    }
 
     els.title.textContent = camera ? `Edit ${record.name || record.id}` : "Add Camera";
     show(els.deleteBtn, !!camera);
     setView("form");
     setMessage("");
     els.name.focus();
+  }
+
+  // Home Assistant needs none of the MediaMTX-only fields - it holds the
+  // camera's credentials itself - so the two groups are mutually exclusive
+  // rather than just reordered.
+  function applySourceVisibility() {
+    const els = state.els;
+    const isHa = els.source.value === "homeassistant";
+    show(els.mediamtxRows, !isHa);
+    show(els.haRow, isHa);
+    // Test Connection opens an RTSP DESCRIBE against host/port/credentials this
+    // camera does not have, so for Home Assistant it can only ever fail - and
+    // it failed by demanding a password from a field that is hidden, which the
+    // operator has no way to satisfy. Home Assistant vouches for the camera
+    // itself; the honest move is not to offer the button.
+    show(els.test, !isHa);
+  }
+
+  // Fetches the Home Assistant camera list at most once per form session
+  // (see state.haEntitiesLoaded). Never throws: a broken or absent Home
+  // Assistant connection is shown in the hint and leaves the form usable.
+  async function loadHaEntities(selectedEntityId) {
+    const els = state.els;
+    if (state.haEntitiesLoaded) {
+      applyHaEntityOptions(selectedEntityId);
+      return;
+    }
+    state.haEntitiesLoaded = true;
+    els.haEntity.innerHTML = "";
+    els.haHint.textContent = "Loading Home Assistant cameras...";
+
+    let result;
+    try {
+      result = await window.cameraAPI.listHaCameras();
+    } catch (error) {
+      console.error("[cameraSettings] Could not list Home Assistant cameras:", error);
+      result = null;
+    }
+
+    if (!result || !result.ok) {
+      state.haEntities = null;
+      els.haEntity.innerHTML = "";
+      els.haHint.textContent = (result && result.error) || "Could not reach Home Assistant.";
+      return;
+    }
+
+    state.haEntities = Array.isArray(result.cameras) ? result.cameras : [];
+    applyHaEntityOptions(selectedEntityId);
+  }
+
+  // Rebuilds the <option> list from the last successful listHaCameras()
+  // result. A saved entity Home Assistant no longer reports is kept selected
+  // rather than dropped - silently losing the reference would break a working
+  // camera the next time this form is saved.
+  function applyHaEntityOptions(selectedEntityId) {
+    const els = state.els;
+    const entities = state.haEntities || [];
+    els.haEntity.innerHTML = "";
+
+    entities.forEach((entity) => {
+      const option = document.createElement("option");
+      option.value = entity.entityId;
+      // WebRTC is the low-latency path; HLS is seconds behind, so an operator
+      // choosing a camera needs to see the difference up front.
+      option.textContent = entity.supportsWebRtc === false ? `${entity.name} (no WebRTC)` : entity.name;
+      els.haEntity.appendChild(option);
+    });
+
+    const known = entities.some((entity) => entity.entityId === selectedEntityId);
+    if (selectedEntityId && !known) {
+      const option = document.createElement("option");
+      option.value = selectedEntityId;
+      option.textContent = selectedEntityId;
+      els.haEntity.appendChild(option);
+    }
+    if (selectedEntityId) els.haEntity.value = selectedEntityId;
+
+    if (selectedEntityId && !known) {
+      els.haHint.textContent = "This camera's saved entity is no longer reported by Home Assistant.";
+    } else if (entities.length === 0) {
+      els.haHint.textContent = "Home Assistant reported no cameras.";
+    } else {
+      els.haHint.textContent = "";
+    }
   }
 
   function setView(view) {
@@ -300,7 +413,9 @@
   }
 
   function clearFieldErrors() {
-    state.els.formView.querySelectorAll("input").forEach((input) => input.classList.remove("error"));
+    state.els.formView
+      .querySelectorAll("input, select")
+      .forEach((field) => field.classList.remove("error"));
   }
 
   // Reads the form into the record shape cameraConfigStore.validateCamera()
@@ -309,18 +424,31 @@
   // ciphertext (see CameraConfigStore.updateCamera).
   function readForm() {
     const els = state.els;
+    const source = els.source.value === "homeassistant" ? "homeassistant" : "mediamtx";
     const record = {
       name: els.name.value.trim(),
-      host: els.host.value.trim(),
-      rtspPort: els.rtspPort.value.trim(),
-      httpPort: els.httpPort.value.trim(),
-      username: els.username.value.trim(),
-      subStreamPath: els.subStreamPath.value.trim(),
-      mainStreamPath: els.mainStreamPath.value.trim(),
-      transport: els.transport.value,
+      source,
       enabled: els.enabled.checked,
     };
     if (state.editing) record.id = state.editing.id;
+
+    if (source === "homeassistant") {
+      // Home Assistant holds this camera's credentials; ScreenGod only needs
+      // to know which entity to ask for. The MediaMTX-only fields are left
+      // off the record entirely rather than sent as empty strings - an empty
+      // string would fail validation as a malformed value instead of being
+      // treated as absent.
+      record.haEntityId = els.haEntity.value;
+      return record;
+    }
+
+    record.host = els.host.value.trim();
+    record.rtspPort = els.rtspPort.value.trim();
+    record.httpPort = els.httpPort.value.trim();
+    record.username = els.username.value.trim();
+    record.subStreamPath = els.subStreamPath.value.trim();
+    record.mainStreamPath = els.mainStreamPath.value.trim();
+    record.transport = els.transport.value;
 
     // The mask is a UI token, never a password: it is the one string that can
     // never be sent. An empty field on an edit means "unchanged" too, so the
@@ -343,6 +471,17 @@
       problems.push("Camera name is required.");
       els.name.classList.add("error");
     }
+
+    if (record.source === "homeassistant") {
+      // None of the MediaMTX checks below apply - Home Assistant is the only
+      // thing that needs to know a host, a port or a password for this camera.
+      if (!record.haEntityId) {
+        problems.push("Choose a Home Assistant camera.");
+        els.haEntity.classList.add("error");
+      }
+      return problems;
+    }
+
     if (!record.host) {
       problems.push("Camera IP address or hostname is required.");
       els.host.classList.add("error");
@@ -551,6 +690,11 @@
       cancel: document.getElementById("camera-settings-cancel"),
       deleteBtn: document.getElementById("camera-settings-delete"),
       name: document.getElementById("camera-field-name"),
+      source: document.getElementById("camera-field-source"),
+      haRow: document.getElementById("camera-field-ha-row"),
+      haEntity: document.getElementById("camera-field-ha-entity"),
+      haHint: document.getElementById("camera-field-ha-hint"),
+      mediamtxRows: document.getElementById("camera-field-mediamtx-rows"),
       host: document.getElementById("camera-field-host"),
       rtspPort: document.getElementById("camera-field-rtsp-port"),
       httpPort: document.getElementById("camera-field-http-port"),
@@ -577,6 +721,10 @@
     });
     els.save.addEventListener("click", save);
     els.test.addEventListener("click", test);
+    els.source.addEventListener("change", () => {
+      applySourceVisibility();
+      if (els.source.value === "homeassistant") loadHaEntities(els.haEntity.value || null);
+    });
     els.deleteBtn.addEventListener("click", () => {
       if (!state.editing) return;
       const camera = state.editing;
