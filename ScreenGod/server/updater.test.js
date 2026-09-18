@@ -70,27 +70,32 @@ test("an unparseable version is never treated as newer", () => {
 
 // ---- reading a release ----------------------------------------------------
 
-test("a release is read down to its Windows asset", () => {
+test("a release is read down to the server's own asset, not the room client", () => {
+  // GitHub lists assets by name, so ScreenGOD-room.exe comes first.
   const release = updater.readRelease({
     tag_name: "v1.2.0",
     published_at: "2026-09-12T10:00:00Z",
     body: "Fixed the thing",
     assets: [
       { name: "SHA256SUMS", size: 120 },
-      { name: "Screen Human-v1.2.0-portable.exe", size: 210000000 },
+      { name: "ScreenGOD-room.exe", size: 90000000 },
+      { name: "ScreenGOD-server.exe", size: 210000000 },
     ],
   });
 
   assert.strictEqual(release.version, "1.2.0");
-  assert.strictEqual(release.assetName, "Screen Human-v1.2.0-portable.exe");
+  assert.strictEqual(release.assetName, "ScreenGOD-server.exe");
   assert.strictEqual(release.assetSize, 210000000);
   assert.strictEqual(release.hasChecksums, true);
 });
 
 test("a release with no installer is an error, not an available update", () => {
   assert.throws(
-    () => updater.readRelease({ tag_name: "v1.2.0", assets: [{ name: "notes.txt", size: 10 }] }),
-    /carries no \.exe asset/,
+    () => updater.readRelease({
+        tag_name: "v1.2.0",
+        assets: [{ name: "ScreenGOD-room.exe", size: 10 }],
+      }),
+    /carries no ScreenGOD-server\.exe asset/,
     "telling an admin a build is waiting when none is installable is worse than saying nothing"
   );
 });
@@ -98,7 +103,7 @@ test("a release with no installer is an error, not an available update", () => {
 test("missing checksums are reported rather than assumed", () => {
   const release = updater.readRelease({
     tag_name: "v1.2.0",
-    assets: [{ name: "Screen Human-v1.2.0-portable.exe", size: 1 }],
+    assets: [{ name: "ScreenGOD-server.exe", size: 1 }],
   });
   assert.strictEqual(release.hasChecksums, false);
 });
@@ -228,7 +233,7 @@ test("a failed check keeps the last known release and records the failure", asyn
             tag_name: "v1.2.0",
             published_at: "2026-09-12T10:00:00Z",
             body: "notes",
-            assets: [{ name: "app-v1.2.0-portable.exe", size: 5 }],
+            assets: [{ name: "ScreenGOD-server.exe", size: 5 }],
           }),
         };
       }
@@ -275,7 +280,7 @@ test("a release older than the running build is not an update", async () => {
       status: 200,
       json: async () => ({
         tag_name: "v1.2.0",
-        assets: [{ name: "app-v1.2.0-portable.exe", size: 5 }],
+        assets: [{ name: "ScreenGOD-server.exe", size: 5 }],
       }),
     }),
   });
@@ -294,7 +299,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const EXE_BYTES = Buffer.from("pretend this is a portable exe");
-const EXE_NAME = "ScreenHuman-v1.2.0-portable.exe";
+const EXE_NAME = "ScreenGOD-server.exe";
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
 // A GitHub that redirects asset downloads to a storage host, as the real one

@@ -71,9 +71,11 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000;
 // to be readable, not complete. A release body can be arbitrarily long.
 const MAX_NOTES_CHARS = 4000;
 
-// The one asset that matters: electron-builder's artifactName is
-// "${productName}-v${version}-portable.exe".
-const INSTALLER_SUFFIX = ".exe";
+// The one asset that matters is this app's own build, under the file name
+// electron-builder gives it. A release also carries the room client
+// (ScreenGOD-room.exe), which is an .exe too and sorts first: picking "the
+// first .exe" installed the kiosk over the server.
+const SERVER_ASSET_NAME = require("../package.json").build.artifactName;
 const CHECKSUMS_NAME = "SHA256SUMS";
 
 let config = null;
@@ -186,10 +188,10 @@ function readRelease(payload) {
   if (!version) throw new Error(`Release has no usable version tag: ${payload && payload.tag_name}`);
 
   const assets = Array.isArray(payload.assets) ? payload.assets : [];
-  const installer = assets.find((asset) =>
-    String(asset.name || "").toLowerCase().endsWith(INSTALLER_SUFFIX)
+  const installer = assets.find(
+    (asset) => String(asset.name || "").toLowerCase() === SERVER_ASSET_NAME.toLowerCase()
   );
-  if (!installer) throw new Error(`Release ${version} carries no ${INSTALLER_SUFFIX} asset`);
+  if (!installer) throw new Error(`Release ${version} carries no ${SERVER_ASSET_NAME} asset`);
 
   const notes = String(payload.body || "").trim();
 
