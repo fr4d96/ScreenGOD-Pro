@@ -3,6 +3,10 @@ const assert = require("node:assert/strict");
 
 const build = require("../package.json").build;
 const kioskBuild = require("../kiosk/package.json").build;
+const fs = require("node:fs");
+const path = require("node:path");
+
+const updater = require("../server/updater.js");
 
 // The venue's firewall prompt, pinned.
 //
@@ -79,4 +83,53 @@ test("the kiosk's published exe is named the same in every version", () => {
 // the kiosk, or the other way round.
 test("the kiosk and server published exes cannot collide on one release", () => {
   assert.notEqual(kioskBuild.portable.artifactName, build.artifactName);
+});
+
+// The `build` section is CONFIGURATION, not something the app may read.
+//
+// electron-builder rewrites package.json on its way into app.asar and drops
+// `build` entirely. Reading it works in development and under `npm test`, and
+// is undefined in the one place that matters - so the failure cannot be seen
+// until a venue double-clicks the exe. 2.0.2 shipped exactly that: the updater
+// read build.artifactName at module load, and the server died with "Cannot
+// read properties of undefined (reading 'artifactName')" before a window ever
+// opened.
+//
+// `.version` is fine - electron-builder keeps it. `.build` is not.
+test("no shipped file reads package.json's build section at runtime", () => {
+  const appRoot = path.join(__dirname, "..");
+  const skip = new Set(["node_modules", "kiosk", "dist", "data", "vendor", ".git", "test"]);
+  const offenders = [];
+
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!skip.has(entry.name)) walk(path.join(dir, entry.name));
+        continue;
+      }
+      if (!entry.name.endsWith(".js") || entry.name.endsWith(".test.js")) continue;
+      const file = path.join(dir, entry.name);
+      const source = fs.readFileSync(file, "utf8");
+      // `require("...package.json")` followed by `.build`, however it is spelt.
+      if (/require\([^)]*package\.json[^)]*\)\s*(\.\s*build\b|\[\s*["']build["']\s*\])/.test(source)) {
+        offenders.push(path.relative(appRoot, file));
+      }
+    }
+  };
+  walk(appRoot);
+
+  assert.deepEqual(
+    offenders,
+    [],
+    `these read package.json's build section, which is absent from the packaged app: ${offenders.join(", ")}`
+  );
+});
+
+// The updater installs one named asset out of a release that carries several.
+// That name is configured in build.artifactName but cannot be read from there
+// at runtime (see the test above), so it is written out in server/updater.js.
+// This is the check that keeps the copy honest: rename the artifact and this
+// fails, instead of the venue's update button silently finding no asset.
+test("the updater looks for the file name electron-builder actually publishes", () => {
+  assert.equal(updater.SERVER_ASSET_NAME, build.artifactName);
 });

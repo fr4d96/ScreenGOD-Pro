@@ -75,7 +75,17 @@ const MAX_NOTES_CHARS = 4000;
 // electron-builder gives it. A release also carries the room client
 // (ScreenGOD-room.exe), which is an .exe too and sorts first: picking "the
 // first .exe" installed the kiosk over the server.
-const SERVER_ASSET_NAME = require("../package.json").build.artifactName;
+//
+// Written out rather than read from package.json's build.artifactName, which
+// is where it is actually configured. electron-builder REWRITES package.json
+// on its way into app.asar and drops the whole `build` section, so that read
+// returns undefined in the only place it matters - the packaged app - and
+// took the whole server down on startup in 2.0.2. `.version` below survives
+// that rewrite; `.build` does not.
+//
+// test/packaging.test.js asserts this string still equals build.artifactName,
+// so the two cannot drift apart unnoticed.
+const SERVER_ASSET_NAME = "ScreenGOD-server.exe";
 const CHECKSUMS_NAME = "SHA256SUMS";
 
 let config = null;
@@ -503,6 +513,9 @@ function getSummary() {
 
 module.exports = {
   configure,
+  // The published file name this updater will install, pinned here rather than
+  // read from package.json at runtime - see the constant above.
+  SERVER_ASSET_NAME,
   start,
   stop,
   checkNow,
