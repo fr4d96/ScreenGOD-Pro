@@ -183,6 +183,12 @@ function getCameraStatus(cameraService, room) {
       id: camera.id,
       name: camera.name,
       enabled: !!camera.enabled,
+      // Where the picture comes from. The wall rebuilds a tile when these
+      // change (control_section/cameras.js signatureOf) - without them, picking
+      // a different Home Assistant camera for a tile left the old stream
+      // playing until the page was reloaded. An entity id is not a credential.
+      source: camera.source || "mediamtx",
+      haEntityId: camera.haEntityId || null,
       state,
       lastError: lastError || null,
     };

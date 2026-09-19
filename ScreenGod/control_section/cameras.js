@@ -733,9 +733,17 @@ controlsOpen: false,
   // meant every reorder blacked out the wall. Which cameras exist, what they
   // are called and whether they are enabled still force a rebuild; where they
   // sit does not - applyCameraOrder() handles that by moving nodes.
+  //
+  // Where a tile's picture COMES FROM is in the signature too. A MediaMTX
+  // tile always reads the same path (cam-<room>-<id>-sub) and MediaMTX swaps
+  // the source behind it on a hot reload, so a changed host reaches the tile
+  // on its own. A Home Assistant tile's WebRTC session is bound to one entity
+  // when it is negotiated, so picking another camera for it changed nothing
+  // on screen until the page was reloaded. Switching a camera between "This
+  // computer" and "Home Assistant" had the same hole.
   function signatureOf(cameras) {
     return cameras
-      .map((c) => `${c.id}:${c.name}:${c.enabled ? 1 : 0}`)
+      .map((c) => `${c.id}:${c.name}:${c.enabled ? 1 : 0}:${c.source || "mediamtx"}:${c.haEntityId || ""}`)
       .sort()
       .join("|");
   }
