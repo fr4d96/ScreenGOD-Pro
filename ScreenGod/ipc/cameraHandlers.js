@@ -854,6 +854,13 @@ function classifySocketError(error) {
 // Registration
 // ---------------------------------------------------------------------------
 
+// Pan/tilt and the camera controls talk to a Foscam directly over its CGI API,
+// which needs the camera's own address and password. A Home Assistant camera
+// has neither on this machine, so these controls cannot reach it.
+// Kept short on purpose: it shows in the narrow strip under the pan/tilt pad,
+// which cuts off anything longer than the old 41-character password message.
+const HOME_ASSISTANT_NO_CONTROLS = "Not available for Home Assistant cameras";
+
 // `getCameraService` is a getter (not a value) for the same reason
 // haHandlers takes `getHaClient`: it keeps this module free of import-time
 // ordering assumptions about when main.js constructs the service.
@@ -890,6 +897,16 @@ function resolveDevice(cameraService, room, id) {
   }
   if (!camera) return { ok: false, error: "That camera no longer exists." };
   if (!camera.enabled) return { ok: false, error: "That camera is disabled." };
+
+  // A Home Assistant camera has no address or password of its own here - Home
+  // Assistant holds both - and passwordFromStore() recovers a password by
+  // building the camera's MediaMTX path, which a Home Assistant camera
+  // correctly never has. Without this, selecting one of these tiles in the grid
+  // came back as "Enter the camera password before testing": wrong on both
+  // counts, since no password can be entered and nothing was being tested.
+  if (camera.source === "homeassistant") {
+    return { ok: false, error: HOME_ASSISTANT_NO_CONTROLS };
+  }
 
   const secret = passwordFromStore(store, camera.id);
   if (!secret.ok) return { ok: false, error: safeMessage(secret.message, TEST_RESULTS.noPassword) };
