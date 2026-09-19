@@ -651,6 +651,31 @@ controlsOpen: false,
     sendPtz("stop");
   }
 
+  // A Home Assistant camera has no CGI controls to probe - cameraControlState
+  // answers every one of them with "Not available for Home Assistant
+  // cameras" (ipc/cameraHandlers.js resolveDevice). Asking on every tile
+  // click used to show that as an orange error the moment an operator picked
+  // one, which reads as the tile being broken. tile.streamInfo.source is set
+  // from getStreamInfo's `source` field, the same one the tile's own video
+  // element already keys off.
+  function isHomeAssistantTarget(id) {
+    const tile = view.tiles && view.tiles.get(id);
+    return !!(tile && tile.streamInfo && tile.streamInfo.source === "homeassistant");
+  }
+
+  // Selection's half of loadControlState: skip the read (and its "not
+  // available" message) for a Home Assistant tile, but still show the
+  // controls as unavailable. Opening the ⚙ panel calls loadControlState
+  // directly (setControlsOpen below) so the message still appears there,
+  // where an operator actually asked for it.
+  function loadControlStateForTarget(id) {
+    if (!id || isHomeAssistantTarget(id)) {
+      setControlsEnabled(false);
+      return;
+    }
+    loadControlState(id);
+  }
+
   // The selected camera and the camera the pad drives are ONE thing, reachable
   // three ways: clicking a tile, the Move dropdown, or expanding a camera.
   // Whichever route is taken, everything else follows from here.
@@ -670,8 +695,7 @@ controlsOpen: false,
     if (changed) {
       hidePresetInput();
       view.controlState = null;
-      if (id) loadControlState(id);
-      else setControlsEnabled(false);
+      loadControlStateForTarget(id);
     }
   }
 
@@ -709,8 +733,7 @@ controlsOpen: false,
       if (view.ptz.target !== previous) {
         hidePresetInput();
         view.controlState = null;
-        if (view.ptz.target) loadControlState(view.ptz.target);
-        else setControlsEnabled(false);
+        loadControlStateForTarget(view.ptz.target);
       }
     }
     setPtzEnabled(usable.length > 0);

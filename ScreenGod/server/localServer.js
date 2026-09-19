@@ -9,6 +9,7 @@ const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
+const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const displayHub = require("./displayHub.js");
@@ -770,6 +771,7 @@ function buildInvokeHandlers({
   getCameraService,
   getRelayService,
   getHaWebrtcSessions,
+  haPtzController,
   installUpdate,
 }) {
   const cameraService = () => (getCameraService ? getCameraService() : null);
@@ -919,8 +921,12 @@ function buildInvokeHandlers({
       cameraHandlers.cameraControlState(cameraService(), room, id),
     "reorder-cameras": async (room, ids) =>
       cameraHandlers.reorderCameras(cameraService(), room, ids),
+    // For a Home Assistant camera, ptzCommand routes pan/tilt/stop through
+    // haPtzController instead of a Foscam CGI call - see
+    // camera/homeAssistantPtz.js and the resolveDevice branch it reads
+    // `camera`/`homeAssistant` off in ipc/cameraHandlers.js.
     "camera-ptz": async (room, id, action) =>
-      cameraHandlers.ptzCommand(cameraService(), room, id, action),
+      cameraHandlers.ptzCommand(cameraService(), room, id, action, haPtzController),
 
     // The web transport has no native file dialog - webShim.js opens a browser
     // file picker and POSTs to /upload/<roomId> instead, so this channel is
@@ -1654,11 +1660,27 @@ function startLocalServer({
   // unencrypted.
   tls = null,
 }) {
+  // One Home Assistant PTZ controller for the whole process - mirroring
+  // haWebrtcSessions in main.js, not one per camera-ptz call - because its
+  // per-camera repeat timers (a held pad button) must survive between
+  // invoke messages and be torn down in exactly one place on shutdown (see
+  // stop() below). callService is a thin adapter onto the same long-lived
+  // haClient get-ha-areas/get-ha-entities already call through getHaClient();
+  // this never opens a second connection to Home Assistant.
+  const haPtzController = new HomeAssistantPtz({
+    callService: (domain, service, serviceData) => {
+      const client = getHaClient ? getHaClient() : null;
+      if (!client) return Promise.reject(new Error("Home Assistant is not connected."));
+      return client.callService(domain, service, serviceData);
+    },
+  });
+
   const invokeHandlers = buildInvokeHandlers({
     getHaClient,
     getCameraService,
     getRelayService,
     getHaWebrtcSessions,
+    haPtzController,
     installUpdate,
   });
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
@@ -2019,6 +2041,10 @@ function startLocalServer({
         // Clear any running room clocks first - a stray interval would keep
         // the process alive after the server closed.
         roomTimer.stopAll(roomRegistry.listRooms());
+        // Same reason: a held pad button's repeat timer must not keep
+        // re-nudging a camera (or keep the process alive) after the server
+        // that could still receive its "stop" message has gone away.
+        haPtzController.stopAll();
         wss.close(() => httpServer.close(resolve));
       }),
   };

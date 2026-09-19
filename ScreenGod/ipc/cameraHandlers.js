@@ -5,6 +5,7 @@ const mediamtxConfig = require("../camera/mediamtxConfig.js");
 const foscamPtz = require("../camera/foscamPtz.js");
 const cameraConfigStore = require("../camera/cameraConfigStore.js");
 const homeAssistantCamera = require("../camera/homeAssistantCamera.js");
+const homeAssistantPtz = require("../camera/homeAssistantPtz.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
 
@@ -910,8 +911,14 @@ function resolveDevice(cameraService, room, id) {
   // correctly never has. Without this, selecting one of these tiles in the grid
   // came back as "Enter the camera password before testing": wrong on both
   // counts, since no password can be entered and nothing was being tested.
+  //
+  // `camera` rides along on this branch (nowhere else in this function) so
+  // ptzCommand can decide whether THIS particular action has a Home Assistant
+  // equivalent (camera/homeAssistantPtz.js) before falling back to this
+  // answer. cameraControl and cameraControlState never look past `ok: false`,
+  // so their behaviour is unchanged.
   if (camera.source === "homeassistant") {
-    return { ok: false, error: HOME_ASSISTANT_NO_CONTROLS };
+    return { ok: false, error: HOME_ASSISTANT_NO_CONTROLS, homeAssistant: true, camera };
   }
 
   const secret = passwordFromStore(store, camera.id);
@@ -943,16 +950,42 @@ function reorderCameras(cameraService, room, ids) {
   }
 }
 
-async function ptzCommand(cameraService, room, id, action) {
+// `haPtz` is the one shared camera/homeAssistantPtz.js controller instance for
+// the whole process (constructed in server/localServer.js), injected the same
+// way `sessions` is for the WebRTC channels below - so its per-camera repeat
+// timers persist across invocations of this handler and get torn down in
+// exactly one place on shutdown, instead of one controller per call.
+async function ptzCommand(cameraService, room, id, action, haPtz) {
   if (!foscamPtz.isKnownAction(action)) {
     return { ok: false, error: "Unknown camera control command." };
   }
 
   const resolved = resolveDevice(cameraService, room, id);
-  if (!resolved.ok) return { ok: false, error: resolved.error };
+  if (!resolved.ok) {
+    // Pan/tilt/stop still work for a Home Assistant camera - Home Assistant
+    // moves it instead of a direct CGI call. Every other pad action (reset,
+    // the legacy cruise entries) has no Home Assistant equivalent and falls
+    // through to resolveDevice's "not available" answer, unchanged.
+    if (resolved.homeAssistant && homeAssistantPtz.isSupportedAction(action)) {
+      return ptzCommandOverHomeAssistant(resolved.camera, action, haPtz);
+    }
+    return { ok: false, error: resolved.error };
+  }
 
   const result = await foscamPtz.sendPtzCommand({ ...resolved.device, action });
 
+  return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
+}
+
+async function ptzCommandOverHomeAssistant(camera, action, haPtz) {
+  if (!haPtz) return { ok: false, error: "Home Assistant is not connected." };
+
+  if (action === "stop") {
+    haPtz.stop(camera.haEntityId);
+    return { ok: true };
+  }
+
+  const result = await haPtz.move(camera.haEntityId, action);
   return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
 }
 
