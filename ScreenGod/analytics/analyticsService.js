@@ -573,6 +573,13 @@
         completionSeconds: entry.completionSeconds,
         hints: entry.hints,
         overtimeSeconds: numberOr(entry.session.overtimeSeconds, 0),
+        // The id travels WITH the name, and that pairing is the point. The
+        // leaderboard's per-row editor has to pre-select this person in a
+        // dropdown of staff, and the only other way to find them would be to
+        // match the display name against the staff list - which quietly
+        // reassigns the game whenever two people share a first name, or when
+        // somebody has since been renamed. An id cannot be ambiguous.
+        staffId: asTrimmedString(entry.session.staffId),
         staffName: asTrimmedString(entry.session.staffName),
         gameDate: sessionDateKey(entry.session),
         gameTime: sessionTimeLabel(entry.session),
@@ -661,6 +668,8 @@
         hasTrustedTime: Boolean(asTrimmedString(session.gameEndedAt)),
         overtimeSeconds: numberOr(session.overtimeSeconds, 0),
         hints: hintCountFor(session, hintsBySession),
+        // See buildLeaderboard above: the editor needs the id, not the name.
+        staffId: asTrimmedString(session.staffId),
         staffName: asTrimmedString(session.staffName),
         gameDate: sessionDateKey(session),
         gameTime: sessionTimeLabel(session),

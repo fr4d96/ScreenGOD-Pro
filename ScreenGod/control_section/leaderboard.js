@@ -225,6 +225,7 @@
       );
       appendCell(tr, row.staffName || DASH);
       appendCell(tr, dateTime(row), "is-when");
+      appendActionsCell(tr, row);
 
       els.rows.appendChild(tr);
     });
@@ -300,6 +301,7 @@
         .filter((text) => text)
         .join(" — ");
       appendCell(tr, trailing || DASH, "is-notes");
+      appendActionsCell(tr, row);
 
       els.historyRows.appendChild(tr);
     });
@@ -433,6 +435,696 @@
     cell.appendChild(list);
     detail.appendChild(cell);
     return detail;
+  }
+
+  // -------------------------------------------------------------------------
+  // Delete a game record
+  // -------------------------------------------------------------------------
+  //
+  // THE ONE WRITE IN THIS FILE THAT IS NOT THE WORKBOOK EXPORT, and unlike the
+  // export it is not safe to press by reflex: it removes a game record from
+  // the journal itself, permanently, with no copy kept anywhere else. Both
+  // tabs feed it through the SAME cell helper (appendActionsCell, the pattern
+  // appendHintsCell already sets for "a cell that owns a button") so the
+  // ranking and the history can never end up with different delete behaviour
+  // - the ranking and history diverging on delete would be far worse than
+  // them diverging on formatting, since one of them would be lying about
+  // whether a game can still be removed.
+
+  /**
+   * The trailing delete cell, shared by both renderLeaderboard() and
+   * renderHistory(). Copies appendHintsCell()'s shape: build the <td> here,
+   * decide what goes in it, append it to the row.
+   *
+   * `row.sessionId` is supposed to be on every row the service hands back,
+   * but this is the one action in the file that destroys data, so a missing
+   * id gets a dead cell instead of a button that would call
+   * deleteSession(undefined) - which the channel would refuse anyway
+   * (MISSING_SESSION_ID), but a button that visibly does nothing on click is
+   * a worse failure mode than no button at all.
+   */
+
+  /**
+   * The confirmation, in-page and promise-returning - NOT window.confirm().
+   * Native dialogs are suppressed in the embedded contexts these pages run
+   * in (the Electron console and a served browser tab alike), where
+   * confirm() returns false at once and the button would silently do
+   * nothing; see the identical note above control_section/updateButton.js's
+   * confirmInstall(), which this follows. Styled from leaderboard.css's own
+   * classes rather than updateButton's hardcoded colours, so it reads as
+   * part of THIS modal rather than a borrowed widget's popup.
+   *
+   * Names the exact team and the exact date/time (via the same dateTime()
+   * the table cell uses) so a GM skimming a row of similar-looking test
+   * games cannot delete the wrong one by muscle memory, and says plainly
+   * that the action cannot be undone - because it cannot: there is no trash,
+   * no second copy, nothing to restore from.
+   */
+  function confirmDeleteGame(row) {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.className = "leaderboard-confirm";
+
+      const title = document.createElement("div");
+      title.className = "leaderboard-confirm-title";
+      title.textContent = "Delete this game?";
+
+      const body = document.createElement("div");
+      body.className = "leaderboard-confirm-body";
+      body.textContent = `${row.teamName || "(no name)"} — ${dateTime(row)}`;
+
+      const warn = document.createElement("div");
+      warn.className = "leaderboard-confirm-warn";
+      warn.textContent =
+        "This permanently removes the game record from the journal. It " +
+        "cannot be undone and cannot be recovered.";
+
+      const actions = document.createElement("div");
+      actions.className = "leaderboard-confirm-actions";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "leaderboard-confirm-btn";
+      cancel.textContent = "Cancel";
+
+      const ok = document.createElement("button");
+      ok.type = "button";
+      ok.className = "leaderboard-confirm-btn is-danger";
+      ok.textContent = "Delete game";
+
+      actions.append(cancel, ok);
+      dlg.append(title, body, warn, actions);
+      document.body.appendChild(dlg);
+
+      const finish = (value) => {
+        dlg.close();
+        dlg.remove();
+        resolve(value);
+      };
+      ok.onclick = () => finish(true);
+      cancel.onclick = () => finish(false);
+      dlg.oncancel = () => finish(false); // Esc
+
+      dlg.showModal();
+      cancel.focus(); // Enter must not delete a game record by accident
+    });
+  }
+
+  /**
+   * The click handler behind every delete button in both tabs.
+   *
+   * `window.gameSession.deleteSession()` never rejects - it always resolves
+   * to either `{ok:true, ...}` or `{ok:false, error, code}` - so the
+   * try/catch below is not for that call failing in the ordinary sense. It
+   * is for the one case neither shape covers: the bridge itself missing (an
+   * older page, or webShim not loaded), the same case refresh() already
+   * guards against a few functions up.
+   */
+  async function onDeleteClick(row, button) {
+    const confirmed = await confirmDeleteGame(row);
+    if (!confirmed) return;
+
+    // Belt and braces against a double-click firing the request twice while
+    // the first one is still in flight.
+    button.disabled = true;
+    setMessage(state.els.message, "Deleting the game…");
+
+    let result;
+    try {
+      result = await window.gameSession.deleteSession(row.sessionId);
+    } catch (error) {
+      console.error("[leaderboard] The delete request failed:", error);
+      result = { ok: false, error: error.message };
+    }
+
+    if (!result || !result.ok) {
+      // The table is left exactly as it was - nothing changed, so nothing
+      // should look changed. Re-enable the button the GM just pressed.
+      button.disabled = false;
+      setMessage(state.els.message, "");
+      show(state.els.error, true);
+      state.els.error.textContent = deleteFailureMessage(result);
+      return;
+    }
+
+    // Success. Re-run the existing refresh() rather than splicing this <tr>
+    // out by hand - ranks, the analytics tiles and the clue counts all shift
+    // once a game leaves the journal, and refresh() is the one place that
+    // already knows how to recompute all three together from a fresh report.
+    // This also rebuilds the row (and its now-stale button) from scratch, so
+    // there is nothing left here to re-enable on the success path.
+    const hintNote =
+      result.removedHintEvents > 0
+        ? ` and ${result.removedHintEvents} hint event${
+            result.removedHintEvents === 1 ? "" : "s"
+          }`
+        : "";
+    await refresh();
+
+    // export.ok === false means the DELETE still succeeded - only the
+    // derived spreadsheet is now stale. Saying that as a failure would send
+    // a GM looking for a game record that was in fact removed correctly.
+    if (result.export && !result.export.ok) {
+      show(state.els.error, true);
+      state.els.error.textContent =
+        `Game deleted${hintNote}, but the workbook could not be ` +
+        "regenerated - data/ScreenGOD_Data.xlsx is now out of date. Use " +
+        "Export above to retry.";
+    } else {
+      show(state.els.error, false);
+      setMessage(state.els.message, `Game deleted${hintNote}.`, "success");
+    }
+  }
+
+  /**
+   * What the GM is told when a delete did not happen.
+   *
+   * Three of these are not failures in the sense of "something broke", and
+   * wording them as if they were sends a GM to look for a problem that is
+   * not there:
+   *
+   *   - `delete-session` is in localServer's ADMIN_ONLY_CHANNELS, so an
+   *     operator who is not elevated gets a `needsAdmin` reply. webShim's
+   *     invoke() has ALREADY asked for the password by the time we see it
+   *     (see its comment) - so reaching here means the prompt was cancelled
+   *     or the password was wrong, not that the request failed. This is the
+   *     same three-way split control_section/media.js makes for the room
+   *     media pickers, kept in the same order and the same voice.
+   *   - SESSION_IN_PROGRESS is the server protecting a game that is still
+   *     being played (or still waiting on the Finish Game dialog), which is
+   *     a thing the GM can simply finish and come back to.
+   *
+   * Anything else is a real error and keeps its server-supplied sentence.
+   */
+  function deleteFailureMessage(result) {
+    if (result && result.adminPrompt === "wrong-password") {
+      return "Wrong admin password - the game was not deleted.";
+    }
+    if (result && result.needsAdmin) {
+      return "The game was not deleted - that needs the admin password.";
+    }
+    if (result && result.code === "SESSION_IN_PROGRESS") {
+      return (
+        "That game is still running, or still waiting on the Finish Game " +
+        "dialog. It can only be deleted once it has finished."
+      );
+    }
+    return `The game could not be deleted: ${
+      (result && result.error) || "unknown error"
+    }`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Edit a game record
+  // -------------------------------------------------------------------------
+  //
+  // The sibling action to the delete machinery just above, and deliberately
+  // built the same way: it shares the one cell helper both renderers use
+  // (appendActionsCell), one in-page dialog instead of
+  // window.prompt/confirm, and the same three-way failure wording. Unlike
+  // delete this does not destroy anything - it corrects a result, a team name
+  // or a Game Master on a record that already exists - so the API is not
+  // admin-gated and there is no "this cannot be undone" warning here. What IS
+  // shared with delete is the reason the confirmation is a real dialog and not
+  // a native one: window.prompt()/confirm() are suppressed in the embedded
+  // contexts these pages run in (the Electron console and a served browser tab
+  // alike) and return instantly, so a button built on either would silently do
+  // nothing - see the identical note above control_section/updateButton.js's
+  // confirmInstall(), which confirmDeleteGame() above already follows.
+
+  /**
+   * The trailing actions cell - Edit and Delete together - shared by both
+   * renderLeaderboard() and renderHistory(). Copies appendHintsCell()'s
+   * shape: build the <td> here, decide what goes in it, append it to the row.
+   *
+   * ONE CELL HOLDING TWO BUTTONS, NOT TWO STICKY CELLS. `.is-action` is
+   * `position: sticky` so the actions stay reachable while the History
+   * table's wider columns scroll underneath (see styles/leaderboard.css).
+   * Two separate sticky cells have to be positioned relative to each other
+   * by hand - the second one's `right` offset being the first one's rendered
+   * WIDTH - and that number cannot be derived from anything self-adjusting.
+   * Measured on one machine it left a sub-pixel seam that the scrolling
+   * Notes column showed through as a column of sliced letters; measured on
+   * this venue's actual Windows consoles, where "Delete" renders at a
+   * different width entirely, it would be wrong by more. Putting both
+   * buttons in a single cell deletes the arithmetic instead of tuning it.
+   *
+   * A row with no `row.sessionId` gets a dead cell rather than dead buttons:
+   * one of these destroys data, and a button that visibly does nothing on
+   * click is a worse failure than no button at all.
+   */
+  function appendActionsCell(tr, row) {
+    const td = document.createElement("td");
+    td.className = "is-action";
+
+    if (!row.sessionId) {
+      td.textContent = DASH;
+      tr.appendChild(td);
+      return;
+    }
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "leaderboard-edit-btn";
+    edit.textContent = "Edit";
+    edit.title = `Edit ${row.teamName || "this game"}`;
+    edit.addEventListener("click", () => onEditClick(row, edit));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "leaderboard-delete-btn";
+    remove.textContent = "Delete";
+    remove.title = `Delete ${row.teamName || "this game"}`;
+    remove.addEventListener("click", () => onDeleteClick(row, remove));
+
+    td.append(edit, remove);
+    tr.appendChild(td);
+  }
+
+  /**
+   * Fill `select` with the active staff, exactly the way
+   * control_section/gameSetup.js's renderStaffOptions() builds the Start
+   * dialog's Game Master dropdown (blank/"No staff configured" option first,
+   * then one option per active member) - this is the same field on a
+   * different dialog and must not invent a second convention for it.
+   *
+   * THE ANALYTICS REPORT DOES NOT CARRY A staffId. `row` comes from
+   * analytics/analyticsService.js's buildLeaderboard()/buildRecentGames()
+   * (that file is off limits here - see this file's own header comment on
+   * what it is not) and both hand back `staffName` only; nothing before this
+   * feature ever needed an id on a read-only report row. So the id this
+   * dropdown needs to pre-select has to be RECOVERED, by matching
+   * `row.staffName` against the FULL staff list - `getStaff()`, not
+   * `getActiveStaff()`, because the one case this matching exists for is a
+   * staff member who is no longer active. A name match is weaker than an id
+   * would have been (two staff could share a name), but it is the only
+   * signal a report row carries, and it fails safe: no match just leaves the
+   * dropdown on "Select...", which sends no staff change at all rather than
+   * guessing wrong and reassigning the game to someone else.
+   *
+   * Once a name match is found, gameSetup.js's own rule for "may no longer
+   * be active" applies: if that id is not in the active list, it is injected
+   * as its own labelled option and pre-selected, rather than silently
+   * falling back to whoever the active list would otherwise default to.
+   *
+   * Neither getStaff() nor getActiveStaff() rejects
+   * (control_section/gameSession.js's read() resolves to `[]` on a missing
+   * bridge), but the try/catch mirrors loadStaff() in gameSetup.js so a
+   * genuinely broken call still leaves the dialog with an
+   * empty-but-working dropdown instead of an unhandled rejection.
+   *
+   * @returns {{namesById: Map<string,string>, resolvedStaffId: string}}
+   *   `namesById` (staffId -> staffName) is for building the patch's
+   *   staffName when the GM changes the selection (the API wants both).
+   *   `resolvedStaffId` is what got pre-selected - the caller compares
+   *   against THIS, not against `row.staffId` (which does not exist), to
+   *   tell whether the GM actually changed anything.
+   */
+  async function fillStaffSelect(select, row) {
+    let all = [];
+    let active = [];
+    try {
+      const [allList, activeList] = await Promise.all([
+        window.gameSession.getStaff(),
+        window.gameSession.getActiveStaff(),
+      ]);
+      all = Array.isArray(allList) ? allList : [];
+      active = Array.isArray(activeList) ? activeList : [];
+    } catch (error) {
+      console.error("[leaderboard] Could not read the staff list:", error);
+    }
+
+    // WHO THIS GAME'S GAME MASTER IS, in order of how much the answer can be
+    // trusted.
+    //
+    // 1. `row.staffId`, when the report carries one. analyticsService.js puts
+    //    the id on every row beside the name precisely so this dropdown does
+    //    not have to guess; an id is unambiguous and survives a rename.
+    // 2. Failing that, match the display name against the staff list. Most
+    //    records in the field predate staff being picked at Start and carry
+    //    `staffId: null` with a name like "Unknown", so without this fallback
+    //    the dropdown would open blank on almost every historical game and
+    //    quietly offer to set a GM on a record that already names one.
+    //
+    // The name match is the WEAKER answer and is only ever a fallback: two
+    // people sharing a first name resolve to whichever the list holds first,
+    // which is why it never overrides an explicit id.
+    const rowStaffId = (row.staffId || "").trim();
+    const rowName = (row.staffName || "").trim().toLowerCase();
+    const byId = rowStaffId
+      ? all.find((m) => m.staffId === rowStaffId) || null
+      : null;
+    const matched =
+      byId ||
+      (rowName
+        ? all.find((m) => (m.staffName || "").trim().toLowerCase() === rowName)
+        : null);
+    // An id the staff list no longer knows at all is still the truth about
+    // this record, so it is kept as the selected value rather than silently
+    // becoming "nobody" - the option below carries it even without a name.
+    const resolvedStaffId = matched ? matched.staffId : rowStaffId;
+
+    const namesById = new Map();
+    select.innerHTML = "";
+
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = active.length ? "Select..." : "No staff configured";
+    select.appendChild(blank);
+
+    active.forEach((member) => {
+      const option = document.createElement("option");
+      option.value = member.staffId;
+      option.textContent = member.staffName || member.staffId;
+      select.appendChild(option);
+      namesById.set(member.staffId, member.staffName || member.staffId);
+    });
+
+    if (resolvedStaffId && !namesById.has(resolvedStaffId)) {
+      // `matched` is null when the id came straight off the record and the
+      // staff list has never heard of it - fall back to the name the record
+      // itself carries, and to the bare id if it has neither.
+      const label =
+        (matched && matched.staffName) || row.staffName || resolvedStaffId;
+      const inactive = document.createElement("option");
+      inactive.value = resolvedStaffId;
+      inactive.textContent = `${label} (inactive)`;
+      select.appendChild(inactive);
+      namesById.set(resolvedStaffId, label);
+    }
+
+    select.value = resolvedStaffId;
+    select.disabled = false;
+    return { namesById, resolvedStaffId };
+  }
+
+  /**
+   * The edit dialog. Same in-page-<dialog>-and-Promise shape as
+   * confirmDeleteGame() above, but resolves to the PATCH to send (built here,
+   * next to the fields that produced it) rather than a plain boolean, and to
+   * `null` on Cancel/Esc/nothing-changed rather than `false` - callers only
+   * ever need to ask "is there something to send".
+   *
+   * Only changed keys make it into the patch: `updateSessionRecord()` is a
+   * partial update, and a key that rides along unchanged is harmless but a
+   * key sent as an empty string when the GM never touched that field would
+   * blank it (see the contract note on window.gameSession.updateSessionRecord
+   * itself). Team name compares directly against `row.teamName`; result and
+   * Game Master compare against the RESOLVED baselines `initialResult` and
+   * `initialStaffId` instead of the row's raw fields, because the row does
+   * not always carry those raw fields in the first place - see the comments
+   * where each baseline is computed, a few lines below.
+   */
+  function openEditDialog(row) {
+    return new Promise((resolve) => {
+      const ABORTED = (window.gameResults && window.gameResults.RESULT_ABORTED) || "ABORTED";
+      const ESCAPED = (window.gameResults && window.gameResults.RESULT_ESCAPED) || "ESCAPED";
+      const results = (window.gameResults && window.gameResults.RESULTS) || [];
+
+      // The Leaderboard tab's rows have no `result` field at all -
+      // buildLeaderboard() in analytics/analyticsService.js only ever puts a
+      // game on that tab when its result IS "ESCAPED" (see this file's own
+      // header comment on the two independent gates), so there was never a
+      // reason for that row shape to repeat it. Default to ESCAPED for a row
+      // that omits it, and treat that default as the baseline for "did the
+      // GM change this" below - not `row.result || ""`, which would make
+      // every untouched Leaderboard-tab edit look like a result change.
+      const initialResult = row.result || ESCAPED;
+
+      const dlg = document.createElement("dialog");
+      dlg.className = "leaderboard-confirm leaderboard-edit-dialog";
+
+      const title = document.createElement("div");
+      title.className = "leaderboard-confirm-title";
+      title.textContent = "Edit this game";
+
+      const body = document.createElement("div");
+      body.className = "leaderboard-confirm-body";
+      body.textContent = `${row.teamName || "(no name)"} — ${dateTime(row)}`;
+
+      const form = document.createElement("div");
+      form.className = "leaderboard-edit-form";
+
+      // --- Result --------------------------------------------------------
+      const resultLabel = document.createElement("label");
+      resultLabel.className = "leaderboard-edit-field";
+      const resultSpan = document.createElement("span");
+      resultSpan.className = "leaderboard-edit-label";
+      resultSpan.textContent = "Result";
+      const resultSelect = document.createElement("select");
+      resultSelect.className = "leaderboard-edit-input";
+      // Built from window.gameResults.RESULTS rather than hardcoded, so a
+      // future fourth result needs no change here.
+      results.forEach((r) => {
+        const option = document.createElement("option");
+        option.value = r.value;
+        option.textContent = r.label;
+        resultSelect.appendChild(option);
+      });
+      resultSelect.value = initialResult;
+      resultLabel.append(resultSpan, resultSelect);
+
+      // --- Team name -------------------------------------------------------
+      const teamLabel = document.createElement("label");
+      teamLabel.className = "leaderboard-edit-field";
+      const teamSpan = document.createElement("span");
+      teamSpan.className = "leaderboard-edit-label";
+      teamSpan.textContent = "Team name";
+      const teamInput = document.createElement("input");
+      teamInput.type = "text";
+      teamInput.className = "leaderboard-edit-input";
+      teamInput.value = row.teamName || "";
+      teamLabel.append(teamSpan, teamInput);
+
+      // --- Game master -----------------------------------------------------
+      const staffLabel = document.createElement("label");
+      staffLabel.className = "leaderboard-edit-field";
+      const staffSpan = document.createElement("span");
+      staffSpan.className = "leaderboard-edit-label";
+      staffSpan.textContent = "Game master";
+      const staffSelect = document.createElement("select");
+      staffSelect.className = "leaderboard-edit-input";
+      staffSelect.disabled = true; // until fillStaffSelect() resolves
+      const loadingOption = document.createElement("option");
+      loadingOption.textContent = "Loading staff…";
+      staffSelect.appendChild(loadingOption);
+      staffLabel.append(staffSpan, staffSelect);
+      // `row.staffId` does not exist (see fillStaffSelect()'s own comment) -
+      // `initialStaffId` starts blank and is overwritten with whatever
+      // fillStaffSelect() manages to resolve from the row's staff NAME, once
+      // that lookup resolves. Save cannot be reached before then (the select
+      // stays disabled until it does), so by the time the comparison below
+      // runs this is always the true baseline, not a guess.
+      let namesById = new Map();
+      let initialStaffId = "";
+      fillStaffSelect(staffSelect, row).then((resolved) => {
+        namesById = resolved.namesById;
+        initialStaffId = resolved.resolvedStaffId;
+      });
+
+      // --- Abort reason - only meaningful, and only shown, on ABORTED ------
+      const abortLabel = document.createElement("label");
+      abortLabel.className = "leaderboard-edit-field leaderboard-edit-abort";
+      const abortSpan = document.createElement("span");
+      abortSpan.className = "leaderboard-edit-label";
+      abortSpan.textContent = "Abort reason";
+      const abortInput = document.createElement("input");
+      abortInput.type = "text";
+      abortInput.className = "leaderboard-edit-input";
+      abortInput.value = row.abortReason || "";
+      abortLabel.append(abortSpan, abortInput);
+
+      function syncAbortVisibility() {
+        show(abortLabel, resultSelect.value === ABORTED);
+      }
+      resultSelect.addEventListener("change", syncAbortVisibility);
+      syncAbortVisibility();
+
+      form.append(resultLabel, teamLabel, staffLabel, abortLabel);
+
+      // Same wording convention as the field-level errors elsewhere in this
+      // app: caught here rather than left for the server's INVALID reply,
+      // because the GM should not have to press Save to find out the abort
+      // reason is required - the same rule gameResults.validate() enforces on
+      // the Finish Game dialog.
+      const fieldError = document.createElement("div");
+      fieldError.className = "leaderboard-confirm-warn hidden";
+
+      const actions = document.createElement("div");
+      actions.className = "leaderboard-confirm-actions";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "leaderboard-confirm-btn";
+      cancel.textContent = "Cancel";
+
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "leaderboard-confirm-btn is-primary";
+      save.textContent = "Save";
+
+      actions.append(cancel, save);
+      dlg.append(title, body, form, fieldError, actions);
+      document.body.appendChild(dlg);
+
+      const finish = (value) => {
+        dlg.close();
+        dlg.remove();
+        resolve(value);
+      };
+
+      save.onclick = () => {
+        if (resultSelect.value === ABORTED && !abortInput.value.trim()) {
+          show(fieldError, true);
+          fieldError.textContent = "An aborted game needs a reason.";
+          abortInput.focus();
+          return;
+        }
+
+        // Only the keys that actually changed - see the function comment.
+        const patch = { sessionId: row.sessionId };
+
+        if (resultSelect.value && resultSelect.value !== initialResult) {
+          patch.result = resultSelect.value;
+        }
+
+        const trimmedTeam = teamInput.value.trim();
+        if (trimmedTeam !== (row.teamName || "")) {
+          patch.teamName = trimmedTeam;
+        }
+
+        if (staffSelect.value !== initialStaffId) {
+          patch.staffId = staffSelect.value || null;
+          patch.staffName = staffSelect.value
+            ? namesById.get(staffSelect.value) || ""
+            : "";
+        }
+
+        // Only sent when the result actually ends up ABORTED - normalize()
+        // on the server side drops abortReason for any other result anyway,
+        // but there is no reason to carry a stale reason along on, say, a
+        // FAILED-to-ESCAPED correction.
+        if (resultSelect.value === ABORTED) {
+          const trimmedAbort = abortInput.value.trim();
+          if (trimmedAbort !== (row.abortReason || "")) {
+            patch.abortReason = trimmedAbort;
+          }
+        }
+
+        // Nothing to send - Save behaves like Cancel rather than making a
+        // pointless round trip.
+        if (Object.keys(patch).length <= 1) {
+          finish(null);
+          return;
+        }
+
+        finish(patch);
+      };
+      cancel.onclick = () => finish(null);
+      dlg.oncancel = () => finish(null); // Esc
+
+      dlg.showModal();
+      teamInput.focus();
+    });
+  }
+
+  /**
+   * The click handler behind every edit button in both tabs. Mirrors
+   * onDeleteClick() above: window.gameSession.updateSessionRecord() never
+   * rejects, so the try/catch is only for the bridge itself being missing.
+   */
+  async function onEditClick(row, button) {
+    const patch = await openEditDialog(row);
+    if (!patch) return; // cancelled, Esc, or nothing changed
+
+    button.disabled = true;
+    setMessage(state.els.message, "Saving the game…");
+
+    let result;
+    try {
+      result = await window.gameSession.updateSessionRecord(patch);
+    } catch (error) {
+      console.error("[leaderboard] The edit request failed:", error);
+      result = { ok: false, error: error.message };
+    }
+
+    if (!result || !result.ok) {
+      button.disabled = false;
+      setMessage(state.els.message, "");
+      show(state.els.error, true);
+      state.els.error.textContent = editFailureMessage(result);
+      return;
+    }
+
+    // Success. Re-run refresh() rather than patching this <tr> by hand - a
+    // changed result can move the row between tabs (in or out of the ranked
+    // leaderboard), re-rank every other row, and shift the analytics tiles -
+    // refresh() is the one place that already knows how to recompute all of
+    // that from a fresh report. This also rebuilds the row (and its
+    // now-stale button) from scratch, so there is nothing left here to
+    // re-enable on the success path.
+    const changedLabel = describeChangedFields(patch);
+    await refresh();
+
+    // export.ok === false means the EDIT still succeeded - only the derived
+    // spreadsheet is now stale. Saying that as a failure would send a GM
+    // looking for a correction that in fact already landed.
+    if (result.export && !result.export.ok) {
+      show(state.els.error, true);
+      state.els.error.textContent =
+        `Game updated${changedLabel}, but the workbook could not be ` +
+        "regenerated - data/ScreenGOD_Data.xlsx is now out of date. Use " +
+        "Export above to retry.";
+    } else {
+      show(state.els.error, false);
+      setMessage(state.els.message, `Game updated${changedLabel}.`, "success");
+    }
+  }
+
+  /** " (result, team name)", or "" if somehow nothing changed. */
+  function describeChangedFields(patch) {
+    const parts = [];
+    if (patch.result !== undefined) parts.push("result");
+    if (patch.teamName !== undefined) parts.push("team name");
+    if (patch.staffId !== undefined || patch.staffName !== undefined) {
+      parts.push("Game Master");
+    }
+    if (patch.abortReason !== undefined) parts.push("abort reason");
+    return parts.length ? ` (${parts.join(", ")})` : "";
+  }
+
+  /**
+   * What the GM is told when an edit did not happen. Same three-way shape as
+   * deleteFailureMessage() above:
+   *
+   *   - `update-session-record` is NOT in localServer's ADMIN_ONLY_CHANNELS
+   *     (unlike delete-session), so `needsAdmin`/`adminPrompt` are not
+   *     expected in practice - handled anyway, in the same words, in case
+   *     that ever changes.
+   *   - SESSION_IN_PROGRESS is the server protecting a game that is still
+   *     being played (or still waiting on the Finish Game dialog) - it can
+   *     only be corrected once it has finished.
+   *
+   * Anything else, including INVALID, keeps its server-supplied sentence -
+   * the dialog already checks the one INVALID case it can (a missing abort
+   * reason) before this is ever reached.
+   */
+  function editFailureMessage(result) {
+    if (result && result.adminPrompt === "wrong-password") {
+      return "Wrong admin password - the game was not updated.";
+    }
+    if (result && result.needsAdmin) {
+      return "The game was not updated - that needs the admin password.";
+    }
+    if (result && result.code === "SESSION_IN_PROGRESS") {
+      return (
+        "That game is still running, or still waiting on the Finish Game " +
+        "dialog. It can only be edited once it has finished."
+      );
+    }
+    return `The game could not be updated: ${
+      (result && result.error) || "unknown error"
+    }`;
   }
 
   function appendCell(row, text, className) {

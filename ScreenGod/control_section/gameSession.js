@@ -295,6 +295,49 @@
         filters
       ),
 
+    /**
+     * Delete a recorded session from the leaderboard and journal.
+     *
+     * Admin-only. Resolves with the session id, removed hint events, and
+     * workbook export state, or an error and code. Resolves rather than
+     * rejecting, so deletion UI can show what the server said.
+     *
+     * @param {string} sessionId
+     * @returns {Promise<{ok: boolean, sessionId?: string,
+     *                    removedHintEvents?: number, export?: object,
+     *                    error?: string, code?: string}>}
+     */
+    deleteSession: (sessionId) =>
+      read(
+        "deleteSession",
+        { ok: false, error: "No session bridge available." },
+        sessionId
+      ),
+
+    /**
+     * Correct a recorded game's result, team name or Game Master after the
+     * fact. A PARTIAL patch - the caller sends only the keys the GM actually
+     * changed, because an omitted key is left alone while a present-but-blank
+     * one (e.g. `teamName: ""`) is written as a real change. Not admin-gated,
+     * unlike deleteSession above: this corrects a record rather than removing
+     * it. Resolves rather than rejecting, always, so a missing bridge reaches
+     * the caller as `{ok: false}` instead of an unhandled rejection - the same
+     * fallback shape read() gives every other call in this file. Without this
+     * a served control tab's Edit button would call into thin air and the GM
+     * would have no way to know the correction never happened.
+     *
+     * @param {{sessionId: string, teamName?: string, staffId?: string|null,
+     *          staffName?: string, result?: string, abortReason?: string}} patch
+     * @returns {Promise<{ok: boolean, sessionId?: string, record?: object,
+     *                    export?: object, error?: string, code?: string}>}
+     */
+    updateSessionRecord: (patch) =>
+      read(
+        "updateSessionRecord",
+        { ok: false, error: "No session bridge available." },
+        patch
+      ),
+
     // --- the workbook (Stage 7) ---------------------------------------------
 
     /**

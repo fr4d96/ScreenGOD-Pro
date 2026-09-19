@@ -234,6 +234,121 @@ test("runExclusive gives Stage 2 an indivisible multi-file update", async () => 
   assert.deepEqual(order, ["slow-start", "slow-end", "fast"]);
 });
 
+// ---------------------------------------------------------------------------
+// deleteSession — permanently forgetting a finished game
+// ---------------------------------------------------------------------------
+//
+// The property that matters here is that BOTH journals end up right: the one
+// session row is gone from sessions.json, and only ITS hint events are gone
+// from hint-events.json. Getting either half wrong corrupts a permanent
+// record silently - a stray hint event left behind keeps contributing to
+// every future analytics total for a game the store was told to forget, and
+// a hint event removed for the wrong session quietly erases another team's
+// hint history.
+
+test("deleteSession removes the session and only that session's hint events", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0001", teamName: "A" });
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0002", teamName: "B" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A1" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A2" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0002", clueLabel: "B1" });
+
+  await sessionStore.deleteSession("SG-20260830-0001");
+
+  // Re-read via the store rather than trusting the return value alone - what
+  // matters is what is actually on disk afterwards.
+  const sessions = await sessionStore.readSessions();
+  assert.deepEqual(
+    sessions.map((s) => s.sessionId),
+    ["SG-20260830-0002"]
+  );
+
+  assert.deepEqual(await sessionStore.readHintEventsForSession("SG-20260830-0001"), []);
+  const remainingHints = await sessionStore.readHintEventsForSession("SG-20260830-0002");
+  assert.equal(remainingHints.length, 1);
+  assert.equal(remainingHints[0].clueLabel, "B1");
+});
+
+test("deleteSession's return value reports removed, removedHintEvents and the session", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  const stored = await sessionStore.appendSession({
+    sessionId: "SG-20260830-0001",
+    teamName: "The Keys",
+    result: "ESCAPED",
+  });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A1" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A2" });
+
+  const result = await sessionStore.deleteSession("SG-20260830-0001");
+  assert.equal(result.removed, true);
+  assert.equal(result.removedHintEvents, 2);
+  assert.deepEqual(result.session, stored);
+});
+
+test("deleting an unknown session id resolves removed:false and leaves both journals untouched", async () => {
+  const dir = freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0001", teamName: "A" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A1" });
+
+  const sessionsBefore = fs.readFileSync(path.join(dir, "sessions.json"), "utf8");
+  const hintEventsBefore = fs.readFileSync(path.join(dir, "hint-events.json"), "utf8");
+
+  // A normal outcome, not a throw - the caller (the "delete-session" IPC
+  // handler) treats an unknown id as SESSION_NOT_FOUND, not a crash.
+  const result = await sessionStore.deleteSession("SG-nope-0000");
+  assert.deepEqual(result, { removed: false, removedHintEvents: 0 });
+
+  assert.equal(fs.readFileSync(path.join(dir, "sessions.json"), "utf8"), sessionsBefore);
+  assert.equal(fs.readFileSync(path.join(dir, "hint-events.json"), "utf8"), hintEventsBefore);
+});
+
+test("deleteSession on a session with zero hint events removedHintEvents is 0", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0001", teamName: "No Hints" });
+
+  const result = await sessionStore.deleteSession("SG-20260830-0001");
+  assert.equal(result.removed, true);
+  assert.equal(result.removedHintEvents, 0);
+  assert.deepEqual(await sessionStore.readSessions(), []);
+});
+
+test("a deleteSession fired alongside a concurrent appendSession loses neither write", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0001", teamName: "A" });
+  await sessionStore.appendSession({ sessionId: "SG-20260830-0002", teamName: "B" });
+  await sessionStore.appendHintEvent({ sessionId: "SG-20260830-0001", clueLabel: "A1" });
+
+  // Fired without awaiting in between: without the single write queue, one of
+  // these read-modify-write cycles would read the array before the other's
+  // change landed and clobber it on write-back.
+  const deletePromise = sessionStore.deleteSession("SG-20260830-0001");
+  const appendPromise = sessionStore.appendSession({
+    sessionId: "SG-20260830-0003",
+    teamName: "C",
+  });
+  const [deleteResult] = await Promise.all([deletePromise, appendPromise]);
+
+  assert.equal(deleteResult.removed, true);
+  assert.equal(deleteResult.removedHintEvents, 1);
+
+  const sessions = await sessionStore.readSessions();
+  assert.deepEqual(
+    sessions.map((s) => s.sessionId).sort(),
+    ["SG-20260830-0002", "SG-20260830-0003"]
+  );
+
+  // The deleted session's hint took the write queue with it; the surviving
+  // session's hint history (none, here) is untouched.
+  assert.deepEqual(await sessionStore.readHintEventsForSession("SG-20260830-0001"), []);
+  assert.deepEqual(await sessionStore.readHintEventsForSession("SG-20260830-0003"), []);
+});
+
 test.after(async () => {
   sessionStore.configure({ dataFolderPath: null });
 });

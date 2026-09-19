@@ -87,3 +87,63 @@
   cursor: not-allowed;
   opacity: 0.65;
 }
+
+
+/* --- resume bar ----------------------------------------------------------
+   LIVES HERE, NOT IN command.css, because index.html - the control page the
+   bar is actually on - does not load command.css at all. It loads this file,
+   which is also where .btns-start-stop is defined, i.e. the exact element the
+   bar sits underneath. Putting it anywhere else renders it unstyled.
+
+   The Resume Session undo, sitting directly under .btns-start-stop on the
+   control column (control_section/resumeBar.js). Hidden by default
+   (index.html has it start with the app-wide `hidden` class), so it costs
+   nothing in the layout until a Stop actually happens, and disappears again
+   the moment there is nothing left to undo.
+
+   Deliberately built on the SAME amber "something to look at, nothing is
+   wrong" tone as .cc-hint-bar above rather than the reds used for .cc-offline
+   or .btn-stop (styles/timer.css) - this bar is an offer the GM is free to
+   ignore, not a warning that something failed. Compact and single-line on
+   purpose too: it sits between the Start/Stop buttons and the clue grid, and
+   a tall bar would shove the clue grid down every time a game ends. */
+.resume-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  background: #3b3320;
+  border: 1px solid #7a6a34;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0dfa8;
+}
+.resume-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.resume-bar-btn {
+  flex: 0 0 auto;
+  background: #2c4a34;
+  color: #cdeed9;
+  border: 1px solid #4a7a55;
+  border-radius: 3px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.resume-bar-btn:hover {
+  background: #3a5f44;
+}
+/* Busy while the resume is in flight - same "not available right now" signal
+   .btns-start-stop button:disabled uses (styles/timer.css), so a GM who knows
+   that convention reads this one the same way. */
+.resume-bar-btn:disabled {
+  background: #4a453a;
+  color: #a89f8c;
+  border-color: #5a5346;
+  cursor: not-allowed;
+  opacity: 0.75;
+}

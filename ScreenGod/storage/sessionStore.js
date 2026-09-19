@@ -356,6 +356,77 @@ function updateSession(sessionId, patch) {
 }
 
 /**
+ * Permanently remove one session and every hint event that belongs to it.
+ *
+ * WHY THE HINT EVENTS GO TOO. `hint-events.json` has no existence independent
+ * of the session that earned them - every record in it carries a `sessionId`
+ * and is read joined against `sessions.json` (see analyticsService.js and the
+ * report built in ipc/sessionHandlers.js `get-analytics-report`). A hint event
+ * left behind after its session is deleted is not a harmless orphan: nothing
+ * ever prunes it, its `sessionId` will never resolve again, and its
+ * `hintType` keeps landing in every future clue-count and per-staff hint
+ * total the analytics report computes, forever, for a game a GM told this
+ * store to forget. Deleting the session alone would not delete the game - it
+ * would just delete the row that made the rest of the game's footprint
+ * explicable.
+ *
+ * WHY TWO SEQUENTIAL WRITES, NOT ONE NESTED CALL. `mutateJournal` already
+ * runs its body inside `runExclusive`, and `runExclusive` is one in-process
+ * promise chain with no re-entrancy: a task that is itself waiting on that
+ * chain to reach it can never call back into the chain and get scheduled -
+ * it would be asking to run after itself finishes. So this function does NOT
+ * open one `runExclusive` and mutate both journals inside it; it calls
+ * `mutateJournal("sessions", ...)` to completion, then calls
+ * `mutateJournal("hintEvents", ...)` to completion. Each is independently
+ * atomic (readJournalFile -> mutate -> writeJsonAtomic's temp-then-rename),
+ * which is all the guarantee a permanent record needs - the two files were
+ * never required to change in the same instant, only in a safe order.
+ *
+ * WHY THE SESSION GOES FIRST. That order fixes what a crash between the two
+ * writes leaves behind: if the process dies after the session write but
+ * before the hint-event write, the surviving state is hint events pointing
+ * at a `sessionId` that no longer exists in `sessions.json`. That is exactly
+ * the same "orphaned hint event" shape described above, and it is harmless
+ * to leave for the next run to clean up - analytics joins session -> hints,
+ * never the reverse, so an unreachable hint event just sits there inert
+ * until this function (or a future sweep) is called again with the same id.
+ * The reverse order is not safe: deleting the hints first and dying before
+ * the session write would leave a session record whose hint history has
+ * silently vanished, which looks like a game that used zero hints - a wrong
+ * number in the permanent record, not an inert leftover file.
+ *
+ * @param {string} sessionId
+ * @returns {Promise<{removed: boolean, removedHintEvents: number, session?: object}>}
+ *   `removed: false` (with `removedHintEvents: 0`) when no such session
+ *   exists - this is a normal outcome, not an error, and the function never
+ *   throws for it. Real I/O failures (a filesystem error, or `JOURNAL_CORRUPT`
+ *   from a hand-damaged journal) still propagate, same as every other journal
+ *   write in this module - it is up to the caller to decide what a GM sees.
+ */
+async function deleteSession(sessionId) {
+  let removedSession = null;
+  await mutateJournal("sessions", (records) => {
+    const index = records.findIndex((r) => r.sessionId === sessionId);
+    if (index === -1) return; // nothing to remove; leave the array untouched
+    removedSession = records[index];
+    records.splice(index, 1);
+  });
+
+  if (!removedSession) {
+    return { removed: false, removedHintEvents: 0 };
+  }
+
+  let removedHintEvents = 0;
+  await mutateJournal("hintEvents", (records) => {
+    const kept = records.filter((e) => e.sessionId !== sessionId);
+    removedHintEvents = records.length - kept.length;
+    return kept;
+  });
+
+  return { removed: true, removedHintEvents, session: removedSession };
+}
+
+/**
  * Next sequential session id for a date, in the plan's `SG-YYYYMMDD-NNNN`
  * format. Lives here rather than in the (Stage 2) session service because it
  * has to consult the journal to find the day's highest existing number.
@@ -518,6 +589,7 @@ module.exports = {
   getSession,
   appendSession,
   updateSession,
+  deleteSession,
   nextSessionId,
 
   readHintEvents,

@@ -864,6 +864,10 @@ function startGame(details) {
   currentClueObject = null;
   clickedClueID = null;
   previouslyClickedIDs = [];
+  // A resume bar left over from whatever game was running before would be
+  // offering to undo the WRONG Stop - the one before this new game even
+  // started. That is not a convenience, it is a trap for whoever presses it.
+  if (window.resumeBar) window.resumeBar.hide();
   // Stage 4: a system send. It is already null (a clear records nothing), but
   // saying so explicitly means the guard does not silently depend on the reset
   // above staying in place.
@@ -986,14 +990,36 @@ function stopGame() {
   // sees the session already gone.
   notifySessionChanged();
 
-  if (window.finishGameDialog) {
-    window.finishGameDialog.open();
-  } else {
-    // A page without control_section/gameFinish.js (or one where it failed to
-    // initialise) must still finish a game the way it always did rather than
-    // leave the players staring at the last hint.
-    applyGameFinish({ result: "ESCAPED" });
-  }
+  // The Finish Game dialog no longer opens here. The venue asked Stop to just
+  // save the game as Escaped and get out of the way - no popup, no question,
+  // for the common case that is nearly every game.
+  //
+  // This is not a new decision made by this line: the player screen ABOVE
+  // already put up the ESCAPED message (DEFAULT_STOP_RESULT) the moment Stop
+  // was pressed, before any dialog would ever have had a chance to open. What
+  // changed is who writes the matching record. It used to wait on this dialog
+  // and a GM's click; now the server writes ESCAPED to the journal itself, off
+  // the same `game-stopped` event notifyGameStopped() sent at the top of this
+  // function, so the record and the screen agree without a round trip through
+  // a modal. applyGameFinish() here is this page's own remaining bookkeeping
+  // for that result - arming `end-result-shown` and re-reading the session
+  // state - not a second attempt to announce anything, since the message it
+  // computes for ESCAPED is the one already on screen.
+  //
+  // Do NOT call finalizeSession() / window.gameSession.finalizeSession from
+  // here. That write belongs to the server now; calling it a second time from
+  // the renderer would race the server's own write for the same session.
+  //
+  // A game that was not really an escape - the team failed, or the GM meant
+  // to abort it - is corrected afterwards from the leaderboard, rather than
+  // decided under pressure in the seconds after Stop with players still
+  // standing in the room.
+  applyGameFinish({ result: "ESCAPED" });
+
+  // The undo. A Stop pressed by mistake still needs a way back - that used to
+  // be the dialog's Resume Session button; now it is this inline bar (see
+  // control_section/resumeBar.js for why a bar and not another popup).
+  if (window.resumeBar) window.resumeBar.show();
 }
 
 /**
@@ -1079,6 +1105,10 @@ function resumeGameAfterStop() {
   currentClueObject = clueBeforeStop;
   clueBeforeStop = null;
   sendCurrentClue({ system: true });
+
+  // The game is running again, so there is nothing left to undo - the bar
+  // that offered Resume Session is no longer a true offer.
+  if (window.resumeBar) window.resumeBar.hide();
 
   // Resume the countdown. `isRunning` is false because stopGame() paused it;
   // the guard is for the case where it was already paused before Stop, where

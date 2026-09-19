@@ -551,6 +551,23 @@
               <!-- Write "ESCAPED!" on the screen-->
               <button class="btn-stop" title="End game">Stop</button>
             </div>
+            <!-- Stop no longer opens the Finish Game dialog: the game is saved
+                 as Escaped the moment the clock freezes (control_section/
+                 gameFinish.js still owns the orphan prompt at startup, but no
+                 longer interposes on Stop). This bar is the undo that dialog's
+                 Resume Session button used to be - inline rather than modal,
+                 so a Stop pressed by mistake is one click from being taken
+                 back and nothing blocks the GM when it was not a mistake.
+                 Hidden until a Stop actually happens; wired by
+                 control_section/resumeBar.js. -->
+            <div class="resume-bar hidden" id="resume-bar">
+              <span class="resume-bar-text" id="resume-bar-text">
+                Game saved as Escaped.
+              </span>
+              <button type="button" class="resume-bar-btn" id="resume-bar-btn">
+                Resume session
+              </button>
+            </div>
             <!-- Hint control section -->
             <!-- Text input for custom hint -->
             <div class="custom-hint" id="custom-hint-id">
@@ -1409,6 +1426,7 @@
                     <th class="is-num">Overtime</th>
                     <th>Staff</th>
                     <th>Date</th>
+                    <th class="is-action">Actions</th>
                   </tr>
                 </thead>
                 <!-- Rows are built by control_section/leaderboard.js -->
@@ -1461,6 +1479,7 @@
                     <th>Staff</th>
                     <th>Date</th>
                     <th>Notes</th>
+                    <th class="is-action">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="leaderboard-history-rows"></tbody>
@@ -1775,6 +1794,11 @@
          drive the Export button and echo the same state inside the modal. -->
     <script src="control_section/workbookStatus.js"></script>
     <script src="control_section/gameFinish.js"></script>
+    <!-- The inline undo for a Stop pressed by mistake. Loaded after
+         gameFinish.js and clues.js because it drives the same resume path
+         they already own (clues.js's resumeGameAfterStop(), and the
+         `resume-session` channel). -->
+    <script src="control_section/resumeBar.js"></script>
     <!-- Loaded AFTER clues.js and timer.js on purpose: it watches the same
          elements they do, and listeners fire in registration order, so this
          one sees the DOM those handlers have already updated. -->

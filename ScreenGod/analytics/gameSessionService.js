@@ -1172,6 +1172,18 @@ async function resumeSession(input = {}) {
   // the GM needs, and it is true whether or not the app has restarted since.
   // Testing resumability first would have answered a finalized game with a
   // story about restarts.
+  //
+  // THE ONE CASE THIS NO LONGER REFUSES: a record finalized by `game-stopped`
+  // itself rather than by a person. Stop now writes a real result the instant
+  // the clock freezes (see finalizeSession's `autoFinalized`), so "finished"
+  // no longer means "a human looked at this and decided" - it may just mean
+  // "nobody has looked yet". Resume has to be able to unwrite THAT result, or
+  // every accidental Stop becomes permanent the moment it happens. A record a
+  // GM finalized deliberately - through the Finish dialog, or by editing it on
+  // the leaderboard - carries no `autoFinalized` flag and is refused exactly
+  // as before: reverting a human's decision silently would lose a choice
+  // someone actually made, which is a different and much worse mistake than
+  // the one this relaxation fixes.
   const store = getStore();
   let existing;
   try {
@@ -1180,7 +1192,13 @@ async function resumeSession(input = {}) {
     logger.error?.("[session] Could not read the session to resume:", error);
     return { ok: false, code: error.code || "READ_FAILED", error: error.message };
   }
-  if (existing && existing.result && existing.result !== "IN_PROGRESS") {
+  const wasAutoFinalized = Boolean(existing && existing.autoFinalized === true);
+  if (
+    existing &&
+    existing.result &&
+    existing.result !== "IN_PROGRESS" &&
+    !wasAutoFinalized
+  ) {
     return {
       ok: false,
       alreadyFinalized: true,
@@ -1262,15 +1280,33 @@ async function resumeSession(input = {}) {
   // Part 3. Back to the shape buildRecord() gives an unfinished session, so an
   // orphan scan or a second control client reading this record mid-game sees a
   // game in progress and not a finished one.
+  //
+  // When the record being reverted was auto-finalized (the case Part 4 above
+  // just let through), the clock fields are not the only thing to undo: Stop
+  // also wrote a result and everything finalizeSession() derives from one -
+  // `aborted`, `abortReason`, `leaderboardEligible`, `notes` - and left
+  // `autoFinalized: true` as the marker that none of it was ever confirmed.
+  // All five are cleared back to the values buildRecord() gives a fresh
+  // unfinished session, so the record this resume leaves behind is
+  // indistinguishable from one that was simply never stopped, rather than one
+  // that carries the fingerprints of a result nobody actually chose.
   if (existing) {
+    const revertPatch = {
+      result: "IN_PROGRESS",
+      gameEndedAt: null,
+      completionSeconds: 0,
+      overtimeSeconds: 0,
+      pauseSeconds: 0,
+    };
+    if (wasAutoFinalized) {
+      revertPatch.aborted = false;
+      revertPatch.abortReason = null;
+      revertPatch.leaderboardEligible = false;
+      revertPatch.notes = "";
+      revertPatch.autoFinalized = false;
+    }
     try {
-      await store.updateSession(sessionId, {
-        result: "IN_PROGRESS",
-        gameEndedAt: null,
-        completionSeconds: 0,
-        overtimeSeconds: 0,
-        pauseSeconds: 0,
-      });
+      await store.updateSession(sessionId, revertPatch);
     } catch (error) {
       logger.error?.(
         "[session] Failed to un-freeze the resumed session record:",
@@ -1361,6 +1397,16 @@ async function finalizeSession(input = {}) {
     abortReason: details.abortReason,
     leaderboardEligible: details.leaderboardEligible,
     notes: details.notes,
+    // AUTO-FINALIZED, NOT "did a human write this". Stop now finalizes every
+    // game itself (see `game-stopped` in ipc/sessionHandlers.js) before the GM
+    // has looked at the result at all, and that record has to be told apart
+    // from one a GM actually chose through this same function - the Finish
+    // dialog and an orphan being resolved both call finalizeSession() without
+    // ever setting this, so the default is `false`. `true` only when the
+    // caller says so explicitly; resumeSession() below is the only reader,
+    // and it is what lets a Stop-button guess be taken back while a human's
+    // decision cannot.
+    autoFinalized: input.autoFinalized === true,
   };
 
   // hintCount on a RECONSTRUCTED session. A live session counts hints in
@@ -1391,7 +1437,38 @@ async function finalizeSession(input = {}) {
 
   try {
     const updated = await store.updateSession(sessionId, patch);
-    if (getPending(roomId) && getPending(roomId).sessionId === sessionId) {
+
+    // CLEARING THE PENDING HANDLE IS WHAT ENDS THE GAME, AND AN AUTO-FINALIZE
+    // MUST NOT DO IT.
+    //
+    // `pending` is not bookkeeping about a dialog - it is the RESUME handle.
+    // endGame() parks the live `session` object and the `stoppedAt` instant in
+    // it precisely because a frozen record cannot be reversed back into a live
+    // session (it carries derived totals, not the `pauseSegments` they came
+    // from), and resumeSession() refuses outright when the handle is gone:
+    // "the app has restarted, or another game has started".
+    //
+    // Before Stop auto-finalized, clearing here was correct - a human had
+    // chosen a result, so the game really was over. Now `game-stopped`
+    // finalizes every game as ESCAPED a few milliseconds after endGame()
+    // parked that handle, so clearing unconditionally would destroy the undo
+    // on its way past: the `autoFinalized` relaxation a few functions down
+    // would be unreachable, and every Resume would fail with a message about
+    // a restart that never happened.
+    //
+    // So an auto-finalize leaves the handle alone. The game is recorded AND
+    // still resumable, which is exactly the state the venue asked for. It is
+    // not kept forever: a restart drops it with the process, a new game
+    // replaces the live session (resumeSession refuses on `getLive`), and a
+    // deliberate finalize - the orphan dialog, or a leaderboard edit - still
+    // clears it here, because a human has now decided and there is nothing
+    // left to take back.
+    const autoFinalized = input.autoFinalized === true;
+    if (
+      !autoFinalized &&
+      getPending(roomId) &&
+      getPending(roomId).sessionId === sessionId
+    ) {
       setPending(roomId, null);
     }
     return { ok: true, record: updated };

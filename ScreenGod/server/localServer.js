@@ -275,6 +275,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // Downloads a release, closes ScreenGod and replaces its exe. Never from an
   // operator: this ends every game on every console connected to the venue.
   "update-install",
+  // Permanently destroys the journal record of a game that was already
+  // played - sessionStore.js's own header explains why that record cannot be
+  // re-derived from anywhere once it's gone. A Game Master runs games; an
+  // admin is the one who edits the permanent record of games already run.
+  "delete-session",
 ]);
 
 // Generous - a room's story runs to a few paragraphs - but bounded, because it

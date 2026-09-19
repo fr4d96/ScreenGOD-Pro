@@ -596,6 +596,20 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // this stage specifically.
     getAnalyticsReport: (filters) => invoke("get-analytics-report", filters),
 
+    // The browser half of the leaderboard's per-row delete. Without it a
+    // served control tab would show a Delete button that silently did
+    // nothing - the same three-place divergence the entry above guards
+    // against, on the one channel where the silence would be mistaken for
+    // "the record is gone".
+    deleteSession: (sessionId) => invoke("delete-session", { sessionId }),
+
+    // The browser half of the leaderboard's per-row edit. Without it a
+    // served control tab would show an Edit button that called into thin
+    // air - the same three-place divergence deleteSession above guards
+    // against, on the sibling action that CORRECTS a record instead of
+    // removing it.
+    updateSessionRecord: (patch) => invoke("update-session-record", patch),
+
     // Stage 7: the browser half of the workbook export. Without it a served
     // control tab would show an Export button that did nothing - and, worse,
     // a game finished from that tab would get no export attempt and no

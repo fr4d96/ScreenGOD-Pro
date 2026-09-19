@@ -341,6 +341,279 @@
   white-space: nowrap;
 }
 
+/* --- per-row delete ------------------------------------------------------- */
+
+/* The trailing action column. Narrow and centred - it holds one small button,
+   not data, and must not compete with the rank/time/hints columns either side
+   of it for the eye's attention.
+
+   PINNED TO THE RIGHT EDGE, and that is not decoration. The History tab's
+   table is wider than the modal (Result + Team + five numbers + Date +
+   Notes) and .leaderboard-table-scroll has always scrolled horizontally to
+   cope. A trailing column in a table like that is simply not on screen when
+   the panel opens: the GM would see a Delete header they had to go looking
+   for with a horizontal scrollbar. Sticking it to the right keeps the one
+   ACTION in the table always reachable while the DATA underneath still
+   scrolls normally - the same trade the header row already makes with
+   `position: sticky; top: 0` a few rules above.
+
+   The background is not optional on a sticky cell: without it the row's
+   text scrolls visibly underneath the button. It repeats the scroll
+   container's own #222 (and the #2d2d2d that tbody tr:hover paints) so the
+   pinned cell is indistinguishable from an ordinary one until the table is
+   actually scrolled, and the left border is what tells the eye it is
+   floating over the Notes column rather than sitting beside it. */
+.leaderboard-table .is-action,
+.leaderboard-table th.is-action {
+  text-align: center;
+  position: sticky;
+  /* NOT `right: 0`. A sticky element anchors to its scroll container's
+     PADDING box, and .leaderboard-table-scroll carries `padding: 4px 8px
+     8px` - so `right: 0` parks this cell 8px short of the edge and the Notes
+     column underneath shows through that 8px strip as a column of sliced
+     letters travelling past the button. Pulling the anchor out by exactly
+     that padding puts the cell's painted background over the strip, and the
+     matching 8px added to its own right padding (the td default is 6px 8px)
+     keeps the button itself sitting where it looks like it should. */
+  right: -8px;
+  padding-right: 16px;
+  background: #222;
+  border-left: 1px solid #333;
+}
+
+/* The header cell is sticky on BOTH axes - top from the rule above, right
+   from here - so it has to outrank both the ordinary sticky header cells
+   (z-index 1) and the sticky body cells it crosses over. */
+.leaderboard-table th.is-action {
+  z-index: 2;
+}
+
+.leaderboard-table tbody tr:hover td.is-action {
+  background: #2d2d2d;
+}
+
+/* A rarely-used admin action sitting in every single row, which is exactly
+   why it must stay quiet: same footprint as the ordinary row content, no
+   red at rest. It only turns destructive-looking once a cursor is actually
+   over it - the same "no base colour, only a hover colour" rule
+   .relay-row-btn.is-danger and .documents-button.is-danger already follow
+   elsewhere in this app, kept here rather than reused from there because
+   this button is smaller still and lives inside a dense table row. */
+/* Edit and Delete live in ONE sticky cell (see appendActionsCell in
+   control_section/leaderboard.js for why one and not two), so all that is
+   needed between them is a gap - no offset arithmetic, and nothing that has
+   to be re-measured when a label or a font changes. */
+.leaderboard-table .is-action button + button {
+  margin-left: 6px;
+}
+
+.leaderboard-delete-btn {
+  background: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  color: #888;
+  font-family: Arial, sans-serif;
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.leaderboard-delete-btn:hover {
+  background: #5c2b2b;
+  border-color: #7a3030;
+  color: #ffb3a8;
+}
+
+.leaderboard-delete-btn:disabled {
+  opacity: 0.4;
+  cursor: progress;
+}
+
+/* The Edit button beside it. Same quiet-at-rest footprint and same reasoning
+   as Delete above - this sits in every row too - but its hover colour is blue
+   rather than red: correcting a record is not a destructive action and must
+   not borrow the "danger" cue that trains a GM to hesitate over Delete. */
+.leaderboard-edit-btn {
+  background: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  color: #888;
+  font-family: Arial, sans-serif;
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.leaderboard-edit-btn:hover {
+  background: #1c3a5c;
+  border-color: #2f5c8a;
+  color: #9cc6ff;
+}
+
+.leaderboard-edit-btn:disabled {
+  opacity: 0.4;
+  cursor: progress;
+}
+
+/* --- delete confirmation --------------------------------------------------
+ *
+ * An in-page <dialog>, not window.confirm() - see the comment above
+ * confirmDeleteGame() in control_section/leaderboard.js for why. Sits on top
+ * of the leaderboard modal itself (z-index above .game-setup-overlay's 2000),
+ * the same "opened from X, sits above it" relationship the staff manager has
+ * with the Start dialog in game-setup.css.
+ */
+
+.leaderboard-confirm {
+  z-index: 2100;
+  width: min(420px, 92vw);
+  padding: 16px 18px;
+  background: #2b2b2b;
+  color: #e8e2d4;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  font-family: Arial, sans-serif;
+  font-size: 0.85rem;
+}
+
+.leaderboard-confirm::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.leaderboard-confirm-title {
+  font-size: 1.05rem;
+  font-weight: bold;
+  margin-bottom: 8px;
+}
+
+/* The team and the exact date/time this game was played - the detail that
+   tells two similar-looking test runs apart, so it is set apart in white
+   rather than folded into the muted warning text below it. */
+.leaderboard-confirm-body {
+  color: white;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.leaderboard-confirm-warn {
+  color: #ffb3a8;
+  margin-bottom: 14px;
+  line-height: 1.4;
+}
+
+.leaderboard-confirm-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.leaderboard-confirm-btn {
+  background: #444;
+  border: none;
+  border-radius: 4px;
+  color: white;
+  font-family: Arial, sans-serif;
+  font-size: 0.85rem;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.leaderboard-confirm-btn:hover {
+  background: #565656;
+}
+
+/* The one button in this dialog it is safe to reach for without reading -
+   full-strength red, unlike the row button it was opened from. This is
+   already the confirmation; nothing past it is a second safety net. */
+.leaderboard-confirm-btn.is-danger {
+  background: #8a3b2b;
+}
+
+.leaderboard-confirm-btn.is-danger:hover {
+  background: #a8452f;
+}
+
+/* The Save button on the edit dialog. Blue rather than red for the same
+   reason .leaderboard-edit-btn is blue on hover: this dialog never destroys
+   anything, so it borrows the tab strip's own #007bff instead of the danger
+   red the delete confirmation reaches for. */
+.leaderboard-confirm-btn.is-primary {
+  background: #0069d9;
+}
+
+.leaderboard-confirm-btn.is-primary:hover {
+  background: #1a7dee;
+}
+
+.leaderboard-confirm-btn:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+/* --- edit dialog fields ----------------------------------------------------
+ *
+ * Reuses every .leaderboard-confirm* class above for the dialog's own chrome
+ * (title, body, actions) - only the form body is new, because the delete
+ * confirmation has no fields to lay out. One column, label above control,
+ * the same shape control_section/gameSetup.js's Start dialog uses for Team
+ * Name / Team Size / Game Master, so this reads as the same kind of form
+ * rather than a bespoke one.
+ */
+
+.leaderboard-edit-dialog {
+  width: min(440px, 92vw);
+}
+
+.leaderboard-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.leaderboard-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.leaderboard-edit-label {
+  color: #999;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.leaderboard-edit-input {
+  background: #111;
+  color: white;
+  border: 1px solid #555;
+  border-radius: 4px;
+  font-family: Arial, sans-serif;
+  font-size: 0.85rem;
+  padding: 7px 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.leaderboard-edit-input:focus {
+  outline: none;
+  border-color: #007bff;
+}
+
+.leaderboard-edit-input:disabled {
+  opacity: 0.55;
+}
+
+/* Own `.hidden` rule, the same specificity reason every other hideable
+   element in this file declares one - see the note at the top of this
+   file. Shown only while Result is Aborted; see syncAbortVisibility() in
+   leaderboard.js. */
+.leaderboard-edit-abort.hidden {
+  display: none;
+}
+
 /* --- recent game history -------------------------------------------------- */
 
 /* The result is the column a GM scans first, so it carries weight as well as

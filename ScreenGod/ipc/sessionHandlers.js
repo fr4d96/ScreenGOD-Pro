@@ -21,6 +21,13 @@
 const gameSessionService = require("../analytics/gameSessionService.js");
 const staffService = require("../analytics/staffService.js");
 
+// The leaderboard's per-row edit ("update-session-record" below) has to
+// validate a result the same way the Finish dialog and finalizeSession() do -
+// an ABORTED edit with no reason is exactly as invalid here as it is there.
+// Safe to require at the top for the same reason gameSessionService requires
+// it: this module is dual-loadable and pulls in nothing Electron-flavoured.
+const gameResults = require("../control_section/gameResults.js");
+
 // Stage 6: the Leaderboard + Analytics modal. `sessionStore` is safe to require
 // at the top of this file - it resolves path.js (and therefore Electron)
 // lazily - and `analyticsService` is pure by design, so neither drags an
@@ -114,28 +121,77 @@ const eventHandlers = {
       .catch((error) => console.error("[session] game-started failed:", error));
   },
 
-  // Stop pressed. STAGE 5: this is now phase 1 of a two-phase finish - it
-  // stops the clock and freezes the numbers, and that is ALL it does. The
-  // result arrives separately on `finalize-session` once the GM has answered
-  // the Finish Game dialog.
+  // Stop pressed. STAGE 5 made this phase 1 of a two-phase finish - freeze the
+  // clock, wait for the GM to answer the Finish Game dialog, THEN write a
+  // result. The venue has now had that dialog removed (renderer side, a
+  // different change) because it interposed on every single game: the room
+  // was over, the players were done, and the GM still had to stop and answer
+  // a modal before the record was complete. Stop has to be the whole action
+  // again, so this handler now does both of Stage 5's phases itself, back to
+  // back, the moment the clock freezes.
   //
-  // It stays a fire-and-forget EVENT, and clues.js still sends it as the very
-  // first statement of stopGame(), because that ordering is what keeps the
-  // `toggleTimer()` pause a few milliseconds later from being counted as
-  // official pause time (see gameSessionService's note 3). The dialog then
-  // fetches the frozen numbers with `get-pending-finish`, which is ordered
-  // behind this event on both transports.
+  // ESCAPED IS THE DEFAULT because that is how nearly every stopped game
+  // actually ends - clues_section/clues.js already puts "ESCAPED!" on the
+  // player screen the instant Stop is pressed, for the identical reason: most
+  // games do not need a human to confirm the obvious outcome. What this adds
+  // is the journal side of the same call - the record used to disagree with
+  // the display for as long as the dialog stayed open, and now it does not.
+  // A result that is actually FAILED or ABORTED is no longer guessed at
+  // beforehand by a dialog that blocks the GM; it is corrected afterward, on
+  // the leaderboard's per-row editor (`update-session-record` below), which
+  // is exactly why that edit exists and why it clears `autoFinalized`.
+  //
+  // STILL A FIRE-AND-FORGET EVENT, not an invoke - `game-stopped` has to stay
+  // reachable from the same single `send()` clues.js has always used as the
+  // very first statement of stopGame(), because that ordering is what keeps
+  // the `toggleTimer()` pause a few milliseconds later from being counted as
+  // official pause time (see gameSessionService's note 3). Both calls below
+  // are therefore awaited inside this handler's own promise chain and never
+  // surfaced to the caller; every failure is logged, never thrown.
   "game-stopped": (_d, ctx) => {
+    const roomId = ctx?.room?.id;
     gameSessionService
-      .endGame({ roomId: ctx?.room?.id })
-      .then((record) => {
+      .endGame({ roomId })
+      .then(async (record) => {
         if (!record) return; // No live session - a stray or duplicate Stop.
         console.log(
           `[session] Clock frozen for ${record.sessionId}: ` +
             `${record.completionSeconds}s (pause ${record.pauseSeconds}s, ` +
-            `overtime ${record.overtimeSeconds}s, adjust ${record.displayAdjustmentSeconds}s), ` +
-            `awaiting a result.`
+            `overtime ${record.overtimeSeconds}s, adjust ${record.displayAdjustmentSeconds}s).`
         );
+
+        // ORDERING: endGame() above has already cleared the live session for
+        // this room SYNCHRONOUSLY, before its first await - see its own
+        // comment - so by the time this callback runs, finalizeSession()'s
+        // STILL_RUNNING guard sees nothing live for `record.sessionId` and
+        // will not refuse it. Calling finalize any earlier (or in parallel
+        // with endGame rather than chained off its result) would race that
+        // guard instead of clearing it.
+        const outcome = await gameSessionService.finalizeSession({
+          sessionId: record.sessionId,
+          result: "ESCAPED",
+          roomId,
+          autoFinalized: true,
+        });
+        if (!outcome || !outcome.ok) {
+          // A dialog no longer stands between Stop and a result, so this is
+          // the only place left that can tell the venue an auto-save failed.
+          console.error(
+            `[session] Auto-save of ${record.sessionId} as ESCAPED failed: ` +
+              `${outcome ? outcome.error : "finalizeSession returned nothing"}`
+          );
+          return; // Nothing new was written - no export to attempt.
+        }
+        console.log(
+          `[session] ${record.sessionId} auto-saved as ESCAPED.`
+        );
+
+        // Same trigger, same never-throws contract, as the "finalize-session"
+        // invoke handler below - see runWorkbookExport's own comment. A
+        // locked or failing workbook must not turn a stopped game into an
+        // error; it can only leave the spreadsheet stale until the next
+        // export.
+        await runWorkbookExport("finalize");
       })
       .catch((error) => console.error("[session] game-stopped failed:", error));
   },
@@ -327,6 +383,237 @@ const invokeHandlers = {
         error: error.message,
         code: error.code || "REPORT_FAILED",
         filePath: error.filePath || null,
+      };
+    }
+  },
+
+  /**
+   * Permanently delete one finished session and every hint event it earned
+   * (storage/sessionStore.js `deleteSession` - read its header before
+   * touching this handler, it explains why the hints go too).
+   *
+   * NOT ROOM-SCOPED, for the same reason `get-analytics-report` is not: this
+   * is the leaderboard modal deleting a row out of the cross-room journal,
+   * not a room asking for its own state. A room id would have nothing to
+   * scope - the session being deleted may belong to any room, or to a room
+   * that no longer exists - so this channel is deliberately left out of
+   * `roomScopedInvokes` below.
+   *
+   * REFUSES an IN_PROGRESS session rather than deleting it. That result
+   * shape is not "finished, but the GM hasn't looked yet" - it is either a
+   * game running right now, or a stopped game still waiting on the Finish
+   * Game dialog, and in both cases something else owns that journal row.
+   * `finalizeSession` (see "finalize-session" above) patches a session by
+   * id; deleting the row out from under it would not cancel the game, it
+   * would make the eventual finalize write silently vanish - the GM would
+   * finish the game, see it succeed on their screen, and the journal would
+   * simply not have it. Sending back SESSION_IN_PROGRESS instead of doing
+   * that lets the modal tell the GM to finish (or abort) the game first.
+   *
+   * THE EXPORT RIDES ALONG, NEVER GATES THE REPLY - identical to how
+   * "finalize-session" attaches `export` after its write: the journal write
+   * is the permanent record and is complete before Excel is touched, and
+   * `runWorkbookExport` (top of this file) cannot throw, so a locked or
+   * failing workbook can only make `export.ok` false - it can never turn a
+   * completed delete back into a failure the GM has to re-attempt.
+   *
+   * Never rejects. Every failure - a missing/blank id, an unknown id, a live
+   * session, or a real I/O error out of the store - comes back as
+   * `{ok: false, error, code}`, the same contract `get-analytics-report`
+   * uses, so the modal always has a sentence to show and a code to branch on
+   * rather than a rejected invoke.
+   *
+   * @param {{sessionId: string}} payload
+   */
+  "delete-session": async (payload) => {
+    try {
+      const sessionId = payload && payload.sessionId;
+      if (typeof sessionId !== "string" || sessionId.trim() === "") {
+        return {
+          ok: false,
+          error: "No session was specified to delete.",
+          code: "MISSING_SESSION_ID",
+        };
+      }
+
+      const existing = await sessionStore.getSession(sessionId);
+      if (!existing) {
+        return {
+          ok: false,
+          error: `Session ${sessionId} was not found - it may already have been deleted.`,
+          code: "SESSION_NOT_FOUND",
+        };
+      }
+
+      if (existing.result === "IN_PROGRESS") {
+        return {
+          ok: false,
+          error:
+            "This game is still in progress. Finish the game (or abort it) before deleting its record.",
+          code: "SESSION_IN_PROGRESS",
+        };
+      }
+
+      const outcome = await sessionStore.deleteSession(sessionId);
+      return {
+        ok: true,
+        sessionId,
+        removedHintEvents: outcome.removedHintEvents,
+        export: await runWorkbookExport("manual"),
+      };
+    } catch (error) {
+      console.error("[session] delete-session failed:", error);
+      return {
+        ok: false,
+        error: error.message,
+        code: error.code || "DELETE_FAILED",
+      };
+    }
+  },
+
+  /**
+   * Per-row editing on the leaderboard: result, team name and Game Master,
+   * fixed up after the fact. This exists BECAUSE Stop auto-saves a result the
+   * instant the clock freezes now (see `game-stopped` above) - nobody
+   * confirms it first, so this is the only place a wrong guess (or a mistyped
+   * team name at Start) ever gets corrected.
+   *
+   * NOT ROOM-SCOPED, for the identical reason `get-analytics-report` and
+   * `delete-session` are not: the leaderboard reads and edits across every
+   * room at once, and a room id would have nothing of its own to scope an
+   * edit like "fix this team's name" to.
+   *
+   * NOT ADMIN-GATED, AND THAT IS DELIBERATE. `delete-session` carries the
+   * admin password because deleting a row is destructive and irreversible;
+   * an edit here only ever replaces one value with another, on a record that
+   * is just as editable a second later if the correction was wrong. Nothing
+   * about it destroys anything, so it does not carry delete's friction - do
+   * not add it to server/localServer.js's admin set.
+   *
+   * A PARTIAL PATCH, NOT A REPLACEMENT. Only the keys actually present in
+   * `payload` are written; an absent key leaves the stored value exactly as
+   * it was. `finalizeSession`'s patch (all five finish-dialog fields, every
+   * time) is the wrong shape to reuse here - it would blank the team name or
+   * the notes every time a GM corrected only the result.
+   *
+   * A RESULT CHANGE IS VALIDATED THROUGH gameResults.js, the same module and
+   * the same rules `finalizeSession` uses for the Finish dialog: an ABORTED
+   * edit with no reason is refused with the validator's own message, and
+   * `aborted` / `abortReason` / `leaderboardEligible` are RE-DERIVED from the
+   * new result rather than trusted from the payload, so an edited record ends
+   * up indistinguishable from one that was recorded that way from the start.
+   * The validation is run against the CURRENT record merged with the payload
+   * (not the payload alone), because an edit that changes only `result` still
+   * has to satisfy "an abort needs a reason", and that reason may already be
+   * sitting on the stored record rather than in this call.
+   *
+   * CHANGING THE RESULT ALSO CLEARS `autoFinalized`. A human has now looked
+   * at this game and said what actually happened, so the record is no longer
+   * the Stop button's unconfirmed guess - see finalizeSession's own comment
+   * on that flag, and `resumeSession`, which is the only other place that
+   * reads it.
+   *
+   * THE EXPORT RIDES ALONG, NEVER GATES THE REPLY - identical to
+   * `finalize-session` and `delete-session` above: the journal write is the
+   * permanent record and is complete before Excel is touched, and
+   * `runWorkbookExport` cannot throw, so a locked workbook can only make
+   * `export.ok` false, never turn a completed edit back into a failure.
+   *
+   * Never rejects. Every failure - a missing/blank id, an unknown id, a
+   * session still in progress, or an invalid result - comes back as
+   * `{ok: false, error, code}`, the same contract `delete-session` uses.
+   *
+   * @param {{sessionId: string, teamName?: string, staffId?: string,
+   *          staffName?: string, result?: string, abortReason?: string,
+   *          notes?: string, leaderboardEligible?: boolean}} payload
+   */
+  "update-session-record": async (payload) => {
+    try {
+      const sessionId = payload && payload.sessionId;
+      if (typeof sessionId !== "string" || sessionId.trim() === "") {
+        return {
+          ok: false,
+          error: "No session was specified to update.",
+          code: "MISSING_SESSION_ID",
+        };
+      }
+
+      const existing = await sessionStore.getSession(sessionId);
+      if (!existing) {
+        return {
+          ok: false,
+          error: `Session ${sessionId} was not found.`,
+          code: "SESSION_NOT_FOUND",
+        };
+      }
+
+      // Same reason delete-session refuses this shape (see its comment
+      // above): a game still running, or one stopped but still waiting on a
+      // result, is owned by that other path and must not be edited out from
+      // under it. Stop auto-saving a result immediately (see game-stopped)
+      // means this should now be rare in practice, but a stray or corrupt
+      // record can still be caught mid-write.
+      if (existing.result === "IN_PROGRESS") {
+        return {
+          ok: false,
+          error:
+            "This game is still in progress. Finish the game (or abort it) before editing its record.",
+          code: "SESSION_IN_PROGRESS",
+        };
+      }
+
+      const patch = {};
+      if ("teamName" in payload) patch.teamName = payload.teamName;
+      if ("staffId" in payload) patch.staffId = payload.staffId;
+      if ("staffName" in payload) patch.staffName = payload.staffName;
+
+      if ("result" in payload) {
+        const verdict = gameResults.validate({
+          result: payload.result,
+          abortReason:
+            "abortReason" in payload ? payload.abortReason : existing.abortReason,
+          notes: "notes" in payload ? payload.notes : existing.notes,
+          leaderboardEligible:
+            "leaderboardEligible" in payload
+              ? payload.leaderboardEligible
+              : existing.leaderboardEligible,
+        });
+        if (!verdict.ok) {
+          return { ok: false, error: verdict.errors.join(" "), code: "INVALID" };
+        }
+        const details = verdict.details;
+        patch.result = details.result;
+        patch.aborted = details.aborted;
+        patch.abortReason = details.abortReason;
+        patch.leaderboardEligible = details.leaderboardEligible;
+        if ("notes" in payload) patch.notes = details.notes;
+        // A human just chose this result - it is no longer the Stop button's
+        // unconfirmed guess. See finalizeSession's comment on this flag.
+        patch.autoFinalized = false;
+      } else {
+        // The result is not changing, so none of its derived fields are
+        // touched either - each of these is written only if the caller
+        // actually sent it, exactly like teamName/staffId/staffName above.
+        if ("abortReason" in payload) patch.abortReason = payload.abortReason;
+        if ("notes" in payload) patch.notes = payload.notes;
+        if ("leaderboardEligible" in payload) {
+          patch.leaderboardEligible = payload.leaderboardEligible;
+        }
+      }
+
+      const updated = await sessionStore.updateSession(sessionId, patch);
+      return {
+        ok: true,
+        sessionId,
+        record: updated,
+        export: await runWorkbookExport("manual"),
+      };
+    } catch (error) {
+      console.error("[session] update-session-record failed:", error);
+      return {
+        ok: false,
+        error: error.message,
+        code: error.code || "UPDATE_FAILED",
       };
     }
   },

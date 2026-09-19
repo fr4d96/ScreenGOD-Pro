@@ -9,24 +9,40 @@
 //   result comes from, so the leaderboard Stage 6 builds ranks games that
 //   actually were escapes and excludes the ones that were not.
 //
-// HOW IT INTERPOSES ON STOP - AND WHAT IT DELIBERATELY DOES NOT DELAY
-//   The mirror image of what Stage 3's gameSetup.js did to Start, with one
-//   critical difference. Start could wait for the dialog because nothing had
-//   happened yet. Stop CANNOT: the clock is running, and every second the GM
-//   spends typing would otherwise be added to the team's completion time.
+// IT NO LONGER INTERPOSES ON STOP
+//   It used to: clues.js's stopGame() opened this dialog as its last act, and
+//   the GM picked Escaped / Failed / Aborted before a result was written
+//   anywhere. The venue asked for that popup gone from the Stop path - Stop
+//   should save the game as Escaped and get out of the way, not stop and ask
+//   a question first. So stopGame() now calls applyGameFinish({result:
+//   "ESCAPED"}) itself, unconditionally, and this dialog's openForStop() is
+//   simply never invoked from there any more.
 //
-//   So clues.js's stopGame() still does everything time-sensitive itself, in
-//   the same order as before - notifyGameStopped() first (which freezes the
-//   official clock in the main process), then the timer pause, then
-//   history.txt - and only then opens this dialog. By the time the GM sees it,
-//   the numbers are already written and can no longer move. This dialog adds
-//   the RESULT to a record whose clock stopped a moment ago, and it shows those
-//   frozen numbers back as read-only context so it is obvious that is what is
-//   happening.
+//   The record follows the same shape it always did, just without a human in
+//   the loop: the clock is still frozen the instant Stop is pressed (still
+//   notifyGameStopped() first, in clues.js, before the timer pause and
+//   history.txt), and the server now writes ESCAPED to the journal itself off
+//   that same `game-stopped` event, instead of waiting on this dialog's Save
+//   button to tell it what happened. A game that was not really an escape is
+//   corrected afterwards from the leaderboard.
 //
-//   Two things stopGame() no longer does, and this file does instead, once the
-//   result is known: the player-screen message, and arming the 2-minute
-//   auto-reset. Both are handled by clues.js's applyGameFinish().
+//   The Resume Session undo did not go away with the dialog - a Stop pressed
+//   by mistake still needs a way back. It moved to
+//   control_section/resumeBar.js, an inline bar on the control page rather
+//   than a button inside this popup (the GM asked for a button, not another
+//   dialog on every Stop). resumeBar.js follows the SAME sequence as resume()
+//   below - window.gameSession.resumeSession(), then window.
+//   resumeGameAfterStop() on success, the same ok:false handling on refusal -
+//   but as its own small function rather than a call into this one. resume()
+//   here is written against state.sessionId, which only exists once
+//   openForStop() has read getPendingFinish() for THIS dialog; since Stop no
+//   longer opens this dialog, that id is never populated, and there is
+//   nothing safe to export. resumeSession() itself does not actually need a
+//   sessionId - passed none, it resumes whatever session is pending for the
+//   room (analytics/gameSessionService.js resumeSession()) - which is what
+//   lets resumeBar.js make the identical call with no dialog state to draw on.
+//
+//   What this file is STILL for: the ORPHAN prompt below, unchanged. Read on.
 //
 // ORPHANS
 //   A session is IN_PROGRESS in the journal until a result is recorded. If the
