@@ -155,6 +155,7 @@
     // No view switching any more: the wall is up for the life of the page.
     current: "cameras",
     tiles: new Map(), // id -> tile
+    sources: new Map(), // id -> "mediamtx" | "homeassistant", from the camera list
     expanded: null,
     audibleId: null,
     statusTimer: null,
@@ -640,21 +641,24 @@ controlsOpen: false,
 
   // A Home Assistant camera has no CGI controls to probe - cameraControlState
   // answers every one of them with "Not available for Home Assistant
-  // cameras" (ipc/cameraHandlers.js resolveDevice). Asking on every tile
-  // click used to show that as an orange error the moment an operator picked
-  // one, which reads as the tile being broken. tile.streamInfo.source is set
-  // from getStreamInfo's `source` field, the same one the tile's own video
-  // element already keys off.
+  // cameras" (ipc/cameraHandlers.js resolveDevice). Its pad works (Home
+  // Assistant moves it), so that orange line only ever read as the camera
+  // being broken.
+  //
+  // Read from the camera list rather than the tile: entering a room selects
+  // the first camera in renderPtzTargets, BEFORE rebuild has made any tiles,
+  // so a tile-based check said "not Home Assistant" and the message came back
+  // on every room entry.
   function isHomeAssistantTarget(id) {
+    if (view.sources.get(id) === "homeassistant") return true;
     const tile = view.tiles && view.tiles.get(id);
     return !!(tile && tile.streamInfo && tile.streamInfo.source === "homeassistant");
   }
 
-  // Selection's half of loadControlState: skip the read (and its "not
-  // available" message) for a Home Assistant tile, but still show the
-  // controls as unavailable. Opening the ⚙ panel calls loadControlState
-  // directly (setControlsOpen below) so the message still appears there,
-  // where an operator actually asked for it.
+  // Every route to loadControlState that is not a reaction to a control the
+  // operator just used - selection, room entry, opening the ⚙ panel - comes
+  // through here, so a Home Assistant camera never asks and never shows the
+  // message. Its controls stay disabled, which already says they do nothing.
   function loadControlStateForTarget(id) {
     if (!id || isHomeAssistantTarget(id)) {
       setControlsEnabled(false);
@@ -705,6 +709,7 @@ controlsOpen: false,
   // rebuild so a camera that was deleted or disabled cannot stay the target.
   function renderPtzTargets(cameras) {
     if (!view.els) return;
+    view.sources = new Map(cameras.map((camera) => [camera.id, camera.source]));
     const usable = cameras.filter((camera) => camera.enabled);
 
     const stillThere = usable.some((camera) => camera.id === view.ptz.target);
@@ -1163,7 +1168,7 @@ controlsOpen: false,
 
     // Re-read on open rather than only on selection: the panel is shut most of
     // the time, and a camera can be changed from another console in between.
-    if (view.ptz.target) loadControlState(view.ptz.target);
+    if (view.ptz.target) loadControlStateForTarget(view.ptz.target);
   }
 
   function toggleControls() {
