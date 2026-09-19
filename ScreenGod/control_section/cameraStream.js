@@ -76,7 +76,7 @@
   // streamKind "webrtc" and null urls. Asking for a url turns those tiles
   // permanently into "Error" without ever building a CameraStream - which is
   // exactly what the command centre did - so ask by capability instead.
-  // cameras.js answers this its own way; this is the copy shared pages use.
+  // The camera wall and the command centre both ask it through this copy.
   function hasPlayableStream(streamInfo) {
     if (!streamInfo) return false;
     if (streamInfo.streamKind === "webrtc") return true;

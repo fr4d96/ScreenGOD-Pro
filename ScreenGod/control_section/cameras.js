@@ -47,21 +47,8 @@
     QUALITY_MAIN,
     whepUrlFor,
     createQualityStore,
+    hasPlayableStream,
   } = window.ScreenGodCameraKit;
-
-  // Does this camera have something playable at all?
-  //
-  // A MediaMTX camera advertises itself with a WHEP url, so for years "has a
-  // subWhepUrl" WAS the question. A Home Assistant camera has no url to give:
-  // its stream is negotiated per-connection through webrtcOffer(), so it
-  // announces itself with streamKind "webrtc" and null urls. Asking for a url
-  // here left those tiles permanently blank and "Error" without ever building
-  // a CameraStream, so the question is asked by capability instead.
-  function hasPlayableStream(streamInfo) {
-    if (!streamInfo) return false;
-    if (streamInfo.streamKind === "webrtc") return true;
-    return !!streamInfo.subWhepUrl;
-  }
 
   // How often the Cameras view re-asks the main process for camera status.
   const STATUS_POLL_INTERVAL_MS = 4000;
