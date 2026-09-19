@@ -68,6 +68,21 @@
     return quality === QUALITY_MAIN ? streamInfo.mainWhepUrl : streamInfo.subWhepUrl;
   }
 
+  // Does this camera have something playable at all?
+  //
+  // A MediaMTX camera advertises itself with a WHEP url, so for years "has a
+  // subWhepUrl" WAS the question. A Home Assistant camera has no url to give:
+  // its stream is negotiated per-connection, so it announces itself with
+  // streamKind "webrtc" and null urls. Asking for a url turns those tiles
+  // permanently into "Error" without ever building a CameraStream - which is
+  // exactly what the command centre did - so ask by capability instead.
+  // cameras.js answers this its own way; this is the copy shared pages use.
+  function hasPlayableStream(streamInfo) {
+    if (!streamInfo) return false;
+    if (streamInfo.streamKind === "webrtc") return true;
+    return !!streamInfo.subWhepUrl;
+  }
+
   // A per-DEVICE record of which cameras the operator lifted to the main
   // stream, under `storageKey`.
   //
@@ -161,9 +176,21 @@
   // candidates sent after the offer. Gathering has to finish - or hit
   // ICE_GATHERING_TIMEOUT_MS - BEFORE the offer goes out, unlike WHEP's own
   // incremental exchange.
+  //
+  // `signal` is how the offer reaches the backend, and it is injected rather
+  // than assumed: window.cameraAPI is webShim.js's bridge, which binds a page
+  // to ONE room. The command centre (control_section/command.js) is several
+  // rooms over one socket and has no cameraAPI at all, so it passes its own
+  // room-scoped pair instead. Everything else keeps the single-room default.
+  const defaultSignal = {
+    offer: (cameraId, offerSdp) => window.cameraAPI.webrtcOffer(cameraId, offerSdp),
+    close: (sessionId) => window.cameraAPI.webrtcClose(sessionId),
+  };
+
   class HomeAssistantWebrtcReader {
-    constructor({ cameraId, onTrack, onError }) {
+    constructor({ cameraId, onTrack, onError, signal }) {
       this.cameraId = cameraId;
+      this.signal = signal || defaultSignal;
       this.onTrack = typeof onTrack === "function" ? onTrack : function () {};
       this.onError = typeof onError === "function" ? onError : function () {};
 
@@ -202,7 +229,7 @@
         await this.waitForIceGatheringComplete();
         if (this.closed) return;
 
-        const result = await window.cameraAPI.webrtcOffer(this.cameraId, pc.localDescription.sdp);
+        const result = await this.signal.offer(this.cameraId, pc.localDescription.sdp);
         if (this.closed) return;
 
         if (!result || !result.ok) {
@@ -264,7 +291,7 @@
         const sessionId = this.sessionId;
         this.sessionId = null;
         try {
-          const result = window.cameraAPI.webrtcClose(sessionId);
+          const result = this.signal.close(sessionId);
           if (result && typeof result.catch === "function") {
             result.catch((error) => {
               console.warn(`[cameras] webrtcClose failed for ${this.cameraId}:`, error);
@@ -282,7 +309,7 @@
   // -------------------------------------------------------------------------
 
   class CameraStream {
-    constructor({ url, auth, video, label, onState, id, streamKind }) {
+    constructor({ url, auth, video, label, onState, id, streamKind, signal }) {
       this.url = url;
       // MediaMTX credentials, when camera streams are network-exposed.
       this.auth = auth || null;
@@ -295,6 +322,9 @@
       // the only kind that existed before this field did.
       this.cameraId = id || null;
       this.streamKind = streamKind || "whep";
+      // Only a Home Assistant reader uses this; null means the single-room
+      // window.cameraAPI default (see HomeAssistantWebrtcReader above).
+      this.signal = signal || null;
 
       this.reader = null;
       this.state = "connecting";
@@ -361,6 +391,7 @@
         try {
           this.reader = new HomeAssistantWebrtcReader({
             cameraId: this.cameraId,
+            signal: this.signal,
             onTrack: fenced((event) => this.handleTrack(event)),
             onError: fenced((error) => this.fail(error)),
           });
@@ -642,6 +673,7 @@
     QUALITY_SUB,
     QUALITY_MAIN,
     whepUrlFor,
+    hasPlayableStream,
     createQualityStore,
   };
 })();

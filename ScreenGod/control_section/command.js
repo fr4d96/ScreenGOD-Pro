@@ -12,6 +12,7 @@
     QUALITY_SUB,
     QUALITY_MAIN,
     whepUrlFor,
+    hasPlayableStream,
     createQualityStore,
   } = window.ScreenGodCameraKit;
 
@@ -259,6 +260,19 @@
       else frozen.clear();
     }
 
+    // A Home Assistant camera has no MediaMTX path, so no WHEP URL to open:
+    // its picture comes from an offer/answer handshake instead. Passing the
+    // kind through is what picks the right reader - without it every tile got
+    // the WHEP one, and a Home Assistant camera sat on a null URL forever.
+    //
+    // The handshake is scoped to THIS tile's room: cameraStream.js otherwise
+    // reaches for window.cameraAPI, which this page deliberately does not
+    // have (see the transport note at the top - one socket, several rooms).
+    const webrtcSignal = {
+      offer: (cameraId, offerSdp) => invoke("camera-webrtc-offer", roomId, cameraId, offerSdp),
+      close: (sessionId) => invoke("camera-webrtc-close", roomId, sessionId),
+    };
+
     function openStream() {
       stream = new CameraStream({
         url: resolveWhepUrl(whepUrlFor(streamInfo, current), streamInfo),
@@ -266,6 +280,9 @@
         video,
         label: `${key}:${current}`,
         onState: (_state, self) => paint(self),
+        id: camera.id,
+        streamKind: streamInfo && streamInfo.streamKind,
+        signal: webrtcSignal,
       });
       stream.start();
     }
@@ -277,17 +294,24 @@
     function paintQuality() {
       if (!qualityBtn) return;
       const hasMain = !!(streamInfo && streamInfo.mainWhepUrl);
+      // A Home Assistant camera sends one picture and has no second path to
+      // switch to, so the button is disabled for a reason of its own rather
+      // than the MediaMTX one, which would send an operator looking for a
+      // main stream setting that does not exist for this kind of camera.
+      const homeAssistant = !!(streamInfo && streamInfo.source === "homeassistant");
       const main = current === QUALITY_MAIN;
       qualityBtn.textContent = main ? "HD" : "SD";
       qualityBtn.classList.toggle("is-main", main);
       qualityBtn.disabled = !hasMain || !camera.enabled;
       qualityBtn.title = !camera.enabled
         ? "This camera is disabled"
-        : !hasMain
-          ? "No main stream is configured for this camera"
-          : main
-            ? "Showing the main stream - click for the substream"
-            : "Showing the substream - click for the full-resolution main stream";
+        : homeAssistant
+          ? "Home Assistant sends this camera at one quality"
+          : !hasMain
+            ? "No main stream is configured for this camera"
+            : main
+              ? "Showing the main stream - click for the substream"
+              : "Showing the substream - click for the full-resolution main stream";
     }
 
     // Switching means a different MediaMTX path, so a different reader:
@@ -316,7 +340,7 @@
     if (!camera.enabled) {
       stateEl.className = "cc-cam-state disabled";
       stateEl.textContent = STATE_LABELS.disabled;
-    } else if (streamInfo && streamInfo.subWhepUrl) {
+    } else if (hasPlayableStream(streamInfo)) {
       openStream();
     } else {
       stateEl.className = "cc-cam-state error";
