@@ -733,4 +733,13 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
     set: (channelId, state) => invoke("relay-set", channelId, state),
   };
+
+  // Home Assistant light bulbs, scoped to the room. `set` sends a fresh
+  // command; it never polls for the result - the UI refreshes.
+  window.lightAPI = {
+    getStatus: () => invoke("get-room-lights"),
+    listAvailable: () => invoke("get-available-lights"),
+    save: (lights) => invoke("save-room-lights", lights),
+    set: (entityId, command) => invoke("light-set", entityId, command),
+  };
 })();

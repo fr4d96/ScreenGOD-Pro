@@ -86,3 +86,16 @@ test("a channel in BOTH lists means admin-only AND still pinned to its own room"
   // entirely, and the room lock is now the only thing holding it.
   assert.equal(ADMIN_ONLY_CHANNELS.has("reorder-cameras"), false);
 });
+
+test("lights: choosing the room's bulbs is gated, switching them is pinned to the room", () => {
+  // save-room-lights writes the list that light-set checks every command
+  // against - it IS the allow-list - so it sits with save-ha-links behind the
+  // password. light-set changes what the players see right now, so like
+  // camera-ptz it may not be redirected at another room by the envelope, but
+  // an operator needs no password to flick the bulb in front of them.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("save-room-lights"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("light-set"), false);
+  assert.equal(ROOM_LOCKED_CHANNELS.has("light-set"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-room-lights"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-available-lights"), false);
+});

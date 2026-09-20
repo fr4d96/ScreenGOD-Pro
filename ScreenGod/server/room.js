@@ -654,6 +654,32 @@ class Room {
     return this.haLinks;
   }
 
+  // ---- Lights --------------------------------------------------------------
+
+  // No config override, unlike haLinksFile - one fixed name is enough here.
+  get lightsPath() {
+    return path.join(this.folderPath, "lights.json");
+  }
+
+  loadLights() {
+    try {
+      if (fs.existsSync(this.lightsPath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.lightsPath, "utf8"));
+        // A hand-edited file that is not a list must not crash every caller
+        // that maps over it; it reads as "no lights", which the panel shows.
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (error) {
+      console.error(`[room:${this.id}] Error loading lights:`, error);
+    }
+    return [];
+  }
+
+  saveLights(lights) {
+    this.ensureFolder();
+    fs.writeFileSync(this.lightsPath, JSON.stringify(lights, null, 2), "utf8");
+  }
+
   // ---- documents ---------------------------------------------------------
 
   get documentsFolder() {
