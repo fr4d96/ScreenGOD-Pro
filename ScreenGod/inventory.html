@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#121111" />
+    <!-- iPadOS ignores the manifest's display mode; these are what make an
+         "Add to Home Screen" shortcut open without Safari's chrome. They work
+         over plain HTTP, unlike the service worker below. Copied verbatim
+         from rooms.html - see that file for why each tag is here. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ScreenGod" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+    <title>Inventory</title>
+    <link rel="stylesheet" href="/styles/inventory.css" />
+    <style>
+      /* Only the shared page skeleton lives inline, matching the split
+         rooms.html itself does not make but the task for this page asks
+         for: :root tokens and the base body/button/input look are common to
+         every page in the app, so they stay here where every other page
+         defines them too. Everything specific to inventory (the table, the
+         status pills, the item dialog) lives in styles/inventory.css. */
+      :root {
+        --bg: #121111;
+        --panel: #1e1e1e;
+        --panel-2: #262626;
+        --border: #3a3a3a;
+        --text: #f2f2f2;
+        --muted: #9a9a9a;
+        --accent: #3b82f6;
+        --green: #3fa45b;
+        --red: #c0392b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      h1 { margin: 0 0 4px; font-size: 24px; }
+      .title-bar { align-items: center; }
+      .title-bar h1 { margin: 0 4px 0 0; }
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        line-height: 1;
+      }
+      .bar {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+      }
+      input[type="text"],
+      input[type="number"] {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 12px;
+        border-radius: 4px;
+        font-size: 14px;
+      }
+      textarea {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 12px;
+        border-radius: 4px;
+        font-size: 14px;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 8px 10px;
+        border-radius: 4px;
+        font-size: 14px;
+      }
+      button {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 9px 14px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+      }
+      button:hover { background: #333; }
+      button.primary { background: var(--accent); border-color: var(--accent); }
+      button.primary:hover { filter: brightness(1.1); }
+      button.danger { border-color: #7a3b34; color: #ffb3a8; }
+      button.danger:hover { background: #3a2320; }
+
+      a.cc-entry {
+        margin-left: auto;
+        color: #6aa9e0;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      a.cc-entry:hover {
+        text-decoration: underline;
+      }
+
+      .offline {
+        border: 1px solid #7a3b34;
+        background: #2a1c1a;
+        color: #ffb3a8;
+        padding: 12px 14px;
+        border-radius: 6px;
+        margin-bottom: 18px;
+        font-size: 14px;
+      }
+      .offline button { margin-left: 6px; }
+
+      #status {
+        margin-top: 18px;
+        font-size: 13px;
+        color: var(--muted);
+        min-height: 18px;
+      }
+      #status.error { color: #ff7a6b; }
+      #status.ok { color: #7ddc9a; }
+
+      /* In-page dialog rather than window.confirm()/prompt(): native dialogs
+         are suppressed in some embedded browser contexts (the kiosk
+         wrapper this app runs in on room PCs among them), where confirm()
+         returns false immediately and the action silently never runs.
+         rooms.html hit this first; #ask below is copied from it verbatim. */
+      dialog#ask {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 20px 22px;
+        max-width: 520px;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      dialog#ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+      dialog#ask h2 { margin: 0 0 12px; font-size: 18px; }
+      dialog#ask p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #d8d8d8; }
+      dialog#ask p.warn {
+        color: #ffb3a8;
+        font-weight: bold;
+        border-left: 3px solid var(--red);
+        padding-left: 10px;
+      }
+      dialog#ask input {
+        width: 100%;
+        margin: 4px 0 12px;
+      }
+      .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    </style>
+  </head>
+  <body>
+    <!-- Title row: page name, its one action as an icon beside it (Add item),
+         a refresh icon, then the way back to Rooms - same shape as rooms.html's
+         title bar, with "Command centre" swapped for "Rooms" since this page
+         has nowhere else useful to send someone. -->
+    <div class="bar title-bar">
+      <h1>Inventory</h1>
+      <button
+        class="icon-btn primary"
+        id="add-item-btn"
+        type="button"
+        title="Add item"
+        aria-label="Add item"
+      >
+        &#43;
+      </button>
+      <button
+        class="icon-btn"
+        id="refresh-btn"
+        type="button"
+        title="Refresh"
+        aria-label="Refresh"
+      >
+        &#8635;
+      </button>
+      <!-- Not an .icon-btn like the two above: "Analytics" does not fit a
+           34px square the way a single glyph does, and unlike Add item /
+           Refresh this opens a whole report rather than doing one thing, so
+           it reads better as a labelled button. Plain text, no ellipsis -
+           see the project rule against the "this opens a dialog" ellipsis
+           convention. -->
+      <button id="analytics-btn" type="button">Analytics</button>
+      <a class="cc-entry" href="/rooms.html">&larr; Rooms</a>
+    </div>
+
+    <div class="offline" id="offline" hidden>
+      <strong>Not connected to ScreenGod.</strong>
+      The app does not appear to be running, so nothing on this page can take
+      effect. Start it, then
+      <button id="retry-btn">reload this page</button>.
+    </div>
+
+    <!-- "N items - M flagged" up top rather than only in the table: an
+         operator glancing at this page from across the room should be able
+         to tell whether anything needs attention without reading rows.
+         Counted over the active tab's room only (see renderSummary), but
+         still ignoring search/status/low-stock within that room - a search
+         or filter narrowing the table to zero rows must not also make the
+         room look like it has nothing broken. -->
+    <div class="inv-summary" id="summary"></div>
+
+    <!-- Filtering is entirely client-side: the whole inventory is already in
+         memory from get-inventory, the list is small (a venue's worth of
+         props, not a warehouse), and re-invoking the server on every
+         keystroke would add WebSocket round-trip latency to something that
+         should feel instant while typing. -->
+    <div class="bar inv-filters" id="filters">
+      <input
+        type="text"
+        id="filter-search"
+        placeholder="Search name or notes"
+        aria-label="Search name or notes"
+      />
+      <select id="filter-status" aria-label="Filter by status">
+        <option value="">All statuses</option>
+        <option value="ok">OK</option>
+        <option value="low">Low</option>
+        <option value="broken">Broken</option>
+        <option value="missing">Missing</option>
+      </select>
+      <!-- Deliberately its own control rather than another <option> on
+           filter-status above: that select holds human-set statuses, and a
+           computed "below minimum" condition mixed into the same list is
+           exactly the "typed vs arithmetic" mix-up the belowMinimum comment
+           on renderRow warns about. It ANDs with the other filters in
+           matchesFilters rather than being applied separately. -->
+      <label class="inv-filter-checkbox" for="filter-low">
+        <input type="checkbox" id="filter-low" />
+        Low stock only
+      </label>
+    </div>
+
+    <!-- Room tabs, replacing what used to be a room <select> here. Every
+         room tab plus a fourth, synthetic "Venue" tab for stock that
+         belongs to no single room (padlocks and the like - items whose
+         roomId is null) are built by renderRoomTabs() once list-rooms has
+         answered; there is nothing to render ahead of that, so this starts
+         empty. A dropdown would have hidden every room but the one picked -
+         these tabs keep every room's name, count and amber "needs
+         attention" badge visible even while a DIFFERENT tab is open, which
+         is the entire reason this page uses tabs instead of a fourth
+         <select>. The other filters above (search/status/low-stock) still
+         apply within whichever tab is active - see matchesFilters and
+         renderTable. -->
+    <div class="inv-tabs" id="room-tabs" role="tablist" aria-label="Room"></div>
+
+    <div id="table-wrap" role="tabpanel" tabindex="0">
+      <table class="inv-table" id="inventory-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <!-- Puzzle groups the row the same way Room used to, and the
+                 venue reads its sheet room -> puzzle -> prop (see the sort
+                 comment in renderTable), so it sits right after Name.
+                 Dropped below 800px alongside Notes/Last updated - see the
+                 media query in inventory.css - there is no room for a
+                 fourth optional column once the table is down to a
+                 tablet's width. -->
+            <th class="inv-puzzle">Puzzle</th>
+            <!-- Room itself is no longer a column: every row on screen
+                 already belongs to whichever tab is active (see
+                 renderRoomTabs/renderTable), so repeating that room's name
+                 down every row would say nothing the tab strip above the
+                 table does not already say once. -->
+            <!-- "Spares NOT incl. room", not "Quantity" - this is the
+                 venue's own spreadsheet column heading. Their count is
+                 spares held only, not counting whatever is currently
+                 installed in the room, and "Quantity" reads as "how many
+                 exist altogether", which invites the wrong number. This is
+                 a label change only: the data field stays `quantity` in
+                 every payload, variable and server call, so do not
+                 "helpfully" shorten this back to Quantity. -->
+            <th class="is-num">Spares NOT incl. room</th>
+            <th class="is-num">Min</th>
+            <th>Status</th>
+            <th class="inv-notes">Notes</th>
+            <th class="inv-updated">Last updated</th>
+            <th class="is-action">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="inventory-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="inv-empty" id="empty-state" hidden>
+      <p>There is nothing in the inventory yet.</p>
+      <p>Use <strong>Add item</strong> above to start tracking props.</p>
+    </div>
+
+    <div id="status"></div>
+
+    <!-- In-page confirm dialog. See the comment on dialog#ask's CSS above for
+         why this exists instead of window.confirm()/prompt(). -->
+    <dialog id="ask">
+      <h2 id="ask-title"></h2>
+      <div id="ask-body"></div>
+      <input type="text" id="ask-input" hidden />
+      <div class="ask-actions">
+        <button id="ask-cancel">Cancel</button>
+        <button id="ask-ok" class="danger">Confirm</button>
+      </div>
+    </dialog>
+
+    <!-- Add / Edit item. A real form rather than another ask() call: ask()
+         only ever collects one line (or one block) of text, and an item has
+         five fields of different kinds (text, a room picker, a number, a
+         status picker, free notes). Bending ask() to cover that would have
+         made ask() itself harder to read for the one-field case every other
+         page uses it for. -->
+    <dialog id="item-dialog" class="inv-item-dialog">
+      <h2 id="item-dialog-title">Add item</h2>
+      <form id="item-form">
+        <div class="inv-field">
+          <label for="item-name">Name</label>
+          <input type="text" id="item-name" maxlength="80" required />
+        </div>
+        <!-- Directly after Name since that is the grouping the row belongs
+             to - the same room -> puzzle -> prop order the table itself now
+             sorts by (see the comment in renderTable). Optional: venue-wide
+             stock like padlocks belongs to no puzzle. -->
+        <div class="inv-field">
+          <label for="item-puzzle">Puzzle</label>
+          <input type="text" id="item-puzzle" maxlength="80" />
+        </div>
+        <div class="inv-field">
+          <label for="item-room">Room</label>
+          <!-- Not required: "Venue" (empty value, populated in
+               populateRoomSelects) means roomId: null, for stock like
+               padlocks that belongs to no single room rather than to one of
+               the three. When opened via Add item this defaults to whatever
+               tab is currently active, including Venue - see
+               openItemDialog. -->
+          <select id="item-room"></select>
+        </div>
+        <!-- "Spares NOT incl. room", not "Quantity" - see the matching
+             comment on the table header in the markup above. Same field,
+             same meaning, just spelled out the way the venue's own
+             spreadsheet spells it, so an operator filling this in counts
+             the same thing their sheet does. -->
+        <div class="inv-field">
+          <label for="item-quantity">Spares NOT incl. room</label>
+          <input type="number" id="item-quantity" min="0" step="1" value="1" />
+        </div>
+        <!-- The breakdown behind the number above, e.g. "9 paris, 10 tokyo,
+             10 dubai, 9 beijing" - kept as its own free-text field rather
+             than folded into Notes because it is specifically about the
+             spares count, not the item in general, and is shown attached to
+             that number in the table (see renderRow) rather than in the
+             Notes column. -->
+        <div class="inv-field">
+          <label for="item-detail">Detail</label>
+          <input type="text" id="item-detail" maxlength="200" />
+          <p class="inv-field-hint">Optional. The breakdown behind the number</p>
+        </div>
+        <!-- Sits after Quantity (and its Detail line) since the two are read
+             together - "how many, and how many is too few". min="0"
+             default: 0 is the documented "no alert level set" value, not an
+             empty/invalid minimum, so a freshly-opened Add item form must
+             not force the operator to type something here. -->
+        <div class="inv-field">
+          <label for="item-minimum">Minimum</label>
+          <input type="number" id="item-minimum" min="0" step="1" value="0" />
+          <p class="inv-field-hint">0 means no low-stock alert</p>
+        </div>
+        <div class="inv-field">
+          <label for="item-status">Status</label>
+          <select id="item-status">
+            <option value="ok">OK</option>
+            <option value="low">Low</option>
+            <option value="broken">Broken</option>
+            <option value="missing">Missing</option>
+          </select>
+        </div>
+        <div class="inv-field">
+          <label for="item-notes">Notes</label>
+          <textarea id="item-notes" maxlength="500" rows="4"></textarea>
+        </div>
+        <!-- Last field on the form: the venue's spreadsheet links most props
+             to a Canva design or a Google Drive folder, and this is what an
+             operator opens to reprint one - a reference for the item, not
+             something read while triaging it the way Notes/Status are, so
+             it sits after everything else rather than up near the top. -->
+        <div class="inv-field">
+          <label for="item-link">Design link</label>
+          <input type="url" id="item-link" maxlength="500" />
+          <p class="inv-field-hint">Optional. Where to reprint this from</p>
+        </div>
+        <div class="inv-form-error" id="item-form-error" hidden></div>
+        <div class="ask-actions">
+          <button type="button" id="item-cancel">Cancel</button>
+          <button type="submit" id="item-save" class="primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Analytics. VENUE-WIDE and never filtered by the active room tab -
+         its own "By room" section already gives the per-room breakdown, and
+         a report whose totals silently changed with whichever tab happens
+         to be open would be misread constantly. Read-only report, not a
+         form: there is nothing here to submit, so it is Close rather than
+         Cancel/Save. Fetched fresh on
+         every open (see openAnalyticsDialog) rather than reusing whatever
+         the last open loaded - a stale number quietly sitting on screen is
+         worse than a moment of "Loading", per the brief. The loading text,
+         the error box and the body are three mutually-exclusive states of
+         the same dialog; exactly one of them is ever unhidden at a time. -->
+    <dialog id="analytics-dialog" class="inv-analytics-dialog">
+      <h2>Analytics</h2>
+
+      <div id="analytics-loading" class="analytics-loading">Loading analytics.</div>
+      <div id="analytics-error" class="inv-form-error" hidden></div>
+
+      <div id="analytics-body" class="analytics-body" hidden>
+        <section class="analytics-section">
+          <h3>Stock</h3>
+          <div id="analytics-stock"></div>
+        </section>
+
+        <section class="analytics-section">
+          <h3>Replacement time</h3>
+          <div id="analytics-replacement"></div>
+        </section>
+
+        <section class="analytics-section">
+          <h3>Running out fastest</h3>
+          <div id="analytics-consumption"></div>
+        </section>
+
+        <section class="analytics-section">
+          <h3>Last checked</h3>
+          <div id="analytics-staleness"></div>
+        </section>
+
+        <section class="analytics-section">
+          <h3>By room</h3>
+          <div id="analytics-rooms"></div>
+        </section>
+      </div>
+
+      <!-- Separate from the body it describes so it stays put (and stays
+           readable) even while the body above it is mid-scroll - see
+           renderAnalyticsFooter. Hidden alongside the body in every state
+           except "loaded", since a generated-at time with no report behind
+           it would be actively misleading. -->
+      <div id="analytics-footer" class="analytics-footer" hidden></div>
+
+      <div class="ask-actions">
+        <button type="button" id="analytics-close">Close</button>
+      </div>
+    </dialog>
+
+    <script>
+      // ---------------------------------------------------------------------
+      // Minimal WebSocket client speaking the same envelope as webShim.js.
+      // This block is copied near-verbatim from rooms.html rather than
+      // pulled from a shared file: there is no build step or module loader in
+      // this app, every page is one standalone <script>, and rooms.html's own
+      // comment explains it keeps its client separate from webShim.js for the
+      // same reason - this page administers inventory rather than acting as a
+      // control/display client for a running room. Duplicating ~60 lines here
+      // is the honest cost of "no framework, no bundler"; inventing a
+      // <script src> to share it would be the first shared module in the
+      // codebase for the sake of one page.
+      // ---------------------------------------------------------------------
+      const ws = new WebSocket(
+        `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?role=control`
+      );
+      const pending = new Map();
+      let nextId = 0;
+
+      // Reject rather than hang if the app is not running - otherwise this
+      // promise never settles, every button silently does nothing, and the
+      // page looks like it ignored the click.
+      const ready = new Promise((resolve, reject) => {
+        ws.addEventListener("open", resolve);
+        ws.addEventListener("error", () => reject(new Error(OFFLINE_MESSAGE)));
+        ws.addEventListener("close", () => reject(new Error(OFFLINE_MESSAGE)));
+      });
+      ready.catch(() => showOffline());
+
+      ws.addEventListener("message", (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type !== "invoke-reply") return;
+        const entry = pending.get(msg.id);
+        if (!entry) return;
+        pending.delete(msg.id);
+        msg.ok ? entry.resolve(msg.result) : entry.reject(new Error(msg.error));
+      });
+
+      ws.addEventListener("close", (event) => {
+        // 4401: the server wants an access passphrase.
+        if (event.code === 4401) {
+          location.replace(`/login.html?next=${encodeURIComponent(location.pathname)}`);
+          return;
+        }
+        showOffline();
+      });
+
+      const OFFLINE_MESSAGE =
+        "Not connected to ScreenGod - the app does not appear to be running.";
+
+      function showOffline() {
+        const banner = document.getElementById("offline");
+        if (banner) banner.hidden = false;
+      }
+
+      function rawInvoke(channel, ...args) {
+        // A closed socket must fail immediately and visibly, not queue forever.
+        if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
+          showOffline();
+          return Promise.reject(new Error(OFFLINE_MESSAGE));
+        }
+
+        return ready.then(
+          () =>
+            new Promise((resolve, reject) => {
+              const id = `a${nextId++}`;
+              pending.set(id, { resolve, reject });
+              ws.send(JSON.stringify({ type: "invoke", id, channel, args }));
+            })
+        );
+      }
+
+      // The admin channels themselves must never trigger the retry below, or
+      // a wrong password would prompt for a password forever.
+      const ADMIN_SELF_CHANNELS = new Set(["admin-unlock", "admin-lock", "admin-status"]);
+
+      // Every call on this page goes through here, so ONE place turns a
+      // server-side "needs admin" refusal (add/delete-inventory-item are
+      // admin-gated) into a prompt-and-retry. update-inventory-item is not
+      // gated, so it simply passes straight through unaffected.
+      async function invoke(channel, ...args) {
+        const result = await rawInvoke(channel, ...args);
+        if (!result || !result.needsAdmin || ADMIN_SELF_CHANNELS.has(channel)) return result;
+
+        if (!(await promptForAdmin())) return result;
+        return rawInvoke(channel, ...args);
+      }
+
+      // Promise-based replacement for confirm()/prompt(). Resolves to false /
+      // null on cancel, true / the entered text on confirm. Copied from
+      // rooms.html; the textarea/multiline branch it supports there is left
+      // out here since this page never asks for a block of free text through
+      // it (notes live in the item dialog instead).
+      function ask({ title, paragraphs = [], okLabel = "Confirm", input }) {
+        return new Promise((resolve) => {
+          const dlg = document.getElementById("ask");
+          const body = document.getElementById("ask-body");
+          const field = document.getElementById("ask-input");
+          const ok = document.getElementById("ask-ok");
+          const cancel = document.getElementById("ask-cancel");
+
+          document.getElementById("ask-title").textContent = title;
+          body.textContent = "";
+          for (const para of paragraphs) {
+            const node = document.createElement("p");
+            if (typeof para === "string") {
+              node.textContent = para;
+            } else {
+              node.textContent = para.text;
+              if (para.warn) node.className = "warn";
+            }
+            body.append(node);
+          }
+
+          field.hidden = !input;
+          if (input) {
+            field.type = input.type || "text";
+            field.autocomplete = input.type === "password" ? "new-password" : "off";
+            field.value = input.value || "";
+            field.placeholder = input.placeholder || "";
+          }
+
+          ok.textContent = okLabel;
+
+          const finish = (value) => {
+            ok.onclick = null;
+            cancel.onclick = null;
+            field.onkeydown = null;
+            dlg.onclose = null;
+            // Blank the field before resolving - see rooms.html's identical
+            // comment: this matters most for the admin password, which must
+            // never sit in the DOM longer than it takes to submit it.
+            field.value = "";
+            dlg.close();
+            resolve(value);
+          };
+
+          ok.onclick = () => finish(input ? field.value.trim() || null : true);
+          cancel.onclick = () => finish(input ? null : false);
+          dlg.onclose = () => resolve(input ? null : false);
+
+          if (input) {
+            field.onkeydown = (event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              ok.click();
+            };
+          }
+
+          dlg.showModal();
+          if (input) field.focus();
+        });
+      }
+
+      // Any handler that talks to the server goes through this, so a failure
+      // (most often "the app isn't running") is reported instead of becoming
+      // a silent unhandled rejection - the task's "never fail silently" rule.
+      function guard(fn) {
+        return async (...args) => {
+          try {
+            await fn(...args);
+          } catch (err) {
+            setStatus(err.message, "error");
+          }
+        };
+      }
+
+      function setStatus(text, kind) {
+        const el = document.getElementById("status");
+        el.textContent = text;
+        el.className = kind || "";
+      }
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      // --- Admin -------------------------------------------------------
+      //
+      // Copied from rooms.html. The password is passed straight to the
+      // server and never held here - no variable keeps it, nothing writes it
+      // to storage, and ask() blanks its field the instant it resolves.
+      async function promptForAdmin(reason) {
+        const password = await ask({
+          title: "Admin password",
+          paragraphs: [
+            reason || "This action changes the inventory, so it needs the admin password.",
+            "It is never saved. You will be asked again after 15 minutes, or whenever this page is reloaded.",
+          ],
+          okLabel: "Unlock",
+          input: { type: "password", placeholder: "Admin password" },
+        });
+        if (!password) return false;
+
+        const result = await rawInvoke("admin-unlock", password);
+        if (!result.success) {
+          setStatus(result.error || "Wrong admin password", "error");
+          return false;
+        }
+        setStatus("Admin unlocked.", "ok");
+        return true;
+      }
+
+      // ---------------------------------------------------------------------
+      // Inventory page itself.
+      // ---------------------------------------------------------------------
+
+      // Sentinel for the Venue tab, used both as its DOM id suffix and as
+      // what gets written to localStorage for it. A real roomId is either a
+      // room's id string or `null` (venue-wide stock), but localStorage can
+      // only hold strings - it would coerce a stored `null` into the STRING
+      // "null" on the way back out, which matches no room AND no item (a
+      // real roomId is never the string "null"), silently stranding the
+      // operator on nothing next time the page loads. "__venue__" always
+      // round-trips as itself instead. See tabKey/roomIdFromKey below.
+      const VENUE_TAB_ID = "__venue__";
+
+      // Text shown for each status value, kept next to the CSS class it pairs
+      // with (see styles/inventory.css) so a status can never show a colour
+      // without also showing the word - colour alone would fail an operator
+      // who cannot tell amber from red, and the venue's rooms are kept dim
+      // during a game.
+      const STATUS_LABELS = { ok: "OK", low: "Low", broken: "Broken", missing: "Missing" };
+
+      let items = [];
+      let rooms = [];
+      // null while adding; an itemId while an edit is in progress. Read by
+      // the item-form submit handler to decide which channel to call.
+      let editingItemId = null;
+
+      function roomNameById(roomId) {
+        if (roomId === null || roomId === undefined) return "Venue";
+        const room = rooms.find((r) => r.id === roomId);
+        // A room the item pointed at can vanish (deleted elsewhere) without
+        // this page knowing until its next refresh. Falling back to the raw
+        // id keeps the row informative instead of blank.
+        return room ? room.name : `Unknown room (${roomId})`;
+      }
+
+      function populateRoomSelects() {
+        // The room FILTER select is gone - room selection is the tab strip
+        // now (see renderRoomTabs), which has its own Venue tab playing the
+        // same "no room" role this select's old "Venue"/"All rooms" options
+        // used to play. Only the item dialog's room picker is left here.
+        const itemSelect = document.getElementById("item-room");
+        itemSelect.textContent = "";
+        // Empty value means "no room" (venue-wide) - this is what
+        // add/update-inventory-item expect for roomId: null.
+        itemSelect.append(new Option("Venue", ""));
+        for (const room of rooms) itemSelect.append(new Option(room.name, room.id));
+      }
+
+      // Converts a real roomId (a room's id string, or `null` for
+      // venue-wide) into the key used for this tab's DOM id and its
+      // localStorage entry - see the comment on VENUE_TAB_ID above for why
+      // `null` itself cannot be used in either place.
+      function tabKey(roomId) {
+        return roomId === null ? VENUE_TAB_ID : roomId;
+      }
+
+      // The inverse of tabKey, for turning a stored/DOM key back into the
+      // roomId that item.roomId comparisons actually use.
+      function roomIdFromKey(key) {
+        return key === VENUE_TAB_ID ? null : key;
+      }
+
+      // Room membership is deliberately NOT one of this function's
+      // parameters: it is handled once, up front, by whichever tab is
+      // active (see renderTable/renderSummary filtering on activeRoomId
+      // directly) rather than threaded through here as another filter
+      // value read off a control. Everything that IS still a filter
+      // control - search, status, low-stock - lives here and ANDs together.
+      function matchesFilters(item, search, statusFilter, lowOnly) {
+        if (search) {
+          // Puzzle and Detail are searched alongside Name/Notes for the same
+          // reason Notes is: an operator typing into this box is looking for
+          // a prop by whatever they remember about it, and "which puzzle" or
+          // "what the spares breakdown said" are exactly the kind of thing
+          // that gets typed here.
+          const haystack = `${item.name} ${item.notes || ""} ${item.puzzle || ""} ${item.detail || ""}`.toLowerCase();
+          if (!haystack.includes(search)) return false;
+          // link is deliberately left out of the haystack above: it is a
+          // URL full of near-random id characters, and matching on it would
+          // turn short searches into noise instead of finding a prop.
+        }
+        if (statusFilter && item.status !== statusFilter) return false;
+        // Reads the server-computed flag rather than re-deriving it from
+        // quantity/minimum - see the comment on the low-stock badge in
+        // renderRow for why that comparison must only ever live server-side.
+        if (lowOnly && !item.belowMinimum) return false;
+        return true;
+      }
+
+      // --- Room tabs ---------------------------------------------------
+      //
+      // Undefined until renderRoomTabs first runs, after which it is either
+      // a real room's id (a string) or `null` for the Venue tab - `null` is
+      // a legitimate, ongoing value here, not a "not yet chosen" sentinel,
+      // so do not repurpose it as one.
+      let activeRoomId;
+
+      const ACTIVE_ROOM_STORAGE_KEY = "screengod.inventory.room";
+
+      function loadStoredRoomId() {
+        try {
+          return localStorage.getItem(ACTIVE_ROOM_STORAGE_KEY);
+        } catch (err) {
+          // Thrown in some embedded browser contexts (the kiosk wrapper
+          // this app runs in on room PCs among them) - falling back to "no
+          // stored room" and letting renderRoomTabs pick the first tab is
+          // fine; the page must still render either way.
+          return null;
+        }
+      }
+
+      function storeActiveRoomId(roomId) {
+        try {
+          localStorage.setItem(ACTIVE_ROOM_STORAGE_KEY, tabKey(roomId));
+        } catch (err) {
+          // Same as loadStoredRoomId - losing the remembered tab across a
+          // reload is fine, throwing here and leaving the page blank is not.
+        }
+      }
+
+      function setActiveRoom(roomId) {
+        activeRoomId = roomId;
+        storeActiveRoomId(roomId);
+        renderRoomTabs();
+        renderSummary();
+        renderTable();
+      }
+
+      // Builds the tab strip: one tab per room in list-rooms order, plus a
+      // fourth Venue tab LAST for items whose roomId is null (padlocks and
+      // other stock that belongs to no single room) - last because that is
+      // where the venue's own spreadsheet keeps its equivalent Locks sheet.
+      // Counts and the amber "needs attention" badge are both computed over
+      // the FULL item list, completely ignoring search/status/low-stock:
+      // the whole point of the badge is surfacing a problem in a tab the
+      // operator is NOT currently looking at, so it must never be hidden by
+      // whatever filters happen to be set on the tab they ARE looking at.
+      function renderRoomTabs() {
+        const tablist = document.getElementById("room-tabs");
+        tablist.textContent = "";
+
+        const tabRooms = [...rooms, { id: null, name: roomNameById(null) }];
+
+        // Fall back to the first tab whenever the active room is not one of
+        // these tabs - a stale/renamed/deleted room from localStorage, or
+        // simply nothing chosen yet on a first visit. Left untouched
+        // (rooms may still be loading) whenever it is already valid, so a
+        // refresh never bounces the operator back to storage or tab one
+        // out from under them.
+        if (!tabRooms.some((r) => r.id === activeRoomId)) {
+          const stored = loadStoredRoomId();
+          const storedTab = tabRooms.find((r) => tabKey(r.id) === stored);
+          activeRoomId = storedTab ? storedTab.id : tabRooms[0].id;
+        }
+
+        for (const room of tabRooms) {
+          const key = tabKey(room.id);
+          const isActive = room.id === activeRoomId;
+          const roomItems = items.filter((item) => item.roomId === room.id);
+          const attentionCount = roomItems.filter(
+            (item) => item.belowMinimum || item.status === "broken" || item.status === "missing"
+          ).length;
+
+          const tab = el("button", isActive ? "inv-tab is-active" : "inv-tab");
+          tab.type = "button";
+          tab.id = `room-tab-${key}`;
+          tab.dataset.roomKey = key;
+          tab.setAttribute("role", "tab");
+          tab.setAttribute("aria-selected", isActive ? "true" : "false");
+          tab.setAttribute("aria-controls", "table-wrap");
+          // Roving tabindex: only the active tab is a normal Tab stop, so
+          // Tab itself moves focus in and out of the whole strip as one
+          // stop, while Left/Right (wired up below) move between tabs.
+          tab.tabIndex = isActive ? 0 : -1;
+          tab.append(el("span", null, `${room.name} (${roomItems.length})`));
+
+          if (attentionCount > 0) {
+            const badge = el("span", "inv-tab-badge", String(attentionCount));
+            badge.title = "Needs attention";
+            tab.append(badge);
+          }
+
+          tab.onclick = () => setActiveRoom(room.id);
+          tablist.append(tab);
+        }
+
+        // All tabs point at the same panel (there is only the one table,
+        // just filtered differently per tab), but aria-labelledby still
+        // needs to name whichever tab is currently the active one.
+        document.getElementById("table-wrap").setAttribute("aria-labelledby", `room-tab-${tabKey(activeRoomId)}`);
+      }
+
+      // Standard tablist keyboard pattern: Left/Right move both focus and
+      // the active tab together, wrapping around at either end.
+      document.getElementById("room-tabs").addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const tabs = [...document.querySelectorAll("#room-tabs [role='tab']")];
+        if (tabs.length === 0) return;
+
+        const currentKey = tabKey(activeRoomId);
+        const currentIndex = tabs.findIndex((t) => t.dataset.roomKey === currentKey);
+        const delta = event.key === "ArrowLeft" ? -1 : 1;
+        const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
+        const nextKey = tabs[nextIndex].dataset.roomKey;
+
+        event.preventDefault();
+        setActiveRoom(roomIdFromKey(nextKey));
+        // setActiveRoom rebuilds the tab strip from scratch, so the node
+        // that had focus a moment ago no longer exists - look the new one
+        // up by id rather than holding on to `tabs[nextIndex]`.
+        document.getElementById(`room-tab-${nextKey}`).focus();
+      });
+
+      function renderSummary() {
+        // Scoped to the active tab (see the matching comment on #summary in
+        // the markup) but, like the old venue-wide version, still counted
+        // ignoring search/status/low-stock - a filter narrowing the table
+        // to zero rows must not also make this room look like it has
+        // nothing broken.
+        const roomItems = items.filter((i) => i.roomId === activeRoomId);
+        const flagged = roomItems.filter((i) => i.status === "broken" || i.status === "missing").length;
+        const lowStock = roomItems.filter((i) => i.belowMinimum).length;
+        const summary = document.getElementById("summary");
+        // "0 low stock" is shown deliberately rather than omitted when K is
+        // zero - a steady zero here is what makes a non-zero reading catch
+        // the eye later, the same reasoning "M flagged" already relies on.
+        summary.textContent =
+          `${roomItems.length} item${roomItems.length === 1 ? "" : "s"} · ${flagged} flagged · ${lowStock} low stock`;
+      }
+
+      function renderTable() {
+        const search = document.getElementById("filter-search").value.trim().toLowerCase();
+        const statusFilter = document.getElementById("filter-status").value;
+        const lowOnly = document.getElementById("filter-low").checked;
+
+        // Room membership is checked directly against the active tab here,
+        // not inside matchesFilters - see the comment on that function.
+        const visible = items.filter(
+          (item) => item.roomId === activeRoomId && matchesFilters(item, search, statusFilter, lowOnly)
+        );
+
+        const tbody = document.getElementById("inventory-tbody");
+        tbody.textContent = "";
+
+        const tableWrap = document.getElementById("table-wrap");
+        const emptyState = document.getElementById("empty-state");
+
+        // Two different kinds of "nothing to show": the whole inventory is
+        // empty (point the operator at Add item), versus a filter simply
+        // matched nothing (point them at the filters instead of implying the
+        // venue has no props at all).
+        if (items.length === 0) {
+          tableWrap.hidden = true;
+          emptyState.hidden = false;
+          return;
+        }
+        emptyState.hidden = true;
+        tableWrap.hidden = false;
+
+        if (visible.length === 0) {
+          const row = el("tr");
+          const cell = el("td", "inv-no-matches", "No items match the current filters.");
+          cell.colSpan = 8;
+          row.append(cell);
+          tbody.append(row);
+          return;
+        }
+
+        // Sorted here, in the page, on a copy of the filtered rows - never by
+        // mutating `items` and never by asking the server for a different
+        // order. get-inventory comes back name-sorted on purpose (the
+        // rooms-page alert bell depends on that ordering), so this re-sort
+        // happens here and only here. Room -> puzzle -> item name matches how
+        // the venue's own spreadsheet is organised and how their staff read
+        // it, all three compared case-insensitively so "Green Switches" and
+        // "green switches" land together. The room comparison is now a
+        // no-op in practice - `visible` only ever holds one tab's items, all
+        // sharing the same room - but it is left in rather than stripped
+        // down to puzzle -> name alone, since it costs nothing and keeps
+        // this sort matching the spreadsheet's own order by construction
+        // rather than by coincidence.
+        const sorted = [...visible].sort((a, b) => {
+          const roomA = roomNameById(a.roomId).toLowerCase();
+          const roomB = roomNameById(b.roomId).toLowerCase();
+          if (roomA !== roomB) return roomA < roomB ? -1 : 1;
+
+          const puzzleA = (a.puzzle || "").toLowerCase();
+          const puzzleB = (b.puzzle || "").toLowerCase();
+          if (puzzleA !== puzzleB) return puzzleA < puzzleB ? -1 : 1;
+
+          const nameA = a.name.toLowerCase();
+          const nameB = b.name.toLowerCase();
+          if (nameA !== nameB) return nameA < nameB ? -1 : 1;
+          return 0;
+        });
+
+        for (const item of sorted) tbody.append(renderRow(item));
+      }
+
+      // dd/mm/yyyy, which is how the venue's own spares spreadsheet has always
+      // written these ("Updated 13/03/2026") - matching it means nobody has to
+      // re-learn a date format to read the same information.
+      //
+      // A record written before this column existed still has an updatedAt,
+      // because the service has stamped one on every write from the start. A
+      // missing or unparseable one shows an em dash rather than "Invalid Date".
+      function formatUpdated(value) {
+        if (!value) return "\u2014";
+        const when = new Date(value);
+        if (Number.isNaN(when.getTime())) return "\u2014";
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(when.getDate())}/${pad(when.getMonth() + 1)}/${when.getFullYear()}`;
+      }
+
+      // Defence in depth, NOT redundant with the server-side check on
+      // add/update-inventory-item, so do not delete this as duplication: a
+      // record can predate that validation, or be hand-edited straight in
+      // data/inventory.json, and this page must never trust link's shape
+      // just because the server usually enforces it. A "javascript:" URL
+      // reaching an href here would execute in this page's origin - the
+      // same origin as the room control console - so anything that is not
+      // recognisably http(s) renders as no link at all.
+      function hasSafeLink(link) {
+        if (!link) return false;
+        const trimmed = link.trim().toLowerCase();
+        return trimmed.startsWith("http://") || trimmed.startsWith("https://");
+      }
+
+      function renderRow(item) {
+        const row = el("tr");
+        row.append(el("td", null, item.name));
+
+        // Same "no value configured" dash treatment as the Min column below -
+        // padlocks and other venue-wide stock belong to no puzzle, and that
+        // absence should read as "not applicable" rather than as blank space
+        // that looks like a rendering gap.
+        const puzzleCell = el("td", "inv-puzzle");
+        if (item.puzzle) {
+          puzzleCell.textContent = item.puzzle;
+        } else {
+          puzzleCell.append(el("span", "inv-min-none", "—"));
+        }
+        row.append(puzzleCell);
+
+        // No Room cell here - every row already belongs to whichever tab
+        // is active (see renderTable/renderRoomTabs), so the table itself
+        // no longer needs to repeat it per row.
+
+        // Detail lives inside this same cell, under the number, rather than
+        // in a column of its own: it is the breakdown BEHIND the spares
+        // count, not an independent fact about the item, and a dedicated
+        // column would sit mostly empty since most items have no detail set.
+        const quantityCell = el("td", "is-num");
+        quantityCell.append(el("div", null, String(item.quantity)));
+        if (item.detail) {
+          quantityCell.append(el("div", "inv-detail-note", item.detail));
+        }
+        row.append(quantityCell);
+
+        // A bare 0 here would read as "the minimum is zero (so any quantity
+        // passes)", which is backwards from what 0 actually means - see the
+        // field hint in the item dialog. The dash keeps "no alert level set"
+        // visually distinct from an actual configured minimum of zero stock.
+        const minCell = el("td", "is-num");
+        if (item.minimum) {
+          minCell.textContent = String(item.minimum);
+        } else {
+          minCell.append(el("span", "inv-min-none", "—"));
+        }
+        row.append(minCell);
+
+        const statusCell = el("td");
+        const pill = el("span", `status-pill status-${item.status}`, STATUS_LABELS[item.status] || item.status);
+        statusCell.append(pill);
+        // belowMinimum is arithmetic (server-computed from quantity vs
+        // minimum); status is whatever an operator last typed into the item
+        // dialog. The two are independent and can disagree - an item can sit
+        // at status "ok" while still being below its minimum, or be marked
+        // "low" by hand while well stocked. Showing only one would hide the
+        // other's information, so both render honestly side by side rather
+        // than one being chosen over the other.
+        if (item.belowMinimum) {
+          statusCell.append(el("span", "low-stock-badge", "Low stock"));
+        }
+        row.append(statusCell);
+
+        const updatedCell = el("td", "inv-updated", formatUpdated(item.updatedAt));
+        // The full timestamp on hover. The cell itself shows the date alone,
+        // because the useful question about a spares list is "was this checked
+        // this month or last year", and a time of day only crowds that out.
+        if (item.updatedAt) updatedCell.title = new Date(item.updatedAt).toLocaleString("en-NZ");
+
+        const notesCell = el("td", "inv-notes", item.notes || "");
+        if (item.notes) notesCell.title = item.notes;
+        row.append(notesCell);
+        row.append(updatedCell);
+
+        const actionsCell = el("td", "is-action");
+        const editBtn = el("button", "inv-edit-btn", "Edit");
+        editBtn.type = "button";
+        editBtn.onclick = () => openItemDialog(item);
+        actionsCell.append(editBtn);
+
+        // Built with createElement + textContent rather than innerHTML or a
+        // template literal that interpolates the URL into markup - see
+        // hasSafeLink above for why this page does not trust link's shape.
+        // noopener matters as much as the scheme check: without it, the
+        // opened page gets a window.opener handle back onto this one and
+        // could navigate it somewhere else.
+        if (hasSafeLink(item.link)) {
+          const linkAnchor = document.createElement("a");
+          linkAnchor.className = "inv-design-link";
+          linkAnchor.textContent = "Design";
+          linkAnchor.href = item.link.trim();
+          linkAnchor.target = "_blank";
+          linkAnchor.rel = "noopener noreferrer";
+          actionsCell.append(linkAnchor);
+        }
+
+        // Remove goes LAST, after Design. It is the only control here that
+        // destroys anything, and a row where the destructive button sits
+        // between two harmless ones is one where a mis-aimed tap deletes a
+        // prop record instead of opening its artwork.
+        const removeBtn = el("button", "inv-remove-btn", "Remove");
+        removeBtn.type = "button";
+        removeBtn.onclick = guard(async () => {
+          const confirmed = await ask({
+            title: `Remove ${item.name}?`,
+            paragraphs: ["This cannot be undone."],
+            okLabel: "Remove",
+          });
+          if (!confirmed) return;
+
+          const result = await invoke("delete-inventory-item", { itemId: item.itemId });
+          if (!result.ok) return setStatus(result.error || "Could not remove the item", "error");
+          setStatus(`Removed ${item.name}`, "ok");
+          await loadAll();
+        });
+        actionsCell.append(removeBtn);
+
+        row.append(actionsCell);
+        return row;
+      }
+
+      function render() {
+        renderSummary();
+        renderTable();
+      }
+
+      async function loadAll() {
+        items = await invoke("get-inventory");
+        const roomsResult = await invoke("list-rooms");
+        rooms = roomsResult.rooms || [];
+        populateRoomSelects();
+        renderRoomTabs();
+        render();
+      }
+
+      // --- Add / edit item dialog ------------------------------------------
+
+      function openItemDialog(item) {
+        editingItemId = item ? item.itemId : null;
+        document.getElementById("item-dialog-title").textContent = item ? "Edit item" : "Add item";
+
+        document.getElementById("item-name").value = item ? item.name : "";
+        document.getElementById("item-puzzle").value = item ? item.puzzle || "" : "";
+        // Editing keeps the item's own room. Adding defaults to whichever
+        // tab is currently active, including Venue (activeRoomId === null,
+        // which the empty-string option below already means) - almost
+        // always the room the operator meant when they hit Add from there.
+        document.getElementById("item-room").value = item
+          ? item.roomId !== null && item.roomId !== undefined
+            ? item.roomId
+            : ""
+          : activeRoomId || "";
+        document.getElementById("item-quantity").value = item ? item.quantity : 1;
+        document.getElementById("item-detail").value = item ? item.detail || "" : "";
+        document.getElementById("item-minimum").value = item ? item.minimum : 0;
+        document.getElementById("item-status").value = item ? item.status : "ok";
+        document.getElementById("item-notes").value = item ? item.notes || "" : "";
+        document.getElementById("item-link").value = item ? item.link || "" : "";
+
+        const errorBox = document.getElementById("item-form-error");
+        errorBox.hidden = true;
+        errorBox.textContent = "";
+
+        document.getElementById("item-dialog").showModal();
+        document.getElementById("item-name").focus();
+      }
+
+      function closeItemDialog() {
+        document.getElementById("item-dialog").close();
+        editingItemId = null;
+      }
+
+      function showItemFormError(message) {
+        const errorBox = document.getElementById("item-form-error");
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+      }
+
+      document.getElementById("item-form").addEventListener("submit", async (event) => {
+        // Never a plain <form method="dialog">: on ok:false the dialog must
+        // stay open with the error shown inline, and a method="dialog" form
+        // closes itself the instant Enter or Save is pressed, before the
+        // server has even answered.
+        event.preventDefault();
+
+        const saveBtn = document.getElementById("item-save");
+        const roomValue = document.getElementById("item-room").value;
+        const payload = {
+          name: document.getElementById("item-name").value.trim(),
+          // Trimmed like Name: this is a grouping key the table now sorts
+          // and filters by, so a value of all-whitespace must land here as
+          // the same "no puzzle" empty string a freshly-opened field has,
+          // not as a non-empty string that only looks blank.
+          puzzle: document.getElementById("item-puzzle").value.trim(),
+          roomId: roomValue === "" ? null : roomValue,
+          quantity: Number(document.getElementById("item-quantity").value) || 0,
+          // Not trimmed, like Notes - detail is preserved verbatim and never
+          // parsed, so this page must not reshape whitespace the operator
+          // typed into a breakdown like "9 paris, 10 tokyo".
+          detail: document.getElementById("item-detail").value,
+          minimum: Number(document.getElementById("item-minimum").value) || 0,
+          status: document.getElementById("item-status").value,
+          notes: document.getElementById("item-notes").value,
+          // Trimmed like Name/Puzzle: this is checked against a literal
+          // "http://"/"https://" prefix (here on render, and server-side on
+          // save), so leading/trailing whitespace the operator's keyboard
+          // or a paste added must not be able to defeat that check.
+          link: document.getElementById("item-link").value.trim(),
+        };
+
+        if (!payload.name) {
+          showItemFormError("Name is required.");
+          return;
+        }
+
+        saveBtn.disabled = true;
+        try {
+          const result = editingItemId
+            ? await invoke("update-inventory-item", { itemId: editingItemId, ...payload })
+            : await invoke("add-inventory-item", payload);
+
+          if (!result.ok) {
+            showItemFormError(result.error || "Could not save the item.");
+            return;
+          }
+
+          setStatus(`Saved ${payload.name}`, "ok");
+          closeItemDialog();
+          await loadAll();
+        } catch (err) {
+          // A dropped connection mid-save is exactly the kind of failure the
+          // task calls out as "must never fail silently" - shown here rather
+          // than only in #status, since the operator's attention is still on
+          // the open dialog.
+          showItemFormError(err.message);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      document.getElementById("item-cancel").onclick = () => closeItemDialog();
+
+      // --- Analytics dialog ------------------------------------------------
+      //
+      // Everything below reads report.* and renders it; nothing here mutates
+      // inventory state, so there is no guard()/setStatus() plumbing to wire
+      // up beyond reporting a failed fetch inside the dialog itself (point 2
+      // of the brief - the dialog shows its own error rather than closing or
+      // relying on the page's #status line, which the operator's attention
+      // may not be on while this is open).
+
+      // A count can arrive as undefined (a section the server had nothing to
+      // say about) as easily as it can arrive as 0 - both must render as a
+      // plain number, never "NaN"/"undefined". Used for every raw count in
+      // this dialog; formatDays below is the separate helper for the
+      // averageDays/medianDays fields, which are null (not missing) on
+      // purpose when completedSpans is 0.
+      function numOr(value, fallback) {
+        return Number.isFinite(value) ? value : fallback === undefined ? 0 : fallback;
+      }
+
+      // averageDays/medianDays are null - not 0, not missing - specifically
+      // when completedSpans is 0, and the section that shows them handles
+      // that case with its own sentence rather than calling this at all. This
+      // stays defensive anyway (an em dash, never "NaN days") in case a
+      // single perItem row has no average while the section overall does.
+      function formatDays(value) {
+        if (!Number.isFinite(value)) return "—";
+        return `${Math.round(value * 10) / 10} days`;
+      }
+
+      function renderAnalyticsStock(container, stock) {
+        container.textContent = "";
+        const tiles = el("div", "analytics-stat-tiles");
+
+        const addTile = (label, value) => {
+          const tile = el("div", "analytics-stat-tile");
+          tile.append(el("div", "analytics-stat-value", String(numOr(value))));
+          tile.append(el("div", "analytics-stat-label", label));
+          tiles.append(tile);
+          return tile;
+        };
+
+        addTile("Items", stock.itemCount);
+        addTile("Total spare units", stock.totalUnits);
+        addTile("Below minimum", stock.belowMinimumCount);
+        addTile("Broken or missing", stock.flaggedCount);
+        // "No minimum set" is the blind-spot number - an item like this never
+        // shows as Low no matter how few are left, because nothing was ever
+        // told what "few" means for it. Without the sentence under it, a
+        // healthy-looking count here reads as good news instead of as a gap.
+        const noMinTile = addTile("No minimum set", stock.noMinimumCount);
+        noMinTile.append(el("div", "analytics-hint", "These are not watched for low stock"));
+
+        container.append(tiles);
+      }
+
+      function renderAnalyticsReplacement(container, replacement) {
+        container.textContent = "";
+        const completedSpans = numOr(replacement.completedSpans);
+
+        // See the file-level brief: this empty state, not the numbers below
+        // it, is the single most important thing on this panel to get right,
+        // because it is what everyone will see first while the change log is
+        // still filling up. A dash or "0 days" here would read as "replacing
+        // things is instant", which is the opposite of the truth.
+        if (completedSpans === 0) {
+          container.append(
+            el(
+              "p",
+              "analytics-empty",
+              "Not enough history yet. This fills in once items have gone below their minimum and been restocked."
+            )
+          );
+        } else {
+          container.append(el("div", "analytics-headline", formatDays(replacement.averageDays)));
+          const meta = el("div", "analytics-meta");
+          meta.append(el("span", null, `Median ${formatDays(replacement.medianDays)}`));
+          meta.append(el("span", null, `${completedSpans} completed span${completedSpans === 1 ? "" : "s"}`));
+          meta.append(el("span", null, `${numOr(replacement.openSpans)} open`));
+          container.append(meta);
+        }
+
+        const perItem = Array.isArray(replacement.perItem) ? replacement.perItem : [];
+        if (perItem.length > 0) {
+          const list = el("div", "analytics-list");
+          list.append(el("div", "analytics-list-title", "Slowest to replace"));
+          for (const item of perItem) {
+            const row = el("div", "analytics-list-row");
+            row.append(el("span", "analytics-list-name", item.name || "Unnamed item"));
+            row.append(el("span", "analytics-list-room", roomNameById(item.roomId)));
+            const spans = numOr(item.spans);
+            row.append(
+              el("span", "analytics-list-meta", `${spans} span${spans === 1 ? "" : "s"}, avg ${formatDays(item.averageDays)}`)
+            );
+            list.append(row);
+          }
+          container.append(list);
+        }
+      }
+
+      function renderAnalyticsConsumption(container, consumption) {
+        container.textContent = "";
+        const summary = el("div", "analytics-meta");
+        summary.append(el("span", null, `${numOr(consumption.totalDecrease)} units used`));
+        summary.append(el("span", null, `${numOr(consumption.totalIncrease)} units added`));
+        summary.append(el("span", null, `Last ${numOr(consumption.windowDays)} days`));
+        container.append(summary);
+
+        const topConsumed = Array.isArray(consumption.topConsumed) ? consumption.topConsumed : [];
+        if (topConsumed.length === 0) {
+          container.append(el("p", "analytics-empty", "Nothing has been recorded in this window yet."));
+          return;
+        }
+        const list = el("div", "analytics-list");
+        for (const item of topConsumed) {
+          const row = el("div", "analytics-list-row");
+          row.append(el("span", "analytics-list-name", item.name || "Unnamed item"));
+          row.append(el("span", "analytics-list-room", roomNameById(item.roomId)));
+          const events = numOr(item.events);
+          row.append(
+            el("span", "analytics-list-meta", `${numOr(item.unitsUsed)} used over ${events} change${events === 1 ? "" : "s"}`)
+          );
+          list.append(row);
+        }
+        container.append(list);
+      }
+
+      function renderAnalyticsStaleness(container, staleness) {
+        container.textContent = "";
+        const tiles = el("div", "analytics-stat-tiles");
+
+        const addTile = (label, value, warn) => {
+          const tile = el("div", warn ? "analytics-stat-tile analytics-stat-tile-warn" : "analytics-stat-tile");
+          tile.append(el("div", "analytics-stat-value", String(numOr(value))));
+          tile.append(el("div", "analytics-stat-label", label));
+          tiles.append(tile);
+        };
+
+        // stale180Count gets the amber warn treatment (not the summary's red)
+        // because "untouched for six months" is a process failure, not a
+        // stock failure - the same severity the "low" status pill already
+        // uses amber for elsewhere on this page.
+        addTile("Stale 90+ days", staleness.stale90Count);
+        addTile("Stale 180+ days", staleness.stale180Count, numOr(staleness.stale180Count) > 0);
+        addTile("Never updated", staleness.neverUpdatedCount);
+        container.append(tiles);
+
+        const stalest = Array.isArray(staleness.stalest) ? staleness.stalest : [];
+        if (stalest.length > 0) {
+          const list = el("div", "analytics-list");
+          list.append(el("div", "analytics-list-title", "Longest untouched"));
+          for (const item of stalest) {
+            const row = el("div", "analytics-list-row");
+            row.append(el("span", "analytics-list-name", item.name || "Unnamed item"));
+            row.append(el("span", "analytics-list-room", roomNameById(item.roomId)));
+            const daysSince = Number.isFinite(item.daysSince) ? `${item.daysSince} days ago` : "—";
+            row.append(el("span", "analytics-list-meta", `${formatUpdated(item.updatedAt)} · ${daysSince}`));
+            list.append(row);
+          }
+          container.append(list);
+        }
+      }
+
+      function renderAnalyticsRooms(container, roomsReport) {
+        container.textContent = "";
+        const list = Array.isArray(roomsReport) ? roomsReport : [];
+        if (list.length === 0) {
+          container.append(el("p", "analytics-empty", "No rooms to show."));
+          return;
+        }
+
+        // Reuses .inv-table rather than inventing a second table look, which
+        // also means this table gets the same 800px-wide font/padding
+        // shrink as the main inventory table for free - see the media query
+        // at the bottom of inventory.css.
+        const table = el("table", "inv-table");
+        const thead = el("thead");
+        const headRow = el("tr");
+        headRow.append(el("th", null, "Room"));
+        headRow.append(el("th", "is-num", "Items"));
+        headRow.append(el("th", "is-num", "Below minimum"));
+        headRow.append(el("th", "is-num", "Total units"));
+        thead.append(headRow);
+        table.append(thead);
+
+        const tbody = el("tbody");
+        for (const room of list) {
+          const row = el("tr");
+          row.append(el("td", null, roomNameById(room.roomId)));
+          row.append(el("td", "is-num", String(numOr(room.itemCount))));
+          row.append(el("td", "is-num", String(numOr(room.belowMinimumCount))));
+          row.append(el("td", "is-num", String(numOr(room.totalUnits))));
+          tbody.append(row);
+        }
+        table.append(tbody);
+        container.append(table);
+      }
+
+      function renderAnalyticsFooter(report) {
+        const footer = document.getElementById("analytics-footer");
+        // formatUpdated gives dd/mm/yyyy; the time is appended separately
+        // since generatedAt is a full timestamp, not just a day, and the
+        // whole point of this line is telling the operator how fresh an
+        // already-open dialog still is.
+        const datePart = formatUpdated(report.generatedAt);
+        let timePart = "";
+        if (report.generatedAt) {
+          const when = new Date(report.generatedAt);
+          if (!Number.isNaN(when.getTime())) timePart = ` ${when.toLocaleTimeString("en-NZ")}`;
+        }
+        footer.textContent = `Generated ${datePart}${timePart}`;
+        footer.hidden = false;
+      }
+
+      async function loadAnalytics() {
+        const loading = document.getElementById("analytics-loading");
+        const errorBox = document.getElementById("analytics-error");
+        const body = document.getElementById("analytics-body");
+
+        try {
+          const result = await invoke("get-inventory-analytics");
+          if (!result || !result.ok) {
+            loading.hidden = true;
+            errorBox.textContent = (result && result.error) || "Could not load analytics.";
+            errorBox.hidden = false;
+            return;
+          }
+
+          const report = result.report || {};
+          renderAnalyticsStock(document.getElementById("analytics-stock"), report.stock || {});
+          renderAnalyticsReplacement(document.getElementById("analytics-replacement"), report.replacement || {});
+          renderAnalyticsConsumption(document.getElementById("analytics-consumption"), report.consumption || {});
+          renderAnalyticsStaleness(document.getElementById("analytics-staleness"), report.staleness || {});
+          renderAnalyticsRooms(document.getElementById("analytics-rooms"), report.rooms || []);
+          renderAnalyticsFooter(report);
+
+          loading.hidden = true;
+          body.hidden = false;
+        } catch (err) {
+          // Same "never fail silently" reasoning as the item form's catch
+          // block above - a dropped connection mid-fetch shows here, inside
+          // the dialog the operator is already looking at, not only in
+          // #status behind it.
+          loading.hidden = true;
+          errorBox.textContent = err.message;
+          errorBox.hidden = false;
+        }
+      }
+
+      function openAnalyticsDialog() {
+        const dialog = document.getElementById("analytics-dialog");
+        const loading = document.getElementById("analytics-loading");
+        const errorBox = document.getElementById("analytics-error");
+        const body = document.getElementById("analytics-body");
+        const footer = document.getElementById("analytics-footer");
+
+        // Reset to the loading state every time, even if a previous open
+        // left the body populated - never show last open's numbers while
+        // this open's fetch is still in flight.
+        loading.hidden = false;
+        loading.textContent = "Loading analytics.";
+        errorBox.hidden = true;
+        errorBox.textContent = "";
+        body.hidden = true;
+        footer.hidden = true;
+
+        dialog.showModal();
+        loadAnalytics();
+      }
+
+      document.getElementById("analytics-btn").onclick = () => openAnalyticsDialog();
+      document.getElementById("analytics-close").onclick = () =>
+        document.getElementById("analytics-dialog").close();
+
+      document.getElementById("add-item-btn").onclick = () => openItemDialog(null);
+      document.getElementById("refresh-btn").onclick = guard(() => loadAll());
+      document.getElementById("retry-btn").onclick = () => location.reload();
+
+      document.getElementById("filter-search").addEventListener("input", () => renderTable());
+      document.getElementById("filter-status").addEventListener("change", () => renderTable());
+      document.getElementById("filter-low").addEventListener("change", () => renderTable());
+
+      loadAll().catch((err) => setStatus(err.message, "error"));
+    </script>
+  </body>
+</html>

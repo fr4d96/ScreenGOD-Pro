@@ -12,6 +12,7 @@ const cameraHandlers = require("../ipc/cameraHandlers.js");
 const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
+const inventoryHandlers = require("../ipc/inventoryHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
@@ -70,6 +71,7 @@ const STATIC_ROOT_FILES = [
   "rooms.html",
   "login.html",
   "command.html",
+  "inventory.html",
   "webShim.js",
   "vendor/mediamtx/reader.js",
   // PWA. sw.js must be served from the root or its scope cannot cover the
@@ -280,7 +282,28 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // re-derived from anywhere once it's gone. A Game Master runs games; an
   // admin is the one who edits the permanent record of games already run.
   "delete-session",
+  // Inventory: adding and removing decide WHAT THE VENUE OWNS, which is the
+  // same kind of statement as creating a room, so they are gated. Editing an
+  // existing item deliberately is NOT - see the note below "update-inventory-
+  // item"'s absence from this list.
+  "add-inventory-item",
+  "delete-inventory-item",
 ]);
+
+// DELIBERATELY NOT ADMIN-ONLY: "update-inventory-item".
+//
+// Changing an item's count, status or notes is the operational half of this
+// feature and the half that actually gets used: a GM resetting a room finds
+// the padlock jammed, marks it broken, and moves on. Making that ask for the
+// admin password would mean the honest answer to "did anyone log it?" is
+// usually no, and an inventory nobody updates is worse than none - it reads
+// as authoritative while being wrong. Same reasoning as "reorder-cameras"
+// (see the comment above this list): small, immediate, easily judged on the
+// spot, and protecting nothing by being gated.
+//
+// Adding and deleting are different. They change the shape of the list rather
+// than the state of a thing already on it, and a deletion is unrecoverable -
+// there is no proposal queue for this channel and no undo in the UI.
 
 // Generous - a room's story runs to a few paragraphs - but bounded, because it
 // is written into config.json and sent with every list-rooms reply.
@@ -787,6 +810,17 @@ function buildInvokeHandlers({
     // The leaderboard's session, staff, analytics and workbook channels,
     // spread rather than reimplemented so there is one definition of each.
     ...adaptSessionInvokes(sessionHandlers.invokeHandlers),
+
+    // Inventory. Venue-wide, never room-scoped: an item's room is a field on
+    // the record, so the socket's connected room is not an input and is
+    // dropped rather than passed and ignored - the same treatment
+    // adaptSessionInvokes gives the cross-room staff channels.
+    ...Object.fromEntries(
+      Object.entries(inventoryHandlers.invokeHandlers).map(([channel, fn]) => [
+        channel,
+        (_room, ...args) => fn(...args),
+      ])
+    ),
 
     "get-clues": async (room) => room.readClues(),
 

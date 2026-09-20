@@ -41,10 +41,16 @@ const SCHEMA_VERSION = 1;
 // Journal descriptors. `key` is the property inside the file that holds the
 // record array; keeping it named rather than a bare top-level array is what
 // leaves room for `schemaVersion` and future metadata.
+// `inventory` is deliberately NOT in here any more — it split into one file
+// per room (`inventory-<roomId>.json`, built and validated by
+// `inventoryFileName` down in the Inventory section) and no longer has a
+// single fixed path this table can describe. `inventoryEvents` stays put:
+// see the Inventory section for why its history does not split by room.
 const JOURNALS = {
   sessions: { fileName: "sessions.json", key: "sessions" },
   hintEvents: { fileName: "hint-events.json", key: "hintEvents" },
   staff: { fileName: "staff.json", key: "staff" },
+  inventoryEvents: { fileName: "inventory-events.json", key: "inventoryEvents" },
 };
 
 const BACKUPS_FOLDER_NAME = "backups";
@@ -191,43 +197,47 @@ async function writeJsonAtomic(targetPath, value) {
 }
 
 /**
- * Read a journal file, tolerating absence. A corrupt file is NOT silently
- * replaced with an empty one — that would destroy a permanent record. It
- * throws, loudly, and the (untouched) file can be recovered by hand.
+ * Read a `{ schemaVersion, [key]: [...] }` file at an arbitrary path,
+ * tolerating absence. A corrupt file is NOT silently replaced with an empty
+ * one — that would destroy a permanent record. It throws, loudly, and the
+ * (untouched) file can be recovered by hand.
+ *
+ * Pulled out of `readJournalFile` so the per-room inventory files (which
+ * don't have a fixed path `JOURNALS` can name) get the exact same
+ * corrupt-file and missing-file handling as the named journals, instead of a
+ * second, drifting copy of this logic.
  */
-async function readJournalFile(name) {
-  const target = journalPath(name);
+async function readKeyedJsonFile(targetPath, key) {
   let raw;
   try {
-    raw = await fsp.readFile(target, "utf8");
+    raw = await fsp.readFile(targetPath, "utf8");
   } catch (err) {
-    if (err.code === "ENOENT") return emptyJournal(name);
+    if (err.code === "ENOENT") return { schemaVersion: SCHEMA_VERSION, [key]: [] };
     throw err;
   }
 
-  if (raw.trim() === "") return emptyJournal(name);
+  if (raw.trim() === "") return { schemaVersion: SCHEMA_VERSION, [key]: [] };
 
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
     const wrapped = new Error(
-      `Corrupt journal file ${target}: ${err.message}. The file has NOT been ` +
+      `Corrupt journal file ${targetPath}: ${err.message}. The file has NOT been ` +
         `modified — recover or remove it manually before continuing.`
     );
     wrapped.code = "JOURNAL_CORRUPT";
-    wrapped.filePath = target;
+    wrapped.filePath = targetPath;
     throw wrapped;
   }
 
-  const key = JOURNALS[name].key;
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed[key])) {
     const wrapped = new Error(
-      `Journal file ${target} is missing its "${key}" array. The file has NOT ` +
+      `Journal file ${targetPath} is missing its "${key}" array. The file has NOT ` +
         `been modified — recover or remove it manually before continuing.`
     );
     wrapped.code = "JOURNAL_CORRUPT";
-    wrapped.filePath = target;
+    wrapped.filePath = targetPath;
     throw wrapped;
   }
 
@@ -240,26 +250,38 @@ async function readJournalFile(name) {
   };
 }
 
-async function writeJournalFile(name, journal) {
-  await writeJsonAtomic(journalPath(name), journal);
+async function readJournalFile(name) {
+  return readKeyedJsonFile(journalPath(name), JOURNALS[name].key);
 }
 
 /**
- * Read-modify-write one journal inside the write queue.
- * @param {"sessions"|"hintEvents"|"staff"} name
+ * Read-modify-write a `{ schemaVersion, [key]: [...] }` file at an arbitrary
+ * path inside the write queue. The named-journal `mutateJournal` below is
+ * just this with a fixed path/key looked up from `JOURNALS`; the per-room
+ * inventory functions call this directly because their path depends on a
+ * `roomId` the static table has no entry for.
+ * @param {(records: object[]) => object[]|void} mutate receives the record
+ *   array; may mutate it in place or return a replacement.
+ */
+function mutateKeyedJsonFile(targetPath, key, mutate) {
+  return runExclusive(async () => {
+    const journal = await readKeyedJsonFile(targetPath, key);
+    const next = mutate(journal[key]);
+    if (Array.isArray(next)) journal[key] = next;
+    journal.schemaVersion = SCHEMA_VERSION;
+    await writeJsonAtomic(targetPath, journal);
+    return journal[key];
+  });
+}
+
+/**
+ * Read-modify-write one named journal inside the write queue.
+ * @param {"sessions"|"hintEvents"|"staff"|"inventoryEvents"} name
  * @param {(records: object[]) => object[]|void} mutate receives the record
  *   array; may mutate it in place or return a replacement.
  */
 function mutateJournal(name, mutate) {
-  return runExclusive(async () => {
-    const key = JOURNALS[name].key;
-    const journal = await readJournalFile(name);
-    const next = mutate(journal[key]);
-    if (Array.isArray(next)) journal[key] = next;
-    journal.schemaVersion = SCHEMA_VERSION;
-    await writeJournalFile(name, journal);
-    return journal[key];
-  });
+  return mutateKeyedJsonFile(journalPath(name), JOURNALS[name].key, mutate);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +291,13 @@ function mutateJournal(name, mutate) {
 /**
  * Create the data folder, `data/backups/`, and any missing journal file.
  * Safe to call repeatedly; existing files are never rewritten.
+ *
+ * Deliberately does NOT pre-create any per-room `inventory-<roomId>.json` —
+ * unlike `sessions.json`/`staff.json`/etc. there is no fixed list of rooms to
+ * create empty files for here, and an empty inventory file for a room nobody
+ * has touched yet is just noise `listInventoryRoomIds` would have to skip
+ * over. A room's inventory file is created the first time something is
+ * appended to it (see `appendInventoryItem`) or by the migration below.
  * @returns {Promise<{dataFolderPath: string, backupsFolderPath: string,
  *                    created: string[]}>}
  */
@@ -290,6 +319,16 @@ function init() {
         created.push(target);
       }
     }
+
+    // One-time: fold a pre-split single `inventory.json`, if one is still
+    // lying around, into the per-room files below. Not run through
+    // `mutateKeyedJsonFile`/`appendInventoryItem` — this callback is already
+    // executing INSIDE this very `runExclusive` call, and the write queue has
+    // no re-entrancy (see `runExclusive`'s comment above): calling back into
+    // it from here would be a task waiting for itself to finish first. Being
+    // inside init()'s own `runExclusive` already gives this exclusive access,
+    // so it writes the split files directly.
+    await migrateLegacyInventory(paths.dataFolderPath);
 
     return {
       dataFolderPath: paths.dataFolderPath,
@@ -577,6 +616,424 @@ async function nextStaffId() {
   return `S${String(highest + 1).padStart(3, "0")}`;
 }
 
+// ---------------------------------------------------------------------------
+// Inventory
+// ---------------------------------------------------------------------------
+//
+// Record shape: { itemId, name, roomId, quantity, status, notes, updatedAt }
+// Tracks physical props/items around the venue. UNLIKE staff, an inventory
+// item CAN be deleted outright: nothing in the other journals ever references
+// an `itemId` (a session records what happened in a game, not what hardware
+// sat in the room at the time), so removing a retired prop from this journal
+// does not orphan anything or falsify a permanent record the way deleting a
+// staff member or a session would.
+//
+// STORAGE IS PER ROOM: `inventory-<roomId>.json`, one file per room, each
+// holding the same `{ schemaVersion, inventory: [...] }` shape the old single
+// file had. `inventoryEvents` (below) is the one exception — it stays ONE
+// venue-wide file and does not split. An item can move rooms (a prop gets
+// relocated, a spare gets reassigned) while keeping its `itemId`, and its
+// event history has to survive that move intact. If history were split by
+// room the way current state now is, moving an item would strand half its
+// past in the file for the room it used to live in — exactly the kind of
+// silently-wrong permanent record this module exists to prevent.
+//
+// `roomId: null` IS A LEGITIMATE VALUE, not an error and not folded into any
+// particular room. It is the canonical "belongs to no room" marker — venue
+// stock like spare padlocks or batteries that moves between rooms rather
+// than living in one — and it is already what the data on disk uses. Every
+// room-scoped function below (`readInventory`, `appendInventoryItem`,
+// `updateInventoryItem`, `deleteInventoryItem`) accepts `null` for exactly
+// this reason. It lands in its own file, `inventory-_venue.json` (see
+// `inventoryFileName`), not in any room's file.
+
+// Room ids get built straight into a FILENAME (`inventory-<roomId>.json`) via
+// `path.join`. An unvalidated id is a path-traversal hole waiting to happen —
+// a roomId of `../../etc/passwd` reaching `path.join` writes outside the data
+// folder entirely. Every inventory function below reaches its file through
+// `inventoryFileName`/`inventoryPath`, so this one check is what guards all
+// of them; do not relax it for a "friendlier" room id later, no matter how
+// reasonable case-insensitivity or a slash in a display name might look —
+// display names belong in room config, not in this id. Note `""` and
+// whitespace-only strings are NOT the same as `null`: `null` means
+// venue-wide on purpose, an empty string is a caller bug and must still be
+// rejected below.
+const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+// The one file whose name isn't `inventory-<roomId>.json` for a validated
+// room id — it holds the venue-wide (`roomId: null`) items instead. The
+// leading underscore is deliberate, not decorative: `ROOM_ID_PATTERN` only
+// ever produces ids starting with a lowercase letter or digit, so a name
+// starting with `_` can never collide with a real room's file. A plain
+// `inventory-venue.json` COULD collide — a room actually named "Venue" would
+// generate the id `venue` and land on that exact filename.
+const VENUE_INVENTORY_FILE_NAME = "inventory-_venue.json";
+
+function assertValidRoomId(roomId) {
+  if (roomId === null) return; // venue-wide — the one legitimate non-string value
+  if (typeof roomId !== "string" || !ROOM_ID_PATTERN.test(roomId)) {
+    throw new Error(
+      `Invalid roomId ${JSON.stringify(roomId)}: must be null (venue-wide) or match ` +
+        `${ROOM_ID_PATTERN} (lowercase letters, digits and hyphens only, starting with ` +
+        `a letter or digit).`
+    );
+  }
+}
+
+/**
+ * The per-room inventory file's name, or `inventory-_venue.json` for
+ * `roomId: null`. Exported so tests can assert against it without
+ * hard-coding the naming scheme twice. Throws for anything that isn't `null`
+ * or a safe filename component — see the section comment above.
+ * @param {string|null} roomId
+ * @returns {string}
+ */
+function inventoryFileName(roomId) {
+  assertValidRoomId(roomId);
+  if (roomId === null) return VENUE_INVENTORY_FILE_NAME;
+  return `inventory-${roomId}.json`;
+}
+
+function inventoryPath(roomId) {
+  return path.join(getDataFolder(), inventoryFileName(roomId));
+}
+
+/**
+ * One room's inventory, or the venue-wide items when `roomId` is `null`. A
+ * room (or the venue) with no file yet reads as `[]`, same as any other
+ * journal — that is a normal empty state, not an error.
+ * @param {string|null} roomId
+ * @returns {Promise<object[]>}
+ */
+async function readInventory(roomId) {
+  const journal = await readKeyedJsonFile(inventoryPath(roomId), "inventory");
+  return journal.inventory;
+}
+
+/**
+ * Every inventory-bearing id that has a file on disk, discovered by scanning
+ * the data folder rather than asking a room registry: `server/roomRegistry.js`
+ * reaches Electron's `app` through `path.js`, and this module has to keep
+ * loading under a bare `node --test`, with no Electron runtime at all.
+ *
+ * `null` (the venue file) sorts FIRST when present, ahead of the real room
+ * ids (which are themselves sorted). It is not itself a room id, so it can't
+ * take part in the string sort the room ids get — it is placed by hand.
+ * @returns {Promise<Array<string|null>>}
+ */
+async function listInventoryRoomIds() {
+  const dataFolderPath = getDataFolder();
+  let entries;
+  try {
+    entries = await fsp.readdir(dataFolderPath);
+  } catch (err) {
+    if (err.code === "ENOENT") return [];
+    throw err;
+  }
+
+  const roomIds = [];
+  let hasVenue = false;
+  for (const entry of entries) {
+    // inventory-events.json is venue-wide too, but a different journal
+    // entirely (see the section comment above) — not to be confused with
+    // inventory-_venue.json, which is this venue file. Anything that isn't
+    // exactly one of those two, or a plain "inventory-<roomId>.json", is
+    // ignored — e.g. a write-in-progress
+    // ".inventory-<roomId>.json.<pid>.<ts>.tmp" temp file.
+    if (entry === JOURNALS.inventoryEvents.fileName) continue;
+    if (entry === VENUE_INVENTORY_FILE_NAME) {
+      hasVenue = true;
+      continue;
+    }
+    const match = /^inventory-(.+)\.json$/.exec(entry);
+    if (match && ROOM_ID_PATTERN.test(match[1])) roomIds.push(match[1]);
+  }
+  roomIds.sort();
+  return hasVenue ? [null, ...roomIds] : roomIds;
+}
+
+/**
+ * Every room's (and the venue's) inventory items, concatenated in the same
+ * order `listInventoryRoomIds` returns — venue first when it exists, then
+ * rooms in id order. That fixed order (rather than, say, file mtime) is what
+ * makes this deterministic run to run.
+ * @returns {Promise<object[]>}
+ */
+async function readAllInventory() {
+  const roomIds = await listInventoryRoomIds();
+  const items = [];
+  for (const roomId of roomIds) {
+    items.push(...(await readInventory(roomId)));
+  }
+  return items;
+}
+
+/**
+ * Append an inventory item to one room's file, or the venue file when
+ * `roomId` is `null`.
+ * @param {string|null} roomId
+ * @param {object} item must carry a unique (within this room/the venue) `itemId`.
+ * @returns {Promise<object>} the stored record.
+ */
+async function appendInventoryItem(roomId, item) {
+  if (!item || !item.itemId) {
+    throw new Error("appendInventoryItem requires an itemId");
+  }
+  // Resolved before the write queue is touched so a bad roomId throws (and
+  // creates nothing) without ever enqueueing a write.
+  const target = inventoryPath(roomId);
+  await mutateKeyedJsonFile(target, "inventory", (records) => {
+    if (records.some((r) => r.itemId === item.itemId)) {
+      throw new Error(`Inventory item ${item.itemId} already exists`);
+    }
+    records.push(item);
+  });
+  return item;
+}
+
+/**
+ * Shallow-merge `patch` into an existing inventory item in one room's file.
+ * @returns {Promise<object>} the updated record.
+ */
+async function updateInventoryItem(roomId, itemId, patch) {
+  const target = inventoryPath(roomId);
+  let updated = null;
+  await mutateKeyedJsonFile(target, "inventory", (records) => {
+    const index = records.findIndex((r) => r.itemId === itemId);
+    if (index === -1) throw new Error(`Unknown inventory item ${itemId}`);
+    updated = { ...records[index], ...patch };
+    records[index] = updated;
+  });
+  return updated;
+}
+
+/**
+ * Permanently remove one inventory item from one room's file. Safe to do (see
+ * the section comment above) because nothing else in the journals points
+ * back at an `itemId`.
+ * @returns {Promise<boolean>} true if a record was removed, false if there
+ *   was no such item in that room — a normal outcome, not an error.
+ */
+async function deleteInventoryItem(roomId, itemId) {
+  const target = inventoryPath(roomId);
+  let removed = false;
+  await mutateKeyedJsonFile(target, "inventory", (records) => {
+    const index = records.findIndex((r) => r.itemId === itemId);
+    if (index === -1) return; // nothing to remove; leave the array untouched
+    removed = true;
+    records.splice(index, 1);
+  });
+  return removed;
+}
+
+/**
+ * Next sequential inventory id in the `I001` format, unique ACROSS EVERY ROOM
+ * FILE, not per file. An item keeps its `itemId` when it moves between rooms
+ * so its `inventoryEvents` history stays attached to it (see the section
+ * comment above) — a per-file counter would hand out the same id in two
+ * rooms independently, and the first time either item moved, their two
+ * unrelated histories would merge under one id. So this scans every room's
+ * file and takes the highest id seen anywhere, exactly like `nextStaffId`
+ * does within its one file.
+ * @returns {Promise<string>}
+ */
+async function nextInventoryId() {
+  const items = await readAllInventory();
+  let highest = 0;
+  for (const item of items) {
+    if (typeof item.itemId !== "string") continue;
+    const match = /^I(\d+)$/.exec(item.itemId);
+    if (!match) continue;
+    const value = parseInt(match[1], 10);
+    if (Number.isFinite(value) && value > highest) highest = value;
+  }
+  return `I${String(highest + 1).padStart(3, "0")}`;
+}
+
+/**
+ * One-time migration: if a pre-split, venue-wide `data/inventory.json` still
+ * exists and holds items, split it into the per-room files above by each
+ * item's `roomId`, then rename the original to `inventory.json.migrated`.
+ * Renamed rather than deleted — matching how `server/roomRegistry.js`'s
+ * `migrateLegacyData` leaves its originals in place — because a migration
+ * that destroys its own input has no undo if the split turns out wrong.
+ *
+ * Idempotent: once the rename has happened, a later call finds no
+ * `inventory.json` (ENOENT) and does nothing. Never called through
+ * `mutateKeyedJsonFile` — see the call site in `init()` for why that would
+ * deadlock.
+ * @param {string} dataFolderPath
+ * @returns {Promise<void>}
+ */
+async function migrateLegacyInventory(dataFolderPath) {
+  const legacyPath = path.join(dataFolderPath, "inventory.json");
+
+  let raw;
+  try {
+    raw = await fsp.readFile(legacyPath, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return; // nothing to migrate
+    throw err;
+  }
+
+  let parsed;
+  try {
+    parsed = raw.trim() === "" ? null : JSON.parse(raw);
+  } catch (err) {
+    // Same rule as every other journal: a corrupt file is surfaced, never
+    // silently discarded or overwritten.
+    const wrapped = new Error(
+      `Corrupt legacy journal file ${legacyPath}: ${err.message}. The file has NOT ` +
+        `been modified — recover or remove it manually before continuing.`
+    );
+    wrapped.code = "JOURNAL_CORRUPT";
+    wrapped.filePath = legacyPath;
+    throw wrapped;
+  }
+
+  const items = parsed && Array.isArray(parsed.inventory) ? parsed.inventory : [];
+  if (items.length === 0) return; // nothing worth splitting
+
+  const byRoom = new Map();
+  for (const item of items) {
+    const rawRoomId = item && item.roomId;
+    let roomId;
+    if (rawRoomId === null || rawRoomId === undefined) {
+      // A genuinely unassigned item — belongs to no room, not folded into
+      // one. Goes to the venue file, same as any other `roomId: null` item.
+      roomId = null;
+    } else if (typeof rawRoomId === "string" && ROOM_ID_PATTERN.test(rawRoomId)) {
+      roomId = rawRoomId;
+    } else {
+      // A roomId that is present but not null and still not a valid room id
+      // (e.g. "", whitespace, uppercase, a stray path). Never let it reach a
+      // file path, and never let it block startup either — warn and file it
+      // under the venue, the same tolerant handling `loadRoomFromDisk` uses
+      // for a room folder it can't fully load.
+      console.warn(
+        `[inventory] Item ${item && item.itemId ? item.itemId : "(no itemId)"} has an ` +
+          `invalid roomId ${JSON.stringify(rawRoomId)}; filing it under the venue file instead.`
+      );
+      roomId = null;
+    }
+    if (!byRoom.has(roomId)) byRoom.set(roomId, []);
+    byRoom.get(roomId).push(item);
+  }
+
+  for (const [roomId, roomItems] of byRoom) {
+    const target = path.join(dataFolderPath, inventoryFileName(roomId));
+    // Merge onto whatever is already there (e.g. a room already used since
+    // Phase 2 shipped) rather than overwriting it outright.
+    const existing = await readKeyedJsonFile(target, "inventory");
+    const merged = existing.inventory.filter(
+      (r) => !roomItems.some((incoming) => incoming.itemId === r.itemId)
+    );
+    merged.push(...roomItems);
+    await writeJsonAtomic(target, { schemaVersion: SCHEMA_VERSION, inventory: merged });
+  }
+
+  await fsp.rename(legacyPath, `${legacyPath}.migrated`);
+
+  console.log(
+    `[rooms] Migrating ${items.length} inventory item${items.length === 1 ? "" : "s"} ` +
+      `from the legacy inventory.json into ${byRoom.size} file${
+        byRoom.size === 1 ? "" : "s"
+      } (one per room, plus the venue file for unassigned stock) ` +
+      `(original renamed to inventory.json.migrated)`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Inventory events
+// ---------------------------------------------------------------------------
+//
+// Record shape:
+//   { eventId, itemId, itemName, roomId, at, kind, from, to }
+//   - `at`: ISO timestamp
+//   - `kind`: one of "created" | "quantity" | "minimum" | "status" | "removed"
+//   - `from` / `to`: the previous and new value for that field (numbers for
+//     quantity/minimum, strings for status, both null for "created" and
+//     "removed")
+//
+// This is the `hintEvents` shape (see above) applied to inventory: an
+// APPEND-ONLY log of things that happened, sitting beside `inventory`
+// (current state) the same way `hint-events.json` sits beside
+// `sessions.json`. `readInventoryEvents` / `readInventoryEventsForItem` /
+// `appendInventoryEvent` are copied from `readHintEvents` /
+// `readHintEventsForSession` / `appendHintEvent` on purpose - there is no
+// reason for this journal to behave differently from the one it was modelled
+// on.
+//
+// TWO THINGS HERE LOOK LIKE MISTAKES AND ARE NOT.
+//
+// (a) `itemName` and `roomId` are DENORMALISED onto every event - copied at
+// write time rather than looked up later through `itemId`. An item can be
+// renamed, moved to a different room, or deleted outright (see the
+// `inventory` section above - deletion is allowed there precisely because
+// nothing was thought to reference an `itemId` back then). This journal is
+// that reference. "We replaced the Brass padlock 6 times" has to stay
+// readable after the Brass padlock itself is retired and its `inventory` row
+// is gone; joining this event back to a current-state record that no longer
+// exists would silently drop that history the moment the item it describes
+// stops existing, which is exactly when a maintenance history is most worth
+// keeping.
+//
+// (b) This journal is append-only with no update and no delete, unlike
+// `inventory` beside it. `inventory` holds CURRENT state, which is a thing
+// you correct - a wrong quantity gets fixed in place. This journal holds
+// HISTORY, which is a thing you do not correct, you extend: every count of
+// "how many times was this restocked" or "how long did this sit below
+// minimum" is computed by reading the full event list, and rewriting or
+// removing a past event would make every number ever computed from it
+// unreliable, retroactively, with no way to tell which totals were affected.
+
+/** @returns {Promise<object[]>} */
+async function readInventoryEvents() {
+  const journal = await readJournalFile("inventoryEvents");
+  return journal.inventoryEvents;
+}
+
+/**
+ * Inventory events for one item, in insertion order.
+ * @returns {Promise<object[]>}
+ */
+async function readInventoryEventsForItem(itemId) {
+  const events = await readInventoryEvents();
+  return events.filter((e) => e.itemId === itemId);
+}
+
+/**
+ * Append an inventory event. Append-only: there is deliberately no update or
+ * delete alongside this (see the section comment above).
+ * @returns {Promise<object>} the stored record.
+ */
+function appendInventoryEvent(event) {
+  if (!event || !event.itemId) {
+    return Promise.reject(new Error("appendInventoryEvent requires an itemId"));
+  }
+  return mutateJournal("inventoryEvents", (records) => {
+    records.push(event);
+  }).then(() => event);
+}
+
+/**
+ * Next sequential inventory event id in the `E001` format, mirroring
+ * `nextStaffId` / `nextInventoryId`.
+ * @returns {Promise<string>}
+ */
+async function nextInventoryEventId() {
+  const events = await readInventoryEvents();
+  let highest = 0;
+  for (const event of events) {
+    if (typeof event.eventId !== "string") continue;
+    const match = /^E(\d+)$/.exec(event.eventId);
+    if (!match) continue;
+    const value = parseInt(match[1], 10);
+    if (Number.isFinite(value) && value > highest) highest = value;
+  }
+  return `E${String(highest + 1).padStart(3, "0")}`;
+}
+
 module.exports = {
   SCHEMA_VERSION,
   BACKUPS_FOLDER_NAME,
@@ -601,4 +1058,18 @@ module.exports = {
   appendStaff,
   updateStaff,
   nextStaffId,
+
+  inventoryFileName,
+  readInventory,
+  readAllInventory,
+  listInventoryRoomIds,
+  appendInventoryItem,
+  updateInventoryItem,
+  deleteInventoryItem,
+  nextInventoryId,
+
+  readInventoryEvents,
+  readInventoryEventsForItem,
+  appendInventoryEvent,
+  nextInventoryEventId,
 };

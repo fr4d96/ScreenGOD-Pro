@@ -1,0 +1,749 @@
+/* inventory.html - the prop/item tracker for a venue's rooms.
+ *
+ * inventory.html keeps only the shared page skeleton inline (the :root
+ * tokens and the base body/button/input/select look every page in this app
+ * defines for itself, since there is no shared stylesheet to draw them
+ * from). Everything specific to THIS page - the summary line, the filter
+ * row, the table, the status pills, the item dialog - lives here, per the
+ * brief for this page. rooms.html is the one page that keeps its CSS
+ * entirely inline; this file is the more common shape.
+ *
+ * Built the same way as styles/leaderboard.css: a dark table on a #222
+ * panel, uppercase letter-spaced headers, tabular figures for the numeric
+ * column. Kept simpler than leaderboard.css's table (no sticky action
+ * column, no horizontal scroll container) because inventory has far fewer
+ * columns and, per the brief, must never need horizontal scroll on a
+ * tablet in portrait at 768px.
+ */
+
+/* --- summary line --------------------------------------------------------- */
+
+.inv-summary {
+  color: var(--muted);
+  font-size: 14px;
+  margin: -8px 0 16px;
+}
+
+/* --- filter row ------------------------------------------------------------
+ *
+ * Reuses the shared .bar layout (flex, wraps, 8px gaps) from the inline
+ * skeleton - this is just what sits inside it. flex-basis values below are
+ * "prefer this width, but shrink before wrapping" rather than fixed widths,
+ * so the row still fits a 768px-wide tablet without any control clipping.
+ */
+
+#filter-search {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+#filter-status {
+  flex: 0 1 180px;
+  min-width: 140px;
+}
+
+/* The low-stock checkbox sits in the same .bar row as the text/select
+ * filters above but is a label+input pair, not a bare control, so it needs
+ * its own rule to line the checkbox and its text up on one baseline instead
+ * of stacking the way a bare <label> block would.
+ */
+.inv-filter-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.inv-filter-checkbox input {
+  margin: 0;
+}
+
+/* --- room tabs --------------------------------------------------------------
+ *
+ * Replaces what used to be a room <select> in the filter row above (see
+ * inventory.html's #room-tabs comment for why). A row of buttons in a
+ * scroll container rather than a wrapping flex row: the brief requires no
+ * horizontal PAGE scroll at 768px, but is explicit that the tab strip
+ * itself should scroll sideways rather than wrap onto a second row once a
+ * venue has more rooms than fit - wrapping would push the table down by an
+ * unpredictable amount every time a room is added. Three rooms plus Venue
+ * fit today without scrolling at all.
+ */
+
+.inv-tabs {
+  display: flex;
+  gap: 4px;
+  margin: -8px 0 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--border);
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.inv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  /* The active/inactive difference below is never colour alone - the
+   * border is what carries it for anyone who cannot tell the muted and
+   * text colours apart, the same reasoning the status pills already
+   * follow. */
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  padding: 10px 14px 8px;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inv-tab:hover {
+  background: #1c1c1c;
+  color: var(--text);
+}
+
+.inv-tab.is-active {
+  color: var(--text);
+  font-weight: bold;
+  border-bottom-color: var(--accent);
+}
+
+/* Amber "needs attention" badge - same #d9a441 the low-stock badge and the
+ * "low" status pill already use for this severity, so a problem shown on a
+ * tab that is NOT currently open reads as the same kind of warning once
+ * that tab is. This is the whole reason tabs beat the old room <select>:
+ * a dropdown hid every other room's problems completely.
+ */
+.inv-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  border: 1px solid #d9a441;
+  background: rgba(217, 164, 65, 0.22);
+  color: #f0c884;
+  font-size: 11px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- table ------------------------------------------------------------------
+ *
+ * No horizontal scroll wrapper on purpose (contrast styles/leaderboard.css,
+ * which needs one for an eight-column history table). Inventory only has
+ * seven columns and the two free-text ones - Name and Notes - wrap instead
+ * of truncating-with-scroll, which is what keeps this usable on a tablet in
+ * portrait: a long item name grows the row taller, never the table wider.
+ * (Notes itself is dropped below 800px to make room for the Min column -
+ * see the media query at the bottom of this file.)
+ */
+
+.inv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  background: #1a1815;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.inv-table th {
+  text-align: left;
+  padding: 8px 10px;
+  background: #222;
+  color: #aaa;
+  font-size: 12px;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid var(--border);
+}
+
+.inv-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #2c2c2c;
+  color: var(--text);
+  vertical-align: top;
+  /* Wrap rather than clip - see the file-level comment above. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.inv-table tbody tr:hover td {
+  background: #232323;
+}
+
+.inv-table .is-num,
+.inv-table th.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Overrides the nowrap above for HEADERS only - the values in an is-num data
+ * cell (a quantity, a minimum) are always short, but "Spares NOT incl. room"
+ * is not, and the task is explicit that a longer header should wrap onto a
+ * second line rather than widen the column to fit it on one. Placed after
+ * the shared rule above so it wins on source order at equal specificity.
+ */
+.inv-table th.is-num {
+  white-space: normal;
+}
+
+.inv-table .is-action,
+.inv-table th.is-action {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inv-notes {
+  color: #c8c8c8;
+  max-width: 320px;
+}
+
+/* Last updated: a date is fixed-width and must not wrap onto two lines, which
+ * at a glance reads as two dates. Muted because it is context for the row
+ * rather than part of what the row says about the prop. */
+.inv-updated {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* The Min column's zero-case dash (renderRow in inventory.html): muted so it
+ * reads as "nothing configured" rather than as a value, matching how empty
+ * Notes cells already fall back to plain empty space instead of a "0". Also
+ * reused, unchanged, for an empty Puzzle cell - same "nothing set here"
+ * meaning, same treatment, per the brief for that column.
+ */
+.inv-min-none {
+  color: var(--muted);
+}
+
+/* Detail: the breakdown behind the spares number, rendered as a second line
+ * inside that same is-num cell (see renderRow). It inherits text-align:right
+ * and white-space:nowrap from .is-num above, both wrong for a sentence like
+ * "9 paris, 10 tokyo, 10 dubai, 9 beijing" - this overrides just this line
+ * back to normal left-aligned wrapping text, muted and small since it is
+ * context for the number above it, not a value in its own right.
+ */
+.inv-detail-note {
+  margin-top: 2px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: normal;
+}
+
+/* --- low-stock badge ---------------------------------------------------
+ *
+ * Deliberately NOT another .status-pill: the pill is a human-set status
+ * (ok/low/broken/missing) and this badge is an arithmetic fact the server
+ * derived from quantity vs minimum - the two can disagree (see the comment
+ * in renderRow), so this needs a shape an operator will never mistake for
+ * the pill even at a glance. Square corners and a left accent bar rather
+ * than the pill's fully rounded, uppercase, letter-spaced look, but the
+ * same amber (#d9a441) the "low" status pill uses, since both are warning
+ * signals of the same severity.
+ */
+.low-stock-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-left: 3px solid #d9a441;
+  background: rgba(217, 164, 65, 0.14);
+  color: #f0c884;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.inv-no-matches {
+  color: var(--muted);
+  font-style: italic;
+  text-align: center;
+  padding: 20px 10px;
+}
+
+/* --- status pills -----------------------------------------------------------
+ *
+ * Colour AND a word on every pill, never colour alone - an operator can be
+ * colour-blind and the rooms this app runs in are kept dim during a game,
+ * so a red/green (or red/amber) distinction alone is not a safe signal.
+ * The word is what STATUS_LABELS in inventory.html guarantees is always
+ * there; this file only supplies the colour half.
+ */
+
+.status-pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.status-pill.status-ok {
+  background: rgba(63, 164, 91, 0.18);
+  color: #7ddc9a;
+  border: 1px solid var(--green);
+}
+
+/* Amber rather than red or green: "low" is a warning, not yet a failure -
+   giving it its own colour (rather than reusing broken's red) is what lets
+   an operator tell "running low" apart from "cannot be used" at a glance. */
+.status-pill.status-low {
+  background: rgba(217, 164, 65, 0.18);
+  color: #f0c884;
+  border: 1px solid #d9a441;
+}
+
+.status-pill.status-broken {
+  background: rgba(192, 57, 43, 0.18);
+  color: #ff9a8d;
+  border: 1px solid var(--red);
+}
+
+.status-pill.status-missing {
+  background: rgba(154, 154, 154, 0.18);
+  color: var(--muted);
+  border: 1px solid var(--muted);
+}
+
+/* --- per-row actions --------------------------------------------------------
+ *
+ * Same "quiet at rest, coloured only on hover" treatment leaderboard.css
+ * uses for its Edit/Delete pair - a rarely-used destructive action sitting
+ * in every row must not read as alarming until a cursor is actually over
+ * it, or the whole table looks like a warning.
+ */
+
+.inv-edit-btn,
+.inv-remove-btn {
+  background: none;
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  color: #999;
+  font-size: 12px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.inv-edit-btn + .inv-remove-btn {
+  margin-left: 6px;
+}
+
+.inv-edit-btn:hover {
+  background: #1c3a5c;
+  border-color: #2f5c8a;
+  color: #9cc6ff;
+}
+
+.inv-remove-btn:hover {
+  background: #5c2b2b;
+  border-color: #7a3030;
+  color: #ffb3a8;
+}
+
+/* Design link: a real anchor to an external page, not a button that does
+ * something on this page - the shape difference (link-blue text, no
+ * border/background) is what keeps it from being mistaken for another
+ * Edit/Remove-style action while it sits right beside them. Rendered only
+ * when hasSafeLink() in inventory.html accepts the item's link; see that
+ * function for why this page re-checks the URL itself instead of trusting
+ * the server's validation. Same link blue as the Rooms link in the title
+ * bar (a.cc-entry), so both read as "this leaves the page" the same way.
+ */
+.inv-design-link {
+  margin-left: 6px;
+  color: #6aa9e0;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.inv-design-link:hover {
+  text-decoration: underline;
+}
+
+/* --- empty state ------------------------------------------------------------ */
+
+.inv-empty {
+  color: var(--muted);
+  background: #1a1815;
+  border: 1px solid #3a342a;
+  border-radius: 6px;
+  padding: 24px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.inv-empty p {
+  margin: 0 0 6px;
+}
+
+.inv-empty p:last-child {
+  margin-bottom: 0;
+}
+
+/* --- add / edit item dialog -------------------------------------------------
+ *
+ * Same panel chrome as dialog#ask (defined inline in inventory.html) so the
+ * two dialogs on this page read as one family, but its own id/class because
+ * it carries a real form rather than ask()'s single line of text.
+ */
+
+.inv-item-dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px 22px;
+  width: min(440px, 92vw);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.inv-item-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.inv-item-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 18px;
+}
+
+#item-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inv-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-field label {
+  color: #999;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.inv-field input,
+.inv-field select,
+.inv-field textarea {
+  width: 100%;
+}
+
+.inv-field textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+
+/* Helper text under the Minimum field only - short enough that a label or
+ * placeholder could not carry it without truncating, and it needs to stay
+ * visible (not just a placeholder that vanishes once the field is filled),
+ * since "0" is also this field's legitimate default value.
+ */
+.inv-field-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.inv-form-error {
+  color: #ffb3a8;
+  background: #2a1c1a;
+  border: 1px solid #7a3b34;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* --- analytics dialog --------------------------------------------------------
+ *
+ * Same panel chrome as .inv-item-dialog (which itself matches dialog#ask) so
+ * all three dialogs on this page read as one family. Wider than the item
+ * dialog because this one holds tables and stat grids rather than a single
+ * column of form fields, and it caps its own height rather than the page's -
+ * the brief requires the DIALOG to scroll vertically on a 768px tablet
+ * rather than the page gaining a horizontal scrollbar, which is a table
+ * problem, not a dialog-height one.
+ */
+
+.inv-analytics-dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px 22px;
+  width: min(720px, 94vw);
+  max-height: 86vh;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.inv-analytics-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.inv-analytics-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 18px;
+}
+
+.inv-analytics-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #aaa;
+  font-weight: normal;
+}
+
+.analytics-loading {
+  color: var(--muted);
+  font-size: 14px;
+  padding: 6px 0 18px;
+}
+
+/* The scrollable part: header (h2), the loading/error states and the footer
+ * all stay fixed, only the five report sections scroll - so "Generated
+ * .../..." at the bottom is always visible as the thing that tells you
+ * whether what you scrolled past is still current. */
+.analytics-body {
+  max-height: 64vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-right: 4px;
+}
+
+.analytics-section + .analytics-section {
+  border-top: 1px solid #2c2c2c;
+  padding-top: 16px;
+}
+
+.analytics-footer {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.analytics-empty {
+  margin: 4px 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* --- stat tiles (Stock, Last checked) ---------------------------------------
+ *
+ * auto-fit rather than a fixed column count: the brief only fixes the
+ * SMALLEST width this has to survive (768px), not the largest, so the grid
+ * should use extra room on a desktop rather than leaving it as whitespace.
+ */
+.analytics-stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.analytics-stat-tile {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+/* Same amber as the low-stock badge and the "low" status pill elsewhere on
+ * this page - stale180Count uses this to stay visually obvious per the
+ * brief, without inventing a colour those other warnings do not already
+ * use. */
+.analytics-stat-tile-warn {
+  border-color: #d9a441;
+  background: rgba(217, 164, 65, 0.14);
+}
+
+.analytics-stat-value {
+  font-size: 22px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-stat-tile-warn .analytics-stat-value {
+  color: #d9a441;
+}
+
+.analytics-stat-label {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.analytics-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* --- headline + meta row (Replacement time, Running out fastest) ----------- */
+
+.analytics-headline {
+  font-size: 26px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* --- small lists (slowest to replace, top consumed, longest untouched) ----- */
+
+.analytics-list {
+  margin-top: 12px;
+}
+
+.analytics-list-title {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 6px;
+}
+
+.analytics-list-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid #2c2c2c;
+  font-size: 13px;
+}
+
+.analytics-list-row:last-child {
+  border-bottom: none;
+}
+
+.analytics-list-name {
+  font-weight: bold;
+  flex: 1 1 160px;
+}
+
+.analytics-list-room {
+  color: var(--muted);
+}
+
+.analytics-list-meta {
+  color: var(--muted);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* --- tablet portrait (768px) -------------------------------------------------
+ *
+ * The brief requires no horizontal scroll at 768px wide. The table already
+ * wraps its text columns instead of truncating (see the file-level comment
+ * above), so the only thing left to do here is give the fixed-width columns
+ * back some of that space and let the filter controls take the full row
+ * width once wrapping is no longer optional but the norm.
+ */
+
+@media (max-width: 800px) {
+  .inv-table th,
+  .inv-table td {
+    padding: 7px 8px;
+    font-size: 13px;
+  }
+
+  #filter-search,
+  #filter-status,
+  .inv-filter-checkbox {
+    flex: 1 1 100%;
+  }
+
+  /* Smaller tab padding/font at tablet width, matching the th/td shrink
+   * just above - the strip itself already handles a venue with MORE rooms
+   * than fit by scrolling sideways (see the .inv-tabs comment), so this is
+   * only about giving the row a tighter fit, not about avoiding overflow. */
+  .inv-tab {
+    padding: 8px 10px 7px;
+    font-size: 13px;
+  }
+
+  /* The Min column added a seventh column to a table that already had to
+   * fit six at 768px. Notes is free text an operator can still see by
+   * opening Edit, and unlike Name/Room/Status it carries no information the
+   * rest of the row does not already hint at (an empty Notes cell tells you
+   * nothing either way) - so it is the one column that can drop without
+   * losing anything the venue actually watches the table for.
+   */
+  .inv-table th.inv-notes,
+  .inv-table td.inv-notes {
+    display: none;
+  }
+
+  /* Puzzle is a further, later addition on top of that same six-column
+   * table, and the same "no room for a ninth column at tablet width" logic
+   * applies: it drops alongside Notes and Last updated, and is still one tap
+   * away via Edit. Room and Status are what tells an operator which prop
+   * needs attention right now; which puzzle it belongs to is grouping
+   * information the full-width table already provides.
+   */
+  .inv-table th.inv-puzzle,
+  .inv-table td.inv-puzzle {
+    display: none;
+  }
+
+  /* Last updated goes the same way, and for the same reason: on a phone the
+   * question being asked of this table is "what do we need to restock right
+   * now", not "when was this row last touched". Both columns come back as
+   * soon as there is room for them. */
+  .inv-table th.inv-updated,
+  .inv-table td.inv-updated {
+    display: none;
+  }
+
+  /* Analytics dialog: less side padding to give the stat tiles and table
+   * back a little width, and the per-row meta (spans/days/units) drops its
+   * margin-left: auto and wraps onto its own line under name + room rather
+   * than being squeezed against them - at 768px there is not enough spare
+   * width on one line for both without truncating or shrinking the font
+   * past comfortable reading size. */
+  .inv-analytics-dialog {
+    padding: 16px 14px;
+    max-height: 92vh;
+  }
+
+  .analytics-body {
+    max-height: 70vh;
+  }
+
+  .analytics-list-meta {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}

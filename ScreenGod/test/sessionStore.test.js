@@ -21,7 +21,7 @@ test("init() creates the journals and the backups folder when missing", async ()
   const dir = freshDataFolder();
   const result = await sessionStore.init();
 
-  for (const name of ["sessions.json", "hint-events.json", "staff.json"]) {
+  for (const name of ["sessions.json", "hint-events.json", "staff.json", "inventory-events.json"]) {
     const file = path.join(dir, name);
     assert.ok(fs.existsSync(file), `${name} should have been created`);
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -29,11 +29,17 @@ test("init() creates the journals and the backups folder when missing", async ()
   }
 
   assert.ok(fs.existsSync(path.join(dir, "backups")));
-  assert.equal(result.created.length, 4);
+  // 4 named journals + the backups folder. No per-room (or venue) inventory
+  // file is pre-created — see init()'s doc comment for why.
+  assert.equal(result.created.length, 5);
+  assert.equal(fs.existsSync(path.join(dir, "inventory-_venue.json")), false);
 
   assert.deepEqual(await sessionStore.readSessions(), []);
   assert.deepEqual(await sessionStore.readHintEvents(), []);
   assert.deepEqual(await sessionStore.readStaff(), []);
+  assert.deepEqual(await sessionStore.readInventoryEvents(), []);
+  assert.deepEqual(await sessionStore.readAllInventory(), []);
+  assert.deepEqual(await sessionStore.listInventoryRoomIds(), []);
 });
 
 test("init() is idempotent and never rewrites an existing journal", async () => {
@@ -347,6 +353,398 @@ test("a deleteSession fired alongside a concurrent appendSession loses neither w
   // session's hint history (none, here) is untouched.
   assert.deepEqual(await sessionStore.readHintEventsForSession("SG-20260830-0001"), []);
   assert.deepEqual(await sessionStore.readHintEventsForSession("SG-20260830-0003"), []);
+});
+
+// ---------------------------------------------------------------------------
+// Inventory events — the append-only history beside `inventory`'s current
+// state.
+// ---------------------------------------------------------------------------
+
+test("appendInventoryEvent then readInventoryEvents round-trips the record", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  const stored = await sessionStore.appendInventoryEvent({
+    eventId: "E001",
+    itemId: "I001",
+    itemName: "Brass padlock",
+    roomId: "jackpot",
+    at: "2026-09-20T00:00:00.000Z",
+    kind: "created",
+    from: null,
+    to: null,
+  });
+
+  assert.equal(stored.eventId, "E001");
+  const events = await sessionStore.readInventoryEvents();
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], stored);
+});
+
+test("appendInventoryEvent rejects an event with no itemId", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await assert.rejects(() =>
+    sessionStore.appendInventoryEvent({ eventId: "E001", kind: "created" })
+  );
+  assert.deepEqual(await sessionStore.readInventoryEvents(), []);
+});
+
+test("readInventoryEventsForItem filters by item and returns [] for an unknown id", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendInventoryEvent({
+    eventId: "E001",
+    itemId: "I001",
+    itemName: "Brass padlock",
+    roomId: "jackpot",
+    at: "2026-09-20T00:00:00.000Z",
+    kind: "created",
+    from: null,
+    to: null,
+  });
+  await sessionStore.appendInventoryEvent({
+    eventId: "E002",
+    itemId: "I002",
+    itemName: "UV torch",
+    roomId: "jackpot",
+    at: "2026-09-20T00:01:00.000Z",
+    kind: "created",
+    from: null,
+    to: null,
+  });
+
+  const forI001 = await sessionStore.readInventoryEventsForItem("I001");
+  assert.deepEqual(forI001.map((e) => e.eventId), ["E001"]);
+
+  assert.deepEqual(await sessionStore.readInventoryEventsForItem("I-nope"), []);
+});
+
+test("nextInventoryEventId produces E001 then E002", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  assert.equal(await sessionStore.nextInventoryEventId(), "E001");
+  await sessionStore.appendInventoryEvent({
+    eventId: "E001",
+    itemId: "I001",
+    itemName: "Brass padlock",
+    roomId: "jackpot",
+    at: "2026-09-20T00:00:00.000Z",
+    kind: "created",
+    from: null,
+    to: null,
+  });
+  assert.equal(await sessionStore.nextInventoryEventId(), "E002");
+});
+
+test("inventory events survive the item they describe being deleted (denormalisation)", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendInventoryItem("jackpot", {
+    itemId: "I001",
+    name: "Brass padlock",
+    roomId: "jackpot",
+    quantity: 1,
+    status: "OK",
+  });
+  await sessionStore.appendInventoryEvent({
+    eventId: "E001",
+    itemId: "I001",
+    itemName: "Brass padlock",
+    roomId: "jackpot",
+    at: "2026-09-20T00:00:00.000Z",
+    kind: "created",
+    from: null,
+    to: null,
+  });
+
+  await sessionStore.deleteInventoryItem("jackpot", "I001");
+
+  const events = await sessionStore.readInventoryEventsForItem("I001");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].itemName, "Brass padlock");
+  assert.equal(events[0].roomId, "jackpot");
+});
+
+// ---------------------------------------------------------------------------
+// Inventory — split into one file per room (plus one venue-wide file for
+// roomId: null), replacing the old single inventory.json.
+// ---------------------------------------------------------------------------
+
+test("inventoryFileName builds a per-room name and rejects unsafe roomIds", () => {
+  assert.equal(sessionStore.inventoryFileName("jackpot"), "inventory-jackpot.json");
+  assert.equal(sessionStore.inventoryFileName("north-annex"), "inventory-north-annex.json");
+
+  for (const bad of ["../evil", "", "   ", "UPPER", "has/slash", "has\\backslash", "a.b", "..", undefined]) {
+    assert.throws(() => sessionStore.inventoryFileName(bad), `expected ${JSON.stringify(bad)} to be rejected`);
+  }
+});
+
+test("inventoryFileName(null) is the venue file, distinct from any room's file", () => {
+  assert.equal(sessionStore.inventoryFileName(null), "inventory-_venue.json");
+  // A room literally named "venue" must never collide with the venue file -
+  // the leading underscore is what prevents that.
+  assert.equal(sessionStore.inventoryFileName("venue"), "inventory-venue.json");
+  assert.notEqual(sessionStore.inventoryFileName("venue"), sessionStore.inventoryFileName(null));
+});
+
+test("appendInventoryItem/readInventory round-trip one room, and rooms stay independent", async () => {
+  const dir = freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendInventoryItem("jackpot", {
+    itemId: "I001",
+    name: "Brass padlock",
+    roomId: "jackpot",
+    quantity: 1,
+  });
+  await sessionStore.appendInventoryItem("north-annex", {
+    itemId: "I002",
+    name: "UV torch",
+    roomId: "north-annex",
+    quantity: 3,
+  });
+
+  assert.deepEqual(
+    (await sessionStore.readInventory("jackpot")).map((i) => i.itemId),
+    ["I001"]
+  );
+  assert.deepEqual(
+    (await sessionStore.readInventory("north-annex")).map((i) => i.itemId),
+    ["I002"]
+  );
+  // An untouched room reads as [], not an error.
+  assert.deepEqual(await sessionStore.readInventory("empty-room"), []);
+
+  assert.ok(fs.existsSync(path.join(dir, "inventory-jackpot.json")));
+  assert.ok(fs.existsSync(path.join(dir, "inventory-north-annex.json")));
+});
+
+test("readAllInventory merges every room in room-id order", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  // Appended out of alphabetical order on purpose.
+  await sessionStore.appendInventoryItem("zephyr", { itemId: "I003", name: "Z item" });
+  await sessionStore.appendInventoryItem("alpha", { itemId: "I001", name: "A item" });
+  await sessionStore.appendInventoryItem("mid", { itemId: "I002", name: "M item" });
+
+  const all = await sessionStore.readAllInventory();
+  assert.deepEqual(all.map((i) => i.itemId), ["I001", "I002", "I003"]);
+});
+
+test("a venue-wide item (roomId: null) round-trips through its own file", async () => {
+  const dir = freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendInventoryItem(null, {
+    itemId: "I001",
+    name: "Spare padlock",
+    roomId: null,
+    quantity: 5,
+  });
+
+  assert.deepEqual(
+    (await sessionStore.readInventory(null)).map((i) => i.itemId),
+    ["I001"]
+  );
+  assert.ok(fs.existsSync(path.join(dir, "inventory-_venue.json")));
+
+  const updated = await sessionStore.updateInventoryItem(null, "I001", { quantity: 4 });
+  assert.equal(updated.quantity, 4);
+
+  assert.equal(await sessionStore.deleteInventoryItem(null, "I001"), true);
+  assert.deepEqual(await sessionStore.readInventory(null), []);
+});
+
+test("listInventoryRoomIds discovers files on disk, with null (the venue) first", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendInventoryItem("zephyr", { itemId: "I001" });
+  await sessionStore.appendInventoryItem("alpha", { itemId: "I002" });
+  await sessionStore.appendInventoryItem(null, { itemId: "I003" });
+
+  assert.deepEqual(await sessionStore.listInventoryRoomIds(), [null, "alpha", "zephyr"]);
+});
+
+test("listInventoryRoomIds omits the venue slot when there is no venue file", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendInventoryItem("jackpot", { itemId: "I001" });
+
+  assert.deepEqual(await sessionStore.listInventoryRoomIds(), ["jackpot"]);
+});
+
+test("nextInventoryId is unique across rooms and the venue file, not per file", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  assert.equal(await sessionStore.nextInventoryId(), "I001");
+  await sessionStore.appendInventoryItem("alpha", { itemId: "I001", name: "First" });
+
+  // A second room must not also hand out I001.
+  assert.equal(await sessionStore.nextInventoryId(), "I002");
+  await sessionStore.appendInventoryItem("bravo", { itemId: "I002", name: "Second" });
+
+  // Nor must the venue file.
+  assert.equal(await sessionStore.nextInventoryId(), "I003");
+  await sessionStore.appendInventoryItem(null, { itemId: "I003", name: "Third", roomId: null });
+
+  assert.equal(await sessionStore.nextInventoryId(), "I004");
+});
+
+test("appendInventoryItem/updateInventoryItem/deleteInventoryItem reject an unsafe roomId and create no file", async () => {
+  const dir = freshDataFolder();
+  await sessionStore.init();
+
+  for (const bad of ["../evil", "", "   ", "UPPER"]) {
+    await assert.rejects(() => sessionStore.appendInventoryItem(bad, { itemId: "I001" }));
+    await assert.rejects(() => sessionStore.updateInventoryItem(bad, "I001", { quantity: 1 }));
+    await assert.rejects(() => sessionStore.deleteInventoryItem(bad, "I001"));
+  }
+
+  // Nothing on disk should have been touched by any of the rejected calls.
+  const entries = fs.readdirSync(dir).filter((f) => f.startsWith("inventory-"));
+  assert.deepEqual(entries, ["inventory-events.json"]);
+});
+
+test("updateInventoryItem throws for an unknown itemId in an existing room", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendInventoryItem("jackpot", { itemId: "I001", name: "Brass padlock" });
+
+  await assert.rejects(() => sessionStore.updateInventoryItem("jackpot", "I-nope", { quantity: 1 }));
+});
+
+test("deleteInventoryItem returns false for an unknown id instead of throwing", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+  await sessionStore.appendInventoryItem("jackpot", { itemId: "I001" });
+
+  assert.equal(await sessionStore.deleteInventoryItem("jackpot", "I-nope"), false);
+  assert.equal(await sessionStore.deleteInventoryItem("empty-room", "I-nope"), false);
+  // The real item survives an unrelated delete.
+  assert.deepEqual(
+    (await sessionStore.readInventory("jackpot")).map((i) => i.itemId),
+    ["I001"]
+  );
+});
+
+test("appendInventoryItem rejects an item with no itemId, in a room and in the venue", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await assert.rejects(() => sessionStore.appendInventoryItem("jackpot", { name: "No id" }));
+  await assert.rejects(() => sessionStore.appendInventoryItem(null, { name: "No id" }));
+});
+
+// ---------------------------------------------------------------------------
+// Inventory migration — folding a pre-split single inventory.json into the
+// per-room (and venue) files above, once, on whatever install still has it.
+// ---------------------------------------------------------------------------
+
+function seedLegacyInventory(dir, items) {
+  fs.writeFileSync(
+    path.join(dir, "inventory.json"),
+    JSON.stringify({ schemaVersion: sessionStore.SCHEMA_VERSION, inventory: items }, null, 2)
+  );
+}
+
+test("init() migrates a legacy inventory.json into per-room/venue files and renames the original", async () => {
+  const dir = freshDataFolder();
+  seedLegacyInventory(dir, [
+    { itemId: "I001", name: "Brass padlock", roomId: "jackpot", quantity: 1 },
+    { itemId: "I002", name: "UV torch", roomId: "jackpot", quantity: 2 },
+    { itemId: "I003", name: "Cipher wheel", roomId: "north-annex", quantity: 1 },
+    { itemId: "I004", name: "Spare batteries", roomId: null, quantity: 10 },
+  ]);
+
+  await sessionStore.init();
+
+  assert.deepEqual(
+    (await sessionStore.readInventory("jackpot")).map((i) => i.itemId).sort(),
+    ["I001", "I002"]
+  );
+  assert.deepEqual(
+    (await sessionStore.readInventory("north-annex")).map((i) => i.itemId),
+    ["I003"]
+  );
+  assert.deepEqual((await sessionStore.readInventory(null)).map((i) => i.itemId), ["I004"]);
+
+  assert.equal(fs.existsSync(path.join(dir, "inventory.json")), false);
+  assert.ok(fs.existsSync(path.join(dir, "inventory.json.migrated")));
+  const migratedRaw = JSON.parse(fs.readFileSync(path.join(dir, "inventory.json.migrated"), "utf8"));
+  assert.equal(migratedRaw.inventory.length, 4);
+});
+
+test("migration routes an item with a missing/null roomId to the venue file, not a room", async () => {
+  const dir = freshDataFolder();
+  seedLegacyInventory(dir, [
+    { itemId: "I001", name: "No room field at all", quantity: 1 },
+    { itemId: "I002", name: "Explicit null room", roomId: null, quantity: 1 },
+  ]);
+
+  await sessionStore.init();
+
+  assert.deepEqual(
+    (await sessionStore.readInventory(null)).map((i) => i.itemId).sort(),
+    ["I001", "I002"]
+  );
+  assert.deepEqual(await sessionStore.listInventoryRoomIds(), [null]);
+});
+
+test("migration routes an item with an invalid (non-null) roomId to the venue file and warns, without throwing", async () => {
+  const dir = freshDataFolder();
+  seedLegacyInventory(dir, [
+    { itemId: "I001", name: "Bad room", roomId: "../evil", quantity: 1 },
+    { itemId: "I002", name: "Good room", roomId: "jackpot", quantity: 1 },
+  ]);
+
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    await sessionStore.init();
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.ok(warnings.some((w) => w.includes("I001")));
+  assert.deepEqual((await sessionStore.readInventory(null)).map((i) => i.itemId), ["I001"]);
+  assert.deepEqual((await sessionStore.readInventory("jackpot")).map((i) => i.itemId), ["I002"]);
+  // The bad roomId must never have reached a file path - only the venue file
+  // and the one valid room's file exist, nothing named after "../evil".
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((f) => f.startsWith("inventory-")).sort(),
+    ["inventory-_venue.json", "inventory-events.json", "inventory-jackpot.json"]
+  );
+});
+
+test("the legacy inventory.json migration is idempotent", async () => {
+  const dir = freshDataFolder();
+  seedLegacyInventory(dir, [{ itemId: "I001", name: "Brass padlock", roomId: "jackpot", quantity: 1 }]);
+
+  await sessionStore.init();
+  assert.equal((await sessionStore.readInventory("jackpot")).length, 1);
+
+  // Second init(): no inventory.json left to re-import, and no failure.
+  await sessionStore.init();
+  assert.equal((await sessionStore.readInventory("jackpot")).length, 1);
+  assert.ok(fs.existsSync(path.join(dir, "inventory.json.migrated")));
+});
+
+test("init() with no legacy inventory.json present migrates nothing and never fails", async () => {
+  const dir = freshDataFolder();
+  await sessionStore.init();
+
+  assert.equal(fs.existsSync(path.join(dir, "inventory.json")), false);
+  assert.equal(fs.existsSync(path.join(dir, "inventory.json.migrated")), false);
+  assert.deepEqual(await sessionStore.readAllInventory(), []);
 });
 
 test.after(async () => {

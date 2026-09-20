@@ -86,3 +86,44 @@ test("a channel in BOTH lists means admin-only AND still pinned to its own room"
   // entirely, and the room lock is now the only thing holding it.
   assert.equal(ADMIN_ONLY_CHANNELS.has("reorder-cameras"), false);
 });
+
+test("inventory: adding and removing are gated, editing is not", () => {
+  // The split this asserts is the whole design of the inventory gates, and it
+  // is the kind of thing a later reader "tidies up" into consistency without
+  // realising it has a reason.
+  //
+  // add/delete change WHAT THE VENUE OWNS - the same class of statement as
+  // creating a room - and a delete has no proposal queue and no undo, so both
+  // stay behind the password.
+  //
+  // update-inventory-item is the one a Game Master reaches for mid-shift:
+  // the padlock jammed, mark it broken, carry on. Gating that would mean it
+  // mostly does not get logged, and a stale inventory is worse than no
+  // inventory because it still reads as authoritative. Same trade-off as
+  // reorder-cameras above.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("add-inventory-item"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("delete-inventory-item"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("update-inventory-item"), false);
+
+  // The two read-only channels are open for the same reason. The bell exists
+  // to be seen by whoever is on shift, and a notification behind a password is
+  // not a notification; the analytics report only averages numbers the same
+  // operator is already looking at item by item on the same page.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory-alerts"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory-analytics"), false);
+
+  // Cross-room on purpose: an item's room is a field on the record, not the
+  // socket's connected room, so pinning these to one room would stop a GM
+  // seeing or correcting the rest of the venue's list.
+  for (const channel of [
+    "get-inventory",
+    "get-inventory-alerts",
+    "get-inventory-analytics",
+    "add-inventory-item",
+    "update-inventory-item",
+    "delete-inventory-item",
+  ]) {
+    assert.equal(ROOM_LOCKED_CHANNELS.has(channel), false, `${channel} should not be room-locked`);
+  }
+});
