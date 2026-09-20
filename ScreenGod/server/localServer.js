@@ -87,7 +87,22 @@ function resolveStaticFile(appRootPath, urlPath) {
   if (rel === "/") rel = "/index.html";
   rel = rel.replace(/^\/+/, "");
 
-  const topSegment = rel.split("/")[0];
+  // Refuse traversal BEFORE consulting the allowlist, because the allowlist
+  // only ever looks at the FIRST segment. decodeURIComponent above turns "%2F"
+  // back into a separator, so a request for "/styles/..%2F.env" arrives here as
+  // "styles/../.env": the first segment is an allowlisted directory, and
+  // path.join() then walks it straight back up to the very file this list
+  // exists to hide. The containment check below does not catch it either - the
+  // .env really is inside the app folder. Nothing legitimate needs "..".
+  //
+  // Backslash is rejected for the same reason on Windows, which is where this
+  // ships: there path.join treats "styles\..\.env" as an escape too, and it
+  // would sail past a check that only split on "/".
+  if (rel.includes("\\")) return null;
+  const segments = rel.split("/");
+  if (segments.includes("..") || segments.includes(".")) return null;
+
+  const topSegment = segments[0];
   const allowed = STATIC_ROOT_FILES.includes(rel) || STATIC_ROOT_DIRS.includes(topSegment);
   if (!allowed) return null;
 
