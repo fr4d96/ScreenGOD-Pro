@@ -1,0 +1,348 @@
+/* The Lights panel. A modal like styles/relay.css's, for the same reason:
+ * window.lightAPI is identical over Electron IPC and the served browser page,
+ * so index.html gives both the same screen.
+ *
+ * Unlike relays, Home Assistant reports the real bulb state, so nothing here
+ * has to hedge with "last sent" wording - a state pill can just say "On".
+ *
+ * Every hideable element declares its OWN `.hidden` rule rather than relying
+ * on the shared `.hidden { display: none }` in popup.css / media-control.css -
+ * this file is linked after those, so a bare `display: flex` here would
+ * otherwise outrank them. Same convention as relay.css.
+ */
+
+.lights-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: Arial, sans-serif;
+  color: white;
+}
+
+.lights-overlay.hidden {
+  display: none;
+}
+
+.lights-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 94vw);
+  max-height: 88vh;
+  background: #2b2b2b;
+  border: 1px solid #444;
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.lights-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #444;
+}
+
+.lights-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: bold;
+}
+
+.lights-close {
+  background: none;
+  border: none;
+  color: #bbb;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.lights-close:hover {
+  color: white;
+}
+
+.lights-test {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: white;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.lights-test:hover:not(:disabled) {
+  background: #454545;
+}
+
+.lights-test:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---- light list --------------------------------------------------------- */
+
+.lights-body {
+  overflow-y: auto;
+  padding: 8px 16px 16px;
+  flex: 1;
+}
+
+.lights-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  background: #323232;
+  margin-bottom: 6px;
+}
+
+.lights-row.is-disabled {
+  opacity: 0.6;
+}
+
+.lights-row-label {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.lights-row-name {
+  display: block;
+  font-size: 14px;
+}
+
+.lights-row-meta {
+  display: block;
+  font-size: 11px;
+  color: #8a8a8a;
+  font-family: monospace;
+}
+
+/* ---- On / Off segment control -------------------------------------------- */
+
+.lights-segments {
+  display: flex;
+  border: 1px solid #555;
+  border-radius: 4px;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.lights-segment {
+  background: #3a3a3a;
+  border: none;
+  color: #ddd;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.lights-segment + .lights-segment {
+  border-left: 1px solid #555;
+}
+
+.lights-segment:hover:not(:disabled) {
+  background: #464646;
+}
+
+.lights-segment.is-active {
+  background: #5b6b7d;
+  color: white;
+  font-weight: bold;
+}
+
+.lights-segment:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- brightness slider ---------------------------------------------------- */
+
+.lights-brightness {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.lights-slider {
+  flex: 1;
+  accent-color: #6b7f93;
+}
+
+.lights-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lights-brightness-value {
+  font-size: 11px;
+  color: #9a9a9a;
+  min-width: 32px;
+  text-align: right;
+  font-family: monospace;
+}
+
+/* ---- state pill ------------------------------------------------------------ */
+
+.lights-state {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  flex: 0 0 auto;
+  text-align: center;
+}
+
+.lights-state.is-on {
+  background: #37301f;
+  color: #e8c33a;
+}
+
+.lights-state.is-off {
+  background: #333;
+  color: #9a9a9a;
+}
+
+.lights-state.is-unavailable,
+.lights-state.is-unknown {
+  background: #3a2424;
+  color: #e0a0a0;
+}
+
+/* ---- empty + errors ------------------------------------------------------- */
+
+.lights-empty {
+  color: #999;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 18px 4px;
+}
+
+.lights-empty.hidden {
+  display: none;
+}
+
+.lights-error {
+  margin: 8px 16px;
+  padding: 8px 10px;
+  border: 1px solid #7a3030;
+  background: #3a2424;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #f0c0c0;
+}
+
+.lights-error.hidden {
+  display: none;
+}
+
+/* ---- configure section ----------------------------------------------------- */
+
+.lights-config.hidden {
+  display: none;
+}
+
+.lights-config {
+  border-top: 1px solid #444;
+  padding: 12px 16px 16px;
+  background: #262626;
+}
+
+.lights-config h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9a9a9a;
+}
+
+.lights-config-list {
+  max-height: 34vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lights-config-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid #3d3d3d;
+  border-radius: 4px;
+  background: #303030;
+}
+
+.lights-config-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.lights-config-row-id {
+  color: #8a8a8a;
+  font-family: monospace;
+  font-size: 11px;
+  display: block;
+}
+
+.lights-config-row input[type="text"] {
+  background: #1f1f1f;
+  border: 1px solid #4a4a4a;
+  border-radius: 3px;
+  color: white;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  width: 160px;
+  box-sizing: border-box;
+}
+
+.lights-config-row input[type="text"]:focus {
+  outline: none;
+  border-color: #6b7f93;
+}
+
+.lights-config-empty {
+  color: #999;
+  font-size: 12px;
+  padding: 8px 4px;
+}
+
+.lights-config-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lights-btn {
+  background: #3f5a70;
+  border: 1px solid #567;
+  color: white;
+  border-radius: 4px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.lights-btn:hover {
+  background: #4a6a85;
+}
+
+.lights-btn.is-secondary {
+  background: #3a3a3a;
+  border-color: #555;
+}
+
+.lights-btn.is-secondary:hover {
+  background: #464646;
+}

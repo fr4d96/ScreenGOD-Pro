@@ -8,6 +8,7 @@ const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
+const lightHandlers = require("../ipc/lightHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
@@ -265,6 +266,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "save-camera",
   "restart-camera-service",
   "save-ha-links",
+  // Which Home Assistant bulbs a room may touch at all. The saved list IS the
+  // allow-list light-set checks against, so writing it is the same class of
+  // statement as save-ha-links: it defines what the console can reach, not
+  // what it does tonight. Switching and dimming stay open to the operator.
+  "save-room-lights",
   "list-pending",
   "get-pending",
   "approve-pending",
@@ -347,6 +353,9 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
+  // Switches a real bulb in front of the players. Same reasoning as camera-ptz:
+  // an operator changes the room they are standing in, not one down the hall.
+  "light-set",
   // Rearranges a room's camera wall. Not a live-game channel, but it stopped
   // being admin-only (see ADMIN_ONLY_CHANNELS), and the room override was only
   // ever safe there because an admin was holding it. Any operator can send this
@@ -365,7 +374,13 @@ const ROOM_LOCKED_CHANNELS = new Set([
 // never be listed as either, assigned, uploaded over, or deleted from the
 // admin UI. `cameras.json` in particular holds the room's camera identities -
 // deleting it silently un-defines every camera in that room.
-const ROOM_SYSTEM_FILES = new Set(["config.json", "cameras.json", "active-room.json"]);
+const ROOM_SYSTEM_FILES = new Set([
+  "config.json",
+  "cameras.json",
+  "active-room.json",
+  // The room's Home Assistant bulbs, and light-set's allow-list.
+  "lights.json",
+]);
 
 function isRoomSystemFile(name, room) {
   const lower = String(name).toLowerCase();
@@ -866,6 +881,27 @@ function buildInvokeHandlers({
     "get-ha-entities": async () => haHandlers.getHaEntities(getHaClient()),
     "get-ha-areas": async () => haHandlers.getHaAreas(getHaClient()),
     "get-containers": async (room) => clueHandlers.getContainers(room),
+
+    // ---- lights: Home Assistant bulbs, scoped per room --------------------
+    "get-room-lights": async (room) => lightHandlers.getRoomLights(getHaClient(), room),
+    "get-available-lights": async () => lightHandlers.getAvailableLights(getHaClient()),
+    "save-room-lights": async (room, lights) => {
+      try {
+        return { success: true, lights: lightHandlers.saveRoomLights(room, lights) };
+      } catch (error) {
+        return safeFailure(room, "Saving the room's lights", error);
+      }
+    },
+    // Unlike safeFailure elsewhere, the message here is user-facing text
+    // (e.g. "That light is not configured for this room.") and safe to send
+    // back as-is - it never carries a path or an HA error object.
+    "light-set": async (room, entityId, command) => {
+      try {
+        return await lightHandlers.setRoomLight(getHaClient(), room, entityId, command);
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
 
     // ---- relay: reads and configuration (RELAY_PLAN.md R5) ---------------
     //

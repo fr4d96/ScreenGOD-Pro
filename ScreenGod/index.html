@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
     <link rel="stylesheet" href="styles/relay.css" />
+    <link rel="stylesheet" href="styles/lights.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
     <link rel="stylesheet" href="styles/game-setup.css" />
@@ -739,6 +740,14 @@
           title="Switch this room's locks and doors"
         >
           Relays
+        </button>
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="lights-open"
+          type="button"
+          title="Switch and dim this room's lights"
+        >
+          Lights
         </button>
         <!-- Hidden by roomBar.js when the page is not served over HTTP, since
              /rooms.html does not resolve from disk. -->
@@ -1730,6 +1739,61 @@
       </div>
     </div>
 
+    <!-- ====================================================================
+         Lights panel. A modal like the Relays one, for the same reason:
+         window.lightAPI is identical over Electron IPC and the served
+         browser page, so this markup gives both the same screen.
+
+         Unlike relays, Home Assistant reports the real bulb state, so this
+         panel polls while open instead of only showing what was last sent.
+         Behaviour lives in control_section/lights.js.
+         ==================================================================== -->
+    <div class="lights-overlay hidden" id="lights-panel">
+      <div class="lights-panel">
+        <div class="lights-head">
+          <h2>Lights</h2>
+          <button
+            class="lights-test"
+            id="lights-refresh"
+            type="button"
+            style="margin-left:auto;margin-right:8px"
+            title="Re-read this room's lights"
+          >
+            &#8635; Refresh
+          </button>
+          <button class="lights-test" id="lights-configure" type="button" style="margin-right:10px">
+            Configure
+          </button>
+          <button class="lights-close" id="lights-close" type="button" title="Close">
+            &#10005;
+          </button>
+        </div>
+
+        <div class="lights-body" id="lights-body">
+          <!-- Rows are built by control_section/lights.js -->
+        </div>
+
+        <p class="lights-error hidden" id="lights-error"></p>
+
+        <p class="lights-empty hidden" id="lights-empty">
+          No lights are chosen for this room yet. Use Configure to pick them
+          from Home Assistant.
+        </p>
+
+        <!-- CONFIGURE -->
+        <div class="lights-config hidden" id="lights-config">
+          <h3>Choose this room's lights</h3>
+          <div class="lights-config-list" id="lights-config-list">
+            <!-- Rows are built by control_section/lights.js -->
+          </div>
+          <div class="lights-config-actions">
+            <button class="lights-btn" id="lights-config-save" type="button">Save</button>
+            <button class="lights-btn is-secondary" id="lights-config-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
     <script src="control_section/languageBar.js"></script>
@@ -1773,6 +1837,7 @@
     <script src="control_section/relay.js"></script>
     <script src="control_section/relaySettings.js"></script>
     <script src="control_section/relayStrip.js"></script>
+    <script src="control_section/lights.js"></script>
     <!-- Stage 3: the Game Details dialog and the staff manager. Loaded AFTER
          clues.js, which is what lets Start open it from there. -->
     <script src="control_section/gameSetup.js"></script>
