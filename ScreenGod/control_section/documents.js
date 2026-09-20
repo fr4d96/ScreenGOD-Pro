@@ -25,12 +25,23 @@
 //   served page gets the same screen from the same code.
 //
 // RENDERING
-//   PDFs go in an iframe and are drawn by the browser's own PDF viewer, which
-//   works unchanged in the Electron windows - verified on Electron 34, where
-//   the viewer needs no webPreferences.plugins flag. Images go in an <img> and
-//   are inert. Nothing here ever builds markup from a filename: titles and
-//   names are written with textContent, so a file called "<img onerror=...>.pdf"
-//   is just an oddly named document.
+//   PDFs are drawn page by page onto canvases by PDF.js, vendored under
+//   vendor/pdfjs. They used to go in an <iframe> pointed at the file, letting
+//   the browser's own PDF viewer do the work - which was verified on Electron
+//   34 and nowhere else. On iPadOS that is not a viewer at all: WebKit renders
+//   a framed PDF as a flat preview of the first page that cannot be scrolled
+//   by touch, and no CSS reaches inside it, because there is no scroll
+//   container to reach. Staff reading a reset guide on the iPad were stuck on
+//   page one. Drawing the pages ourselves is the only approach that behaves
+//   the same in the Electron windows, in a desktop browser and on a tablet.
+//
+//   Pages render lazily, as they come near the viewport, and the canvases are
+//   capped at 2x device pixels: a long reset guide on an older iPad is the
+//   case that would otherwise run the tab out of memory.
+//
+//   Images go in an <img> and are inert. Nothing here ever builds markup from
+//   a filename: titles and names are written with textContent, so a file
+//   called "<img onerror=...>.pdf" is just an oddly named document.
 
 (function () {
   "use strict";
@@ -151,7 +162,246 @@
     });
   }
 
-  // Swaps the viewer between the PDF frame, the image, and the placeholder.
+  // -------------------------------------------------------------------------
+  // PDF rendering
+  // -------------------------------------------------------------------------
+
+  const PDFJS_LIB = "vendor/pdfjs/pdf.min.mjs";
+  const PDFJS_WORKER = "vendor/pdfjs/pdf.worker.min.mjs";
+  const PDFJS_FONTS = "vendor/pdfjs/standard_fonts/";
+
+  // A retina iPad reports 2. Going higher triples the bitmap for no visible
+  // gain and brings the memory ceiling much closer on a long document.
+  const MAX_PIXEL_RATIO = 2;
+
+  // How far outside the viewport a page starts drawing - about one screen, so
+  // scrolling at a normal speed always lands on a page that is already there.
+  const RENDER_MARGIN_PX = 600;
+
+  const pdfState = {
+    lib: null, // the resolved PDF.js module, imported once per session
+    loading: null, // the in-flight import, so two quick clicks share one fetch
+    doc: null, // the open PDFDocumentProxy, for page access
+    task: null, // the loading task, which is what owns the worker and tears it down
+    observer: null, // drives the lazy page rendering
+    token: 0, // bumped on every open and teardown, to strand stale work
+    url: null, // what is on screen, so a resize can lay it out again
+  };
+
+  // Keyed by the placeholder element, so a page's job dies with its node.
+  const pageJobs = new WeakMap();
+
+  // PDF.js is an ES module and about half a megabyte. Importing it on demand
+  // keeps it off the console's first paint entirely: nothing is fetched until
+  // somebody opens their first PDF. import() in a classic script resolves
+  // against the document, so the URL is made absolute rather than left to
+  // guess - this file is served from control_section/ but runs inside
+  // index.html at the root.
+  function loadPdfjs() {
+    if (pdfState.lib) return Promise.resolve(pdfState.lib);
+    if (!pdfState.loading) {
+      pdfState.loading = import(new URL(PDFJS_LIB, document.baseURI).href)
+        .then((lib) => {
+          lib.GlobalWorkerOptions.workerSrc = new URL(
+            PDFJS_WORKER,
+            document.baseURI
+          ).href;
+          pdfState.lib = lib;
+          return lib;
+        })
+        .catch((error) => {
+          pdfState.loading = null; // so a later attempt can retry
+          throw error;
+        });
+    }
+    return pdfState.loading;
+  }
+
+  // Replaces whatever is in the surface with a single line of text. Used for
+  // "Loading" and for the failure cases, which must say something: a silently
+  // blank panel is indistinguishable from the bug this file exists to fix.
+  function pdfStatus(text) {
+    const host = state.els.pdf;
+    if (!host) return;
+    host.textContent = "";
+    if (!text) return;
+    const line = document.createElement("div");
+    line.className = "documents-pdf-status";
+    line.textContent = text;
+    host.appendChild(line);
+  }
+
+  // Everything that must happen before another document can be shown. The
+  // token bump is what makes it safe to click through a list quickly: any
+  // render still in flight checks the token and drops its result.
+  function teardownPdf() {
+    pdfState.token += 1;
+    if (pdfState.observer) {
+      pdfState.observer.disconnect();
+      pdfState.observer = null;
+    }
+
+    // The loading task, not the document, is what owns the worker: a
+    // PDFDocumentProxy has no destroy() of its own. Getting this wrong is not
+    // a quiet leak - the throw lands mid-teardown, after the observer has
+    // already been dropped, and the viewer is left showing a correct-looking
+    // page that will never lazily render another one.
+    const task = pdfState.task;
+    pdfState.task = null;
+    pdfState.doc = null;
+    pdfState.url = null;
+    if (state.els && state.els.pdf) state.els.pdf.textContent = "";
+
+    // Deliberately last, and deliberately defended. Everything above leaves
+    // the panel in a usable state; this is the only step that calls out to
+    // PDF.js, so it is the only one that can be broken by a version bump.
+    if (task) {
+      try {
+        // Rejects if a page render was still running, which is the expected
+        // case when switching documents - not an error worth surfacing.
+        const done = task.destroy();
+        if (done && typeof done.catch === "function") done.catch(() => {});
+      } catch (error) {
+        /* Already torn down as far as this panel is concerned. */
+      }
+    }
+  }
+
+  async function drawPage(holder) {
+    const job = pageJobs.get(holder);
+    if (!job || job.drawn) return;
+    job.drawn = true;
+    if (job.token !== pdfState.token) return;
+
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const viewport = job.page.getViewport({ scale: job.scale * ratio });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+
+    try {
+      await job.page.render({
+        canvasContext: canvas.getContext("2d"),
+        viewport,
+      }).promise;
+    } catch (error) {
+      return; // cancelled by a teardown, or a page this file cannot draw
+    }
+    if (job.token !== pdfState.token) return;
+
+    holder.appendChild(canvas);
+    job.page.cleanup();
+  }
+
+  function onPagesVisible(entries) {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      if (pdfState.observer) pdfState.observer.unobserve(entry.target);
+      drawPage(entry.target);
+    });
+  }
+
+  // Opens `url` in the PDF surface. Safe to call over the top of itself.
+  async function openPdf(url) {
+    const host = state.els.pdf;
+    if (!host) return;
+
+    teardownPdf();
+    const token = pdfState.token;
+    pdfState.url = url;
+    pdfStatus("Loading document...");
+
+    let lib;
+    try {
+      lib = await loadPdfjs();
+    } catch (error) {
+      if (token === pdfState.token) pdfStatus("The PDF viewer could not be loaded.");
+      return;
+    }
+    if (token !== pdfState.token) return;
+
+    const task = lib.getDocument({
+      url,
+      // Without these, a PDF that names Helvetica without embedding it
+      // renders as blank text rather than failing loudly.
+      standardFontDataUrl: new URL(PDFJS_FONTS, document.baseURI).href,
+    });
+
+    let doc;
+    try {
+      doc = await task.promise;
+    } catch (error) {
+      task.destroy().catch(() => {});
+      if (token === pdfState.token) pdfStatus("This document could not be opened.");
+      return;
+    }
+    // Somebody picked another document while this one was loading.
+    if (token !== pdfState.token) {
+      task.destroy().catch(() => {});
+      return;
+    }
+    pdfState.task = task;
+    pdfState.doc = doc;
+
+    // Measure every page before drawing any of them. getPage reads the page
+    // dictionary, not its content, so this is cheap - and it buys placeholders
+    // of the right height, which means an honest scrollbar from the first
+    // paint and no lurching as pages fill in underneath the reader's thumb.
+    let pages;
+    try {
+      pages = await Promise.all(
+        Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1))
+      );
+    } catch (error) {
+      if (token === pdfState.token) pdfStatus("This document could not be read.");
+      return;
+    }
+    if (token !== pdfState.token) return;
+
+    // clientWidth is 0 if the surface is still hidden; the resize handler will
+    // lay it out properly the moment it has a real width.
+    const available = host.clientWidth || host.parentElement?.clientWidth || 600;
+    const width = Math.max(available - 20, 160);
+
+    host.textContent = "";
+    pdfState.observer = new IntersectionObserver(onPagesVisible, {
+      root: host,
+      rootMargin: RENDER_MARGIN_PX + "px 0px",
+    });
+
+    pages.forEach((page, index) => {
+      const base = page.getViewport({ scale: 1 });
+      const scale = width / base.width;
+      const holder = document.createElement("div");
+      holder.className = "documents-page";
+      holder.style.width = Math.round(base.width * scale) + "px";
+      holder.style.height = Math.round(base.height * scale) + "px";
+      holder.setAttribute("aria-label", "Page " + (index + 1));
+      pageJobs.set(holder, { page, scale, token, drawn: false });
+      host.appendChild(holder);
+      pdfState.observer.observe(holder);
+    });
+  }
+
+  // Canvases are raster: rotating the iPad or resizing the window leaves the
+  // pages at the old width, sharp but wrong. Lay out again, keeping roughly
+  // the same place in the document so the reader does not lose their line.
+  let resizeTimer = null;
+  function onViewportResize() {
+    if (!state.open || !pdfState.url) return;
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      const host = state.els.pdf;
+      const url = pdfState.url;
+      if (!host || !url) return;
+      const ratio = host.scrollHeight ? host.scrollTop / host.scrollHeight : 0;
+      openPdf(url).then(() => {
+        host.scrollTop = ratio * host.scrollHeight;
+      });
+    }, 200);
+  }
+
+  // Swaps the viewer between the PDF surface, the image, and the placeholder.
   // Both media elements are emptied when not in use so a closed document stops
   // downloading and a stale page never flashes behind the next one.
   function renderViewer() {
@@ -159,9 +409,9 @@
     const doc = state.selected;
 
     if (!doc) {
-      els.frame.removeAttribute("src");
+      teardownPdf();
       els.image.removeAttribute("src");
-      show(els.frame, false);
+      show(els.pdf, false);
       show(els.image, false);
       show(els.placeholder, true);
       els.viewerTitle.textContent = "";
@@ -176,12 +426,13 @@
     if (doc.kind === "pdf") {
       els.image.removeAttribute("src");
       show(els.image, false);
-      els.frame.src = doc.url;
-      els.frame.title = doc.title;
-      show(els.frame, true);
+      // Shown before rendering starts, so the surface has a real width to
+      // measure pages against.
+      show(els.pdf, true);
+      openPdf(doc.url);
     } else {
-      els.frame.removeAttribute("src");
-      show(els.frame, false);
+      teardownPdf();
+      show(els.pdf, false);
       els.image.src = doc.url;
       els.image.alt = doc.title;
       show(els.image, true);
@@ -329,7 +580,9 @@
     state.open = false;
     show(state.els.overlay, false);
     // Drop the document so a large PDF is not left decoded in memory, and so
-    // reopening always shows the current file rather than a cached frame.
+    // reopening always shows the current file rather than a stale render.
+    // renderViewer() below reaches the no-selection branch, which tears the
+    // PDF down: the worker, the page canvases and the parsed document all go.
     state.selected = null;
     renderViewer();
     setMessage("");
@@ -352,7 +605,7 @@
       empty: document.getElementById("documents-empty"),
       message: document.getElementById("documents-message"),
       viewerTitle: document.getElementById("documents-viewer-title"),
-      frame: document.getElementById("documents-frame"),
+      pdf: document.getElementById("documents-pdf"),
       image: document.getElementById("documents-image"),
       placeholder: document.getElementById("documents-placeholder"),
       addBtn: document.getElementById("documents-add"),
@@ -376,6 +629,11 @@
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && state.open) close();
     });
+
+    // Both, not just one: iPadOS fires orientationchange, and a desktop window
+    // being dragged narrower fires only resize.
+    window.addEventListener("resize", onViewportResize);
+    window.addEventListener("orientationchange", onViewportResize);
 
     // Two routes in, matching cameraSettings.js: the Electron menu, and a
     // button on the page, which is the only route a browser tab has.

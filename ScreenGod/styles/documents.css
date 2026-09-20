@@ -229,17 +229,65 @@
   justify-content: center;
 }
 
-/* The PDF frame fills the stage - the browser's own viewer handles paging,
- * zoom and scrolling, so nothing here should second-guess its layout. */
-.documents-frame {
-  width: 100%;
-  height: 100%;
-  border: none;
+/* The PDF surface. This used to be an <iframe> pointed at the file, leaving
+ * paging and scrolling to the browser's own PDF viewer - which works on
+ * desktop Chromium and not at all on iPadOS, where WebKit renders a framed PDF
+ * as a flat, unscrollable preview. So the pages are now real canvases and THIS
+ * element is the scroller, which every engine treats the same way.
+ *
+ * Absolutely positioned rather than a flex child: the stage centres its
+ * contents for the image case, and a scroller must fill the stage instead of
+ * being centred inside it. */
+.documents-pdf {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: auto;
+  /* Momentum scrolling on older iOS, where the default is a dead stop. */
+  -webkit-overflow-scrolling: touch;
+  /* Keep a flick at the end of the document from scrolling the console behind
+   * the modal, which on a touchscreen reads as the panel coming apart. */
+  overscroll-behavior: contain;
+  padding: 10px 0;
   background: #1f1f1f;
 }
 
-.documents-frame.hidden {
+.documents-pdf:focus {
+  /* Focusable so arrow keys and Page Down work for operators on a desktop,
+   * but it is a reading surface, not a control - no focus ring. */
+  outline: none;
+}
+
+.documents-pdf.hidden {
   display: none;
+}
+
+/* One per page, sized before its canvas exists so the scrollbar is honest
+ * from the first paint and does not lurch as pages render in. */
+.documents-page {
+  position: relative;
+  margin: 0 auto 10px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.documents-page:last-child {
+  margin-bottom: 0;
+}
+
+.documents-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.documents-pdf-status {
+  color: #7d7d7d;
+  font-size: 0.9rem;
+  text-align: center;
+  padding: 16px 12px;
 }
 
 /* Images are reset photos: shown whole, never cropped, never upscaled past

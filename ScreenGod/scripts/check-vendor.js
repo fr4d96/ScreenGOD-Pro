@@ -1,4 +1,5 @@
-// Guards the local patch in vendor/mediamtx/reader.js.
+// Guards the vendored front-end assets: the local patch in
+// vendor/mediamtx/reader.js, and the presence of vendor/pdfjs.
 //
 // reader.js is upstream MediaMTX code. Phase C7 patched its close() to DELETE
 // the WHEP session on the server - without it MediaMTX keeps every closed
@@ -61,3 +62,33 @@ if (missing.length > 0) {
 }
 
 console.log("[check-vendor] vendor/mediamtx/reader.js: local patch present.");
+
+// vendor/pdfjs carries no patch, so there is nothing to diff - what matters is
+// that all of it is still there. The documents viewer fetches the worker and
+// the font data at runtime, by path, so a partial vendor directory builds and
+// packages perfectly happily and then fails in front of an operator holding an
+// iPad. Cheaper to fail here.
+const PDFJS_DIR = path.join(__dirname, "..", "vendor", "pdfjs");
+const PDFJS_REQUIRED = [
+  "pdf.min.mjs",
+  "pdf.worker.min.mjs",
+  "standard_fonts",
+  "LICENSE",
+];
+
+const missingPdfjs = PDFJS_REQUIRED.filter(
+  (entry) => !fs.existsSync(path.join(PDFJS_DIR, entry))
+);
+
+if (missingPdfjs.length > 0) {
+  for (const entry of missingPdfjs) {
+    console.error(`[check-vendor] MISSING: vendor/pdfjs/${entry}`);
+  }
+  console.error(
+    "[check-vendor] The documents viewer needs all of these at runtime."
+  );
+  console.error("[check-vendor] See vendor/pdfjs/VENDOR.md to restore them.");
+  process.exit(1);
+}
+
+console.log("[check-vendor] vendor/pdfjs: present.");

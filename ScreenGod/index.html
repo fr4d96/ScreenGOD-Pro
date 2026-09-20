@@ -833,11 +833,15 @@
               <span class="documents-viewer-title" id="documents-viewer-title"></span>
             </div>
             <div class="documents-viewer-stage">
-              <iframe
-                class="documents-frame hidden"
-                id="documents-frame"
-                title="Document"
-              ></iframe>
+              <!-- PDFs are drawn here, one canvas per page, and this div is the
+                   thing that scrolls. It is deliberately not an <iframe>:
+                   control_section/documents.js explains what that broke. -->
+              <div
+                class="documents-pdf hidden"
+                id="documents-pdf"
+                tabindex="0"
+                role="document"
+              ></div>
               <img class="documents-image hidden" id="documents-image" alt="" />
               <div class="documents-placeholder" id="documents-placeholder">
                 Select a document to read it.

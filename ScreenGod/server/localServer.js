@@ -40,6 +40,11 @@ const updater = require("./updater.js");
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  // PDF.js ships as ES modules. Without this the extension falls through
+  // to application/octet-stream, and because serveFile also sends
+  // X-Content-Type-Options: nosniff the browser refuses to execute it -
+  // the viewer then fails with nothing useful in the console.
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
@@ -82,6 +87,14 @@ const STATIC_ROOT_FILES = [
 ];
 const STATIC_ROOT_DIRS = ["styles", "clues_section", "control_section", "automation", "assets"];
 
+// Whole subtrees that are servable. vendor/pdfjs earns this where
+// vendor/mediamtx above deliberately does not, and the difference is what else
+// shares the folder: vendor/pdfjs holds nothing but PDF.js web assets, while
+// vendor/mediamtx also holds the MediaMTX binaries. PDF.js fetches its worker
+// and its sixteen font files itself, at paths it chooses, so listing them one
+// by one would be a list that breaks silently on the next upgrade.
+const STATIC_ROOT_PREFIXES = ["vendor/pdfjs/"];
+
 function resolveStaticFile(appRootPath, urlPath) {
   let rel = decodeURIComponent(urlPath.split("?")[0]);
   if (rel === "/") rel = "/index.html";
@@ -103,7 +116,10 @@ function resolveStaticFile(appRootPath, urlPath) {
   if (segments.includes("..") || segments.includes(".")) return null;
 
   const topSegment = segments[0];
-  const allowed = STATIC_ROOT_FILES.includes(rel) || STATIC_ROOT_DIRS.includes(topSegment);
+  const allowed =
+    STATIC_ROOT_FILES.includes(rel) ||
+    STATIC_ROOT_DIRS.includes(topSegment) ||
+    STATIC_ROOT_PREFIXES.some((prefix) => rel.startsWith(prefix));
   if (!allowed) return null;
 
   const resolved = path.join(appRootPath, rel);
