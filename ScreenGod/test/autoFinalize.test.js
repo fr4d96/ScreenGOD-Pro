@@ -267,3 +267,138 @@ test("resuming, then stopping again, produces a sane final record (auto-finalize
   // Resumable again, exactly as any freshly auto-finalized game is.
   assert.ok(service.getPendingFinish());
 });
+
+// ---------------------------------------------------------------------------
+// WHEN THE RESUME WINDOW CLOSES
+// ---------------------------------------------------------------------------
+//
+// Everything above is about how long the undo LASTS. These are about how it
+// ENDS, and they exist because it did not end at all: the five-minute end
+// reset in server/roomTimer.js clears the board and puts the clock back to
+// 60:00, but it touched nothing in this module, so a Resume pressed after it
+// still succeeded. The game came back onto a room that was visibly waiting
+// for the next group, and the five idle minutes were pushed onto the previous
+// group's pauseSegments as though someone had paused mid-game.
+//
+// The trigger to keep straight: an AUTO-FINALIZE must not close this window
+// (the test above proves it does not) and the END RESET must. They happen
+// milliseconds and minutes after the same Stop respectively, and the answer
+// is opposite in each case.
+
+test("endResumeWindow() makes a resume that would otherwise succeed fail instead", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(20 * MINUTE);
+
+  const frozen = await service.endGame();
+  const sessionId = frozen.sessionId;
+  await service.finalizeSession({ sessionId, result: "ESCAPED", autoFinalized: true });
+
+  // The counterfactual this whole change rests on: at this instant the resume
+  // WOULD work. Asserted rather than assumed, so that if some future change
+  // makes an auto-finalized game unresumable on its own, this test starts
+  // failing here instead of passing for the wrong reason.
+  assert.equal(service.getPendingFinish().resumable, true);
+
+  advance(5 * MINUTE); // the room resets
+  assert.equal(service.endResumeWindow(), true, "an open window was closed");
+
+  const outcome = await service.resumeSession({ sessionId });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.code, "ROOM_RESET");
+
+  assert.equal(service.getActiveSession(), null, "no game may be live again");
+});
+
+// resumeBar.js's call shape - no sessionId, resolved through the pending
+// handle. That path reaches a different branch of resumeSession() than the
+// explicit-id one above (the id is derived from `pending` rather than
+// compared against it), so it is refused separately or not at all.
+test("a bare resumeSession({}) is refused too once the room has reset", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(12 * MINUTE);
+
+  const frozen = await service.endGame();
+  await service.finalizeSession({
+    sessionId: frozen.sessionId,
+    result: "ESCAPED",
+    autoFinalized: true,
+  });
+  service.endResumeWindow();
+
+  const outcome = await service.resumeSession({}); // exactly resumeBar.js's call
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.code, "ROOM_RESET");
+});
+
+// The half of the pending entry that must SURVIVE. Only the resume handle is
+// dropped: the frozen record stays, so a GM who opens the Finish dialog after
+// the room has reset still sees the game that was played and can still record
+// a result for it. Clearing the whole entry would have been the easy fix and
+// would have left them an empty dialog.
+test("the frozen record outlives the resume window, with resumable false", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(25 * MINUTE);
+
+  const frozen = await service.endGame();
+  const before = service.getPendingFinish();
+  assert.equal(before.resumable, true);
+
+  service.endResumeWindow();
+
+  const after = service.getPendingFinish();
+  assert.ok(after, "the Finish dialog still has a game to show");
+  assert.equal(after.sessionId, frozen.sessionId);
+  assert.equal(after.resumable, false, "but it must not offer Resume");
+  assert.equal(after.completionSeconds, before.completionSeconds);
+  assert.equal(after.gameEndedAt, before.gameEndedAt);
+});
+
+// The reset fires for every game, including the great majority that were
+// finished properly and have no undo left to withdraw. It must be safe to
+// call blind, and safe to call twice - roomTimer calls it from a timer, and
+// a timer is exactly the kind of thing that ends up firing more than once.
+test("endResumeWindow() is a no-op when there is nothing to withdraw", async () => {
+  assert.equal(service.endResumeWindow(), false, "no pending game at all");
+
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(5 * MINUTE);
+  const frozen = await service.endGame();
+  await service.finalizeSession({ sessionId: frozen.sessionId, result: "FAILED" }); // human
+
+  assert.equal(service.endResumeWindow(), false, "a human finalize already cleared it");
+
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(5 * MINUTE);
+  await service.endGame();
+
+  assert.equal(service.endResumeWindow(), true);
+  assert.equal(service.endResumeWindow(), false, "the second call has nothing left to do");
+});
+
+// The one that must NOT change. A game stopped seconds ago is still the
+// venue's accidental-Stop case, and the end reset is five minutes away.
+// If endResumeWindow() ever got called from the auto-finalize path by
+// mistake, this is what would catch it.
+test("nothing about a fresh auto-finalized Stop closes the window on its own", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(18 * MINUTE);
+
+  const frozen = await service.endGame();
+  await service.finalizeSession({
+    sessionId: frozen.sessionId,
+    result: "ESCAPED",
+    autoFinalized: true,
+  });
+
+  advance(30 * 1000); // half a minute later, the GM realises
+  assert.equal(service.getPendingFinish().resumable, true);
+
+  const outcome = await service.resumeSession({ sessionId: frozen.sessionId });
+  assert.equal(outcome.ok, true, outcome.error);
+});

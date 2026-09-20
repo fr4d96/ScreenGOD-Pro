@@ -213,3 +213,174 @@ test("a late result never clears a game that has started since", (t) => {
   assert.deepStrictEqual(room.gameState.clue, { text: "a hint for the new game" });
   roomTimer.command(room, "pause");
 });
+
+// --- telling the console the reset fired ------------------------------------
+//
+// The reset used to be silent: the room cleared itself, but nothing told the
+// operator's console it had happened, so an operator who was mid-glance at a
+// different room had no way to notice. displayHub.toControl now pushes a
+// "room-reset" event to control clients when the five minutes elapse. These
+// pin who hears about it - control, not the on-screen display - and that
+// nothing is sent while the countdown is merely pending.
+
+// A fake websocket that just remembers what it was sent, standing in for the
+// real one displayHub would iterate over in room.controlClients / displayClients.
+function fakeSocket() {
+  return {
+    readyState: 1,
+    OPEN: 1,
+    events: [],
+    send(raw) {
+      this.events.push(JSON.parse(raw));
+    },
+  };
+}
+
+test("the end reset tells a control client the room has moved on", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  const control = fakeSocket();
+  room.controlClients.add(control);
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  const resetEvent = control.events.find((e) => e.channel === "room-reset");
+  assert.ok(resetEvent, "the console is told the room has moved on");
+  assert.deepStrictEqual(resetEvent.data, { roomId: room.id });
+});
+
+test("a display client is not told about the reset - that is control-only", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  const display = fakeSocket();
+  room.displayClients.add(display);
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  const resetEvent = display.events.find((e) => e.channel === "room-reset");
+  assert.strictEqual(resetEvent, undefined, "the on-screen display has no business hearing about this");
+});
+
+test("nothing is sent while the countdown is only pending", () => {
+  const room = fakeRoom();
+  const control = fakeSocket();
+  room.controlClients.add(control);
+  roomTimer.scheduleEndReset(room);
+
+  assert.strictEqual(
+    control.events.length,
+    0,
+    "the event is for when the reset actually fires, not for scheduling it"
+  );
+  roomTimer.cancelEndReset(room);
+});
+
+// --- ending the undo as well as the end screen -------------------------------
+//
+// Clearing the board and the clock is only half of handing a room to the next
+// group. The other half lives in analytics/gameSessionService.js: the resume
+// handle behind the Resume Session button, which nothing here used to touch.
+// It does not expire on its own - only a restart, a new game or a human
+// finalize takes it away - so a Resume five minutes after Stop still worked,
+// restoring the stopped game onto the 60:00 clock this reset had just set and
+// charging these five idle minutes to the previous group as pause time.
+//
+// What these pin is the WIRING, not the semantics: that the reset asks the
+// service to close the window, that it asks before telling any console the
+// room has moved on, and that merely scheduling the reset asks nothing. The
+// semantics - what closing it does to getPendingFinish() and resumeSession()
+// - are in test/autoFinalize.test.js, against the real service.
+const sessionService = require("../analytics/gameSessionService.js");
+
+test("the end reset closes the resume window", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closed = t.mock.method(sessionService, "endResumeWindow", () => true);
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  assert.strictEqual(closed.mock.callCount(), 1, "the undo is over when the room is");
+  // roomTimer's notifySession appends the room id, which is what makes this
+  // the right room's window and not some other room's.
+  assert.deepStrictEqual(closed.mock.calls[0].arguments, [room.id]);
+});
+
+// A console hides its Resume bar when it hears `room-reset`, so between the
+// two calls there is a window in which the button is still on screen and
+// clickable. Closing the server's window first means the worst case in that
+// window is a refusal with a reason, rather than a resume that succeeds.
+test("the resume window is closed before any console is told", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const order = [];
+  t.mock.method(sessionService, "endResumeWindow", () => {
+    order.push("endResumeWindow");
+    return true;
+  });
+  const room = fakeRoom();
+  const control = fakeSocket();
+  const send = control.send.bind(control);
+  control.send = (raw) => {
+    if (JSON.parse(raw).channel === "room-reset") order.push("room-reset");
+    send(raw);
+  };
+  room.controlClients.add(control);
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  assert.deepStrictEqual(order, ["endResumeWindow", "room-reset"]);
+});
+
+// The five minutes are the undo: a game stopped ten seconds ago is exactly
+// the accidental Stop the whole feature exists for. If the window were closed
+// when the reset was merely SCHEDULED, Resume would be dead the instant Stop
+// was pressed - which is the bug test/autoFinalize.test.js's auto-finalize
+// regression test covers from the other side.
+test("scheduling the reset does not close the resume window", (t) => {
+  const closed = t.mock.method(sessionService, "endResumeWindow", () => true);
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room);
+
+  assert.strictEqual(closed.mock.callCount(), 0, "the undo lasts the full five minutes");
+  roomTimer.cancelEndReset(room);
+});
+
+// A reset the operator presses themselves is not the end of a game - it is
+// often the START of one, from a console tidying the room up before the next
+// group is let in. Closing the resume window there would take the undo away
+// from a Stop that might have happened seconds earlier.
+test("an operator's own Reset does not close the resume window", (t) => {
+  const closed = t.mock.method(sessionService, "endResumeWindow", () => true);
+  const room = fakeRoom();
+
+  roomTimer.command(room, "reset");
+
+  assert.strictEqual(closed.mock.callCount(), 0);
+});
+
+// A recording failure must never be able to stop a room being handed over -
+// the same rule notifySession follows for every other hook. A room stuck on
+// "ESCAPED!" is visible to paying guests; a resume window left open is not.
+test("a failure closing the resume window still lets the room reset", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(sessionService, "endResumeWindow", () => {
+    throw new Error("the journal is on fire");
+  });
+  t.mock.method(console, "error", () => {}); // the thrown error is logged, not shown
+  const room = fakeRoom();
+  const control = fakeSocket();
+  room.controlClients.add(control);
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  assert.strictEqual(room.timerState.totalSeconds, 3600, "the clock still reset");
+  assert.strictEqual(room.gameState.clue, null, "the board still cleared");
+  assert.ok(
+    control.events.find((e) => e.channel === "room-reset"),
+    "the console was still told"
+  );
+});

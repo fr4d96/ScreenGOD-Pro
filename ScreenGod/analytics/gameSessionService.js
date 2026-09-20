@@ -394,7 +394,13 @@ function setPending(roomId, value) {
  *
  * Keyed by roomId, for the same reason the live sessions are.
  *
- * @type {Map<string, {sessionId: string|null, record: object}>}
+ * `session` and `stoppedAt` are the resume handle endGame() parks here; they
+ * are dropped, leaving the rest of the entry intact, when the window for an
+ * undo closes (endResumeWindow()).
+ *
+ * @type {Map<string, {sessionId: string|null, record: object,
+ *                     session: object|null, stoppedAt: number|null,
+ *                     resumeClosedByReset: (boolean|undefined)}>}
  */
 const pendingByRoom = new Map();
 
@@ -1092,7 +1098,12 @@ async function endGame(options = {}) {
  * session behind this record is still in memory, which is what decides whether
  * the Finish dialog offers Resume Session. It is false after a restart (the
  * orphan path) and false once a new game has started, because in both cases
- * the clock can no longer be reconstructed rather than guessed at.
+ * the clock can no longer be reconstructed rather than guessed at. It is also
+ * false once the room has been reset for the next group - there the clock
+ * COULD still be reconstructed, which is exactly the problem: see
+ * endResumeWindow() below for why a resume that would work is withdrawn
+ * anyway. Reading `session` covers all three without a special case, because
+ * each of them is a reason the handle is no longer there.
  *
  * @returns {object|null}
  */
@@ -1100,6 +1111,67 @@ function getPendingFinish(explicitRoomId) {
   const roomId = resolveRoomId(explicitRoomId);
   if (!getPending(roomId)) return null;
   return { ...getPending(roomId).record, resumable: Boolean(getPending(roomId).session) };
+}
+
+/**
+ * The room has been handed to the next group: withdraw the Resume offer.
+ *
+ * Called by server/roomTimer.js's end reset, five minutes after Stop, once it
+ * has cleared the board and put the clock back to 60:00.
+ *
+ * WHY THE SERVER HAS TO SAY THIS, WHEN NOTHING ELSE DOES
+ *   Every other ending of the resume window is something resumeSession() can
+ *   already see for itself: the process died, so the handle went with it; a
+ *   new game started, so `getLive` answers; a human finalized the record, so
+ *   finalizeSession() cleared the handle on its way past. The end reset is
+ *   none of those. It changes what the room MEANS - the previous game is over
+ *   and the room is waiting for the next group - without touching a single
+ *   piece of state this module keeps, so left alone a Resume five minutes
+ *   after Stop still succeeds. It restores the stopped game onto a clock that
+ *   has visibly gone back to the start, and pushes the five idle minutes onto
+ *   the previous group's `pauseSegments` as though they had been paused
+ *   mid-game. Both numbers are then wrong and nothing downstream can tell.
+ *
+ * WHAT IT CLEARS, AND WHAT IT DELIBERATELY DOES NOT
+ *   Only the RESUME HANDLE - `session` and `stoppedAt`. The pending entry
+ *   itself stays, with its `sessionId` and its frozen `record`, because those
+ *   are what getPendingFinish() hands the Finish dialog: a GM who opens it
+ *   after the reset still sees the game that was played and can still record
+ *   a result for it. Dropping the whole entry would take that away to no
+ *   purpose.
+ *
+ *   This is NOT the auto-finalize case and must not be confused with it.
+ *   finalizeSession() leaves the handle alone for an auto-finalize precisely
+ *   so that an accidental Stop can be taken back (see the long comment
+ *   there); that fires milliseconds after Stop, when the undo is the whole
+ *   point. This fires five minutes later, when the undo is over. Different
+ *   trigger, different moment, opposite answer.
+ *
+ * Idempotent, and silent about a room with nothing pending: the reset fires
+ * for every game, including the ones that were finished properly and have no
+ * handle left to withdraw.
+ *
+ * @param {string} [explicitRoomId]
+ * @returns {boolean} true if an open resume window was actually closed.
+ */
+function endResumeWindow(explicitRoomId) {
+  const roomId = resolveRoomId(explicitRoomId);
+  const pending = getPending(roomId);
+  if (!pending || !pending.session) return false;
+
+  pending.session = null;
+  pending.stoppedAt = null;
+  // Read by resumeSession() below, so that a GM who gets to the button before
+  // their console has processed the reset is told what actually happened
+  // rather than being handed the restart-or-new-game story, which would be
+  // untrue and unhelpful in equal measure.
+  pending.resumeClosedByReset = true;
+
+  logger.log?.(
+    `[session] ${pending.sessionId || "the stopped game"} can no longer be ` +
+      `resumed - the room has been reset for the next group.`
+  );
+  return true;
 }
 
 /**
@@ -1210,6 +1282,21 @@ async function resumeSession(input = {}) {
 
   const target = getPending(roomId);
   if (!target || target.sessionId !== sessionId || !target.session) {
+    // The handle is gone, and WHY it is gone decides what the GM is told.
+    // endResumeWindow() leaves its marker behind precisely so this branch can
+    // tell the two apart: a reset that has already happened is a different
+    // fact from a restart that has not, and answering the first with the
+    // second sends a GM looking for a crash that never occurred.
+    if (target && target.sessionId === sessionId && target.resumeClosedByReset) {
+      return {
+        ok: false,
+        code: "ROOM_RESET",
+        error:
+          `${sessionId} can no longer be resumed - the room was reset for the ` +
+          `next group five minutes after it was stopped. Record a result for ` +
+          `it instead.`,
+      };
+    }
     return {
       ok: false,
       code: "NOT_RESUMABLE",
@@ -1650,6 +1737,7 @@ module.exports = {
   endGame,
   getPendingFinish,
   resumeSession,
+  endResumeWindow,
   finalizeSession,
   listOrphanSessions,
   notifyTimerRunning,

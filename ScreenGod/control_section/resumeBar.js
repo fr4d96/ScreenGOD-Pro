@@ -25,6 +25,27 @@
 //   bar the moment a new game starts (see startGame()) so the offer
 //   disappears before the server would even have to refuse it.
 //
+//   The third ending is the one this file listens for itself: five minutes
+//   after Stop, server/roomTimer.js's end reset clears the board and puts the
+//   clock back to 60:00 - the room is now waiting for the next group. That is
+//   the end of the undo, and it is enforced in BOTH places, on purpose:
+//
+//     - The server drops the resume handle as the reset fires
+//       (gameSessionService.js's endResumeWindow()), so a resume attempted
+//       after it is refused rather than granted. Without that the button
+//       would still WORK - the live session does not otherwise expire - and
+//       would restore the stopped game onto a room that has visibly moved on,
+//       billing the five minutes of nobody playing to the previous group as
+//       pause time.
+//     - This file hides the bar on `room-reset` (control clients only), so
+//       the offer is withdrawn while it is still true instead of standing
+//       there until someone presses it and is told no.
+//
+//   The two are not redundant. The event is what makes the console honest;
+//   the server refusal is what makes it correct, and it holds for a console
+//   that never got the event - one that connected a moment later, or the
+//   Finish dialog's own Resume button in gameFinish.js.
+//
 // WHY THIS DOES NOT CALL gameFinish.js's resume()
 //   That function is written against control_section/gameFinish.js's OWN
 //   dialog state - specifically state.sessionId, which is only ever set when
@@ -148,6 +169,15 @@
 
     if (state.els.button) {
       state.els.button.addEventListener("click", handleClick);
+    }
+
+    // The only thing this file learns on its own; every other show()/hide()
+    // comes from clues.js. Safe to take at face value - the server scopes
+    // `room-reset` to this room's control clients - and safe to call blind,
+    // because hide() on an already-hidden bar is a no-op, which is the normal
+    // case: most games end at the Finish dialog with no Stop to undo.
+    if (window.electronAPI && typeof window.electronAPI.onFromMain === "function") {
+      window.electronAPI.onFromMain("room-reset", () => hide());
     }
   }
 
