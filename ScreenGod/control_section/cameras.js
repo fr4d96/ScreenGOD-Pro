@@ -92,18 +92,33 @@
   // pixels, so past ~2x it gets soft. Expanding a tile switches to the main
   // stream, which is the sharp way to look closely.
   //
-  // Zoom follows the pointer by moving transform-origin to wherever the cursor
-  // is before scaling, so the thing under the cursor stays under the cursor.
+  // Zoom follows the pointer: EVERY wheel tick anchors on wherever the cursor
+  // is at that moment, so whatever is under the cursor stays under it. That
+  // matters because looking closely is a hunt - the operator scrolls in a bit,
+  // spots the thing they actually wanted off to one side, moves over it and
+  // keeps scrolling. Anchoring only on the first tick would keep dragging them
+  // back towards wherever they happened to start.
+  //
+  // The transform is an explicit translate + scale off a fixed 0 0 origin,
+  // rather than a transform-origin that moves. transform-origin is measured in
+  // the element's UNSCALED box, so shifting it while the picture is already
+  // magnified moves what is on screen by (origin delta) x (scale - 1) - a jump
+  // on every tick once past 1x. Carrying the offset ourselves keeps the anchor
+  // honest at any scale.
   function attachZoom(container, video, onChange) {
-    const state = { zoom: 1, detach: null };
+    const state = { zoom: 1, x: 0, y: 0, detach: null };
 
     const apply = () => {
       if (state.zoom <= ZOOM_MIN + 0.001) {
         state.zoom = ZOOM_MIN;
+        state.x = 0;
+        state.y = 0;
         video.style.transform = "";
         video.style.transformOrigin = "";
       } else {
-        video.style.transform = `scale(${state.zoom})`;
+        video.style.transformOrigin = "0 0";
+        video.style.transform =
+          `translate(${state.x.toFixed(2)}px, ${state.y.toFixed(2)}px) scale(${state.zoom})`;
       }
       if (typeof onChange === "function") onChange(state.zoom);
     };
@@ -112,18 +127,39 @@
       // The camera panel never scrolls, so the wheel is ours to take.
       event.preventDefault();
 
-      const rect = container.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      // Measure the PICTURE, not the frame around it: the video sits inside the
+      // tile's 1px border, so the two boxes are NOT the same rectangle. Working
+      // off the container would put every anchor out by the border width and
+      // let the clamp below overshoot by ~10px at 6x.
+      //
+      // getBoundingClientRect() reports the box AFTER our own transform, so we
+      // undo it to recover the untransformed one. With origin 0 0 that is
+      // exact - we placed the box at (left + x) and stretched it by zoom, so
+      // this is simply that arithmetic run backwards.
+      const box = video.getBoundingClientRect();
+      const baseW = box.width / state.zoom;
+      const baseH = box.height / state.zoom;
+      if (!baseW || !baseH) return;
 
-      // Anchor on the cursor BEFORE changing scale.
-      if (state.zoom === ZOOM_MIN) {
-        const originX = ((event.clientX - rect.left) / rect.width) * 100;
-        const originY = ((event.clientY - rect.top) / rect.height) * 100;
-        video.style.transformOrigin = `${originX.toFixed(2)}% ${originY.toFixed(2)}%`;
-      }
+      const wanted = event.deltaY < 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
+      const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, wanted));
+      // Already hard against 1x or 6x - nothing to re-anchor.
+      if (next === state.zoom) return;
 
-      const next = event.deltaY < 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
-      state.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+      // The cursor, in the picture's own unscaled pixels. (px - x) / zoom is
+      // the point of the picture currently under it; holding that point still
+      // across the scale change is the whole trick.
+      const px = event.clientX - (box.left - state.x);
+      const py = event.clientY - (box.top - state.y);
+      state.x = px - ((px - state.x) / state.zoom) * next;
+      state.y = py - ((py - state.y) / state.zoom) * next;
+      state.zoom = next;
+
+      // The picture may never pull away from the frame: it can only travel as
+      // far as the overhang the scale itself created, which is zero at 1x.
+      state.x = Math.min(0, Math.max(baseW * (1 - next), state.x));
+      state.y = Math.min(0, Math.max(baseH * (1 - next), state.y));
+
       apply();
     };
 
