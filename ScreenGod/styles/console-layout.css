@@ -628,6 +628,22 @@ body.dock-hidden {
   white-space: nowrap;
 }
 
+/* A dock action that is meant to be known about rather than noticed: the
+   "clear the room now" icon. Dimmed to a ghost until the pointer or keyboard
+   focus lands on it, at which point it is an ordinary dock button. */
+.console-dock-action.is-quiet {
+  opacity: 0.28;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 2px 7px;
+  transition: opacity 120ms ease;
+}
+
+.console-dock-action.is-quiet:hover,
+.console-dock-action.is-quiet:focus-visible {
+  opacity: 1;
+}
+
 /* --- hiding the dock -------------------------------------------------------
  *
  * It slides up rather than being removed, and the console takes its strip

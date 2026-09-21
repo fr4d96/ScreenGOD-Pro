@@ -280,48 +280,79 @@ function clearBoard(room) {
 }
 
 // Puts the room back to an empty screen and a fresh clock.
+//
+// One function, two callers: the five-minute timer below, and a console's
+// "clear the room now" button (endResetNow). Whatever the reset does must
+// stay identical either way, so the button is not a second, slightly
+// different reset that drifts from the real one.
+function runEndReset(room) {
+  clearBoard(room);
+  // command("reset") cancels the end reset on its way through, which clears
+  // the state - so "done" is set after it, not before.
+  command(room, "reset");
+  room.endResetState = "done";
+
+  // The room has been handed to the next group, so the undo for the last
+  // group's Stop is over. It is not over on its own: the session service
+  // keeps the resume handle until the app restarts, a new game starts, or a
+  // human finalizes the record, and none of those has happened here - so
+  // without this line Resume Session would still WORK five minutes after
+  // Stop, restoring the stopped game onto the 60:00 clock this reset just
+  // set and billing these five idle minutes to the previous group as pause
+  // time. See endResumeWindow() in analytics/gameSessionService.js.
+  //
+  // FIRST, before the event below. A console only hides its Resume bar when
+  // it hears `room-reset`, so between the two lines there is a window in
+  // which a GM can still press the button; closing the server's window
+  // first means the worst case is a refusal with a reason, not a resume
+  // that succeeds. Failure cannot stop the reset - notifySession swallows
+  // it - so the broadcast still goes out either way.
+  notifySession("endResumeWindow", room);
+
+  // Said out loud, because until now this moment was only ever visible in
+  // its consequences - an empty board, a clock back at 60:00 - and a
+  // control panel cannot tell those apart from an operator pressing Reset.
+  // control_section/resumeBar.js needs the distinction: its Resume Session
+  // offer is the undo for an accidental Stop, and the undo is over once the
+  // room has been handed to the next group. Control clients only: the
+  // guest display has already been cleared by the two broadcasts above.
+  displayHub.toControl("room-reset", { roomId: room.id }, room);
+  console.log(`[room:${room.id}] End screen cleared - room is ready for the next group.`);
+}
+
 function scheduleEndReset(room) {
   cancelEndReset(room);
 
   room.endResetState = "pending";
   room.endResetTimer = setTimeout(() => {
     room.endResetTimer = null;
-
-    clearBoard(room);
-    // command("reset") cancels the end reset on its way through, which clears
-    // the state - so "done" is set after it, not before.
-    command(room, "reset");
-    room.endResetState = "done";
-
-    // The room has been handed to the next group, so the undo for the last
-    // group's Stop is over. It is not over on its own: the session service
-    // keeps the resume handle until the app restarts, a new game starts, or a
-    // human finalizes the record, and none of those has happened here - so
-    // without this line Resume Session would still WORK five minutes after
-    // Stop, restoring the stopped game onto the 60:00 clock this reset just
-    // set and billing these five idle minutes to the previous group as pause
-    // time. See endResumeWindow() in analytics/gameSessionService.js.
-    //
-    // FIRST, before the event below. A console only hides its Resume bar when
-    // it hears `room-reset`, so between the two lines there is a window in
-    // which a GM can still press the button; closing the server's window
-    // first means the worst case is a refusal with a reason, not a resume
-    // that succeeds. Failure cannot stop the reset - notifySession swallows
-    // it - so the broadcast still goes out either way.
-    notifySession("endResumeWindow", room);
-
-    // Said out loud, because until now this moment was only ever visible in
-    // its consequences - an empty board, a clock back at 60:00 - and a
-    // control panel cannot tell those apart from an operator pressing Reset.
-    // control_section/resumeBar.js needs the distinction: its Resume Session
-    // offer is the undo for an accidental Stop, and the undo is over once the
-    // room has been handed to the next group. Control clients only: the
-    // guest display has already been cleared by the two broadcasts above.
-    displayHub.toControl("room-reset", { roomId: room.id }, room);
-    console.log(`[room:${room.id}] End screen cleared - room is ready for the next group.`);
+    runEndReset(room);
   }, END_RESET_MS);
 
   console.log(`[room:${room.id}] Game ended; clearing the end screen in 5 minutes.`);
+}
+
+// The GM does not want to wait the five minutes: the group has left and the
+// next one is at the door. Brings the pending reset forward - and ONLY a
+// pending one. With no countdown running there is nothing to bring forward,
+// and the two ways that happens are both cases where clearing the room would
+// be wrong: the reset already fired (nothing to do), or a game is in play
+// (this would wipe its board and clock). The refusal is logged rather than
+// silent so a press that did nothing can be explained afterwards.
+function endResetNow(room) {
+  if (!room) return false;
+  if (room.endResetState !== "pending") {
+    console.warn(
+      `[room:${room.id}] Ignoring "clear the room now" - no end-of-game reset ` +
+        `is pending (state: ${room.endResetState || "none"}).`
+    );
+    return false;
+  }
+  clearTimeout(room.endResetTimer);
+  room.endResetTimer = null;
+  runEndReset(room);
+  console.log(`[room:${room.id}] End screen cleared early by a console.`);
+  return true;
 }
 
 // The Finish dialog has put the result on the guest screen.
@@ -361,6 +392,7 @@ module.exports = {
   stopAll,
   scheduleEndReset,
   cancelEndReset,
+  endResetNow,
   endResultShown,
   END_RESET_MS,
 };

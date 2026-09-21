@@ -30,7 +30,12 @@ require.cache[hubId].exports = {
   // for what it sends.
   toDisplay() {},
   sendEventToClient() {},
+  // The end-of-game reset tells control clients `room-reset` - captured so
+  // the tests below can see that the early reset announces itself exactly as
+  // the timed one does.
+  toControl: (...a) => broadcasts.push(a),
 };
+const broadcasts = [];
 
 // Capture what roomTimer tells the session service.
 const calls = [];
@@ -42,6 +47,7 @@ require.cache[serviceId].exports = {
   notifyTimerRunning: (...a) => calls.push(["running", ...a]),
   notifyTimerPaused: (...a) => calls.push(["paused", ...a]),
   notifyTimerAdjusted: (...a) => calls.push(["adjusted", ...a]),
+  endResumeWindow: (...a) => calls.push(["resume-closed", ...a]),
 };
 
 const roomTimer = require("../server/roomTimer.js");
@@ -60,6 +66,7 @@ function fakeRoom() {
 
 test.beforeEach(() => {
   calls.length = 0;
+  broadcasts.length = 0;
 });
 
 test("starting the countdown reports it running, once", () => {
@@ -135,4 +142,64 @@ test("an unknown action touches neither the clock nor the record", () => {
   roomTimer.command(room, "explode");
   assert.deepEqual(calls, []);
   assert.equal(room.timerState.isRunning, false);
+});
+
+// ---------------------------------------------------------------------------
+// The five-minute end-of-game clear, brought forward by a console's "clear
+// the room now" button (endResetNow). It must be the SAME reset the timer
+// runs - and only run when that timer is actually pending.
+// ---------------------------------------------------------------------------
+
+test("clearing the room now runs the pending end reset at once", () => {
+  const room = fakeRoom();
+  roomTimer.command(room, "start");
+  roomTimer.command(room, "pause"); // Stop leaves the clock paused mid-game
+  roomTimer.scheduleEndReset(room);
+  assert.equal(room.endResetState, "pending");
+  calls.length = 0;
+
+  assert.equal(roomTimer.endResetNow(room), true);
+
+  // The timer is gone, the reset is done, and it did everything the timed
+  // one does: cleared the board, closed the Resume window, told the consoles.
+  assert.equal(room.endResetTimer, null);
+  assert.equal(room.endResetState, "done");
+  assert.deepEqual(calls, [["resume-closed", "gold-heist"]]);
+  assert.deepEqual(
+    broadcasts.map(([channel]) => channel),
+    ["clue-state", "room-reset"]
+  );
+  assert.deepEqual(room.gameState, {
+    clue: null,
+    controlClue: null,
+    clickedClueId: null,
+    shownClueIds: [],
+  });
+  assert.equal(room.timerState.totalSeconds, 3600);
+});
+
+test("clearing the room now is refused unless an end reset is pending", () => {
+  const room = fakeRoom();
+
+  // Nothing has ended: nothing to bring forward.
+  assert.equal(roomTimer.endResetNow(room), false);
+  assert.deepEqual(broadcasts, []);
+
+  // A game in play: refusing is what keeps the button from wiping it.
+  roomTimer.command(room, "start");
+  roomTimer.command(room, "subtract", { seconds: 60 });
+  const before = room.timerState.totalSeconds;
+  assert.equal(roomTimer.endResetNow(room), false);
+  assert.equal(room.timerState.isRunning, true);
+  assert.equal(room.timerState.totalSeconds, before);
+  assert.deepEqual(broadcasts, []);
+
+  // Already cleared: a second press does not clear it twice.
+  roomTimer.command(room, "pause");
+  roomTimer.scheduleEndReset(room);
+  roomTimer.endResetNow(room);
+  broadcasts.length = 0;
+  assert.equal(roomTimer.endResetNow(room), false);
+  assert.deepEqual(broadcasts, []);
+  roomTimer.command(room, "reset");
 });

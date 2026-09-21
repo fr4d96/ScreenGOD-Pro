@@ -14,6 +14,7 @@ const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
+const backupHandlers = require("../ipc/backupHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
@@ -325,6 +326,13 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // item"'s absence from this list.
   "add-inventory-item",
   "delete-inventory-item",
+  // Backups. Saving settings names the folder Google Drive syncs and how
+  // many copies survive; running one reads the whole data folder, .env
+  // included, and drops a zip somewhere. Both are venue-wide statements, not
+  // running-a-room actions. Reading the status is deliberately open: the
+  // card is the only place anyone learns a backup has been failing.
+  "backup-save-settings",
+  "backup-run-now",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: "update-inventory-item".
@@ -376,6 +384,7 @@ const PROPOSAL_CHANNELS = {
 const ROOM_LOCKED_CHANNELS = new Set([
   // live game state
   "timer-command",
+  "end-reset-now",
   "clue-state",
   "save-clues",
   "to-second-window",
@@ -1183,6 +1192,15 @@ function buildInvokeHandlers({
       return updater.getStatus(roomsForUpdater());
     },
 
+    // Backups are venue-wide, so the connected room is dropped the same way
+    // the inventory channels drop it. See ipc/backupHandlers.js.
+    ...Object.fromEntries(
+      Object.entries(backupHandlers.invokeHandlers).map(([channel, fn]) => [
+        channel,
+        (_room, ...args) => fn(...args),
+      ])
+    ),
+
     "create-room": async (room, name) => {
       try {
         const created = roomRegistry.createRoom(name);
@@ -1567,6 +1585,9 @@ function buildEventHandlers() {
     // Named for what happened rather than joining the game-* family, which the
     // session layer owns (ipc/sessionHandlers.js).
     "end-result-shown": (_data, ctx) => roomTimer.endResultShown(ctx.room),
+    // A console asking for the five-minute clear right now. Refused unless
+    // that clear is actually pending - see endResetNow in server/roomTimer.js.
+    "end-reset-now": (_data, ctx) => roomTimer.endResetNow(ctx.room),
 
     "to-second-window": ({ channel, data }, ctx) => {
       // Remember whether the intro video is on the guest screen, so a display

@@ -728,6 +728,21 @@
       </span>
 
       <div class="console-dock-actions">
+        <!-- Brings the five-minute end-of-game clear forward: same reset the
+             server runs on its own after Stop, just now. Icon only and faint
+             until hovered - it is for the GM who knows it is there, not a
+             button to be found by scanning the dock. The server ignores it
+             unless that clear is actually pending, so a stray press mid-game
+             does nothing (server/roomTimer.js, endResetNow). -->
+        <button
+          class="camera-btn is-small console-dock-action is-quiet"
+          id="end-reset-now"
+          type="button"
+          title="Clear the room now instead of waiting the 5 minutes"
+          aria-label="Clear the room now"
+        >
+          &#8635;
+        </button>
         <!-- The only route a browser tab has to each screen; Electron also has
              Cameras -> Camera Settings and the Documents menu. -->
         <button

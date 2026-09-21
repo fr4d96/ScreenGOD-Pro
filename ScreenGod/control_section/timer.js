@@ -18,6 +18,19 @@ function sendTimerCommand(action, payload) {
   window.electronAPI.sendToMain("timer-command", { action, ...(payload || {}) });
 }
 
+// The dock's "clear the room now" button. Not a timer-command: a reset of the
+// clock is only part of what the five-minute clear does (server/roomTimer.js,
+// runEndReset), and the server decides whether there is a clear to bring
+// forward at all. The consequences arrive the usual way - `update-timer`,
+// `clue-state`, `room-reset` - so nothing here changes on its own.
+document.addEventListener("DOMContentLoaded", () => {
+  const button = document.getElementById("end-reset-now");
+  if (!button) return;
+  button.addEventListener("click", () => {
+    window.electronAPI.sendToMain("end-reset-now", {});
+  });
+});
+
 // Render-only. Deliberately sends nothing: a control page that broadcast its
 // own idea of the time is exactly the bug this design removes.
 function renderTimer(timeString, isRed) {
