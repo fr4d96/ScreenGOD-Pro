@@ -11,6 +11,7 @@
     STATE_LABELS,
     QUALITY_SUB,
     QUALITY_MAIN,
+    FORCE_MAIN_STREAM,
     whepUrlFor,
     hasPlayableStream,
     createQualityStore,
@@ -302,16 +303,18 @@
       const main = current === QUALITY_MAIN;
       qualityBtn.textContent = main ? "HD" : "SD";
       qualityBtn.classList.toggle("is-main", main);
-      qualityBtn.disabled = !hasMain || !camera.enabled;
+      qualityBtn.disabled = FORCE_MAIN_STREAM || !hasMain || !camera.enabled;
       qualityBtn.title = !camera.enabled
         ? "This camera is disabled"
         : homeAssistant
           ? "Home Assistant sends this camera at one quality"
           : !hasMain
             ? "No main stream is configured for this camera"
-            : main
-              ? "Showing the main stream - click for the substream"
-              : "Showing the substream - click for the full-resolution main stream";
+            : FORCE_MAIN_STREAM
+              ? "Every camera streams its main stream"
+              : main
+                ? "Showing the main stream - click for the substream"
+                : "Showing the substream - click for the full-resolution main stream";
     }
 
     // Switching means a different MediaMTX path, so a different reader:

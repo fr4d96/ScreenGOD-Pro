@@ -45,6 +45,7 @@
     activeStreams,
     QUALITY_SUB,
     QUALITY_MAIN,
+    FORCE_MAIN_STREAM,
     whepUrlFor,
     createQualityStore,
     hasPlayableStream,
@@ -241,14 +242,16 @@ controlsOpen: false,
 
     btn.textContent = main ? "HD" : "SD";
     btn.classList.toggle("is-main", main);
-    btn.disabled = !hasMain || !tile.camera.enabled;
+    btn.disabled = FORCE_MAIN_STREAM || !hasMain || !tile.camera.enabled;
     btn.title = !tile.camera.enabled
       ? "This camera is disabled"
       : !hasMain
         ? "No main stream is configured for this camera"
-        : main
-          ? "Showing the main stream - click for the substream"
-          : "Showing the substream - click for the full-resolution main stream";
+        : FORCE_MAIN_STREAM
+          ? "Every camera streams its main stream"
+          : main
+            ? "Showing the main stream - click for the substream"
+            : "Showing the substream - click for the full-resolution main stream";
   }
 
   // Switching quality means a different MediaMTX path, so it means a different
@@ -387,7 +390,7 @@ controlsOpen: false,
       // Held on the tile so the quality button can answer "is there even a
       // main stream for this camera?" without going back to the API.
       streamInfo,
-      quality: QUALITY_SUB,
+      quality: QUALITY_MAIN,
       zoom: null,
       dragReorder: null,
       stream: null,

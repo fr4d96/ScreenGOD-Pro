@@ -464,13 +464,22 @@ class CameraService {
 
       // Carry a known state across a reload so a config change doesn't
       // re-announce "online" for a camera that never went away.
-      this.pathStates.set(camera.subPathName, previousStates.get(camera.subPathName) || "unknown");
-      this.monitoredPaths.push({ cameraId: camera.id, pathName: camera.subPathName });
+      // Watch the path the views actually stream. Every view streams the main
+      // path now, and nothing asks for the substream - so watching the
+      // substream would report every camera "offline" while its tile played
+      // perfectly.
+      const watched = streamedPathName(camera);
+      this.pathStates.set(watched, previousStates.get(watched) || "unknown");
+      this.monitoredPaths.push({ cameraId: camera.id, pathName: watched });
 
-      console.log(`${LOG_PREFIX} Configured path "${camera.subPathName}" <- ${camera.redactedSubSource}`);
+      console.log(
+        `${LOG_PREFIX} Configured path "${watched}" <- ${
+          camera.mainPathName ? camera.redactedMainSource : camera.redactedSubSource
+        }`
+      );
       if (camera.mainPathName) {
         console.log(
-          `${LOG_PREFIX} Configured path "${camera.mainPathName}" <- ${camera.redactedMainSource} (on demand)`
+          `${LOG_PREFIX} Fallback path "${camera.subPathName}" <- ${camera.redactedSubSource} (on demand)`
         );
       }
     }
@@ -901,7 +910,7 @@ class CameraService {
     // is settled by the renderer's WebRTC negotiation - so "connecting" is the
     // honest answer, and the tile replaces it the moment the stream reports in.
     if (camera.source === "homeassistant") return "connecting";
-    const state = this.pathStates.get(camera.subPathName);
+    const state = this.pathStates.get(streamedPathName(camera));
     if (state === "online" || state === "offline") return state;
     return "connecting";
   }
@@ -957,6 +966,13 @@ function delay(ms) {
 // "online" means MediaMTX has an attached source AND has finished negotiating
 // it. `ready` alone is the authoritative flag, but a path can also appear with
 // source: null while it is still dialling the camera, so both are checked.
+// The MediaMTX path a view actually streams. Every view streams the main
+// stream now (FORCE_MAIN_STREAM in control_section/cameraStream.js); the
+// substream only carries cameras with no main path configured.
+function streamedPathName(camera) {
+  return camera.mainPathName || camera.subPathName;
+}
+
 function isPathOnline(item) {
   if (!item) return false;
   return item.ready === true && item.source !== null && item.source !== undefined;
@@ -981,4 +997,4 @@ function compareConfiguredPaths(expected, actual) {
   return null;
 }
 
-module.exports = { CameraService, isPathOnline, compareConfiguredPaths };
+module.exports = { CameraService, isPathOnline, compareConfiguredPaths, streamedPathName };

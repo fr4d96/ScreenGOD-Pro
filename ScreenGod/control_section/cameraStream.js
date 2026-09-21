@@ -63,8 +63,18 @@
   const QUALITY_SUB = "sub";
   const QUALITY_MAIN = "main";
 
+  // Every tile streams the MAIN stream. The substreams on this site are not
+  // dependable: the FI9900E units answer an RTSP DESCRIBE on videoSub and then
+  // never play, which strands a grid tile on "Connecting" while the very same
+  // camera plays fine in the expanded view. Until that is fixed at the cameras
+  // themselves the substream is a fallback for cameras with no main path
+  // configured, not something an operator chooses. Set this to false to give
+  // the SD/HD choice back.
+  const FORCE_MAIN_STREAM = true;
+
   function whepUrlFor(streamInfo, quality) {
     if (!streamInfo) return null;
+    if (FORCE_MAIN_STREAM) return streamInfo.mainWhepUrl || streamInfo.subWhepUrl;
     return quality === QUALITY_MAIN ? streamInfo.mainWhepUrl : streamInfo.subWhepUrl;
   }
 
@@ -80,7 +90,9 @@
   function hasPlayableStream(streamInfo) {
     if (!streamInfo) return false;
     if (streamInfo.streamKind === "webrtc") return true;
-    return !!streamInfo.subWhepUrl;
+    // Either path counts: forcing the main stream means a camera is playable
+    // through mainWhepUrl alone.
+    return !!(streamInfo.mainWhepUrl || streamInfo.subWhepUrl);
   }
 
   // A per-DEVICE record of which cameras the operator lifted to the main
@@ -113,6 +125,7 @@
       // same fallback the console's expanded view uses.
       get(key, streamInfo) {
         if (!streamInfo || !streamInfo.mainWhepUrl) return QUALITY_SUB;
+        if (FORCE_MAIN_STREAM) return QUALITY_MAIN;
         return quality[key] === QUALITY_MAIN ? QUALITY_MAIN : QUALITY_SUB;
       },
 
@@ -672,6 +685,7 @@
     activeStreams,
     QUALITY_SUB,
     QUALITY_MAIN,
+    FORCE_MAIN_STREAM,
     whepUrlFor,
     hasPlayableStream,
     createQualityStore,

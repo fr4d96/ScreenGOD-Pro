@@ -559,7 +559,7 @@ function prepareTestTarget(cameraService, room, input) {
         port: camera.rtspPort,
         username: camera.username,
         password: supplied,
-        streamPath: camera.subStreamPath,
+        streamPath: camera.mainStreamPath || camera.subStreamPath,
       },
     };
   }
@@ -580,7 +580,7 @@ function prepareTestTarget(cameraService, room, input) {
       port: camera.rtspPort,
       username: camera.username,
       password: recovered.password,
-      streamPath: camera.subStreamPath,
+      streamPath: camera.mainStreamPath || camera.subStreamPath,
     },
   };
 }

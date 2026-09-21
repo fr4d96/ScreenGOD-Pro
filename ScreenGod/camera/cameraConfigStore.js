@@ -873,9 +873,11 @@ class CameraConfigStore {
       paths[description.subPathName] = {
         source: subSource,
         rtspTransport: stored.transport,
-        // Grid substreams are pulled continuously so a tile is live the instant
-        // it appears (CAMERA_PLAN.md Phase C3).
-        sourceOnDemand: false,
+        // Nothing streams the substream any more (FORCE_MAIN_STREAM in
+        // control_section/cameraStream.js), so pulling it continuously only
+        // held an RTSP session open against every camera for no viewer. It
+        // stays defined as a fallback for cameras with no main path.
+        sourceOnDemand: true,
       };
       description.redactedSubSource = redactStreamUrl(subSource);
 
@@ -884,9 +886,12 @@ class CameraConfigStore {
         paths[description.mainPathName] = {
           source: mainSource,
           rtspTransport: stored.transport,
-          // The high-resolution stream only costs camera/network resources
-          // when somebody actually opens the expanded view.
-          sourceOnDemand: true,
+          // Every view streams this path now, so it takes over the role the
+          // substream used to have: pulled continuously, so a tile is live the
+          // instant it appears and cameraService can watch it for liveness.
+          // The session count per camera is unchanged - it is the same single
+          // pull it always was, on the main stream instead of the sub.
+          sourceOnDemand: false,
         };
         description.redactedMainSource = redactStreamUrl(mainSource);
       }
