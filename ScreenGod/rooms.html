@@ -315,21 +315,16 @@
         resize: vertical;
       }
 
-      /* A room's description on its card. Clamped to three lines until shown
-         in full, so three rooms' stories do not push everything off screen. */
+      /* A room's description on its card, always shown in full. pre-wrap keeps
+         the author's paragraphs; overflow-wrap breaks a word longer than the card. */
       .room-desc { margin: -4px 0 12px; }
       .room-desc-text {
         white-space: pre-wrap;
+        overflow-wrap: anywhere;
         font-size: 14px;
         line-height: 1.5;
         color: #d8d8d8;
         margin: 0 0 6px;
-      }
-      .room-desc-text.is-clamped {
-        display: -webkit-box;
-        -webkit-line-clamp: 3;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
       }
       .room-desc-empty { color: var(--muted); font-size: 13px; font-style: italic; margin: 0 0 6px; }
       .room-desc-actions { display: flex; gap: 6px; }
@@ -1372,45 +1367,17 @@
         slot.append(list);
       }
 
-      // Rooms whose description is shown in full. Kept across render() for the
-      // same reason as openMediaRooms.
-      const expandedDescriptions = new Set();
-
       function renderDescription(room) {
         const wrap = el("div", "room-desc");
         const text = room.description || "";
 
         if (text) {
-          const body = el("p", "room-desc-text", text);
-          const expanded = expandedDescriptions.has(room.id);
-          body.classList.toggle("is-clamped", !expanded);
-          wrap.append(body);
+          wrap.append(el("p", "room-desc-text", text));
         } else {
           wrap.append(el("p", "room-desc-empty", "No description yet."));
         }
 
         const actions = el("div", "room-desc-actions");
-
-        if (text) {
-          const more = el("button", null, expandedDescriptions.has(room.id) ? "Show less" : "Show more");
-          more.type = "button";
-          more.onclick = () => {
-            const body = wrap.querySelector(".room-desc-text");
-            const nowExpanded = body.classList.contains("is-clamped");
-            body.classList.toggle("is-clamped", !nowExpanded);
-            more.textContent = nowExpanded ? "Show less" : "Show more";
-            if (nowExpanded) expandedDescriptions.add(room.id);
-            else expandedDescriptions.delete(room.id);
-          };
-          actions.append(more);
-          // Hidden again once laid out if the text fits in three lines anyway.
-          requestAnimationFrame(() => {
-            const body = wrap.querySelector(".room-desc-text");
-            if (body && body.classList.contains("is-clamped") && body.scrollHeight <= body.clientHeight + 1) {
-              more.hidden = true;
-            }
-          });
-        }
 
         const editBtn = el("button", null, text ? "Edit description" : "Add description");
         editBtn.type = "button";
