@@ -14,7 +14,6 @@ const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
-const backupHandlers = require("../ipc/backupHandlers.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
@@ -326,13 +325,6 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // item"'s absence from this list.
   "add-inventory-item",
   "delete-inventory-item",
-  // Backups. Saving settings names the folder Google Drive syncs and how
-  // many copies survive; running one reads the whole data folder, .env
-  // included, and drops a zip somewhere. Both are venue-wide statements, not
-  // running-a-room actions. Reading the status is deliberately open: the
-  // card is the only place anyone learns a backup has been failing.
-  "backup-save-settings",
-  "backup-run-now",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: "update-inventory-item".
@@ -1191,15 +1183,6 @@ function buildInvokeHandlers({
       await updater.checkNow();
       return updater.getStatus(roomsForUpdater());
     },
-
-    // Backups are venue-wide, so the connected room is dropped the same way
-    // the inventory channels drop it. See ipc/backupHandlers.js.
-    ...Object.fromEntries(
-      Object.entries(backupHandlers.invokeHandlers).map(([channel, fn]) => [
-        channel,
-        (_room, ...args) => fn(...args),
-      ])
-    ),
 
     "create-room": async (room, name) => {
       try {
