@@ -43,6 +43,18 @@
   color: #ffe9b0;
 }
 
+/* The History button is the same control opened on a different tab. Gold is
+   the trophy's colour; a plain text colour keeps "History" from reading as a
+   second leaderboard. */
+.game-history-leaderboard.is-history {
+  color: #cfd8e3;
+}
+
+.game-history-leaderboard.is-history:hover {
+  background: #2f4058;
+  color: #ffffff;
+}
+
 /* --- the panel ----------------------------------------------------------- */
 
 /* Wider than the Start/Finish dialogs: eight columns of ranking have to fit

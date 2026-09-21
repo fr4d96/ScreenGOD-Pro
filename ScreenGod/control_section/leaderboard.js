@@ -1461,12 +1461,15 @@
   // Open / close
   // -------------------------------------------------------------------------
 
-  async function open() {
+  // `tab` is which tab to land on. The two header buttons are named after
+  // tabs, so each one must open ON that tab - a "Leaderboard" button that
+  // showed whichever tab was last used would look broken next to "History".
+  async function open(tab) {
     if (!state.els) return;
     state.open = true;
     show(state.els.modal, true);
     show(state.els.error, false);
-    selectTab(state.tab);
+    selectTab(tab || state.tab);
     // Always re-read. Another control client may have finished a game since
     // this modal was last open.
     await refresh();
@@ -1505,6 +1508,7 @@
     state.els = {
       modal,
       openButton,
+      historyButton: document.getElementById("history-open"),
       close: document.getElementById("leaderboard-close"),
       done: document.getElementById("leaderboard-done"),
       refresh: document.getElementById("leaderboard-refresh"),
@@ -1532,7 +1536,10 @@
 
     const els = state.els;
 
-    els.openButton.addEventListener("click", open);
+    els.openButton.addEventListener("click", () => open("leaderboard"));
+    if (els.historyButton) {
+      els.historyButton.addEventListener("click", () => open("history"));
+    }
     els.close.addEventListener("click", close);
     els.done.addEventListener("click", close);
     els.refresh.addEventListener("click", refresh);
