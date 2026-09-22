@@ -2021,6 +2021,22 @@
         line.append(el("span", "update-version", label));
 
         const kindStatus = status[kind];
+        // Off is its own state, drawn before any old result: a venue that
+        // syncs its whole folder to Drive has no weekly and must not see a
+        // red "Failed" every Monday for a job it never asked for.
+        if (!kindStatus.configured) {
+          line.append(el("span", "update-tag", "Off"));
+          card.append(line);
+          card.append(
+            el(
+              "div",
+              "update-note",
+              "Weekly to Google Drive is off. Set a Google Drive folder below to turn it on - not needed if the whole ScreenGOD folder is already synced to Drive."
+            )
+          );
+          return;
+        }
+
         if (status.running === kind) {
           line.append(el("span", "update-tag", "Running"));
         } else if (kindStatus.lastResult === "ok") {
@@ -2241,15 +2257,7 @@
             );
           }
 
-          if (!status.weeklyDir) {
-            card.append(
-              el(
-                "div",
-                "update-note",
-                "Set the Google Drive folder below - the folder that Google Drive for Desktop syncs, e.g. G:\\My Drive\\ScreenGOD Backups."
-              )
-            );
-          } else if (!status.weeklyDirExists) {
+          if (status.weeklyDir && !status.weeklyDirExists) {
             card.append(
               el(
                 "div",

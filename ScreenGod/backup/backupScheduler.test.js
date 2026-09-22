@@ -119,30 +119,38 @@ test("tick runs a fresh daily slot once, not twice, then again after the next sl
 
 // ---- weekly edge cases -------------------------------------------------------
 
-test("weekly with no Drive folder set fails without touching the filesystem, and does not retry before the next slot", async () => {
+test("weekly with no Drive folder set is off: never due, no next run, and only a manual press explains why", async () => {
   const dataDir = tmpDataDir();
   const { calls, now } = configureWith(dataDir, { now: new Date(2026, 8, 21, 3, 30) });
 
+  // Its slot is now, and it still is not due: off is not "failed".
+  assert.equal(scheduler.isDue("weekly"), false);
+  const before = scheduler.getStatus().weekly;
+  assert.equal(before.configured, false);
+  assert.equal(before.nextRunAt, null);
+
+  await scheduler.tick();
+  const after = scheduler.getStatus().weekly;
+  assert.equal(after.lastAttemptAt, null, "tick left the weekly alone");
+  assert.equal(after.lastResult, null);
+  assert.equal(calls.zip.filter((c) => c.includeMedia).length, 0);
+
+  // A week later, still off, still not due.
+  now.value = new Date(2026, 8, 28, 3, 30);
+  assert.equal(scheduler.isDue("weekly"), false);
+
+  // Pressing the button by hand is the one place the reason is spelled out.
   const result = await scheduler.runNow("weekly");
   assert.equal(result.success, false);
   assert.match(result.error, /not set/i);
-  assert.equal(calls.zip.length, 0);
 
-  const status1 = scheduler.getStatus();
-  assert.equal(status1.weekly.lastResult, "error");
-  assert.ok(status1.weekly.lastAttemptAt);
-
-  // isDue should now be false until the next slot, so tick must not retry it.
-  // (tick() also considers daily, which IS due here - run it out of the way
-  // first so the only thing left for tick to possibly retry is weekly.)
-  assert.equal(scheduler.isDue("weekly"), false);
-  await scheduler.runNow("daily");
-  const zipCountAfterDaily = calls.zip.length;
-  await scheduler.tick();
-  assert.equal(calls.zip.length, zipCountAfterDaily, "tick does not retry weekly within the same slot");
-
-  now.value = new Date(2026, 8, 28, 3, 30);
-  assert.equal(scheduler.isDue("weekly"), true, "a new slot is due again");
+  // Setting a folder turns it on: due immediately for the current slot.
+  const driveDir = path.join(dataDir, "drive");
+  fs.mkdirSync(driveDir);
+  scheduler.saveSettings({ driveDir });
+  assert.equal(scheduler.getStatus().weekly.configured, true);
+  assert.ok(scheduler.getStatus().weekly.nextRunAt);
+  assert.equal(scheduler.isDue("weekly"), true);
 });
 
 test("weekly with a missing Drive folder fails and does not create it", async () => {

@@ -288,9 +288,19 @@ function nextRunAfter(kind, now, settings) {
   return next.getTime();
 }
 
+// Whether the weekly has anywhere to go. With no Drive folder set it is
+// simply off - a venue that syncs its whole ScreenGod folder to Drive has
+// no use for it - and "off" must never read as "failed" on the card, or the
+// one red line that matters would be lost among Mondays of noise. Pressing
+// the button by hand still explains why nothing happened; see runWeekly().
+function weeklyConfigured() {
+  return Boolean(resolveWeeklyDir());
+}
+
 // Attempted at most once per slot, success or failure - a slot missed
 // because the venue PC was off gets caught up on the next tick, not skipped.
 function isDue(kind) {
+  if (kind === "weekly" && !weeklyConfigured()) return false;
   const slot = dueSlot(kind, config.now(), state.settings);
   const lastAttemptAt = state.status[kind].lastAttemptAt;
   return slot.getTime() > (lastAttemptAt || 0);
@@ -373,6 +383,13 @@ async function performRun(kind) {
   const startedAt = config.now();
   const startedMs = startedAt.getTime();
   const statusForKind = state.status[kind];
+
+  // Not an attempt, and not recorded as one: an admin who presses the button,
+  // reads "not set", and fills the folder in a minute later must get this
+  // week's run, not next week's.
+  if (kind === "weekly" && !weeklyConfigured()) {
+    return { success: false, error: "Google Drive folder is not set." };
+  }
 
   statusForKind.lastAttemptAt = startedMs;
   state.running = kind;
@@ -527,14 +544,17 @@ function runNow(kind) {
 
 function statusView(kind, now) {
   const s = state.status[kind];
+  const configured = kind !== "weekly" || weeklyConfigured();
   return {
+    configured,
     lastAttemptAt: s.lastAttemptAt,
     lastRunAt: s.lastRunAt,
     lastResult: s.lastResult,
     lastError: s.lastError,
     lastFile: s.lastFile,
     lastBytes: s.lastBytes,
-    nextRunAt: state.settings.enabled ? nextRunAfter(kind, now, state.settings) : null,
+    nextRunAt:
+      state.settings.enabled && configured ? nextRunAfter(kind, now, state.settings) : null,
   };
 }
 
