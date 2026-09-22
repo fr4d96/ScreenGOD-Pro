@@ -52,6 +52,12 @@ const invokeHandlers = {
   "add-inventory-item": async (payload) => inventoryService.addItem(payload),
   "update-inventory-item": async (payload) => inventoryService.updateItem(payload),
   "delete-inventory-item": async (payload) => inventoryService.removeItem(payload),
+
+  // The venue-wide review date rides the same open, cross-room treatment as
+  // the rest of this file (see server/localServer.js ADMIN_ONLY_CHANNELS):
+  // any operator on shift may read or update it, from any room.
+  "get-inventory-review": async () => inventoryService.getReview(),
+  "save-inventory-review": async (payload) => inventoryService.saveReview(payload),
 };
 
 module.exports = {

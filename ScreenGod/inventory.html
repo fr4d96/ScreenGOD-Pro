@@ -101,6 +101,7 @@
       button.danger { border-color: #7a3b34; color: #ffb3a8; }
       button.danger:hover { background: #3a2320; }
 
+
       a.cc-entry {
         margin-left: auto;
         color: #6aa9e0;
@@ -193,6 +194,12 @@
            see the project rule against the "this opens a dialog" ellipsis
            convention. -->
       <button id="analytics-btn" type="button">Analytics</button>
+      <!-- This is the one date on the page about the WHOLE inventory rather
+           than a single item, so it sits up here in the title bar instead
+           of as a table column. It is a button, not a plain label, because
+           the date is something a person sets after walking the list, not
+           something derived the way each row's "Last updated" is. -->
+      <button id="review-btn" type="button">Last reviewed</button>
       <a class="cc-entry" href="/rooms.html">&larr; Rooms</a>
     </div>
 
@@ -211,6 +218,16 @@
          or filter narrowing the table to zero rows must not also make the
          room look like it has nothing broken. -->
     <div class="inv-summary" id="summary"></div>
+
+    <!-- Separate from #review-btn above: that button is easy to miss if
+         nobody is looking at the title bar, so a due review also gets a
+         banner in the body an operator scanning the page will actually
+         walk past. Content is filled in by renderReviewBanner; hidden
+         whenever the review is not due. -->
+    <div id="review-due" class="review-due" hidden>
+      <span id="review-due-text"></span>
+      <button type="button">Mark reviewed today</button>
+    </div>
 
     <!-- Filtering is entirely client-side: the whole inventory is already in
          memory from get-inventory, the list is small (a venue's worth of
@@ -462,6 +479,40 @@
       </div>
     </dialog>
 
+    <!-- Unlike Analytics, this one has something to submit, so it follows
+         the item dialog's shape (form, Cancel/Save, an inline error box)
+         rather than the read-only analytics one - reusing .inv-item-dialog
+         for its panel chrome rather than adding a fourth near-identical
+         dialog class. -->
+    <dialog id="review-dialog" class="inv-item-dialog">
+      <h2>Inventory review</h2>
+      <p>
+        Record when someone last went through the whole inventory. ScreenGod
+        reminds you when the next review is due.
+      </p>
+      <form id="review-form">
+        <div class="inv-field">
+          <label for="review-date">Last reviewed</label>
+          <div class="inv-field-row">
+            <input type="date" id="review-date" />
+            <button type="button" id="review-today">Reviewed today</button>
+          </div>
+        </div>
+        <div class="inv-field">
+          <label for="review-months">Remind every</label>
+          <div class="inv-field-row">
+            <input type="number" id="review-months" min="1" max="24" step="1" />
+            <span>months</span>
+          </div>
+        </div>
+        <div class="inv-form-error" id="review-error" hidden></div>
+        <div class="ask-actions">
+          <button type="button" id="review-cancel">Cancel</button>
+          <button type="submit" id="review-save" class="primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
     <script>
       // ---------------------------------------------------------------------
       // Minimal WebSocket client speaking the same envelope as webShim.js.
@@ -660,6 +711,11 @@
       // null while adding; an itemId while an edit is in progress. Read by
       // the item-form submit handler to decide which channel to call.
       let editingItemId = null;
+      // The venue-wide review record from get-inventory-review, or null
+      // before the first fetch resolves. Kept module-level like items/rooms
+      // so openReviewDialog can read the last-fetched values without a
+      // round trip of its own.
+      let review = null;
 
       function roomNameById(roomId) {
         if (roomId === null || roomId === undefined) return "Venue";
@@ -1090,6 +1146,19 @@
         rooms = roomsResult.rooms || [];
         populateRoomSelects();
         renderRoomTabs();
+
+        // The reminder is a nice-to-have next to the table itself, so a
+        // failed fetch here falls back to "no review recorded" instead of
+        // throwing and leaving the rest of loadAll (items, rooms, the
+        // table) never rendered.
+        try {
+          review = await invoke("get-inventory-review");
+        } catch (err) {
+          review = null;
+        }
+        renderReviewButton(review);
+        renderReviewBanner(review);
+
         render();
       }
 
@@ -1472,6 +1541,142 @@
       document.getElementById("analytics-btn").onclick = () => openAnalyticsDialog();
       document.getElementById("analytics-close").onclick = () =>
         document.getElementById("analytics-dialog").close();
+
+      // --- Inventory review -------------------------------------------------
+
+      // Today as a local YYYY-MM-DD, built from getFullYear/getMonth/getDate
+      // rather than Date#toISOString - toISOString reports UTC, which after
+      // noon NZ time is already tomorrow, so both the date input's max and
+      // "reviewed today" would silently save the wrong day.
+      function localToday() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      }
+
+      // Reads the same review object get-inventory-review and
+      // save-inventory-review both return. Called with null before the
+      // first fetch resolves and again whenever one comes back ok:false, so
+      // it must never assume lastReviewedAt/dueAt/reminderMonths are present.
+      // lastReviewedAt is a date-only "YYYY-MM-DD" string, so it is split
+      // rather than handed to formatUpdated: `new Date("YYYY-MM-DD")` parses
+      // as UTC midnight, which only shows the right day here because NZ sits
+      // east of Greenwich. Same rule as rooms.html's alerts panel.
+      function formatReviewDate(value) {
+        const parts = typeof value === "string" ? value.split("-") : [];
+        if (parts.length !== 3) return "\u2014";
+        const [y, m, d] = parts;
+        return `${d}/${m}/${y}`;
+      }
+
+      function renderReviewButton(rev) {
+        const btn = document.getElementById("review-btn");
+        if (!rev || !rev.lastReviewedAt) {
+          btn.textContent = "Last reviewed: not set";
+        } else {
+          const formatted = formatReviewDate(rev.lastReviewedAt);
+          btn.textContent = rev.due ? `Review due · last reviewed ${formatted}` : `Last reviewed ${formatted}`;
+        }
+        btn.classList.toggle("due", !!(rev && rev.due));
+        const months = (rev && rev.reminderMonths) || 3;
+        btn.title = `Reminder every ${months === 1 ? "month" : `${months} months`}`;
+      }
+
+      // The button above is easy to miss, so a due review also gets this
+      // banner in the page body - daysSinceReview switches to a rounded
+      // month count past 60 days, since "87 days" reads worse than "about 3
+      // months" once a review is that overdue.
+      function renderReviewBanner(rev) {
+        const banner = document.getElementById("review-due");
+        if (!rev || !rev.due) {
+          banner.hidden = true;
+          return;
+        }
+        const days = rev.daysSinceReview;
+        const since =
+          typeof days === "number" && days >= 60 ? `about ${Math.round(days / 30)} months` : `${days} days`;
+        document.getElementById("review-due-text").textContent =
+          `It has been ${since} since the inventory was last reviewed (${formatReviewDate(rev.lastReviewedAt)}). ` +
+          `Go through the list, then mark it reviewed.`;
+        banner.hidden = false;
+      }
+
+      function openReviewDialog() {
+        const errorBox = document.getElementById("review-error");
+        // Stops the date picker offering a future date at all, ahead of
+        // save-inventory-review's own "future date" rejection - same
+        // belt-and-braces reasoning as the item form's client-side checks.
+        document.getElementById("review-date").max = localToday();
+        document.getElementById("review-date").value = (review && review.lastReviewedAt) || "";
+        document.getElementById("review-months").value = (review && review.reminderMonths) || 3;
+        errorBox.hidden = true;
+        errorBox.textContent = "";
+        document.getElementById("review-dialog").showModal();
+      }
+
+      function closeReviewDialog() {
+        document.getElementById("review-dialog").close();
+      }
+
+      function showReviewError(message) {
+        const errorBox = document.getElementById("review-error");
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+      }
+
+      document.getElementById("review-today").onclick = () => {
+        document.getElementById("review-date").value = localToday();
+      };
+
+      document.getElementById("review-form").addEventListener("submit", async (event) => {
+        // Not method="dialog", same reason as the item form: an ok:false
+        // response must keep this dialog open with the error shown inline,
+        // which a self-closing dialog form would not allow.
+        event.preventDefault();
+
+        const saveBtn = document.getElementById("review-save");
+        const dateValue = document.getElementById("review-date").value;
+        const monthsValue = document.getElementById("review-months").value;
+
+        saveBtn.disabled = true;
+        try {
+          const result = await invoke("save-inventory-review", {
+            lastReviewedAt: dateValue || null,
+            reminderMonths: Number(monthsValue),
+          });
+          if (!result.ok) {
+            showReviewError(result.error || "Could not save the review date.");
+            return;
+          }
+          review = result;
+          renderReviewButton(review);
+          renderReviewBanner(review);
+          setStatus("Inventory review saved.", "ok");
+          closeReviewDialog();
+        } catch (err) {
+          showReviewError(err.message);
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      document.getElementById("review-cancel").onclick = () => closeReviewDialog();
+      document.getElementById("review-btn").onclick = () => openReviewDialog();
+
+      // Wrapped in guard() rather than sharing the dialog's own error box:
+      // this button lives in the page body, not inside review-dialog, so a
+      // failure belongs in #status like every other body-level action here.
+      document.getElementById("review-due").querySelector("button").onclick = guard(async () => {
+        const result = await invoke("save-inventory-review", { lastReviewedAt: localToday() });
+        if (!result.ok) {
+          setStatus(result.error || "Could not save the review date.", "error");
+          return;
+        }
+        review = result;
+        renderReviewButton(review);
+        renderReviewBanner(review);
+        setStatus("Inventory review saved.", "ok");
+      });
 
       document.getElementById("add-item-btn").onclick = () => openItemDialog(null);
       document.getElementById("refresh-btn").onclick = guard(() => loadAll());

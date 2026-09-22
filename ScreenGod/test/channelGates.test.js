@@ -114,6 +114,11 @@ test("inventory: nothing is admin-gated - adding, editing and removing are all o
   assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory-alerts"), false);
   assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory-analytics"), false);
 
+  // The venue-wide review date/reminder is open too, same reasoning: it is
+  // read by the same bell and saved by whoever just walked the list.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory-review"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("save-inventory-review"), false);
+
   // Cross-room on purpose: an item's room is a field on the record, not the
   // socket's connected room, so pinning these to one room would stop a GM
   // seeing or correcting the rest of the venue's list.
@@ -124,6 +129,8 @@ test("inventory: nothing is admin-gated - adding, editing and removing are all o
     "add-inventory-item",
     "update-inventory-item",
     "delete-inventory-item",
+    "get-inventory-review",
+    "save-inventory-review",
   ]) {
     assert.equal(ROOM_LOCKED_CHANNELS.has(channel), false, `${channel} should not be room-locked`);
   }

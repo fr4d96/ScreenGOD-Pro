@@ -701,7 +701,7 @@ test("getAlerts on an empty inventory returns zero counts and empty arrays", asy
 
   const alerts = await inventoryService.getAlerts();
   assert.equal(alerts.ok, true);
-  assert.deepEqual(alerts.counts, { total: 0, belowMinimum: 0, flagged: 0 });
+  assert.deepEqual(alerts.counts, { total: 0, belowMinimum: 0, flagged: 0, reviewDue: 0 });
   assert.deepEqual(alerts.belowMinimum, []);
   assert.deepEqual(alerts.flagged, []);
 });
@@ -742,7 +742,7 @@ test("getAlerts: counts, both lists, sorting, and an item in both lists", async 
 
   const alerts = await inventoryService.getAlerts();
   assert.equal(alerts.ok, true);
-  assert.deepEqual(alerts.counts, { total: 4, belowMinimum: 2, flagged: 2 });
+  assert.deepEqual(alerts.counts, { total: 4, belowMinimum: 2, flagged: 2, reviewDue: 0 });
 
   // belowMinimum sorted by name, case-insensitive: "Broken Beacon" < "Zebra Rope".
   assert.deepEqual(
@@ -773,4 +773,169 @@ test("getAlerts: counts, both lists, sorting, and an item in both lists", async 
   const inBoth = alerts.belowMinimum.some((i) => i.name === "Broken Beacon") &&
     alerts.flagged.some((i) => i.name === "Broken Beacon");
   assert.equal(inBoth, true);
+});
+
+// ---------------------------------------------------------------------------
+// The inventory review reminder
+// ---------------------------------------------------------------------------
+
+test("reviewStatus: no review recorded is not due", () => {
+  const status = inventoryService.reviewStatus({ lastReviewedAt: null, reminderMonths: 3 });
+  assert.equal(status.due, false);
+  assert.equal(status.dueAt, null);
+  assert.equal(status.daysSinceReview, null);
+  assert.equal(status.daysOverdue, null);
+});
+
+test("reviewStatus: not yet due the day before the deadline", () => {
+  const review = { lastReviewedAt: "2026-01-15", reminderMonths: 3 };
+  const status = inventoryService.reviewStatus(review, new Date(2026, 3, 14));
+  assert.equal(status.due, false);
+  assert.equal(status.dueAt, "2026-04-15");
+  assert.equal(status.daysOverdue, 0);
+});
+
+test("reviewStatus: due on the deadline itself", () => {
+  const review = { lastReviewedAt: "2026-01-15", reminderMonths: 3 };
+  const status = inventoryService.reviewStatus(review, new Date(2026, 3, 15));
+  assert.equal(status.due, true);
+  assert.equal(status.dueAt, "2026-04-15");
+  assert.equal(status.daysOverdue, 0);
+});
+
+test("reviewStatus: overdue counts whole days past the deadline", () => {
+  const review = { lastReviewedAt: "2026-01-15", reminderMonths: 3 };
+  const status = inventoryService.reviewStatus(review, new Date(2026, 3, 20));
+  assert.equal(status.due, true);
+  assert.equal(status.dueAt, "2026-04-15");
+  assert.equal(status.daysOverdue, 5);
+});
+
+test("reviewStatus: a month added to the 31st clamps into the shorter month", () => {
+  const review = { lastReviewedAt: "2026-01-31", reminderMonths: 1 };
+  const status = inventoryService.reviewStatus(review, new Date(2026, 1, 1));
+  assert.equal(status.dueAt, "2026-02-28");
+});
+
+test("getReview on a fresh store: no date, default reminder, not due", async () => {
+  await freshStore();
+
+  const review = await inventoryService.getReview();
+  assert.equal(review.ok, true);
+  assert.equal(review.lastReviewedAt, null);
+  assert.equal(review.reminderMonths, 3);
+  assert.equal(review.due, false);
+});
+
+test("saveReview patches the date without disturbing the reminder", async () => {
+  await freshStore();
+
+  const saved = await inventoryService.saveReview({ lastReviewedAt: "2026-01-15" });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.lastReviewedAt, "2026-01-15");
+  assert.equal(saved.reminderMonths, 3);
+
+  const afterDateOnly = await inventoryService.getReview();
+  assert.equal(afterDateOnly.lastReviewedAt, "2026-01-15");
+  assert.equal(afterDateOnly.reminderMonths, 3);
+
+  const savedReminder = await inventoryService.saveReview({ reminderMonths: 6 });
+  assert.equal(savedReminder.ok, true);
+  assert.equal(savedReminder.lastReviewedAt, "2026-01-15");
+  assert.equal(savedReminder.reminderMonths, 6);
+
+  const cleared = await inventoryService.saveReview({ lastReviewedAt: null });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.lastReviewedAt, null);
+  assert.equal(cleared.reminderMonths, 6);
+});
+
+test("saveReview rejects a future date and leaves the stored review untouched", async () => {
+  await freshStore();
+  await inventoryService.saveReview({ lastReviewedAt: "2026-01-15", reminderMonths: 3 });
+
+  const future = new Date();
+  future.setFullYear(future.getFullYear() + 1);
+  const futureString = future.toISOString().slice(0, 10);
+
+  const result = await inventoryService.saveReview({ lastReviewedAt: futureString });
+  assert.equal(result.ok, false);
+
+  const after = await inventoryService.getReview();
+  assert.equal(after.lastReviewedAt, "2026-01-15");
+  assert.equal(after.reminderMonths, 3);
+});
+
+test("saveReview rejects a date that does not round-trip", async () => {
+  await freshStore();
+  await inventoryService.saveReview({ lastReviewedAt: "2026-01-15", reminderMonths: 3 });
+
+  const result = await inventoryService.saveReview({ lastReviewedAt: "2026-02-31" });
+  assert.equal(result.ok, false);
+
+  const after = await inventoryService.getReview();
+  assert.equal(after.lastReviewedAt, "2026-01-15");
+});
+
+test("saveReview rejects a non-date string", async () => {
+  await freshStore();
+  await inventoryService.saveReview({ lastReviewedAt: "2026-01-15", reminderMonths: 3 });
+
+  const result = await inventoryService.saveReview({ lastReviewedAt: "yesterday" });
+  assert.equal(result.ok, false);
+
+  const after = await inventoryService.getReview();
+  assert.equal(after.lastReviewedAt, "2026-01-15");
+});
+
+test("saveReview rejects a reminder outside 1-24 months", async () => {
+  await freshStore();
+  await inventoryService.saveReview({ lastReviewedAt: "2026-01-15", reminderMonths: 3 });
+
+  for (const badValue of [0, 25, 2.5]) {
+    const result = await inventoryService.saveReview({ reminderMonths: badValue });
+    assert.equal(result.ok, false, `${badValue} should have been rejected`);
+  }
+
+  const after = await inventoryService.getReview();
+  assert.equal(after.reminderMonths, 3);
+});
+
+test("saveReview accepts a full ISO timestamp and stores just its date", async () => {
+  await freshStore();
+
+  const result = await inventoryService.saveReview({
+    lastReviewedAt: "2026-01-15T08:30:00.000Z",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.lastReviewedAt, "2026-01-15");
+
+  const after = await inventoryService.getReview();
+  assert.equal(after.lastReviewedAt, "2026-01-15");
+});
+
+test("getAlerts carries the review reminder alongside the existing counts", async () => {
+  await freshStore();
+
+  const fresh = await inventoryService.getAlerts();
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.counts.reviewDue, 0);
+  assert.equal(fresh.review.due, false);
+
+  await inventoryService.saveReview({ lastReviewedAt: "2020-01-01" });
+
+  const overdue = await inventoryService.getAlerts();
+  assert.equal(overdue.counts.reviewDue, 1);
+  assert.equal(overdue.review.due, true);
+  assert.equal(overdue.review.dueAt, "2020-04-01");
+});
+
+test("the review file does not masquerade as a room's inventory", async () => {
+  await freshStore();
+
+  await inventoryService.saveReview({ lastReviewedAt: "2026-01-15" });
+
+  const roomIds = await sessionStore.listInventoryRoomIds();
+  assert.equal(roomIds.includes("_review"), false);
+  assert.equal(roomIds.includes("review"), false);
 });

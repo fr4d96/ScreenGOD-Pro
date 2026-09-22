@@ -767,6 +767,220 @@ async function removeItem(input) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The inventory review reminder
+// ---------------------------------------------------------------------------
+//
+// A venue-wide (not per-room, not per-item) date recording when someone last
+// walked the whole inventory list end to end, plus how many months may pass
+// before that is due again. Stored separately from any item's own record
+// (storage/sessionStore.js's inventory-_review.json) because it describes the
+// LIST, not a prop on it.
+const DEFAULT_REVIEW_REMINDER_MONTHS = 3;
+const MIN_REVIEW_REMINDER_MONTHS = 1;
+const MAX_REVIEW_REMINDER_MONTHS = 24;
+
+function startOfLocalDay(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function formatDateOnly(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * `lastReviewedAt` is a DATE-ONLY string ("YYYY-MM-DD"), matching what an
+ * `<input type="date">` on the page produces - storing a full timestamp
+ * would drift a day across timezones the moment the venue's PC and a
+ * browser reading it at gone 11pm disagree about what "today" is.
+ *
+ * A full ISO timestamp is still accepted, and truncated to its date-only
+ * prefix, but ONLY when that prefix itself looks like a date - anything
+ * else is a caller mistake, not something to guess at.
+ *
+ * @returns {{ok: true, value: string|null}|{ok: false, error: string}}
+ */
+function parseReviewDate(value) {
+  if (value === null || value === undefined || value === "") {
+    return { ok: true, value: null };
+  }
+
+  const raw = String(value);
+  const prefix = raw.slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(prefix);
+  if (!match) {
+    return { ok: false, error: "The review date must be a real date." };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  // A date that does not round-trip (2026-02-31 rolls over to March in JS's
+  // Date arithmetic) is rejected rather than silently normalised.
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return { ok: false, error: "The review date must be a real date." };
+  }
+
+  if (date.getTime() > startOfLocalDay(new Date()).getTime()) {
+    return { ok: false, error: "The review date cannot be in the future." };
+  }
+
+  return { ok: true, value: prefix };
+}
+
+/**
+ * @returns {{ok: true, value: number}|{ok: false, error: string}}
+ */
+function parseReminderMonths(value) {
+  if (value === undefined) {
+    return { ok: true, value: DEFAULT_REVIEW_REMINDER_MONTHS };
+  }
+  const months = typeof value === "string" ? Number(value.trim()) : Number(value);
+  if (
+    !Number.isFinite(months) ||
+    !Number.isInteger(months) ||
+    months < MIN_REVIEW_REMINDER_MONTHS ||
+    months > MAX_REVIEW_REMINDER_MONTHS
+  ) {
+    return {
+      ok: false,
+      error: `The reminder must be between ${MIN_REVIEW_REMINDER_MONTHS} and ${MAX_REVIEW_REMINDER_MONTHS} months.`,
+    };
+  }
+  return { ok: true, value: months };
+}
+
+/**
+ * A local-midnight Date `months` after a "YYYY-MM-DD" string, clamping the
+ * day into whatever the target month actually has - 31 Jan + 1 month lands
+ * on 28/29 Feb, not an overflowed 3 Mar.
+ * @returns {Date}
+ */
+function addMonths(dateOnlyString, months) {
+  const [year, month, day] = dateOnlyString.split("-").map(Number);
+  const targetMonthIndex = month - 1 + months;
+  const daysInTargetMonth = new Date(year, targetMonthIndex + 1, 0).getDate();
+  return new Date(year, targetMonthIndex, Math.min(day, daysInTargetMonth));
+}
+
+/**
+ * Pure - given the stored review settings (and, for tests, a fixed clock),
+ * works out whether the venue's inventory review is due.
+ *
+ * NOT SET IS NOT DUE: a venue that has never recorded a review must not get
+ * a red bell on day one just because it is new to this feature. The
+ * inventory page's own "not set" nudge is the right prompt for that state,
+ * not an alert.
+ *
+ * @param {{lastReviewedAt: string|null, reminderMonths: number}} review
+ * @param {Date} [now]
+ * @returns {{lastReviewedAt: string|null, reminderMonths: number,
+ *            dueAt: string|null, due: boolean,
+ *            daysSinceReview: number|null, daysOverdue: number|null}}
+ */
+function reviewStatus(review, now = new Date()) {
+  const lastReviewedAt = (review && review.lastReviewedAt) || null;
+  const reminderMonths =
+    review && typeof review.reminderMonths === "number"
+      ? review.reminderMonths
+      : DEFAULT_REVIEW_REMINDER_MONTHS;
+
+  if (lastReviewedAt === null) {
+    return {
+      lastReviewedAt: null,
+      reminderMonths,
+      dueAt: null,
+      due: false,
+      daysSinceReview: null,
+      daysOverdue: null,
+    };
+  }
+
+  const msPerDay = 24 * 60 * 60 * 1000;
+  const todayStart = startOfLocalDay(now);
+  const dueAtDate = addMonths(lastReviewedAt, reminderMonths);
+  const due = todayStart.getTime() >= dueAtDate.getTime();
+
+  const [ry, rm, rd] = lastReviewedAt.split("-").map(Number);
+  const reviewedDate = new Date(ry, rm - 1, rd);
+  const daysSinceReview = Math.round(
+    (todayStart.getTime() - reviewedDate.getTime()) / msPerDay
+  );
+  const daysOverdue = due
+    ? Math.round((todayStart.getTime() - dueAtDate.getTime()) / msPerDay)
+    : 0;
+
+  return {
+    lastReviewedAt,
+    reminderMonths,
+    dueAt: formatDateOnly(dueAtDate),
+    due,
+    daysSinceReview,
+    daysOverdue,
+  };
+}
+
+/**
+ * @param {{now?: Date}} [options]
+ * @returns {Promise<object>}
+ */
+async function getReview({ now } = {}) {
+  const store = getStore();
+  try {
+    const review = await store.readInventoryReview();
+    return { ok: true, ...reviewStatus(review, now) };
+  } catch (error) {
+    logger.error?.("[inventory] Could not read the review date:", error);
+    return {
+      ok: false,
+      error: "The inventory review date could not be read.",
+      ...reviewStatus({ lastReviewedAt: null, reminderMonths: 3 }, now),
+    };
+  }
+}
+
+/**
+ * PATCH semantics, not replace: a key absent from `payload` keeps its
+ * current stored value, so the page can save just the date without having
+ * to also resend the reminder interval (and vice versa). `lastReviewedAt:
+ * null` IS a legitimate payload - it clears the date - which is why presence
+ * is tested with `"lastReviewedAt" in payload` rather than truthiness.
+ *
+ * @param {{lastReviewedAt?: string|null, reminderMonths?: number|string}} [payload]
+ * @returns {Promise<object>}
+ */
+async function saveReview(payload = {}) {
+  const store = getStore();
+  const body = payload && typeof payload === "object" ? payload : {};
+  const current = await store.readInventoryReview();
+
+  let lastReviewedAt = current.lastReviewedAt;
+  if ("lastReviewedAt" in body) {
+    const parsed = parseReviewDate(body.lastReviewedAt);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    lastReviewedAt = parsed.value;
+  }
+
+  let reminderMonths = current.reminderMonths;
+  if ("reminderMonths" in body) {
+    const parsed = parseReminderMonths(body.reminderMonths);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    reminderMonths = parsed.value;
+  }
+
+  const next = { lastReviewedAt, reminderMonths };
+  await store.writeInventoryReview(next);
+  return { ok: true, ...reviewStatus(next) };
+}
+
 /**
  * Alerts for the rooms-page bell (polled roughly every 15s, so this stays
  * cheap and returns bare data, not the full decorated records notes and
@@ -785,7 +999,14 @@ async function removeItem(input) {
  */
 async function getAlerts() {
   try {
-    const items = await listInventory();
+    const store = getStore();
+    // The bell on rooms.html is the venue's ONE inventory notification
+    // surface, already polled on a timer - so the review reminder rides on
+    // this same call rather than standing up a second poll just for it.
+    const [items, review] = await Promise.all([
+      listInventory(),
+      store.readInventoryReview().then((stored) => reviewStatus(stored)),
+    ]);
 
     const belowMinimum = items
       .filter((item) => item.belowMinimum)
@@ -814,18 +1035,21 @@ async function getAlerts() {
         total: items.length,
         belowMinimum: belowMinimum.length,
         flagged: flagged.length,
+        reviewDue: review.due ? 1 : 0,
       },
       belowMinimum,
       flagged,
+      review,
     };
   } catch (error) {
     logger.error?.("[inventory] Could not read alerts:", error);
     return {
       ok: false,
       error: "The inventory alerts could not be read.",
-      counts: { total: 0, belowMinimum: 0, flagged: 0 },
+      counts: { total: 0, belowMinimum: 0, flagged: 0, reviewDue: 0 },
       belowMinimum: [],
       flagged: [],
+      review: reviewStatus({ lastReviewedAt: null, reminderMonths: 3 }),
     };
   }
 }
@@ -885,4 +1109,11 @@ module.exports = {
   isBelowMinimum,
   getAlerts,
   getAnalytics,
+
+  DEFAULT_REVIEW_REMINDER_MONTHS,
+  MIN_REVIEW_REMINDER_MONTHS,
+  MAX_REVIEW_REMINDER_MONTHS,
+  reviewStatus,
+  getReview,
+  saveReview,
 };

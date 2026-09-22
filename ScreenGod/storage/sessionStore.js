@@ -669,6 +669,15 @@ const ROOM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // generate the id `venue` and land on that exact filename.
 const VENUE_INVENTORY_FILE_NAME = "inventory-_venue.json";
 
+// The venue-wide inventory review date and reminder interval - NOT a room's
+// inventory and not a journal of records, just one small settings object. It
+// gets the same leading-underscore treatment as VENUE_INVENTORY_FILE_NAME for
+// the same reason: `ROOM_ID_PATTERN` never produces an id starting with `_`,
+// so `listInventoryRoomIds`'s `/^inventory-(.+)\.json$/` scan matches this
+// filename but then fails the room-id check and skips it, exactly like the
+// venue file.
+const INVENTORY_REVIEW_FILE_NAME = "inventory-_review.json";
+
 function assertValidRoomId(roomId) {
   if (roomId === null) return; // venue-wide — the one legitimate non-string value
   if (typeof roomId !== "string" || !ROOM_ID_PATTERN.test(roomId)) {
@@ -745,6 +754,9 @@ async function listInventoryRoomIds() {
       hasVenue = true;
       continue;
     }
+    // inventory-_review.json (the review date/reminder settings) also falls
+    // through to the regex below and is skipped the same way the venue file
+    // would be if it weren't caught above: "_review" fails ROOM_ID_PATTERN.
     const match = /^inventory-(.+)\.json$/.exec(entry);
     if (match && ROOM_ID_PATTERN.test(match[1])) roomIds.push(match[1]);
   }
@@ -766,6 +778,63 @@ async function readAllInventory() {
     items.push(...(await readInventory(roomId)));
   }
   return items;
+}
+
+function inventoryReviewPath() {
+  return path.join(getDataFolder(), INVENTORY_REVIEW_FILE_NAME);
+}
+
+/**
+ * The venue's inventory review date and reminder interval. Not a record
+ * array, so it does NOT go through readKeyedJsonFile - a missing or
+ * unparsable file just means "never reviewed, default reminder", not an
+ * error to surface, the same forgiving read the alerts bell needs.
+ * @returns {Promise<{lastReviewedAt: string|null, reminderMonths: number}>}
+ */
+async function readInventoryReview() {
+  const defaults = { lastReviewedAt: null, reminderMonths: 3 };
+  let raw;
+  try {
+    raw = await fsp.readFile(inventoryReviewPath(), "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return defaults;
+    throw err;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return defaults;
+  }
+  if (!parsed || typeof parsed !== "object") return defaults;
+
+  return {
+    lastReviewedAt:
+      typeof parsed.lastReviewedAt === "string" ? parsed.lastReviewedAt : null,
+    reminderMonths:
+      typeof parsed.reminderMonths === "number" ? parsed.reminderMonths : 3,
+  };
+}
+
+/**
+ * Replace the review settings file, through the same write queue the
+ * journals use so a save here can never interleave with another write to it.
+ * @param {{lastReviewedAt: string|null, reminderMonths: number}} review
+ * @returns {Promise<{lastReviewedAt: string|null, reminderMonths: number}>}
+ */
+async function writeInventoryReview(review) {
+  return runExclusive(async () => {
+    const stored = {
+      lastReviewedAt: review.lastReviewedAt,
+      reminderMonths: review.reminderMonths,
+    };
+    await writeJsonAtomic(inventoryReviewPath(), {
+      schemaVersion: SCHEMA_VERSION,
+      ...stored,
+    });
+    return stored;
+  });
 }
 
 /**
@@ -1067,6 +1136,10 @@ module.exports = {
   updateInventoryItem,
   deleteInventoryItem,
   nextInventoryId,
+
+  INVENTORY_REVIEW_FILE_NAME,
+  readInventoryReview,
+  writeInventoryReview,
 
   readInventoryEvents,
   readInventoryEventsForItem,

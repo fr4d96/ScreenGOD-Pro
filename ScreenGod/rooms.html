@@ -649,6 +649,15 @@
         font-size: 14px;
         color: #8fd0a0;
       }
+      /* The review reminder: amber, not .alert-clear's green (nothing is
+         "all good" about it) and not a red row either (nothing is broken).
+         Same amber the inventory page uses for its own review banner. */
+      .alert-review {
+        margin: 0 0 6px;
+        font-size: 14px;
+        line-height: 1.45;
+        color: #f2c894;
+      }
       .alerts-actions {
         display: flex;
         align-items: center;
@@ -1452,7 +1461,12 @@
       // than asked for again. An item can outlive the room it was assigned to,
       // so an unknown id falls back to the id itself instead of an empty cell.
       let alertTicks = 0;
-      let alertState = { counts: { total: 0, belowMinimum: 0, flagged: 0 }, belowMinimum: [], flagged: [] };
+      let alertState = {
+        counts: { total: 0, belowMinimum: 0, flagged: 0, reviewDue: 0 },
+        belowMinimum: [],
+        flagged: [],
+        review: { due: false, lastReviewedAt: null, reminderMonths: 3, dueAt: null, daysSinceReview: null, daysOverdue: null },
+      };
       let roomNamesById = new Map();
 
       function alertRoomName(roomId) {
@@ -1477,7 +1491,8 @@
       }
 
       function renderBell() {
-        const total = alertState.counts.belowMinimum + alertState.counts.flagged;
+        const reviewDue = alertState.counts.reviewDue || 0;
+        const total = alertState.counts.belowMinimum + alertState.counts.flagged + reviewDue;
         const bell = document.getElementById("alerts");
         const badge = document.getElementById("bell-badge");
 
@@ -1490,6 +1505,8 @@
         const label =
           total === 0
             ? "Inventory alerts - nothing to report"
+            : total === 1 && reviewDue === 1
+            ? "Inventory alerts - the inventory review is due"
             : `Inventory alerts - ${total} item${total === 1 ? "" : "s"} need attention`;
         bell.title = label;
         bell.setAttribute("aria-label", label);
@@ -1499,7 +1516,7 @@
         const body = document.getElementById("alerts-body");
         body.textContent = "";
 
-        if (alertState.counts.belowMinimum === 0 && alertState.counts.flagged === 0) {
+        if (alertState.counts.belowMinimum === 0 && alertState.counts.flagged === 0 && !alertState.review?.due) {
           // Says what was checked, not just "nothing here" - an empty panel
           // reads as broken, and the operator cannot tell the difference
           // between "all stocked" and "never looked".
@@ -1514,6 +1531,28 @@
             )
           );
           return;
+        }
+
+        // The bell is the venue's one inventory notification surface, so the
+        // "walk the whole list" reminder rides on it rather than getting its
+        // own channel. It renders first, above the item lists, but as a calm
+        // paragraph rather than a red row - nothing is broken here, the stock
+        // counts can all be fine, someone just has to go and look.
+        if (alertState.review?.due) {
+          const months = Math.max(1, Math.round((alertState.review.daysSinceReview || 0) / 30));
+          // Split, don't Date-parse: `new Date("YYYY-MM-DD")` reads as UTC
+          // midnight, which prints as the previous day in NZ once it's past
+          // noon local time.
+          const [y, m, d] = alertState.review.lastReviewedAt.split("-");
+          const formatted = `${d}/${m}/${y}`;
+          body.append(el("div", "alert-group-title", "Review due"));
+          body.append(
+            el(
+              "p",
+              "alert-review",
+              `It has been about ${months} month${months === 1 ? "" : "s"} since the whole inventory was last reviewed (${formatted}). Open the inventory page, go through the list, then mark it reviewed.`
+            )
+          );
         }
 
         // Two separate lists on purpose. "We are running out of this" and
