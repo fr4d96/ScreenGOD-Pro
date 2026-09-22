@@ -87,26 +87,27 @@ test("a channel in BOTH lists means admin-only AND still pinned to its own room"
   assert.equal(ADMIN_ONLY_CHANNELS.has("reorder-cameras"), false);
 });
 
-test("inventory: adding and removing are gated, editing is not", () => {
-  // The split this asserts is the whole design of the inventory gates, and it
-  // is the kind of thing a later reader "tidies up" into consistency without
-  // realising it has a reason.
-  //
-  // add/delete change WHAT THE VENUE OWNS - the same class of statement as
-  // creating a room - and a delete has no proposal queue and no undo, so both
-  // stay behind the password.
-  //
-  // update-inventory-item is the one a Game Master reaches for mid-shift:
-  // the padlock jammed, mark it broken, carry on. Gating that would mean it
-  // mostly does not get logged, and a stale inventory is worse than no
-  // inventory because it still reads as authoritative. Same trade-off as
+test("inventory: nothing is admin-gated - adding, editing and removing are all open", () => {
+  // Inventory is only worth having if it is kept current by whoever is on
+  // shift: the padlock jammed, mark it broken; the delivery arrived, add the
+  // spares; the hasp snapped, bin it and take it off the list. Anything behind
+  // the password mostly does not get logged, and a stale inventory is worse
+  // than none because it still reads as authoritative. Same trade-off as
   // reorder-cameras above.
-  assert.equal(ADMIN_ONLY_CHANNELS.has("add-inventory-item"), true);
-  assert.equal(ADMIN_ONLY_CHANNELS.has("delete-inventory-item"), true);
+  //
+  // add and delete USED to be gated (they change what the venue owns, which
+  // looked like the same class of statement as creating a room). That made
+  // the list change only when an admin was standing there, so it drifted, and
+  // the gate came off on 2026-09-22. This test pins that it stays off - a
+  // later reader looking at "delete has no undo" will be tempted to put it
+  // back; the event log in analytics/inventoryService.js is what keeps the
+  // history, not the password.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("add-inventory-item"), false);
   assert.equal(ADMIN_ONLY_CHANNELS.has("update-inventory-item"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("delete-inventory-item"), false);
 
-  // The two read-only channels are open for the same reason. The bell exists
-  // to be seen by whoever is on shift, and a notification behind a password is
+  // The read-only channels are open for the same reason. The bell exists to
+  // be seen by whoever is on shift, and a notification behind a password is
   // not a notification; the analytics report only averages numbers the same
   // operator is already looking at item by item on the same page.
   assert.equal(ADMIN_ONLY_CHANNELS.has("get-inventory"), false);

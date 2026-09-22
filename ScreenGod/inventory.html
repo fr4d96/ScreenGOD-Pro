@@ -534,19 +534,11 @@
         );
       }
 
-      // The admin channels themselves must never trigger the retry below, or
-      // a wrong password would prompt for a password forever.
-      const ADMIN_SELF_CHANNELS = new Set(["admin-unlock", "admin-lock", "admin-status"]);
-
-      // Every call on this page goes through here, so ONE place turns a
-      // server-side "needs admin" refusal (add/delete-inventory-item are
-      // admin-gated) into a prompt-and-retry. update-inventory-item is not
-      // gated, so it simply passes straight through unaffected.
+      // Every call on this page goes through here. None of the inventory
+      // channels are admin-gated (see the ADMIN_ONLY_CHANNELS list in
+      // server/localServer.js for why), so there is nothing to retry after a
+      // password prompt - this is a plain pass-through to rawInvoke.
       async function invoke(channel, ...args) {
-        const result = await rawInvoke(channel, ...args);
-        if (!result || !result.needsAdmin || ADMIN_SELF_CHANNELS.has(channel)) return result;
-
-        if (!(await promptForAdmin())) return result;
         return rawInvoke(channel, ...args);
       }
 
@@ -640,32 +632,6 @@
         if (className) node.className = className;
         if (text !== undefined) node.textContent = text;
         return node;
-      }
-
-      // --- Admin -------------------------------------------------------
-      //
-      // Copied from rooms.html. The password is passed straight to the
-      // server and never held here - no variable keeps it, nothing writes it
-      // to storage, and ask() blanks its field the instant it resolves.
-      async function promptForAdmin(reason) {
-        const password = await ask({
-          title: "Admin password",
-          paragraphs: [
-            reason || "This action changes the inventory, so it needs the admin password.",
-            "It is never saved. You will be asked again after 15 minutes, or whenever this page is reloaded.",
-          ],
-          okLabel: "Unlock",
-          input: { type: "password", placeholder: "Admin password" },
-        });
-        if (!password) return false;
-
-        const result = await rawInvoke("admin-unlock", password);
-        if (!result.success) {
-          setStatus(result.error || "Wrong admin password", "error");
-          return false;
-        }
-        setStatus("Admin unlocked.", "ok");
-        return true;
       }
 
       // ---------------------------------------------------------------------

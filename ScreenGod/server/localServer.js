@@ -321,12 +321,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // re-derived from anywhere once it's gone. A Game Master runs games; an
   // admin is the one who edits the permanent record of games already run.
   "delete-session",
-  // Inventory: adding and removing decide WHAT THE VENUE OWNS, which is the
-  // same kind of statement as creating a room, so they are gated. Editing an
-  // existing item deliberately is NOT - see the note below "update-inventory-
-  // item"'s absence from this list.
-  "add-inventory-item",
-  "delete-inventory-item",
+  // No inventory channel is in this list - see the note below it.
   // Backups. Saving settings names the folder Google Drive syncs and how
   // many copies survive; running one reads the whole data folder, .env
   // included, and drops a zip somewhere. Both are venue-wide statements, not
@@ -340,20 +335,25 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "backup-restore",
 ]);
 
-// DELIBERATELY NOT ADMIN-ONLY: "update-inventory-item".
+// DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",
+// "update-inventory-item" and "delete-inventory-item" included.
 //
-// Changing an item's count, status or notes is the operational half of this
-// feature and the half that actually gets used: a GM resetting a room finds
-// the padlock jammed, marks it broken, and moves on. Making that ask for the
-// admin password would mean the honest answer to "did anyone log it?" is
-// usually no, and an inventory nobody updates is worse than none - it reads
-// as authoritative while being wrong. Same reasoning as "reorder-cameras"
-// (see the comment above this list): small, immediate, easily judged on the
-// spot, and protecting nothing by being gated.
+// Inventory is the operational half of running the venue and the half that
+// only works if it is kept current: a GM resetting a room finds the padlock
+// jammed, marks it broken, and moves on; a delivery arrives and whoever signs
+// for it adds the spares; a snapped hasp goes in the bin and off the list.
+// Making any of that ask for the admin password would mean the honest answer
+// to "did anyone log it?" is usually no, and an inventory nobody maintains is
+// worse than none - it reads as authoritative while being wrong. Same
+// reasoning as "reorder-cameras" (see the comment above this list): small,
+// immediate, easily judged on the spot, and protecting nothing by being gated.
 //
-// Adding and deleting are different. They change the shape of the list rather
-// than the state of a thing already on it, and a deletion is unrecoverable -
-// there is no proposal queue for this channel and no undo in the UI.
+// Adding and deleting used to be gated on the grounds that they change WHAT
+// THE VENUE OWNS rather than the state of a thing already on the list. In
+// practice that meant the list only changed when an admin happened to be
+// standing there, so it drifted. The event log in analytics/inventoryService.js
+// still records every quantity, minimum and status transition and survives the
+// item's deletion, so the history of a prop is kept either way.
 
 // Generous - a room's story runs to a few paragraphs - but bounded, because it
 // is written into config.json and sent with every list-rooms reply.
