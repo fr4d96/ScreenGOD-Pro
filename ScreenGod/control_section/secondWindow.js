@@ -11,12 +11,10 @@ let endTextTimeout; // To track and cancel previous timeout
 // machine as well as the room.
 const IS_PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
 
-// The <video> is the PICTURE ONLY, in every room - its sound comes from
-// `introAudio` below, so that the two can be started at different moments.
-// Muted here rather than on every play so that the one case that DOES want
-// this element's own audio (the introAudio failure fallback) can just unmute
-// it and have that stick.
-secondVideo.muted = true;
+// This element carries the intro's own audio, as it always has. It is muted
+// ONLY while a room with a speaker delay is using the two-element split, in
+// which case `introAudio` below carries the sound instead. `applyMuteState()`
+// owns that decision - nothing else should assign `.muted` here.
 
 // A preview additionally can never be unmuted, whatever goes wrong.
 if (IS_PREVIEW) {
@@ -77,6 +75,32 @@ let introPictureTimer = null;
 // of this counter and every stop bumps it, so a late rejection can tell
 // whether it still speaks for the intro that is running.
 let introGeneration = 0;
+
+// Is the CURRENT run using the two-element split?
+//
+// Only a room with a delay set does. This used to be unconditional, on the
+// reasoning that one code path cannot hide a bug until somebody first sets a
+// delay - which got the trade exactly backwards. Two media elements asked to
+// start in the same tick do NOT start together: introAudio is a detached
+// element that must spin up its own decode, while the <video> has been sitting
+// in the page preloaded, so the picture wins the race by up to a second. That
+// skew is the very fault this feature exists to remove, and the unified path
+// handed it to every WIRED room, which had never had it.
+//
+// So a delay of 0 now means literally the old behaviour: one element, one
+// decoder, picture and sound locked together by the decoder itself.
+let splitActive = false;
+
+// The operator's mute state for the intro, kept here rather than read off an
+// element, because WHICH element is audible depends on splitActive.
+let introMuted = false;
+
+// Put `introMuted` onto whichever element the room can actually hear. The
+// <video> stays muted whenever the split is carrying the sound.
+function applyMuteState() {
+  introAudio.muted = IS_PREVIEW || introMuted;
+  secondVideo.muted = IS_PREVIEW || splitActive || introMuted;
+}
 
 // A preview is a second copy of this page embedded in a control panel. It must
 // stay silent, or the operator's machine plays the room's audio too.
@@ -303,35 +327,44 @@ function startIntro() {
   const delay = activeDelayMs();
 
   stopIntroTimer();
-  // Re-mute the picture on every start. The fallback below unmutes it when
-  // introAudio will not play, and that must not outlive the run it rescued -
-  // the next intro, with a working introAudio, would be heard twice.
-  secondVideo.muted = true;
-  introAudio.currentTime = 0;
   secondVideo.currentTime = 0;
+
+  // NO DELAY: the plain, original path. One <video>, its own audio track, and
+  // no second element to fall out of step with. introAudio is left alone and
+  // silent - it is not merely unused here, it must not make a sound.
+  if (delay <= 0) {
+    splitActive = false;
+    introAudio.pause();
+    applyMuteState();
+    startPicture(generation);
+    return;
+  }
+
+  // A DELAY IS SET: sound now, picture later, so they coincide at the speaker.
+  splitActive = true;
+  applyMuteState();
+  // Seek only when it is not already at the top: a seek on a cold element
+  // costs start-up time, which is precisely the skew being compensated for.
+  if (introAudio.currentTime !== 0) introAudio.currentTime = 0;
 
   introAudio.play().catch((err) => {
     if (generation !== introGeneration) return;
 
-    // Sound rather than nothing. Fall back to the single-element behaviour
-    // this page had before the split - picture and its own audio, together,
-    // uncompensated. That is the wireless lateness back again, but a room
-    // that can see and hear its intro beats one left with a frozen frame and
-    // silence.
+    // Sound rather than nothing. Fall back to the single-element behaviour -
+    // picture and its own audio, together, uncompensated. That is the wireless
+    // lateness back again, but a room that can see and hear its intro beats
+    // one left with a frozen frame and silence.
     console.warn("Intro audio failed - falling back to the video's own track:", err);
     stopIntroTimer();
-    if (!IS_PREVIEW) secondVideo.muted = false;
+    splitActive = false;
+    applyMuteState();
     startPicture(generation);
   });
 
-  if (delay > 0) {
-    introPictureTimer = setTimeout(() => {
-      introPictureTimer = null;
-      startPicture(generation);
-    }, delay);
-  } else {
+  introPictureTimer = setTimeout(() => {
+    introPictureTimer = null;
     startPicture(generation);
-  }
+  }, delay);
 }
 
 // Carry on from where a pause left off.
@@ -342,7 +375,7 @@ function startIntro() {
 // must not re-apply the delay or rewind anything.
 function resumeIntro() {
   const generation = ++introGeneration;
-  introAudio.play().catch(() => {});
+  if (splitActive) introAudio.play().catch(() => {});
   startPicture(generation);
 }
 
@@ -423,15 +456,16 @@ function handleVideoControl({ action, value }) {
       });
       break;
     case "toggle-mute":
-      // introAudio, not secondVideo: the <video> is the picture and is always
-      // muted, so toggling it would do nothing an operator could hear.
-      introAudio.muted = !introAudio.muted;
-      if (IS_PREVIEW) introAudio.muted = true;
+      // Tracked as one flag and pushed onto both elements, because which one
+      // the room can hear depends on whether a delay is set - and that can
+      // change between one intro and the next.
+      introMuted = !introMuted;
+      applyMuteState();
 
       // Send mute state update
       window.electronAPI.sendToMain("to-main-window", {
         channel: "video-mute-state",
-        data: { isMuted: introAudio.muted },
+        data: { isMuted: introMuted },
       });
 
       break;
@@ -485,16 +519,15 @@ window.addEventListener("DOMContentLoaded", async () => {
     // being able to start them at different moments.
     secondVideo.src = mediaPaths.video;
     introAudio.src = mediaPaths.video;
-    // The video's volume setting now governs introAudio - it is the element
-    // the room actually hears. secondVideo stays muted, but is given the same
-    // level anyway: the introAudio failure fallback unmutes it, and a room
-    // that falls back should not also get the intro at full volume.
+    // Both elements get the room's level: either may be the audible one,
+    // depending on whether this room has a speaker delay set.
     const videoVolume = (mediaPaths.volume_video ?? 50) / 100;
     introAudio.volume = videoVolume;
     secondVideo.volume = videoVolume;
-    // A preview must stay silent; a real display should not.
-    introAudio.muted = IS_PREVIEW;
   }
+
+  // A preview must stay silent; a real display should not.
+  applyMuteState();
 
   // Room audio lives on this machine now, so this page owns loading it.
   if (mediaPaths.music) audioMusic.src = mediaPaths.music;
@@ -547,6 +580,7 @@ secondVideo.addEventListener("ended", () => {
 // seeking a <video> mid-play is a visible hitch, so it should happen only when
 // the alternative is worse than the hitch. Normal jitter never reaches it.
 introAudio.addEventListener("timeupdate", () => {
+  if (!splitActive) return; // one decoder cannot drift from itself
   if (introPictureTimer !== null) return; // still inside the delay window
   if (introAudio.paused || secondVideo.paused) return;
 
