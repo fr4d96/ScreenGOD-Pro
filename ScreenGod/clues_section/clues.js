@@ -63,6 +63,19 @@ function saveEverything(source) {
     volume_sound: parseInt(soundSlider.value, 10),
     volume_video: parseInt(videoSlider.value, 10),
   };
+  // Not every page that runs this script has the speaker-delay input, so its
+  // absence must omit the key entirely rather than send 0 - save-volumes'
+  // presence check on the server is what keeps that from resetting a room's
+  // saved delay.
+  const speakerDelayInput = document.getElementById("speaker-delay-video");
+  if (speakerDelayInput) {
+    // An emptied field means "no delay", not "do not save". Left as NaN it
+    // would fail the server's presence check and the save would silently do
+    // nothing - the operator would clear the box, press Save, and find the
+    // old delay still there after a reload.
+    const ms = parseInt(speakerDelayInput.value, 10);
+    volumes.speaker_delay_ms = Number.isFinite(ms) ? ms : 0;
+  }
   saveClues(cluesCollection);
   window.mediaAPI.saveVolumes(volumes); // ✅ Pass cluesCollection to save function
 }

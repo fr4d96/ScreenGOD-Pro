@@ -1721,6 +1721,13 @@ function buildEventHandlers() {
       ctx.room.updateConfig("volume_music", volume_music);
       ctx.room.updateConfig("volume_sound", volume_sound);
       ctx.room.updateConfig("volume_video", volume_video);
+      // Presence check: older clients (and any other caller of save-volumes)
+      // never send this field, so its absence must leave the room's saved
+      // delay untouched rather than silently resetting it to 0.
+      if (typeof volumes.speaker_delay_ms === "number" && Number.isFinite(volumes.speaker_delay_ms)) {
+        const speakerDelayMs = Math.round(Math.min(10000, Math.max(0, volumes.speaker_delay_ms)));
+        ctx.room.updateConfig("speaker_delay_ms", speakerDelayMs);
+      }
       console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
   };

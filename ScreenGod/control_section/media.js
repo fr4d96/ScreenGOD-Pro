@@ -10,6 +10,7 @@ function audioCommand(track, action, value) {
 const musicSlider = document.getElementById("volume-slider-music");
 const soundSlider = document.getElementById("volume-slider-sound");
 const videoSlider = document.getElementById("volume-slider-video");
+const speakerDelayInput = document.getElementById("speaker-delay-video");
 
 // === Elements: Buttons ===
 const playBtnMusic = document.getElementById("play-btn-music");
@@ -115,6 +116,22 @@ videoSlider.addEventListener("input", (e) => {
     value: volume,
   });
 });
+
+// Live tuning: the operator nudges this, replays the intro, and listens for
+// whether picture and sound now line up. "change" (not "input") so a value
+// being typed digit-by-digit - e.g. "20" on its way to "2000" - never goes out
+// as a real delay. Nothing is written to the room's config until Save, same
+// as the volume sliders.
+if (speakerDelayInput) {
+  speakerDelayInput.addEventListener("change", (e) => {
+    const ms = Math.round(Math.min(10000, Math.max(0, Number(e.target.value) || 0)));
+    e.target.value = ms; // reflect the clamp back to the operator
+    window.electronAPI.sendToSecondWindow("video-control", {
+      action: "set-speaker-delay",
+      value: ms,
+    });
+  });
+}
 //#endregion
 
 async function loadMedia() {
@@ -146,6 +163,10 @@ async function loadVolumeLevels(mediaConfig) {
   musicSlider.value = musicVolume;
   soundSlider.value = soundVolume;
   videoSlider.value = videoVolume;
+
+  if (speakerDelayInput) {
+    speakerDelayInput.value = mediaConfig.speaker_delay_ms || 0;
+  }
 }
 
 // Helper function to extract filename from full path

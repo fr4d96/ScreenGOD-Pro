@@ -7,12 +7,19 @@ const secondVideo = document.getElementById("second-video");
 let endTextTimeout; // To track and cancel previous timeout
 
 // When this page is embedded as the control panel's preview it must stay
-// silent - otherwise the room's video audio would play out of the operator's
-// machine as well as the room. `muted` is forced on every play, since the
-// volume handlers below reassign `volume` from the room's config.
+// silent - otherwise the room's audio would play out of the operator's
+// machine as well as the room.
 const IS_PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
+
+// The <video> is the PICTURE ONLY, in every room - its sound comes from
+// `introAudio` below, so that the two can be started at different moments.
+// Muted here rather than on every play so that the one case that DOES want
+// this element's own audio (the introAudio failure fallback) can just unmute
+// it and have that stick.
+secondVideo.muted = true;
+
+// A preview additionally can never be unmuted, whatever goes wrong.
 if (IS_PREVIEW) {
-  secondVideo.muted = true;
   secondVideo.addEventListener("play", () => {
     secondVideo.muted = true;
   });
@@ -31,10 +38,50 @@ const audioMusic = new Audio();
 const audioSound = new Audio();
 audioMusic.loop = true; // ambient bed, not a one-shot
 
+// ---------------------------------------------------------------------------
+// The intro's SOUND.
+//
+// The picture is the <video> above; this element plays the SAME FILE for its
+// audio track alone. They are split because a room's speakers can be
+// wireless: AirPlay hands the speaker about two seconds of audio ahead of
+// time, so a single <video> whose picture and sound leave together puts the
+// picture on screen two seconds before the sound reaches the room. Started
+// separately, the picture can be held back by exactly that much - the room's
+// `speaker_delay_ms` - and the two meet at the speaker.
+//
+// A wired room has a delay of 0 and then these two start in the same tick,
+// which is the behaviour this page has always had. There is deliberately only
+// ONE code path: a wired room exercises the same one a wireless room does, so
+// a fault here cannot lie hidden until the day somebody sets a delay.
+// ---------------------------------------------------------------------------
+const introAudio = new Audio();
+
+// Milliseconds to hold the picture back. Loaded from the room's config below
+// and live-tunable from the media panel, because the right number is whatever
+// the operator's ear says it is - the same as a TV's lip-sync setting.
+let speakerDelayMs = 0;
+
+// The pending "now start the picture" timer, kept so a reset or a pause
+// arriving INSIDE the delay window can cancel it. Without it, stopping an
+// intro during its first two seconds would be followed by the picture
+// starting anyway, with nothing left watching to stop it.
+let introPictureTimer = null;
+
+// Which run of the intro is current.
+//
+// play() returns a promise that REJECTS when a later pause(), reset or src
+// change aborts it - so a catch here does not mean "playback failed", it can
+// equally mean "the operator stopped it". This page has been bitten by that
+// before (see the note on the no-src branch below, where an aborted play()
+// fired `video-ended` at entirely the wrong moment). Every start takes a copy
+// of this counter and every stop bumps it, so a late rejection can tell
+// whether it still speaks for the intro that is running.
+let introGeneration = 0;
+
 // A preview is a second copy of this page embedded in a control panel. It must
 // stay silent, or the operator's machine plays the room's audio too.
 if (IS_PREVIEW) {
-  for (const el of [audioMusic, audioSound]) {
+  for (const el of [audioMusic, audioSound, introAudio]) {
     el.muted = true;
     el.addEventListener("play", () => {
       el.muted = true;
@@ -216,6 +263,108 @@ window.electronAPI.onFromMain("video-control", (message) => {
   mediaReady.then(() => handleVideoControl(message || {}));
 });
 
+// The delay this page will actually apply.
+//
+// A preview never delays. It is a muted mirror in a control panel, so there is
+// no sound for its picture to wait for - and a tile sitting on a frozen first
+// frame for two seconds would just look broken.
+function activeDelayMs() {
+  return IS_PREVIEW ? 0 : speakerDelayMs;
+}
+
+// Is an intro running RIGHT NOW - including during the delay window, when the
+// sound has started and the picture has not?
+function introInProgress() {
+  return introPictureTimer !== null || !introAudio.paused || !secondVideo.paused;
+}
+
+function stopIntroTimer() {
+  if (introPictureTimer !== null) {
+    clearTimeout(introPictureTimer);
+    introPictureTimer = null;
+  }
+}
+
+function startPicture(generation) {
+  secondVideo.play().catch((err) => {
+    // Only a genuine failure reports the intro over. A rejection because the
+    // operator reset or paused is not the intro ending, and reporting it as
+    // one would start the room's clock.
+    if (generation !== introGeneration) return;
+    console.warn("Video play failed:", err);
+    reportVideoEnded();
+  });
+}
+
+// Start an intro from the top: the sound now, the picture `speakerDelayMs`
+// later, so that they coincide at the speaker.
+function startIntro() {
+  const generation = ++introGeneration;
+  const delay = activeDelayMs();
+
+  stopIntroTimer();
+  // Re-mute the picture on every start. The fallback below unmutes it when
+  // introAudio will not play, and that must not outlive the run it rescued -
+  // the next intro, with a working introAudio, would be heard twice.
+  secondVideo.muted = true;
+  introAudio.currentTime = 0;
+  secondVideo.currentTime = 0;
+
+  introAudio.play().catch((err) => {
+    if (generation !== introGeneration) return;
+
+    // Sound rather than nothing. Fall back to the single-element behaviour
+    // this page had before the split - picture and its own audio, together,
+    // uncompensated. That is the wireless lateness back again, but a room
+    // that can see and hear its intro beats one left with a frozen frame and
+    // silence.
+    console.warn("Intro audio failed - falling back to the video's own track:", err);
+    stopIntroTimer();
+    if (!IS_PREVIEW) secondVideo.muted = false;
+    startPicture(generation);
+  });
+
+  if (delay > 0) {
+    introPictureTimer = setTimeout(() => {
+      introPictureTimer = null;
+      startPicture(generation);
+    }, delay);
+  } else {
+    startPicture(generation);
+  }
+}
+
+// Carry on from where a pause left off.
+//
+// The two elements are NOT at the same point in the file while an intro runs -
+// the picture is deliberately `speakerDelayMs` behind - and pausing froze them
+// both with that gap intact. Simply playing both preserves it, so a resume
+// must not re-apply the delay or rewind anything.
+function resumeIntro() {
+  const generation = ++introGeneration;
+  introAudio.play().catch(() => {});
+  startPicture(generation);
+}
+
+function pauseIntro() {
+  introGeneration++;
+  stopIntroTimer();
+  introAudio.pause();
+  secondVideo.pause();
+}
+
+// Back to the top, playing nothing. This is also what the room's clock
+// broadcasts to every display the moment it starts counting (server/
+// roomTimer.js), so it has to be able to cancel a delay window too.
+function resetIntro() {
+  introGeneration++;
+  stopIntroTimer();
+  introAudio.pause();
+  introAudio.currentTime = 0;
+  secondVideo.pause();
+  secondVideo.currentTime = 0;
+}
+
 function handleVideoControl({ action, value }) {
   switch (action) {
     // "play" is the idempotent form: the server's catch-up for a display that
@@ -224,7 +373,12 @@ function handleVideoControl({ action, value }) {
     // that arrived while it loaded - and pause it, so it never ended and the
     // clock never started.
     case "play":
-      if (!secondVideo.paused) break;
+      // `introInProgress()` rather than `!secondVideo.paused`: for the first
+      // `speakerDelayMs` of an intro the picture has not started yet, so the
+      // <video> IS paused while the intro is very much running. Testing that
+      // element alone would let a catch-up `play` landing inside the delay
+      // window start the whole intro a second time, over the top of itself.
+      if (introInProgress()) break;
     // falls through
     case "toggle-play":
       videoDisplay.classList.remove("hidden");
@@ -250,41 +404,52 @@ function handleVideoControl({ action, value }) {
         break;
       }
 
-      if (secondVideo.paused) {
-        secondVideo.play().catch((err) => {
-          console.warn("Video play failed:", err);
-          reportVideoEnded();
-        });
+      if (introInProgress()) {
+        pauseIntro();
+      } else if (secondVideo.currentTime > 0) {
+        // Part-played: this is a resume, so keep the gap the pause froze.
+        resumeIntro();
       } else {
-        secondVideo.pause();
+        // At the top. An intro paused inside its own delay window lands here
+        // too - the picture never moved, so there is no gap to preserve and
+        // the honest thing is to play it again from the start.
+        startIntro();
       }
 
       // Send play state update
       window.electronAPI.sendToMain("to-main-window", {
         channel: "video-play-state",
-        data: { isPlaying: !secondVideo.paused },
+        data: { isPlaying: introInProgress() },
       });
       break;
     case "toggle-mute":
-      secondVideo.muted = !secondVideo.muted;
+      // introAudio, not secondVideo: the <video> is the picture and is always
+      // muted, so toggling it would do nothing an operator could hear.
+      introAudio.muted = !introAudio.muted;
+      if (IS_PREVIEW) introAudio.muted = true;
 
       // Send mute state update
       window.electronAPI.sendToMain("to-main-window", {
         channel: "video-mute-state",
-        data: { isMuted: secondVideo.muted },
+        data: { isMuted: introAudio.muted },
       });
 
       break;
     case "reset":
       videoDisplay.classList.add("hidden");
-      secondVideo.currentTime = 0;
-      secondVideo.pause();
-      // secondVideo.removeAttribute("src");
-      // secondVideo.load();
-      // secondVideo.remove();
+      resetIntro();
       break;
-    case "set-volume":
-      secondVideo.volume = value;
+    case "set-volume": {
+      const level = Math.min(1, Math.max(0, Number(value) || 0));
+      introAudio.volume = level;
+      secondVideo.volume = level; // only audible in the fallback, but correct there
+      break;
+    }
+    // Live tuning from the media panel: the operator types a number, replays
+    // the intro and hears whether it lines up. Not persisted from here - the
+    // room's config is written when they Save, exactly like the volumes.
+    case "set-speaker-delay":
+      speakerDelayMs = Math.round(Math.min(10000, Math.max(0, Number(value) || 0)));
       break;
   }
 }
@@ -307,12 +472,28 @@ window.addEventListener("DOMContentLoaded", async () => {
     )}")`;
   }
 
+  // How far this room's speakers run behind. Read before the video is loaded
+  // so that a Start arriving the moment this page is ready already has it.
+  speakerDelayMs = Math.round(
+    Math.min(10000, Math.max(0, Number(mediaPaths.speaker_delay_ms) || 0))
+  );
+
   if (mediaPaths.video) {
     console.log("Video path:", mediaPaths.video);
+    // The same file in both elements: the <video> for the picture, introAudio
+    // for the sound. Two decodes of one local file, which is the price of
+    // being able to start them at different moments.
     secondVideo.src = mediaPaths.video;
-    secondVideo.volume = mediaPaths.volume_video / 100;
+    introAudio.src = mediaPaths.video;
+    // The video's volume setting now governs introAudio - it is the element
+    // the room actually hears. secondVideo stays muted, but is given the same
+    // level anyway: the introAudio failure fallback unmutes it, and a room
+    // that falls back should not also get the intro at full volume.
+    const videoVolume = (mediaPaths.volume_video ?? 50) / 100;
+    introAudio.volume = videoVolume;
+    secondVideo.volume = videoVolume;
     // A preview must stay silent; a real display should not.
-    secondVideo.muted = IS_PREVIEW;
+    introAudio.muted = IS_PREVIEW;
   }
 
   // Room audio lives on this machine now, so this page owns loading it.
@@ -337,14 +518,43 @@ window.addEventListener("DOMContentLoaded", async () => {
   window.electronAPI.sendToMain("display-ready", {});
 });
 
+// The intro is over when the PICTURE is over, and with a delay set that is
+// also the moment the last of the sound leaves the speaker: the picture ran
+// `speakerDelayMs` behind, and the sound was `speakerDelayMs` in the
+// speaker's buffer. introAudio's own `ended` fires earlier and means only
+// that the file has been handed over, not that the room has heard it - so it
+// is deliberately NOT what reports here.
+//
+// That fixes something nobody had noticed: this message starts the room's
+// clock, and on a wireless room it used to fire while the intro was still
+// audibly playing.
 secondVideo.addEventListener("ended", () => {
   videoDisplay.classList.add("hidden");
 
   // Reset so the next game starts the intro from the beginning.
+  introGeneration++;
+  stopIntroTimer();
+  introAudio.pause();
+  introAudio.currentTime = 0;
   secondVideo.currentTime = 0;
 
   // Only the real display gets to say the intro is over - see above.
   reportVideoEnded();
+});
+
+// Two elements playing one file drift apart over a long intro. This nudges
+// the picture back onto the sound, and the threshold is deliberately coarse:
+// seeking a <video> mid-play is a visible hitch, so it should happen only when
+// the alternative is worse than the hitch. Normal jitter never reaches it.
+introAudio.addEventListener("timeupdate", () => {
+  if (introPictureTimer !== null) return; // still inside the delay window
+  if (introAudio.paused || secondVideo.paused) return;
+
+  const expected = introAudio.currentTime - activeDelayMs() / 1000;
+  if (expected < 0) return;
+  if (Math.abs(secondVideo.currentTime - expected) > 0.25) {
+    secondVideo.currentTime = expected;
+  }
 });
 
 // This must run outside DOMContentLoaded to register immediately
@@ -353,5 +563,8 @@ window.mediaAPI.onWallpaperSelected((fullPath) => {
 });
 
 window.mediaAPI.onVideoSelected((fullPath) => {
+  // Both, or the room would keep playing the sound of the previous intro.
+  resetIntro();
   secondVideo.src = fullPath;
+  introAudio.src = fullPath;
 });
