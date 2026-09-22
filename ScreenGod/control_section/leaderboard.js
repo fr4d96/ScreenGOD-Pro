@@ -39,6 +39,23 @@
 //   two tabs always describe the same set of games; a GM cannot end up reading
 //   an escape rate for one filter beside a ranking for another.
 //
+// ONE RENDERER, TWO PAGES
+//
+//   The same markup and this same file are used in two places, and which one
+//   is decided by the modal element itself:
+//
+//   - On the console (index.html) the modal is LOCKED TO THE CONSOLE'S ROOM.
+//     A GM standing at the Jackpot console who opens History wants Jackpot's
+//     games, not every room's; the Room filter is hidden and the room's name
+//     goes in the title instead. Which room is asked of the server
+//     (getRoomIdentity), not read from the URL, so a console opened without
+//     ?room= still locks to the room it is actually driving.
+//
+//   - On leaderboard.html (`data-lb-standalone` on #leaderboard-modal) the
+//     modal IS the page: it opens on load, the Room filter is available with
+//     "All Rooms" as the default, and Close / Done / Escape go back to the
+//     rooms page. That is the one place the venue-wide overview lives.
+//
 // EMPTY AND BROKEN STATES ARE FIRST-CLASS
 //
 //   A fresh install opens this with zero games. The service returns `null` for
@@ -66,6 +83,11 @@
     // reopening mid-shift does not reset to All Time every time; they are
     // re-validated against the fresh report's option lists on each open.
     filters: { roomId: "", period: "all", staffId: "" },
+    // The console's own room, or null on the standalone page. When set, the
+    // Room filter is pinned to it and the select is not offered at all.
+    lockedRoom: null,
+    // The whole-page mode - see ONE RENDERER, TWO PAGES above.
+    standalone: false,
   };
 
   // -------------------------------------------------------------------------
@@ -158,15 +180,22 @@
   function renderFilters(report) {
     const els = state.els;
 
-    fillSelect(
-      els.room,
-      report.rooms.map((room) => ({
-        value: room.roomId,
-        label: room.roomName,
-      })),
-      state.filters.roomId,
-      "All Rooms"
-    );
+    if (state.lockedRoom) {
+      // Pinned. fillSelect() would fall back to "All Rooms" for a room that
+      // has no games yet, which here would silently unlock the filter; a room
+      // with no games must show its own "no games recorded yet" instead.
+      state.filters.roomId = state.lockedRoom.roomId;
+    } else {
+      fillSelect(
+        els.room,
+        report.rooms.map((room) => ({
+          value: room.roomId,
+          label: room.roomName,
+        })),
+        state.filters.roomId,
+        "All Rooms"
+      );
+    }
 
     // Period is the one filter that is never "all rooms"-shaped: All Time is a
     // real option in the list rather than the blank entry, so it is filled by
@@ -192,7 +221,7 @@
 
     // Adopt whatever the selects settled on, so a fallback above is reflected
     // in the state the next fetch uses.
-    state.filters.roomId = els.room.value;
+    if (!state.lockedRoom) state.filters.roomId = els.room.value;
     state.filters.period = els.period.value;
     state.filters.staffId = els.staff.value;
   }
@@ -1451,7 +1480,7 @@
 
   async function onFilterChanged() {
     const els = state.els;
-    state.filters.roomId = els.room.value;
+    if (!state.lockedRoom) state.filters.roomId = els.room.value;
     state.filters.period = els.period.value;
     state.filters.staffId = els.staff.value;
     await refresh();
@@ -1488,6 +1517,12 @@
 
   function close() {
     if (!state.els) return;
+    if (state.standalone) {
+      // There is nothing behind the modal on this page; closing it means
+      // leaving. rooms.html is where the button that opened it lives.
+      location.href = "/rooms.html";
+      return;
+    }
     state.open = false;
     show(state.els.modal, false);
     setMessage(state.els.message, "");
@@ -1500,10 +1535,46 @@
   // Boot
   // -------------------------------------------------------------------------
 
+  /**
+   * Pin the modal to the console's room. Asked of the server rather than read
+   * from ?room=, for the reason in the header. Runs once at boot; the room a
+   * console drives cannot change without the page being re-navigated.
+   */
+  async function lockToConsoleRoom() {
+    const els = state.els;
+    let identity = null;
+    try {
+      if (!window.gameSession) return; // no bridge - nothing to lock to
+      identity = await window.gameSession.getRoomIdentity();
+    } catch (error) {
+      console.error("[leaderboard] Could not resolve this console's room:", error);
+    }
+    if (!identity || !identity.roomId) return; // unlocked, as before
+
+    state.lockedRoom = {
+      roomId: identity.roomId,
+      roomName: identity.roomName || identity.roomId,
+    };
+    state.filters.roomId = identity.roomId;
+
+    // The select is not disabled but hidden: a disabled dropdown reading
+    // "Jackpot" invites a GM to wonder why it will not open. The title says
+    // which room this is instead.
+    show(els.room, false);
+    if (els.roomLabel) show(els.roomLabel, false);
+    if (els.title) els.title.textContent = `🏆 ${state.lockedRoom.roomName}`;
+
+    // A modal already open when the identity arrives has fetched the
+    // all-rooms report; re-read it for the locked room.
+    if (state.open) await refresh();
+  }
+
   function init() {
     const modal = document.getElementById("leaderboard-modal");
     const openButton = document.getElementById("leaderboard-open");
-    if (!modal || !openButton) return; // a page without this modal
+    if (!modal) return; // a page without this modal
+    state.standalone = modal.hasAttribute("data-lb-standalone");
+    if (!openButton && !state.standalone) return; // the modal with no way in
 
     state.els = {
       modal,
@@ -1521,6 +1592,8 @@
       historyRows: document.getElementById("leaderboard-history-rows"),
       historyEmpty: document.getElementById("leaderboard-history-empty"),
       room: document.getElementById("leaderboard-room"),
+      roomLabel: modal.querySelector('label[for="leaderboard-room"]'),
+      title: modal.querySelector(".game-setup-head h2"),
       period: document.getElementById("leaderboard-period"),
       staff: document.getElementById("leaderboard-staff"),
       table: document.getElementById("leaderboard-table"),
@@ -1536,7 +1609,9 @@
 
     const els = state.els;
 
-    els.openButton.addEventListener("click", () => open("leaderboard"));
+    if (els.openButton) {
+      els.openButton.addEventListener("click", () => open("leaderboard"));
+    }
     if (els.historyButton) {
       els.historyButton.addEventListener("click", () => open("history"));
     }
@@ -1558,10 +1633,14 @@
     });
 
     // Clicking the dimmed backdrop closes, but only the backdrop itself - a
-    // click that started inside the panel must not close it.
-    modal.addEventListener("click", (event) => {
-      if (event.target === modal) close();
-    });
+    // click that started inside the panel must not close it. Not on the
+    // standalone page, where "close" is a navigation and a stray click on the
+    // margin should not throw the reader off the page.
+    if (!state.standalone) {
+      modal.addEventListener("click", (event) => {
+        if (event.target === modal) close();
+      });
+    }
 
     // Escape closes. Scoped to this modal being open so it cannot steal the
     // key from the Start or Finish dialogs, which register their own.
@@ -1576,6 +1655,13 @@
       refresh,
       isOpen: () => state.open,
     };
+
+    if (state.standalone) {
+      // The page is the modal: no button to press first.
+      open("leaderboard");
+    } else {
+      lockToConsoleRoom();
+    }
   }
 
   if (document.readyState === "loading") {

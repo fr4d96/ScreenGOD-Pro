@@ -137,6 +137,14 @@
   border-color: #007bff;
 }
 
+/* On the console the Room filter is pinned to the console's own room and the
+   pair is hidden (control_section/leaderboard.js, ONE RENDERER, TWO PAGES).
+   Own rule, per the convention at the top of this file. */
+.leaderboard-filters label.hidden,
+.leaderboard-filters select.hidden {
+  display: none;
+}
+
 .leaderboard-filters select:disabled {
   opacity: 0.55;
 }

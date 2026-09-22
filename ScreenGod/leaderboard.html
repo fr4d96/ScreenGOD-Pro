@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#121111" />
+    <!-- iPadOS ignores the manifest's display mode; these are what make an
+         "Add to Home Screen" shortcut open without Safari's chrome. They work
+         over plain HTTP, unlike the service worker below. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ScreenGod" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+    <title>ScreenGod — Leaderboard</title>
+    <link rel="stylesheet" href="styles/global.css" />
+    <link rel="stylesheet" href="styles/game-setup.css" />
+    <link rel="stylesheet" href="styles/cameras.css" />
+    <link rel="stylesheet" href="styles/leaderboard.css" />
+  </head>
+  <body>
+    <!-- This is the SAME modal markup index.html carries (ids and classes
+         unchanged) so that control_section/leaderboard.js can drive both
+         copies with no branching. The console's copy stays locked to its own
+         room; this page is the venue-wide overview, with the Room filter
+         left enabled, reached from the "Leaderboard" button on rooms.html.
+         `data-lb-standalone` tells leaderboard.js this IS the page - open on
+         load, and send Close/Done back to rooms.html instead of hiding. -->
+    <div class="game-setup-overlay" id="leaderboard-modal" data-lb-standalone>
+      <div class="game-setup-panel is-leaderboard">
+        <div class="game-setup-head">
+          <h2>🏆 Leaderboard · All rooms</h2>
+          <button
+            class="game-setup-close"
+            id="leaderboard-close"
+            type="button"
+            title="Back to rooms"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Tabs + filters. The filters sit OUTSIDE the tab panels on purpose:
+             one filter set applies to both tabs, so switching tabs never
+             silently changes which games you are looking at. -->
+        <div class="leaderboard-controls">
+          <div class="leaderboard-tabs" id="leaderboard-tabs" role="tablist">
+            <button
+              class="leaderboard-tab is-active"
+              data-lb-tab="leaderboard"
+              type="button"
+            >
+              🏆 Leaderboard
+            </button>
+            <button
+              class="leaderboard-tab"
+              data-lb-tab="analytics"
+              type="button"
+            >
+              📊 Analytics
+            </button>
+            <!-- The counterpart to the Leaderboard tab, which by design shows
+                 ONLY ranked escapes. Without this, a GM who records a failure
+                 or an abort gets no confirmation anywhere in the app that it
+                 was saved. -->
+            <button
+              class="leaderboard-tab"
+              data-lb-tab="history"
+              type="button"
+            >
+              🕐 History
+            </button>
+          </div>
+
+          <div class="leaderboard-filters">
+            <label for="leaderboard-room">Room</label>
+            <select id="leaderboard-room"></select>
+            <label for="leaderboard-period">Period</label>
+            <select id="leaderboard-period"></select>
+            <label for="leaderboard-staff">Staff</label>
+            <select id="leaderboard-staff"></select>
+            <button
+              class="camera-btn is-small"
+              id="leaderboard-refresh"
+              type="button"
+              title="Re-read the journal"
+            >
+              Refresh
+            </button>
+            <!-- Stage 7: the manual export. The workbook is also regenerated
+                 automatically when a game is finished; this is for the GM who
+                 wants it now (or who has just closed Excel after a locked
+                 export failed). It writes only data/ScreenGOD_Data.xlsx - it
+                 changes no game record, so it is safe to press mid-game. -->
+            <button
+              class="camera-btn is-small is-primary"
+              id="leaderboard-export"
+              type="button"
+              title="Regenerate data/ScreenGOD_Data.xlsx from the journal"
+            >
+              ⬇ Export
+            </button>
+          </div>
+        </div>
+
+        <div class="game-setup-body leaderboard-body">
+          <!-- A corrupt journal (sessionStore raises JOURNAL_CORRUPT rather
+               than resetting the file) lands here, so the modal explains
+               itself instead of rendering an empty table. -->
+          <p class="game-setup-notice hidden" id="leaderboard-error"></p>
+
+          <!-- ---- tab 1: the ranking ---------------------------------- -->
+          <div class="leaderboard-panel" id="leaderboard-tab-leaderboard">
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-table">
+                <thead>
+                  <tr>
+                    <th class="is-rank">Rank</th>
+                    <th>Team</th>
+                    <th>Room</th>
+                    <th class="is-num">Time</th>
+                    <th class="is-num">Hints</th>
+                    <th class="is-num">Overtime</th>
+                    <th>Staff</th>
+                    <th>Date</th>
+                    <th class="is-action">Actions</th>
+                  </tr>
+                </thead>
+                <!-- Rows are built by control_section/leaderboard.js -->
+                <tbody id="leaderboard-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-empty"></p>
+          </div>
+
+          <!-- ---- tab 2: the metrics ---------------------------------- -->
+          <div
+            class="leaderboard-panel hidden"
+            id="leaderboard-tab-analytics"
+          >
+            <div class="leaderboard-stats" id="leaderboard-stats"></div>
+
+            <h3 class="leaderboard-subhead">Most Used Clues</h3>
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-clues-table">
+                <thead>
+                  <tr>
+                    <th class="is-rank">Rank</th>
+                    <th>Clue</th>
+                    <th class="is-num">Uses</th>
+                    <th class="is-num">% of Games</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-clue-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-clues-empty">
+              No hints were recorded for these games.
+            </p>
+          </div>
+
+          <!-- ---- tab 3: recent game history --------------------------- -->
+          <!-- Every finished game in the current filter, newest first,
+               whatever its result - the failures and aborts the Leaderboard
+               tab deliberately hides. -->
+          <div class="leaderboard-panel hidden" id="leaderboard-tab-history">
+            <div class="leaderboard-table-scroll">
+              <table class="leaderboard-table" id="leaderboard-history-table">
+                <thead>
+                  <tr>
+                    <th>Result</th>
+                    <th>Team</th>
+                    <th class="is-num">Time</th>
+                    <th class="is-num">Hints</th>
+                    <th class="is-num">Overtime</th>
+                    <th>Staff</th>
+                    <th>Date</th>
+                    <th>Notes</th>
+                    <th class="is-action">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="leaderboard-history-rows"></tbody>
+              </table>
+            </div>
+            <p class="game-setup-empty hidden" id="leaderboard-history-empty"></p>
+          </div>
+        </div>
+
+        <div class="game-setup-foot">
+          <span class="game-setup-message" id="leaderboard-message"></span>
+          <div class="game-setup-actions">
+            <button class="camera-btn" id="leaderboard-done" type="button">
+              Back to rooms
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- webShim = the WebSocket bridge that defines window.electronAPI and
+         window.sessionAPI, this page's only transport since there is no
+         BrowserWindow here. gameResults = result constants/formatClock the
+         history tab's edit dialog reuses. gameSession = window.gameSession,
+         whose getAnalyticsReport() the renderer below calls. leaderboard =
+         the renderer that drives all the markup above. -->
+    <script src="webShim.js"></script>
+    <script src="control_section/gameResults.js"></script>
+    <script src="control_section/gameSession.js"></script>
+    <script src="control_section/leaderboard.js"></script>
+  </body>
+</html>
