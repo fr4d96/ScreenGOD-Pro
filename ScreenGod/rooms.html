@@ -521,6 +521,31 @@
         color: #e8e2d4;
       }
 
+      /* --- Backups -----------------------------------------------------
+         Daily = state only, local; weekly = everything incl. media, to a
+         folder Google Drive for Desktop syncs. Reuses the update-card look. */
+      .backup-form {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 6px 10px;
+        align-items: center;
+        margin-top: 10px;
+      }
+      .backup-form input[type="time"],
+      .backup-form input[type="number"] {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 8px 10px;
+        border-radius: 4px;
+        font-size: 14px;
+      }
+      .backup-form input[type="number"] { width: 70px; }
+      .backup-form input[type="checkbox"],
+      .backup-form button { justify-self: start; }
+      .backup-form input[type="text"] { width: 100%; box-sizing: border-box; }
+      .update-line .backup-restore { margin-left: auto; font-size: 12px; padding: 3px 8px; }
+
       .cc-entry {
         margin-left: auto;
         color: #6aa9e0;
@@ -829,6 +854,16 @@
           <button id="update-check">Check now</button>
         </h2>
         <div id="update-card" class="update-card"></div>
+
+        <!-- Daily state-only zip locally; weekly full zip (incl. media) into
+             a folder Google Drive for Desktop syncs. Same pattern as the
+             update card above: assembled fresh from a single status call. -->
+        <h2 class="admin-h2">
+          Backups
+          <button id="backup-daily-now">Back up now</button>
+          <button id="backup-weekly-now">Back up to Google Drive now</button>
+        </h2>
+        <div id="backup-card" class="update-card"></div>
       </div>
     </div>
 
@@ -1858,6 +1893,7 @@
         stateEl.textContent = `Unlocked - locks itself after ${minutes} minute${minutes === 1 ? "" : "s"} idle, or on reload.`;
         await renderPending();
         await renderUpdate();
+        await renderBackups();
       }
 
       // --- software update (PLAN.md Phase 8a) -----------------------------
@@ -1968,7 +2004,276 @@
         }
       }
 
+      // --- backups -----------------------------------------------------------
+      // Daily = state only, local; weekly = everything incl. media, to a
+      // folder Google Drive for Desktop syncs. See backup/backupScheduler.js
+      // for what each status field means.
 
+      let backupPollTimer = null;
+      // Set once a restore has succeeded. From then on the card says so and
+      // nothing redraws it: the server is restarting, and a status poll that
+      // was already in flight when the reply landed must not paint over the
+      // one message the admin needs to read.
+      let backupRestored = false;
+
+      function renderBackupLine(card, kind, label, status) {
+        const line = el("div", "update-line");
+        line.append(el("span", "update-version", label));
+
+        const kindStatus = status[kind];
+        if (status.running === kind) {
+          line.append(el("span", "update-tag", "Running"));
+        } else if (kindStatus.lastResult === "ok") {
+          line.append(el("span", "update-tag current", "OK"));
+        } else if (kindStatus.lastResult === "error") {
+          line.append(el("span", "update-tag available", "Failed"));
+        }
+        card.append(line);
+
+        const fileNote = kindStatus.lastFile
+          ? ` - ${kindStatus.lastFile} (${humanSize(kindStatus.lastBytes)})`
+          : "";
+        const next = kindStatus.nextRunAt ? new Date(kindStatus.nextRunAt).toLocaleString() : "off";
+        card.append(
+          el("div", "update-note", `Last run ${ago(kindStatus.lastRunAt)}${fileNote}. Next ${next}.`)
+        );
+
+        if (kindStatus.lastError) {
+          card.append(el("div", "update-error", `Last attempt failed: ${kindStatus.lastError}`));
+        }
+      }
+
+      function renderBackupForm(card, settings, status) {
+        const form = el("div", "backup-form");
+
+        const enabled = document.createElement("input");
+        enabled.type = "checkbox";
+        enabled.checked = settings.enabled;
+        form.append(el("span", null, "Enabled"), enabled);
+
+        const dailyTime = document.createElement("input");
+        dailyTime.type = "time";
+        dailyTime.value = settings.dailyTime;
+        form.append(el("span", null, "Daily time"), dailyTime);
+
+        const weeklyDay = document.createElement("select");
+        ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].forEach(
+          (name, value) => {
+            const opt = document.createElement("option");
+            opt.value = String(value);
+            opt.textContent = name;
+            if (value === settings.weeklyDay) opt.selected = true;
+            weeklyDay.append(opt);
+          }
+        );
+        form.append(el("span", null, "Weekly day"), weeklyDay);
+
+        const weeklyTime = document.createElement("input");
+        weeklyTime.type = "time";
+        weeklyTime.value = settings.weeklyTime;
+        form.append(el("span", null, "Weekly time"), weeklyTime);
+
+        const driveDir = document.createElement("input");
+        driveDir.type = "text";
+        driveDir.placeholder = "G:\\My Drive\\ScreenGOD Backups";
+        driveDir.value = settings.driveDir;
+        form.append(el("span", null, "Google Drive folder"), driveDir);
+
+        const localDir = document.createElement("input");
+        localDir.type = "text";
+        localDir.placeholder = status.dailyDir;
+        localDir.value = settings.localDir;
+        form.append(el("span", null, "Local backup folder"), localDir);
+
+        const keepDaily = document.createElement("input");
+        keepDaily.type = "number";
+        keepDaily.min = "1";
+        keepDaily.max = "365";
+        keepDaily.value = settings.keepDaily;
+        form.append(el("span", null, "Keep daily"), keepDaily);
+
+        const keepWeekly = document.createElement("input");
+        keepWeekly.type = "number";
+        keepWeekly.min = "1";
+        keepWeekly.max = "365";
+        keepWeekly.value = settings.keepWeekly;
+        form.append(el("span", null, "Keep weekly"), keepWeekly);
+
+        const saveBtn = el("button", null, "Save");
+        form.append(el("span"), saveBtn);
+
+        saveBtn.onclick = guard(async () => {
+          saveBtn.disabled = true;
+          try {
+            const patch = {
+              enabled: enabled.checked,
+              dailyTime: dailyTime.value,
+              weeklyDay: Number(weeklyDay.value),
+              weeklyTime: weeklyTime.value,
+              driveDir: driveDir.value,
+              localDir: localDir.value,
+              keepDaily: Number(keepDaily.value),
+              keepWeekly: Number(keepWeekly.value),
+            };
+            const result = await invoke("backup-save-settings", patch);
+            if (!result.success) {
+              // Left in place, not re-rendered over: the admin needs to see
+              // what was wrong beside the value they typed.
+              form.querySelector(".update-error")?.remove();
+              form.append(el("span"), el("div", "update-error", result.error));
+              return;
+            }
+            await renderBackups();
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        card.append(form);
+      }
+
+      function renderBackupList(card, daily, weekly) {
+        card.append(el("div", "update-note", "Recent backups"));
+        const entries = [
+          ...daily.slice(0, 5).map((entry) => ({ entry, kind: "daily" })),
+          ...weekly.slice(0, 5).map((entry) => ({ entry, kind: "weekly" })),
+        ];
+        if (!entries.length) {
+          card.append(el("div", "update-note", "None yet"));
+          return;
+        }
+        for (const { entry, kind } of entries) {
+          const row = el("div", "update-line update-note");
+          row.append(el("span", null, `${entry.name} - ${humanSize(entry.bytes)}`));
+
+          const restoreBtn = el("button", "backup-restore", "Restore");
+          restoreBtn.onclick = guard(async () => {
+            const confirmed = await ask({
+              title: "Restore this backup?",
+              paragraphs: [
+                `Everything in the app's data folder that is in ${entry.name} is replaced with the copy from that backup - sessions, inventory, room settings, clues, history and .env${
+                  kind === "weekly" ? ", plus every photo, video and music file" : ""
+                }. Files that are not in the backup are left alone.`,
+                "A fresh daily backup is taken first, so this can be undone by restoring that one.",
+                "ScreenGOD restarts when it is done. Every console will drop and reconnect - do not do this while a game is running.",
+              ],
+              okLabel: "Restore",
+            });
+            if (!confirmed) return;
+
+            const buttons = [...card.querySelectorAll(".backup-restore")];
+            buttons.forEach((b) => (b.disabled = true));
+
+            // Same trick as runBackupNow: redraw shortly after pressing so
+            // "Restore in progress" shows while the reply is still minutes away.
+            const run = invoke("backup-restore", kind, entry.name);
+            setTimeout(() => renderBackups(), 500);
+            const result = await run;
+            if (!result.success) {
+              setStatus(`Restore failed: ${result.error}`, "error");
+              if (Array.isArray(result.blockers)) {
+                for (const b of result.blockers) {
+                  card.append(el("div", "update-error", `${b.roomName || b.roomId}: ${b.reason}`));
+                }
+              }
+              buttons.forEach((b) => (b.disabled = false));
+              return;
+            }
+
+            // The app is about to relaunch itself - do not re-render over this,
+            // there is nothing left on the other end to poll.
+            backupRestored = true;
+            if (backupPollTimer) clearTimeout(backupPollTimer);
+            backupPollTimer = null;
+            card.textContent = "";
+            card.append(el("div", "update-line", `Restored from ${entry.name}`));
+            card.append(
+              el(
+                "div",
+                "update-note",
+                "ScreenGOD is restarting to load it - this page will show as offline for a few seconds, then reload it."
+              )
+            );
+          });
+          row.append(restoreBtn);
+
+          card.append(row);
+        }
+      }
+
+      async function renderBackups() {
+        const card = document.getElementById("backup-card");
+        if (!card || backupRestored) return;
+
+        try {
+          const { settings, status, daily, weekly } = await invoke("backup-status");
+          if (backupRestored) return;
+
+          // A poll landing while an admin is typing a folder path would wipe
+          // the field. Leave the card alone and just keep polling.
+          const active = document.activeElement;
+          const typing = active && card.contains(active) && /^(INPUT|SELECT)$/.test(active.tagName);
+          if (status.running && typing) {
+            backupPollTimer = setTimeout(() => {
+              backupPollTimer = null;
+              renderBackups();
+            }, 3000);
+            return;
+          }
+          card.textContent = "";
+
+          if (status.running === "restore") {
+            card.append(el("div", "update-note", "Restore in progress"));
+          }
+
+          renderBackupLine(card, "daily", "Daily backup", status);
+          renderBackupLine(card, "weekly", "Weekly backup to Google Drive", status);
+
+          if (status.restore && status.restore.lastAttemptAt) {
+            card.append(
+              el(
+                "div",
+                "update-note",
+                `Last restore ${ago(status.restore.lastRunAt || status.restore.lastAttemptAt)}${
+                  status.restore.lastFile ? ` from ${status.restore.lastFile}` : ""
+                }${status.restore.lastResult === "error" ? ` - failed: ${status.restore.lastError}` : ""}.`
+              )
+            );
+          }
+
+          if (!status.weeklyDir) {
+            card.append(
+              el(
+                "div",
+                "update-note",
+                "Set the Google Drive folder below - the folder that Google Drive for Desktop syncs, e.g. G:\\My Drive\\ScreenGOD Backups."
+              )
+            );
+          } else if (!status.weeklyDirExists) {
+            card.append(
+              el(
+                "div",
+                "update-error",
+                `Google Drive folder not found: ${status.weeklyDir}. Is Google Drive for Desktop running?`
+              )
+            );
+          }
+
+          renderBackupForm(card, settings, status);
+          renderBackupList(card, daily, weekly);
+
+          if (backupPollTimer) clearTimeout(backupPollTimer);
+          backupPollTimer = status.running
+            ? setTimeout(() => {
+                backupPollTimer = null;
+                renderBackups();
+              }, 3000)
+            : null;
+        } catch (err) {
+          card.textContent = "";
+          card.append(el("div", "update-error", `Could not load backup status: ${err.message}`));
+        }
+      }
 
       // Percent-encode each path segment, matching server/mediaUrl.js. A clue
       // image named "clue #3.png" otherwise produces a URL the browser cuts at
@@ -2227,11 +2532,38 @@
         try {
           await invoke("update-check");
           await renderUpdate();
+          await renderBackups();
         } finally {
           button.disabled = false;
           button.textContent = "Check now";
         }
       });
+
+      // The run-now reply only comes back when the zip is finished, and a
+      // weekly image of the media can take minutes. So the card is redrawn
+      // shortly after pressing - by then the server reports "running" and
+      // renderBackups() keeps polling until it stops - rather than only once
+      // the reply lands.
+      function runBackupNow(kind) {
+        return guard(async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            const run = invoke("backup-run-now", kind);
+            setTimeout(() => renderBackups(), 500);
+            const result = await run;
+            if (result && result.success === false && !result.needsAdmin) {
+              setStatus(`Backup failed: ${result.error}`, "error");
+            }
+          } finally {
+            await renderBackups();
+            button.disabled = false;
+          }
+        });
+      }
+
+      document.getElementById("backup-daily-now").onclick = runBackupNow("daily");
+      document.getElementById("backup-weekly-now").onclick = runBackupNow("weekly");
 
       document.getElementById("refresh").onclick = guard(async () => {
         await render();

@@ -130,6 +130,7 @@ const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
 const tlsConfig = require("./server/tlsConfig.js");
 const updater = require("./server/updater.js");
+const backupScheduler = require("./backup/backupScheduler.js");
 const applyUpdate = require("./server/applyUpdate.js");
 const displayPlacement = require("./displayPlacement.js");
 
@@ -714,6 +715,22 @@ app.whenReady().then(async () => {
     console.error("[sessions] Failed to initialize session storage:", error);
   }
 
+  // Backups run inside the app rather than from Windows Task Scheduler
+  // because the app is the thing that is always running on the venue PC, and
+  // it is the one place that knows where the data folder and .env actually
+  // are on this install. Like session storage above, a backup that cannot
+  // start must never stop the app booting.
+  try {
+    backupScheduler.configure({
+      dataDir: getDataFolderPath(),
+      envPath: envDir ? path.join(envDir, ".env") : null,
+      appVersion: app.getVersion(),
+    });
+    backupScheduler.start();
+  } catch (error) {
+    console.error("[backup] Failed to start the backup scheduler:", error);
+  }
+
   localServer = startLocalServer({
     port: LOCAL_SERVER_PORT,
     host: LOCAL_SERVER_HOST,
@@ -723,6 +740,7 @@ app.whenReady().then(async () => {
     getRelayService: () => relayService,
     getHaWebrtcSessions: () => haWebrtcSessions,
     installUpdate,
+    restartApp,
     tls: serverTls,
   });
 
@@ -939,6 +957,18 @@ let installingUpdate = false;
 // password and that every room is clear. Downloads FIRST, while the app is
 // still running, so a dropped connection costs nothing; only a verified exe
 // gets as far as closing the app.
+// After a backup restore. The portable build must relaunch the OUTER exe
+// (PORTABLE_EXECUTABLE_FILE), not the copy electron-builder unpacked to a
+// temp folder, or the restarted app comes up in a folder that is about to be
+// deleted. app.quit() rather than exit(): the normal teardown must run so the
+// local server lets go of its port before the new process asks for it.
+function restartApp() {
+  console.log("[backup] Restarting to load the restored data");
+  const outerExe = process.env.PORTABLE_EXECUTABLE_FILE;
+  app.relaunch(outerExe ? { execPath: outerExe } : undefined);
+  app.quit();
+}
+
 async function installUpdate() {
   const currentExe = portableExePath();
   if (!currentExe) {
@@ -1028,6 +1058,7 @@ async function shutdownServices() {
     );
   }
   updater.stop();
+  backupScheduler.stop();
   if (localServer) {
     await runShutdownStep("Stopping local server", 5000, () => localServer.stop());
   }

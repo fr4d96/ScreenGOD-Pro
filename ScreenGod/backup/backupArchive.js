@@ -1,0 +1,281 @@
+// Turns `data/` into a single .zip: the file format shared by the daily
+// (state-only) and weekly (state + media) backup, and the naming/listing/
+// pruning that goes with it. No Electron here - the scheduler that decides
+// WHEN to call this is a separate module so both stay unit-testable without a
+// running app.
+//
+// Product shape (decided by the venue owner, not re-litigated here): a daily
+// backup skips media because it runs often and is meant to be small and fast
+// to restore from; a weekly backup is everything, including the ~1.3GB of
+// room video, because it lands in a Drive-synced folder where size is cheap.
+// `.env` rides along in both - a rebuilt PC with no `.env` is a PC that can't
+// talk to Home Assistant or the cameras, and that is worse than the secrets
+// living in one more place the venue owner already controls.
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const yazl = require("yazl");
+
+const MEDIA_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+  ".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm",
+  ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac",
+]);
+
+function isMediaFile(fileName) {
+  return MEDIA_EXTENSIONS.has(path.extname(String(fileName)).toLowerCase());
+}
+
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+// Local time, not UTC: the file name is what a human reads off a folder
+// listing to find "last night's backup", and a venue PC's clock is already
+// set to the venue's own time zone.
+function backupFileName(kind, date) {
+  const when = date instanceof Date ? date : new Date(date);
+  const yyyy = when.getFullYear();
+  const mm = pad2(when.getMonth() + 1);
+  const dd = pad2(when.getDate());
+  const hh = pad2(when.getHours());
+  const min = pad2(when.getMinutes());
+  return `ScreenGOD-${kind}-${yyyy}-${mm}-${dd}_${hh}${min}.zip`;
+}
+
+const NAME_PATTERN = /^ScreenGOD-(daily|weekly)-(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})\.zip$/;
+
+function parseBackupFileName(name) {
+  const match = NAME_PATTERN.exec(String(name));
+  if (!match) return null;
+
+  const [, kind, year, month, day, hour, minute] = match;
+  return {
+    kind,
+    createdAt: new Date(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute)
+    ),
+  };
+}
+
+// Windows paths are case-insensitive: a drive-letter or folder case mismatch
+// between `dataDir` and an `exclude` entry (one typed by an admin, one from
+// the OS) must not defeat the skip. macOS/Linux paths are case-sensitive, so
+// leave them alone there.
+function samePath(a, b) {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+// Recursively lists every FILE under `dataDir`, skipping any directory whose
+// resolved path matches one in `skipDirs` (so `data/backups` never ends up
+// inside its own backup) and the usual OS/editor litter. Directories that
+// vanish mid-walk (a room folder mid-rename) are treated as simply empty
+// rather than a fatal error - the file inside them, if any, is just gone.
+async function walkDataDir(dataDir, skipDirs) {
+  const files = [];
+
+  async function walk(currentDir) {
+    let entries;
+    try {
+      entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      throw error;
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(currentDir, entry.name);
+
+      if (entry.isDirectory()) {
+        if (skipDirs.some((skip) => samePath(entryPath, skip))) continue;
+        await walk(entryPath);
+        continue;
+      }
+
+      if (!entry.isFile()) continue; // symlinks/sockets/etc. are not data
+      if (entry.name === ".DS_Store" || entry.name === "Thumbs.db") continue;
+      if (entry.name.endsWith(".part")) continue;
+
+      files.push(entryPath);
+    }
+  }
+
+  await walk(path.resolve(dataDir));
+  return files;
+}
+
+// Pipes yazl's output into `partPath` and resolves once the file is fully
+// written. Rejects on either stream's "error" - a zip whose source file
+// vanished between our stat check and yazl actually reading it is the one
+// failure mode this cannot mask, so it is treated as fatal rather than
+// silently producing a truncated archive.
+function writeZipToFile(zip, partPath) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    const out = fs.createWriteStream(partPath);
+    zip.outputStream.on("error", fail);
+    out.on("error", fail);
+    out.on("close", () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    });
+
+    zip.outputStream.pipe(out);
+  });
+}
+
+async function createBackupZip({
+  dataDir,
+  envPath,
+  outPath,
+  includeMedia,
+  exclude = [],
+  meta = {},
+}) {
+  // `data/backups` is excluded unconditionally - a backup must never be able
+  // to contain an earlier backup, regardless of what the caller passes.
+  const skipDirs = [path.join(dataDir, "backups"), ...exclude];
+  const candidates = await walkDataDir(dataDir, skipDirs);
+
+  await fs.promises.mkdir(path.dirname(outPath), { recursive: true });
+  const partPath = `${outPath}.part`;
+
+  const zip = new yazl.ZipFile();
+  let fileCount = 0;
+  let mediaSkipped = 0;
+
+  for (const absPath of candidates) {
+    const media = isMediaFile(absPath);
+    if (media && !includeMedia) {
+      mediaSkipped += 1;
+      continue;
+    }
+
+    // Stat ourselves rather than let yazl do it lazily: yazl's own stat
+    // happens when the output stream is actually read, by which point there
+    // is no way to skip the file cleanly - it surfaces as a stream error
+    // instead. Statting up front turns "renamed/deleted between readdir and
+    // now" into a quiet skip instead of an aborted backup.
+    let stat;
+    try {
+      stat = await fs.promises.stat(absPath);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+
+    const relParts = path.relative(dataDir, absPath).split(path.sep);
+    const archivePath = `data/${relParts.join("/")}`;
+
+    // Media is already compressed (jpg/mp4/...); asking zip to compress it
+    // again only burns CPU for a file that will not get smaller.
+    zip.addFile(absPath, archivePath, {
+      compress: !media,
+      mtime: stat.mtime,
+      mode: stat.mode,
+    });
+    fileCount += 1;
+  }
+
+  if (envPath) {
+    let envStat = null;
+    try {
+      envStat = await fs.promises.stat(envPath);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (envStat) {
+      zip.addFile(envPath, ".env", { mtime: envStat.mtime, mode: envStat.mode });
+      fileCount += 1;
+    }
+  }
+
+  const manifest = {
+    ...meta,
+    createdAt: new Date().toISOString(),
+    includesMedia: includeMedia,
+    fileCount,
+    mediaSkipped,
+    dataDir,
+    hostname: os.hostname(),
+  };
+  zip.addBuffer(Buffer.from(JSON.stringify(manifest, null, 2)), "backup-manifest.json");
+
+  zip.end();
+  try {
+    await writeZipToFile(zip, partPath);
+  } catch (error) {
+    await fs.promises.rm(partPath, { force: true });
+    throw error;
+  }
+
+  await fs.promises.rename(partPath, outPath);
+  // Not the size yazl's own end() callback reports: that is yazl's estimate
+  // of what it is about to write, and stat is the truth of what landed on
+  // disk.
+  const finalStat = await fs.promises.stat(outPath);
+
+  return { path: outPath, bytes: finalStat.size, fileCount, mediaSkipped };
+}
+
+async function listBackups(dir, kind) {
+  let entries;
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+
+  const backups = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const parsed = parseBackupFileName(entry.name);
+    if (!parsed || parsed.kind !== kind) continue;
+
+    const fullPath = path.join(dir, entry.name);
+    const stat = await fs.promises.stat(fullPath);
+    backups.push({ name: entry.name, path: fullPath, bytes: stat.size, createdAt: parsed.createdAt });
+  }
+
+  // Sorted by the name's own timestamp, not mtime: Drive for Desktop rewrites
+  // mtimes on sync, which would otherwise reorder backups behind the app's
+  // back and make "newest" lie.
+  backups.sort((a, b) => b.createdAt - a.createdAt);
+  return backups;
+}
+
+async function pruneBackups(dir, kind, keep) {
+  const backups = await listBackups(dir, kind);
+  const toDelete = backups.slice(keep);
+
+  for (const backup of toDelete) {
+    await fs.promises.unlink(backup.path);
+  }
+
+  return toDelete.map((backup) => backup.name);
+}
+
+module.exports = {
+  MEDIA_EXTENSIONS,
+  isMediaFile,
+  backupFileName,
+  parseBackupFileName,
+  createBackupZip,
+  listBackups,
+  pruneBackups,
+};
