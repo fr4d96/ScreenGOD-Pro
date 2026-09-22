@@ -102,6 +102,11 @@ decision, then what the venue would notice.
 
 If nothing is pending, say `release` is up to date with `main` and stop.
 
+Then hand over to `/release-notes`. This skill decides *what* is pending;
+that one turns the same `release..main` range into notes the venue can read.
+Reuse the range you just established rather than making it work it out again.
+Skip the handover only when nothing is pending — there is nothing to write up.
+
 ## Notes
 
 - The working tree may be on any branch, and often has uncommitted work. Every
