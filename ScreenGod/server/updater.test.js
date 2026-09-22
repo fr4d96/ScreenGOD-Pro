@@ -136,6 +136,65 @@ test("a game stopped but not finalised blocks", () => {
   assert.strictEqual(safety.blockers[0].reason, "a finished game is waiting for its result");
 });
 
+// THE REGRESSION TEST. Stop auto-finalizes every game within milliseconds but
+// deliberately keeps the pending handle afterwards so Resume still works - so
+// a handle's mere presence stopped meaning "no result yet". Before the fix,
+// roomBlocker() read only presence and refused every update after a finished
+// game, telling an operator a result was missing when it had already been
+// written. `resultRecorded: true` is what tells the gate the result landed.
+test("a pending handle with resultRecorded:true does not block", () => {
+  withSessions(fakeSessions({ pending: { "gold-heist": { sessionId: "s1", resultRecorded: true } } }));
+  const safety = updater.updateSafety([idleRoom("gold-heist", "Gold Heist")]);
+
+  assert.strictEqual(safety.safe, true);
+  assert.deepStrictEqual(safety.blockers, []);
+});
+
+test("a pending handle with resultRecorded:false still blocks", () => {
+  withSessions(fakeSessions({ pending: { "gold-heist": { sessionId: "s1", resultRecorded: false } } }));
+  const safety = updater.updateSafety([idleRoom("gold-heist", "Gold Heist")]);
+
+  assert.strictEqual(safety.safe, false);
+  assert.strictEqual(safety.blockers[0].reason, "a finished game is waiting for its result");
+});
+
+test("a pending handle from before resultRecorded existed still blocks", () => {
+  // The older shape: no `resultRecorded` key at all, not even `false`. A
+  // stored handle from before this fix shipped must not be read as "safe".
+  withSessions(fakeSessions({ pending: { "gold-heist": { sessionId: "s1" } } }));
+  const safety = updater.updateSafety([idleRoom("gold-heist", "Gold Heist")]);
+
+  assert.strictEqual(safety.safe, false);
+  assert.strictEqual(safety.blockers[0].reason, "a finished game is waiting for its result");
+});
+
+test("a live session still outranks any pending-finish reason", () => {
+  // Ordering must not change: roomBlocker() checks getActiveSession() first,
+  // so a genuinely running or paused game reports itself, never the stale
+  // pending-finish reason from whatever game preceded it.
+  withSessions(
+    fakeSessions({
+      active: { "gold-heist": { paused: false } },
+      pending: { "gold-heist": { sessionId: "s1", resultRecorded: false } },
+    })
+  );
+  assert.strictEqual(
+    updater.updateSafety([idleRoom("gold-heist", "Gold Heist")]).blockers[0].reason,
+    "a game is running"
+  );
+
+  withSessions(
+    fakeSessions({
+      active: { "gold-heist": { paused: true } },
+      pending: { "gold-heist": { sessionId: "s1", resultRecorded: false } },
+    })
+  );
+  assert.strictEqual(
+    updater.updateSafety([idleRoom("gold-heist", "Gold Heist")]).blockers[0].reason,
+    "a game is paused"
+  );
+});
+
 test("a running clock with no session still blocks", () => {
   withSessions(fakeSessions());
   const room = idleRoom("pirate-ship");

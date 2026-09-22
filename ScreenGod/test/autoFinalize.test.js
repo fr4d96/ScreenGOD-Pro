@@ -207,6 +207,63 @@ test("a human finalize still clears the pending handle", async () => {
   assert.ok(["NOT_RESUMABLE", "ALREADY_FINALIZED"].includes(second.code));
 });
 
+// ---------------------------------------------------------------------------
+// resultRecorded: the flag server/updater.js's roomBlocker() actually reads
+// ---------------------------------------------------------------------------
+//
+// The bug this flag fixed was one level up from anything above: updater.js
+// used to treat the bare presence of a pending handle as "no result yet" and
+// refuse software updates after every ordinary Stop, because the handle
+// deliberately survives an auto-finalize (that is the whole point of the
+// tests above). getPendingFinish() now also hands out `resultRecorded`, set
+// the instant finalizeSession() writes the result. These three tests pin
+// that flag through its full lifecycle: absent right after Stop, true once
+// the auto-finalize lands, and the entry gone entirely after a human decides.
+
+test("right after endGame(), before any finalize, resultRecorded is false", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(7 * MINUTE);
+
+  await service.endGame();
+
+  // The genuine "no result yet" state updater.js must still block on.
+  const pending = service.getPendingFinish();
+  assert.ok(pending);
+  assert.equal(pending.resultRecorded, false);
+});
+
+test("after an auto-finalize, resultRecorded is true", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(9 * MINUTE);
+
+  const frozen = await service.endGame();
+  await service.finalizeSession({
+    sessionId: frozen.sessionId,
+    result: "ESCAPED",
+    autoFinalized: true,
+  });
+
+  // The handle survives (proven above), but must now say the result is in.
+  const pending = service.getPendingFinish();
+  assert.ok(pending, "the resume handle must still be there");
+  assert.equal(pending.resultRecorded, true);
+});
+
+test("after a human finalize, getPendingFinish() is null outright", async () => {
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(11 * MINUTE);
+
+  const frozen = await service.endGame();
+  await service.finalizeSession({ sessionId: frozen.sessionId, result: "ESCAPED" }); // human
+
+  // No handle at all - not one with resultRecorded:true - since a human
+  // finalize has nothing left to undo.
+  assert.equal(service.getPendingFinish(), null);
+});
+
 // The whole point of recording the stopped interval as a pause rather than
 // leaving it open or dropping it: the GM's dithering over an accidental Stop
 // must not inflate the completion time once the game resumes.

@@ -421,10 +421,23 @@ function roomBlocker(room, sessions) {
   const session = sessions.getActiveSession(room.id);
   if (session) return session.paused ? "a game is paused" : "a game is running";
 
-  // Stopped, but the Finish dialog is still open and the result unwritten.
-  // listOrphanSessions() exists because restarting here leaves somebody a
-  // session to reconcile in the morning.
-  if (sessions.getPendingFinish(room.id)) return "a finished game is waiting for its result";
+  // Stopped, and the result genuinely UNWRITTEN. listOrphanSessions() exists
+  // because restarting here leaves somebody a session to reconcile in the
+  // morning.
+  //
+  // `resultRecorded` is what makes this specific rather than "any stopped
+  // game". Stop auto-finalizes every game as ESCAPED within milliseconds, but
+  // deliberately keeps the pending handle afterwards so Resume still works as
+  // an undo - so the mere presence of a handle stopped meaning "no result
+  // yet" and started meaning "stopped recently". Reading it the old way
+  // blocked updates after every finished game, telling an operator a game was
+  // waiting for a result that had in fact already been written. Losing an
+  // undo window to a restart is not a reason to refuse one; losing a result
+  // is.
+  const pendingFinish = sessions.getPendingFinish(room.id);
+  if (pendingFinish && !pendingFinish.resultRecorded) {
+    return "a finished game is waiting for its result";
+  }
 
   // No session, but the clock is going: the timer can be driven on its own.
   if (room.timer && room.timer.isRunning) return "the clock is running";

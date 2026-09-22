@@ -1109,8 +1109,19 @@ async function endGame(options = {}) {
  */
 function getPendingFinish(explicitRoomId) {
   const roomId = resolveRoomId(explicitRoomId);
-  if (!getPending(roomId)) return null;
-  return { ...getPending(roomId).record, resumable: Boolean(getPending(roomId).session) };
+  const pending = getPending(roomId);
+  if (!pending) return null;
+  return {
+    ...pending.record,
+    resumable: Boolean(pending.session),
+    // Has a result actually been written for this game? True once Stop's
+    // auto-finalize has stored one; false only while the game genuinely has
+    // no result - an auto-save that failed, which is the case still worth
+    // stopping a restart for. `pending.record` is the record FROZEN at
+    // endGame() time and is never rewritten, so its own `result` field cannot
+    // answer this and must not be used for it.
+    resultRecorded: Boolean(pending.resultRecorded),
+  };
 }
 
 /**
@@ -1551,12 +1562,24 @@ async function finalizeSession(input = {}) {
     // clears it here, because a human has now decided and there is nothing
     // left to take back.
     const autoFinalized = input.autoFinalized === true;
-    if (
-      !autoFinalized &&
-      getPending(roomId) &&
-      getPending(roomId).sessionId === sessionId
-    ) {
-      setPending(roomId, null);
+    const pending = getPending(roomId);
+    if (pending && pending.sessionId === sessionId) {
+      if (autoFinalized) {
+        // The handle stays - that is the whole point above - but it must stop
+        // LOOKING like a game nobody has given a result to. `updated` has just
+        // been written to the journal, so this game IS recorded; the only
+        // thing the handle still buys is the undo.
+        //
+        // Anything that reads the bare presence of this handle as "awaiting a
+        // decision" is now wrong, and one thing did: roomBlocker() in
+        // server/updater.js refused software updates with "a finished game is
+        // waiting for its result" for every game that had been stopped, long
+        // after the result was safely written. That invariant changed when
+        // Stop started auto-finalizing, and that consumer was never told.
+        setPending(roomId, { ...pending, resultRecorded: true });
+      } else {
+        setPending(roomId, null);
+      }
     }
     return { ok: true, record: updated };
   } catch (error) {
