@@ -289,11 +289,21 @@ window.electronAPI.onFromMain("video-control", (message) => {
 
 // The delay this page will actually apply.
 //
-// A preview never delays. It is a muted mirror in a control panel, so there is
-// no sound for its picture to wait for - and a tile sitting on a frozen first
-// frame for two seconds would just look broken.
+// A preview applies it too, even though it is muted and so has no sound of its
+// own for the picture to wait for. It is the only way to SEE the delay while
+// setting it: the number is tuned by eye on the console's own screen instead of
+// walking to the room and back for every adjustment.
+//
+// The cost is a tile that sits on its first frame for the length of the delay,
+// which does read as a stall - this used to return 0 here for exactly that
+// reason. That traded away the one view an operator can actually watch while
+// typing, so a number nobody could verify was the worse of the two.
+//
+// The preview stays SILENT throughout, and that has not moved: applyMuteState()
+// mutes both elements on IS_PREVIEW, and reportVideoEnded() still refuses to
+// report - so a tile holding its first frame cannot start a room's clock.
 function activeDelayMs() {
-  return IS_PREVIEW ? 0 : speakerDelayMs;
+  return speakerDelayMs;
 }
 
 // Is an intro running RIGHT NOW - including during the delay window, when the
