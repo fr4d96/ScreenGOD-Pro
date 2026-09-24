@@ -98,13 +98,34 @@ function sendOneCommand(config, command, timeoutMs) {
 
     const cleanup = () => {
       if (timer) clearTimeout(timer);
-      if (ws) {
-        ws.removeAllListeners();
-        try {
-          ws.close();
-        } catch (_err) {
-          // already closing/closed - nothing to do
-        }
+      if (!ws) return;
+
+      ws.removeAllListeners();
+
+      // The no-op error listener is NOT belt and braces - it is the only
+      // thing standing between an unreachable Home Assistant and the whole
+      // app quitting, and the try/catch below cannot do its job.
+      //
+      // Closing a socket that is still CONNECTING does not close it quietly.
+      // ws aborts the handshake instead (node_modules/ws/lib/websocket.js,
+      // close() -> abortHandshake) and re-emits the failure as an "error"
+      // event on a LATER tick - so it lands outside the try/catch, which has
+      // already returned, and it lands after removeAllListeners() has taken
+      // away the handler that would have caught it. An EventEmitter with no
+      // "error" listener THROWS, and a throw on a timer tick in the main
+      // process is an uncaughtException, which this app treats as fatal:
+      // window closed, app.quit(), exit code 1.
+      //
+      // That is exactly the shape of the timeout path here - a venue PC off
+      // the tailnet, a camera request that never gets a handshake, the
+      // timeout firing cleanup on a CONNECTING socket - so the most ordinary
+      // network failure this app has was taking the whole app down with it.
+      ws.on("error", () => {});
+
+      try {
+        ws.close();
+      } catch (_err) {
+        // already closing/closed - nothing to do
       }
     };
 
