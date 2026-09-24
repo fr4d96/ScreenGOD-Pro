@@ -16,7 +16,7 @@ Run every step. Step 2 is the one that stops the answer being wrong.
 
 ```bash
 git fetch -q origin
-git log --oneline --no-merges release..main
+git log --oneline --no-merges origin/release..main
 ```
 
 Merges are hidden because they add no content of their own. Add `--graph` and
@@ -25,13 +25,14 @@ drop `--no-merges` only if the shape of the history matters.
 ## 2. The changes that are ACTUALLY pending
 
 ```bash
-git diff --stat release..main
+git diff --stat origin/release..main
 ```
 
 **These two questions have different answers and the second is the true one.**
 
-`git log release..main` lists commits by *ancestry* — "is this exact commit an
-ancestor of release". `git diff release..main` compares the two *trees*. A
+`git log origin/release..main` lists commits by *ancestry* — "is this exact
+commit an ancestor of release". `git diff origin/release..main` compares the
+two *trees*. A
 commit can be missing from release's ancestry while its content is already
 there, because it reached release by another route: a cherry-pick, a squash,
 a PR merged into release directly, or a branch rebuilt from the same work.
@@ -42,8 +43,8 @@ showed those files were byte-identical between the branches. The console work
 was already live at the venue. Reporting it as pending would have been wrong.
 
 The reverse trap is `git branch --no-merged`, which also answers the ancestry
-question. `build/intro-timer-one-click-update` shows as unmerged forever while
-containing nothing release lacks.
+question: a branch whose content reached release by another route shows as
+unmerged forever while containing nothing release lacks.
 
 **So: if a file appears in `git log`'s commits but not in `git diff --stat`,
 that work is already released.** Say so rather than listing it as pending.
@@ -51,7 +52,7 @@ that work is already released.** Say so rather than listing it as pending.
 To confirm a specific file either way:
 
 ```bash
-git diff --quiet release main -- <path> && echo "already in release" || echo "pending"
+git diff --quiet origin/release main -- <path> && echo "already in release" || echo "pending"
 ```
 
 ## 3. Turn it into something a person can act on
@@ -66,7 +67,7 @@ Read the commit bodies; this repo writes them at length and they usually
 explain the operational consequence better than the diff does.
 
 ```bash
-git log release..main --no-merges --format='%h %s%n%b'
+git log origin/release..main --no-merges --format='%h %s%n%b'
 ```
 
 ## 4. What promoting would take
@@ -84,7 +85,7 @@ notices. So the merge and the bump are one operation, not two.
 
 ```bash
 node -p "require('./ScreenGod/package.json').version"    # on main
-git log --oneline -1 release                             # what is published now
+git log --oneline -1 origin/release                      # what is published now
 ```
 
 Report the current version and propose the next one. A new published artifact
@@ -103,7 +104,7 @@ decision, then what the venue would notice.
 If nothing is pending, say `release` is up to date with `main` and stop.
 
 Then hand over to `/release-notes`. This skill decides *what* is pending;
-that one turns the same `release..main` range into notes the venue can read.
+that one turns the same `origin/release..main` range into notes the venue can read.
 Reuse the range you just established rather than making it work it out again.
 Skip the handover only when nothing is pending — there is nothing to write up.
 
@@ -112,6 +113,10 @@ Skip the handover only when nothing is pending — there is nothing to write up.
 - The working tree may be on any branch, and often has uncommitted work. Every
   command here reads refs only — none of them need a checkout, and none should
   be turned into one.
-- `git fetch` first. Judging this from stale refs is the other way to be wrong.
+- Compare against `origin/release`, never the local `release` branch. Promotion
+  is a push, so it moves `origin/release` and leaves the local branch wherever
+  it was last checked out — weeks behind is normal, and then already-shipped
+  work reads as pending. `git fetch` refreshes `origin/*` only. `main` stays
+  local on purpose: `git push origin main:release` ships the local branch.
 - Uncommitted changes and stashes are in no branch at all, so they cannot be
   released. Worth mentioning if the user seems to expect them in the build.

@@ -18,7 +18,7 @@ Run every step. Step 3 is the one that does most of the work.
 
 ## 1. Settle the range first
 
-If `/release-pending` just ran, the range is already decided — `release..main`.
+If `/release-pending` just ran, the range is already decided — `origin/release..main`.
 Use it and skip the rest of this step.
 
 Otherwise pick from what the user asked:
@@ -202,16 +202,13 @@ page renders them badly and people read it on a phone.
 
 ## Notes
 
-- **Length is the test.** A venue release is three to eight lines of notes. If it
-  runs past one screen, step 3 was too generous.
-- **Cut in this order** when a busy range overruns: first every `Nothing.`, which
-  is only worth writing when it answers a question the reader would otherwise
-  ask; then the second sentence of any item whose first sentence already names
-  the symptom; then merge two items in one group into one line. **Never cut an
-  action** — anything under "Before you run it" survives at full length, even if
-  the rest of the notes shrink to a sentence.
+- **The notes fit on one phone screen**, because that is where they are read.
+  If they run past it, step 3 kept something the venue would never notice.
+  `Nothing.` earns its line only where the reader would otherwise ask. **Never
+  cut an action** — anything under "Before you run it" survives at full length,
+  even if the rest of the notes shrink to a sentence.
 - **A quiet release is allowed to be quiet.** Ten commits can be one real line,
-  and often are. Never pad to reach three. Say what changed, say the rest was
+  and often are. Never pad it out. Say what changed, say the rest was
   housekeeping, stop — a short note that is true gets read, and it teaches the
   reader that a long one matters.
 - If a commit's body contradicts its subject, trust the body. The subject was
