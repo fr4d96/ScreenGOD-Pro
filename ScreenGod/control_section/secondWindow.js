@@ -95,11 +95,58 @@ let splitActive = false;
 // element, because WHICH element is audible depends on splitActive.
 let introMuted = false;
 
+// THE INTRO MUST PLAY.
+//
+// A Start whose intro does not play used to report the intro over at once, so
+// the room's clock started in front of the guests with no intro at all - which
+// is what GH and JP did on 2026-09-24: with a speaker delay set the intro never
+// appeared and the countdown began the moment Start was pressed.
+//
+// So an intro that fails is tried again, a simpler way each time. If every way
+// fails, the game still does NOT begin: the console is told, and the operator
+// tries again (see reportIntroFailed()). The rungs:
+//
+//   "split"  - the speaker-delay path: introAudio for the sound, the <video>
+//              held back by speaker_delay_ms. Only a room with a delay uses it.
+//   "single" - one <video> with its own sound, as a room without a delay
+//              always plays. The wireless lateness comes back, but the guests
+//              see and hear their intro.
+//   "reload" - the same, after reloading the file: a decoder that has wedged
+//              itself gets a clean start.
+//   "muted"  - the picture alone. Last, because it is the one rung that costs
+//              the room its sound - but a muted <video> is the one thing
+//              Chromium will always autoplay, so the guests at least see it.
+//
+// Every rung restarts the intro from the top. The sound or picture that did
+// not work may have been running for a few seconds, and an intro joined
+// part-way through is worse than one that starts again.
+const INTRO_FALLBACKS = ["single", "reload", "muted"];
+
+// Which rung the current intro is on. A resume carries on in the same one.
+let introRung = "single";
+
+// Set by the "muted" rung only. Kept apart from `introMuted` - the operator's
+// own button - so that button cannot unmute a picture that is only playing
+// BECAUSE it is muted: Chromium pauses a muted autoplay that script unmutes.
+let introForceMuted = false;
+
+// How long a freshly started rung has to show the picture actually moving
+// before the next one is tried. play() is not enough on its own: it can fail
+// by never settling at all, and then its catch never runs. Room for a slow PC
+// to open the file, but short enough that the guests are not left looking at
+// a blank screen for long. A rung given up on too early only restarts the
+// intro, with its sound, one rung down - it takes three slow starts in a row
+// to reach the muted rung.
+const INTRO_START_GRACE_MS = 4000;
+
+// The pending "is it really playing?" check for the current rung.
+let introWatchdog = null;
+
 // Put `introMuted` onto whichever element the room can actually hear. The
 // <video> stays muted whenever the split is carrying the sound.
 function applyMuteState() {
   introAudio.muted = IS_PREVIEW || introMuted;
-  secondVideo.muted = IS_PREVIEW || splitActive || introMuted;
+  secondVideo.muted = IS_PREVIEW || splitActive || introMuted || introForceMuted;
 }
 
 // A preview is a second copy of this page embedded in a control panel. It must
@@ -270,6 +317,23 @@ function reportVideoEnded() {
   window.electronAPI.sendToMain("to-main-window", { channel: "video-ended", data: {} });
 }
 
+// The intro could not be played in any way (see fallBack()). Deliberately NOT
+// video-ended: that starts the room's clock, and a game must not begin with
+// its intro missing - which is what GH and JP did on 2026-09-24. The server's
+// latch stays armed, so when the operator's Try again plays the intro, its
+// ending starts the clock exactly as the first one would have.
+//
+// A preview stays silent here for the same reason it never reports
+// video-ended: it is a mirror, and its own failure says nothing about the room.
+function reportIntroFailed() {
+  if (IS_PREVIEW) return;
+  window.electronAPI.sendToMain("to-main-window", { channel: "intro-failed", data: {} });
+  window.electronAPI.sendToMain("to-main-window", {
+    channel: "video-play-state",
+    data: { isPlaying: false },
+  });
+}
+
 // Resolved once DOMContentLoaded has given the <video> its src.
 //
 // Video commands wait for it. The page used to act on one the instant it
@@ -312,22 +376,92 @@ function introInProgress() {
   return introPictureTimer !== null || !introAudio.paused || !secondVideo.paused;
 }
 
+// Cancel everything an intro has pending: the picture's delay window and the
+// check that it really started. Whatever stops an intro stops both.
 function stopIntroTimer() {
   if (introPictureTimer !== null) {
     clearTimeout(introPictureTimer);
     introPictureTimer = null;
   }
+  if (introWatchdog !== null) {
+    clearTimeout(introWatchdog);
+    introWatchdog = null;
+  }
 }
 
-function startPicture(generation) {
+function startPicture(generation, rung) {
   secondVideo.play().catch((err) => {
-    // Only a genuine failure reports the intro over. A rejection because the
-    // operator reset or paused is not the intro ending, and reporting it as
-    // one would start the room's clock.
+    // Only a genuine failure moves the intro on. A rejection because the
+    // operator reset or paused is not the intro failing, and treating it as
+    // one would restart an intro they had just stopped.
     if (generation !== introGeneration) return;
-    console.warn("Video play failed:", err);
-    reportVideoEnded();
+    console.warn(`Intro ("${rung}") failed to play:`, err);
+    fallBack(generation, rung);
   });
+}
+
+// Is the rung really playing, rather than merely told to? `paused` turns false
+// the moment play() is called, even a play() that then hangs, so the test is
+// the position: a picture that has moved off zero is on screen.
+function introReallyPlaying(rung) {
+  const pictureMoving = !secondVideo.paused && secondVideo.currentTime > 0;
+  if (rung !== "split") return pictureMoving;
+  return pictureMoving && !introAudio.paused && introAudio.currentTime > 0;
+}
+
+function armIntroWatchdog(generation, rung, afterMs) {
+  if (introWatchdog !== null) clearTimeout(introWatchdog);
+  introWatchdog = setTimeout(() => {
+    introWatchdog = null;
+    if (generation !== introGeneration) return;
+    if (introReallyPlaying(rung)) return;
+    console.warn(`Intro ("${rung}") had not started after ${afterMs} ms.`);
+    fallBack(generation, rung);
+  }, afterMs);
+}
+
+// One <video>, its own sound or none. Every rung below the split is this.
+function playSingle(generation, rung) {
+  stopIntroTimer();
+  introRung = rung;
+  splitActive = false;
+  introForceMuted = rung === "muted";
+  introAudio.pause();
+  // load() also aborts a play() that has hung - its rejection arrives for a
+  // generation that is no longer current, and is ignored.
+  if (rung === "reload" || rung === "muted") secondVideo.load();
+  secondVideo.currentTime = 0;
+  applyMuteState();
+  startPicture(generation, rung);
+  armIntroWatchdog(generation, rung, INTRO_START_GRACE_MS);
+}
+
+// `rung` did not play: try the next one down.
+function fallBack(failedGeneration, rung) {
+  if (failedGeneration !== introGeneration) return;
+  // A new generation, so the rung that failed - an introAudio still starting,
+  // a play() still pending - can no longer speak for the intro.
+  const generation = ++introGeneration;
+
+  const next = INTRO_FALLBACKS[INTRO_FALLBACKS.indexOf(rung) + 1];
+  if (next) {
+    console.warn(`Intro: "${rung}" did not play - trying "${next}".`);
+    playSingle(generation, next);
+    return;
+  }
+
+  // Every way has failed. Put the intro back at the top, playing nothing, so
+  // that Try again on the console - an ordinary toggle-play - starts it from
+  // the beginning rather than resuming a rung that never moved.
+  console.error("Intro: could not be played in any way - asking the console to try again.");
+  stopIntroTimer();
+  introForceMuted = false;
+  introAudio.pause();
+  introAudio.currentTime = 0;
+  secondVideo.pause();
+  secondVideo.currentTime = 0;
+  videoDisplay.classList.add("hidden");
+  reportIntroFailed();
 }
 
 // Start an intro from the top: the sound now, the picture `speakerDelayMs`
@@ -343,38 +477,37 @@ function startIntro() {
   // no second element to fall out of step with. introAudio is left alone and
   // silent - it is not merely unused here, it must not make a sound.
   if (delay <= 0) {
-    splitActive = false;
-    introAudio.pause();
-    applyMuteState();
-    startPicture(generation);
+    playSingle(generation, "single");
     return;
   }
 
   // A DELAY IS SET: sound now, picture later, so they coincide at the speaker.
+  introRung = "split";
+  introForceMuted = false;
   splitActive = true;
   applyMuteState();
   // Seek only when it is not already at the top: a seek on a cold element
   // costs start-up time, which is precisely the skew being compensated for.
   if (introAudio.currentTime !== 0) introAudio.currentTime = 0;
 
+  // Sound rather than nothing: if the split cannot start, the ladder drops to
+  // the single <video> - picture and its own audio, together, uncompensated.
+  // That is the wireless lateness back again, but a room that can see and
+  // hear its intro beats one left with a frozen frame and silence.
   introAudio.play().catch((err) => {
     if (generation !== introGeneration) return;
-
-    // Sound rather than nothing. Fall back to the single-element behaviour -
-    // picture and its own audio, together, uncompensated. That is the wireless
-    // lateness back again, but a room that can see and hear its intro beats
-    // one left with a frozen frame and silence.
-    console.warn("Intro audio failed - falling back to the video's own track:", err);
-    stopIntroTimer();
-    splitActive = false;
-    applyMuteState();
-    startPicture(generation);
+    console.warn("Intro audio failed to play:", err);
+    fallBack(generation, "split");
   });
 
   introPictureTimer = setTimeout(() => {
     introPictureTimer = null;
-    startPicture(generation);
+    startPicture(generation, "split");
   }, delay);
+
+  // Checked once the picture should have been on screen for a while, so the
+  // delay window itself is never mistaken for a stall.
+  armIntroWatchdog(generation, "split", delay + INTRO_START_GRACE_MS);
 }
 
 // Carry on from where a pause left off.
@@ -386,7 +519,7 @@ function startIntro() {
 function resumeIntro() {
   const generation = ++introGeneration;
   if (splitActive) introAudio.play().catch(() => {});
-  startPicture(generation);
+  startPicture(generation, introRung);
 }
 
 function pauseIntro() {

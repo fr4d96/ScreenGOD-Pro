@@ -1707,6 +1707,15 @@ function buildEventHandlers() {
     "to-main-window": ({ channel, data }, ctx) => {
       // Only the real display reports this (see secondWindow.js), so it is a
       // reliable "the intro has finished".
+      // The display tried every way it has of playing the intro and none
+      // worked (secondWindow.js, fallBack()). Nothing is playing, so a display
+      // that connects now must not be sent a catch-up for it - and the latch
+      // is left ARMED: the game has not begun, and the intro the operator's
+      // Try again plays is the one whose ending starts the clock.
+      if (channel === "intro-failed") {
+        ctx.room.videoPlaying = false;
+        console.warn(`[room:${ctx.room.id}] The intro could not be played - the clock is waiting.`);
+      }
       if (channel === "video-ended") {
         ctx.room.videoPlaying = false;
 

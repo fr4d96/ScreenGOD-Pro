@@ -324,3 +324,79 @@ window.electronAPI.onFromMain("video-play-state", ({ isPlaying }) => {
   const playBtn = document.getElementById("play-btn-video");
   playBtn.textContent = isPlaying ? "⏸️" : "▶️";
 });
+
+// === The intro could not be played ===
+//
+// The room's display tried every way it has of playing the intro and none
+// worked (the fallback ladder in secondWindow.js). The game clock has NOT
+// started, and will not until an intro plays to its end - so this must be
+// impossible to miss. A banner that stays until it is dealt with, not
+// showRoomToast(): that fades after six seconds, and an operator looking at
+// the cameras when it arrived would never know why the clock is not running.
+//
+// Try again is the same toggle-play the intro's own play button sends. The
+// display left the intro at the top, so it starts again from the beginning,
+// with every rung of the ladder available to it again.
+const introFailedBanner = (() => {
+  const banner = document.createElement("div");
+  banner.setAttribute("role", "alert");
+  banner.style.cssText =
+    "position:fixed;left:50%;top:24px;transform:translateX(-50%);" +
+    "z-index:2147483646;max-width:min(560px,90vw);padding:14px 18px;" +
+    "border-radius:8px;font:15px Arial,Helvetica,sans-serif;" +
+    "background:#5c211a;color:#ffb3a8;border:1px solid #7a3b34;" +
+    "box-shadow:0 2px 12px rgba(0,0,0,.5);display:none;";
+
+  const text = document.createElement("div");
+  text.textContent =
+    "The intro video could not be played, so the game clock has not started. " +
+    "Check the room's screen and speakers, then try again.";
+
+  const actions = document.createElement("div");
+  actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:12px;";
+
+  const button = (label, primary) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.style.cssText =
+      "padding:6px 14px;border-radius:6px;cursor:pointer;font:inherit;" +
+      (primary
+        ? "background:#ffb3a8;color:#5c211a;border:1px solid #ffb3a8;font-weight:bold;"
+        : "background:transparent;color:#ffb3a8;border:1px solid #7a3b34;");
+    return b;
+  };
+
+  const dismiss = button("Dismiss", false);
+  const retry = button("Try again", true);
+  actions.append(dismiss, retry);
+  banner.append(text, actions);
+  document.body.appendChild(banner);
+
+  const hide = () => {
+    banner.style.display = "none";
+  };
+
+  dismiss.addEventListener("click", hide);
+  retry.addEventListener("click", () => {
+    hide();
+    window.electronAPI.sendToSecondWindow("video-control", { action: "toggle-play" });
+  });
+
+  return {
+    show: () => {
+      banner.style.display = "block";
+    },
+    hide,
+  };
+})();
+
+window.electronAPI.onFromMain("intro-failed", () => introFailedBanner.show());
+
+// Gone as soon as it no longer applies: the intro is playing (a Try again, or
+// the play button), it has finished, or a new game has been started.
+window.electronAPI.onFromMain("video-play-state", ({ isPlaying }) => {
+  if (isPlaying) introFailedBanner.hide();
+});
+window.electronAPI.onFromMain("video-ended", () => introFailedBanner.hide());
+document.addEventListener("screengod:game-started", () => introFailedBanner.hide());
