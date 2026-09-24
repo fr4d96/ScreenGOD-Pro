@@ -17,6 +17,7 @@ const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
 const backupHandlers = require("../ipc/backupHandlers.js");
+const agentHandlers = require("../ipc/agentHandlers.js");
 const backupScheduler = require("../backup/backupScheduler.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
@@ -895,6 +896,11 @@ function buildInvokeHandlers({
         (_room, ...args) => fn(...args),
       ])
     ),
+
+    // The Base44 assistant. Room-scoped, so each room keeps its own
+    // conversation with the agent; the key and the URL stay in
+    // ipc/agentHandlers.js and are never sent to a console page.
+    ...agentHandlers.invokeHandlers,
 
     "get-clues": async (room) => room.readClues(),
 

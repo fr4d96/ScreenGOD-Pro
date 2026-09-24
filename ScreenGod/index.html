@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="styles/game-setup.css" />
     <link rel="stylesheet" href="styles/game-finish.css" />
     <link rel="stylesheet" href="styles/leaderboard.css" />
+    <link rel="stylesheet" href="styles/ai-assist.css" />
     <!-- Loaded LAST on purpose: console-layout.css owns the two-panel console
          geometry and has to win over the fixed sizes the older per-widget
          stylesheets above still declare (.virtual-screen-section 550x310,
@@ -804,6 +805,19 @@
           title="Switch and dim this room's lights"
         >
           Lights
+        </button>
+        <!-- A chat with the room's assistant, scoped to this room's own
+             question presets (control_section/aiAssistPresets.js). Disabled
+             rather than hidden when no API key is configured, so a Game
+             Master sees the feature exists instead of wondering whether it
+             shipped at all - see control_section/aiAssist.js. -->
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="ai-assist-open"
+          type="button"
+          title="Ask the assistant about this room"
+        >
+          AI Assist
         </button>
         <!-- Hidden by roomBar.js when the page is not served over HTTP, since
              /rooms.html does not resolve from disk. -->
@@ -1971,6 +1985,11 @@
          what the service already computed; the clock formatter it reuses is
          window.gameResults.formatClock (control_section/gameResults.js). -->
     <script src="control_section/leaderboard.js"></script>
+    <!-- The AI Assist drawer. Presets must load first: aiAssist.js reads
+         window.aiAssistPresets synchronously while building its button's
+         click handler. -->
+    <script src="control_section/aiAssistPresets.js"></script>
+    <script src="control_section/aiAssist.js"></script>
     <!-- The update download button is not mounted here. It lives only in the
          Rooms page's Admin section, behind the admin password. The room console
          has no admin section, so it does not offer update control at all. -->

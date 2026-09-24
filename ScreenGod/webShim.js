@@ -772,6 +772,20 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
   // Home Assistant light bulbs, scoped to the room. `set` sends a fresh
   // command; it never polls for the result - the UI refreshes.
+  // The Base44 assistant. `roomId` is accepted so the caller reads the way the
+  // console thinks - "ask THIS room's assistant" - but it is not what scopes
+  // the conversation: the server uses the room the socket is already connected
+  // to, so a console cannot reach another room's thread by passing its id.
+  //
+  // `ask` resolves to {ok:true, reply} or {ok:false, error} and does not
+  // reject for an expected failure, because every one of those failures has a
+  // sentence worth putting in front of the operator. It can take up to a
+  // minute.
+  window.agentAPI = {
+    isConfigured: () => invoke("agent-configured"),
+    ask: (roomId, text) => invoke("agent-ask", roomId, text),
+  };
+
   window.lightAPI = {
     getStatus: () => invoke("get-room-lights"),
     listAvailable: () => invoke("get-available-lights"),
