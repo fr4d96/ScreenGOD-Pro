@@ -1,0 +1,63 @@
+/* The Escape Quest logo, top-left on every staff page.
+
+   One rule for all of them, because the pages share no other stylesheet: each
+   carries its own look, and the logo is the one thing that has to be the same
+   size and in the same place wherever an operator lands.
+
+   Staff pages only. The players' screen (secondWindow.html) deliberately does
+   not load this - a mark in its corner would sit over the intro video and the
+   wallpapers for the whole game.
+
+   The image lives in assets/icons/ rather than beside the other assets because
+   that folder is public before sign-in (see isPublicAsset in
+   server/localServer.js). login.html shows the logo too, and anywhere else it
+   would be redirected to the login page it is drawn on. */
+.brand-logo {
+  /* 36px is the height of the icon buttons the title bars already carry, so
+     the logo sits level with them and no bar grows to fit it - at 44px every
+     bar got 8-20px taller and pushed the page down. The width follows from
+     the artwork (about 1.28:1). */
+  height: 36px;
+  width: auto;
+  flex: 0 0 auto;
+  display: block;
+  /* Not a link, on purpose: on a room's console a stray click would navigate
+     away from a game in progress. */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* The Command Centre's header is a slimmer strip than the other title bars -
+   the camera walls below it get every pixel - so there the logo matches that
+   strip's buttons rather than the usual 36px, and the header keeps its height. */
+.cc-header .brand-logo {
+  height: 28px;
+}
+
+/* For a page with no title bar to sit in (the HA linker's centred card): pinned
+   to the page's own top-left corner instead. login.html carries the same rule
+   inline, since it cannot load this file before sign-in. */
+.brand-logo--corner {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+}
+/* Below about 820px the HA linker's card reaches the corner and the pinned logo
+   would sit on top of it, so there it goes back into the page flow, above the
+   card, instead. */
+@media (max-width: 820px) {
+  .brand-logo--corner {
+    position: static;
+    margin: 0 0 12px;
+  }
+}
+
+/* A room console showing its own room's poster instead of the venue logo
+   (control_section/roomBar.js). The posters are tall portraits and the logo
+   slot is a wide strip, so this crops to a square of the artwork rather than
+   showing a 25px-wide slice of a whole poster. */
+.brand-logo--poster {
+  width: 36px;
+  object-fit: cover;
+  border-radius: 3px;
+}

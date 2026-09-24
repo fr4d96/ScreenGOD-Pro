@@ -67,9 +67,24 @@
         font-size: 13px;
         margin-bottom: 16px;
       }
+      /* The Escape Quest logo, as on every staff page. Its rule is copied here
+         rather than linked from styles/brand.css: this page is shown before
+         sign-in, and only assets/icons/ is reachable then (isPublicAsset in
+         server/localServer.js) - a linked stylesheet would be redirected to
+         this very page. Fixed to the corner because the form is centred and
+         there is no title bar to sit in. */
+      .brand-logo {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+        height: 36px;
+        width: auto;
+        user-select: none;
+      }
     </style>
   </head>
   <body>
+    <img class="brand-logo" src="/assets/icons/escape-quest-logo.png" alt="Escape Quest" width="46" height="36" />
     <form method="POST" action="/login">
       <h1>ScreenGOD</h1>
       <p class="sub">

@@ -34,6 +34,7 @@
          stylesheets above still declare (.virtual-screen-section 550x310,
          .timer-section height:100%). -->
     <link rel="stylesheet" href="styles/console-layout.css" />
+    <link rel="stylesheet" href="/styles/brand.css" />
   </head>
   <body>
     <!-- Everything under the Menu strip.
@@ -720,6 +721,7 @@
     <div class="console-dock" id="console-dock">
       <!-- Populated by control_section/roomBar.js, which resolves the display
            name from the server and falls back to the id in the URL. -->
+      <img class="brand-logo" src="/assets/icons/escape-quest-logo.png" alt="Escape Quest" width="46" height="36" />
       <span class="console-dock-room" id="console-dock-room">Room</span>
 
       <!-- Which language this room's hints go out in. Next to the room name

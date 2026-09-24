@@ -24,12 +24,24 @@
   // Ask the server for the room's display name; fall back to the raw id.
   label.textContent = roomId || "Active room";
 
+  // The venue's logo in the dock is replaced by THIS room's poster once the
+  // server says there is one. It starts as the Escape Quest logo in the markup
+  // and is only swapped on a successful lookup, so a room with no poster - or
+  // a console that cannot reach the server - keeps a mark rather than a gap.
+  const logo = document.querySelector("#console-dock .brand-logo");
+
   if (window.electronAPI && typeof window.electronAPI.listRooms === "function") {
     window.electronAPI
       .listRooms()
       .then(({ rooms, activeRoomId }) => {
         const match = rooms.find((r) => r.id === (roomId || activeRoomId));
-        if (match) label.textContent = match.name;
+        if (!match) return;
+        label.textContent = match.name;
+        if (logo && match.posterUrl) {
+          logo.src = match.posterUrl;
+          logo.alt = match.name;
+          logo.classList.add("brand-logo--poster");
+        }
       })
       .catch(() => {
         /* keep the id - this is a label, not critical state */

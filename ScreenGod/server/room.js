@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const languages = require("./languages.js");
+const { mediaUrl } = require("./mediaUrl.js");
 
 // PLAN.md Phase 2: a Room owns everything that used to be a module-level
 // singleton - its own folder under data/rooms/<id>/, its own config, clue
@@ -737,11 +738,33 @@ class Room {
 
   // ---- serialisation for the admin UI -----------------------------------
 
+  // The room's own poster, if one has been put in its folder. By convention
+  // rather than configuration: a file called `poster` with a web image
+  // extension, which is a thing an operator can achieve with the Rooms page's
+  // existing "Upload media" button and no new screen to learn.
+  //
+  // Returns a /media/ URL (the same route every other room file is served by,
+  // containment checks included) or null when there is no poster - callers
+  // render the venue's own logo in that case, so a room without one is a
+  // normal state, not a broken one.
+  //
+  // A stat per extension per call, and toJSON() runs on every list-rooms - a
+  // handful of warm-cache stats a second, which is far cheaper than a cache
+  // that has to be told when someone drops a new file in the folder.
+  posterUrl() {
+    for (const ext of ["jpg", "jpeg", "png", "webp"]) {
+      const name = `poster.${ext}`;
+      if (fs.existsSync(path.join(this.folderPath, name))) return mediaUrl(this, name);
+    }
+    return null;
+  }
+
   toJSON() {
     const config = this.loadConfig();
     return {
       id: this.id,
       name: this.name,
+      posterUrl: this.posterUrl(),
       // The room's story as players are told it, entered on the Rooms page.
       description: typeof config.description === "string" ? config.description : "",
       clueFile: config.lastOpenedFile || null,
