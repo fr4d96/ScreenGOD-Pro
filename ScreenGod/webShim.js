@@ -561,6 +561,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // fire-and-forget notification.
     notifyGameStarted: (details) => send("game-started", details),
     notifyGameStopped: () => send("game-stopped"),
+
+    // The other direction: an admin ended this room's game from the Rooms
+    // page (server/localServer.js's `force-end-game`). The server has already
+    // closed the session and stopped the room clock by the time this arrives,
+    // so what is left for the console is its own half - freeze its display,
+    // put up the Finish dialog, offer Resume. Without this the operator's page
+    // would sit showing a running game that no longer exists anywhere else.
+    onForceEndGame: (callback) => on("game-force-ended", callback),
     notifyTimerStarted: () => send("timer-started"),
     notifyTimerResumed: () => send("timer-resumed"),
     notifyTimerPaused: () => send("timer-paused"),

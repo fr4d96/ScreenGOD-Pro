@@ -309,6 +309,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "get-pending",
   "approve-pending",
   "reject-pending",
+  // Stops a game in a room the caller is not in, with a team still inside it.
+  // An operator ends their own room's game from that room's console, where
+  // they can see what they are ending; doing it to someone else's room from
+  // the office is an admin act.
+  "force-end-game",
   // Reporting only, and still admin-only: it names the release repo and the
   // exact build this venue runs, and it is read beside the button that will
   // one day restart the place.
@@ -1537,6 +1542,51 @@ function buildInvokeHandlers({
         return { success: false, error: "That change is no longer waiting" };
       }
       broadcastPendingCount(target);
+      return { success: true };
+    },
+
+    // Ending a game in a room you are not connected to (rooms.html's admin
+    // window). Every other way to end a game runs on the console driving that
+    // room: `game-stopped` reads the room off the socket it arrived on, so a
+    // page not attached to a room cannot use it, and that is the whole reason
+    // this channel exists.
+    //
+    // Deliberately NOT in ROOM_LOCKED_CHANNELS. That list pins a channel to
+    // the connection's own room, which is exactly what this one must not be.
+    // It is admin-only instead: reaching into another room and stopping its
+    // clock, with a team still inside, is not an operator's call to make.
+    //
+    // THREE STEPS, in this order, and each is here for a different failure:
+    //
+    //   1. the session, so the game is recorded even if nobody is connected -
+    //      which is the case this exists for, a console that has crashed or a
+    //      PC nobody can reach;
+    //   2. the clock, which the SERVER owns (roomTimer.js) - this is what
+    //      actually stops the countdown on the players' screen, console or no
+    //      console;
+    //   3. the console, if there is one, so the operator's page follows into
+    //      the finished state rather than sitting there showing a game that
+    //      the rest of the venue has already ended.
+    //
+    // Step 3 runs the console's ordinary Stop, which notifies `game-stopped`
+    // again on its way through. That is safe and intended: endGame() has
+    // already cleared the live session, so the second call finds nothing live
+    // and is dropped as the duplicate Stop it is.
+    "force-end-game": async (_room, roomId) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      // Fire-and-forget by design - see the handler's own note. It logs its
+      // own failures and never throws, so there is nothing here to await.
+      sessionHandlers.eventHandlers["game-stopped"](null, { room: target });
+
+      roomTimer.command(target, "pause");
+      // A different name from the channel above on purpose: `force-end-game`
+      // is the request an admin makes, `game-force-ended` is the fact the room
+      // is told about afterwards. One name for both would read, in the room's
+      // own console, as an instruction it was free to refuse.
+      displayHub.toControl("game-force-ended", { roomId: target.id }, target);
+
       return { success: true };
     },
 

@@ -152,6 +152,16 @@
     notifyGameStopped: () => notify("notifyGameStopped"),
 
     /**
+     * The server telling this console that an admin ended the game from the
+     * Rooms page. A subscription rather than a notification, but it goes
+     * through the same notify() so a missing bridge is a console that simply
+     * never hears about it, not one that throws on load.
+     *
+     * @param {() => void} callback
+     */
+    onForceEndGame: (callback) => notify("onForceEndGame", callback),
+
+    /**
      * The countdown is now running. `alreadyStarted` is this client's belief
      * about whether this is a resume rather than the first start; it only
      * selects the channel name. The main process decides the truth.

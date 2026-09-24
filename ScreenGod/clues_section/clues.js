@@ -362,6 +362,29 @@ startAndStop.addEventListener("click", (event) => {
   }
 });
 
+// An admin ended this room's game from the Rooms page. Runs the SAME
+// stopGame() the Stop button runs, rather than a lighter "just freeze the
+// display" path: everything that hangs off Stop - the history line, the
+// Finish dialog, the resume handle - has to happen for a forced end too, or a
+// game ended this way would be the one game with no record and no way to
+// correct it.
+//
+// The duplicate `game-stopped` this sends is expected and harmless; the
+// server closed the live session before it pushed this event, so the second
+// notification finds nothing live and is dropped (see the handler's own note
+// in ipc/sessionHandlers.js).
+//
+// Guarded on `startTime` because the event reaches EVERY control client of
+// the room, including one that was opened after the game ended or never had a
+// game at all - stopGame() on such a page would write a history line for a
+// game it never ran.
+if (window.gameSession && window.gameSession.onForceEndGame) {
+  window.gameSession.onForceEndGame(() => {
+    if (!startTime) return;
+    stopGame();
+  });
+}
+
 removeHint.addEventListener("click", (event) => {
   if (clickedClueID) {
     const clickedBox = document.querySelector(

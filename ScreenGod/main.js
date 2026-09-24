@@ -859,7 +859,7 @@ app.whenReady().then(async () => {
     secondWindow?.webContents.openDevTools();
   }
 
-  // The Rooms page's "Open control" / "Open display" links carry target=_blank,
+  // The Rooms page's way into a room console carries target=_blank,
   // which is right in a browser and dead in Electron - window.open is denied by
   // default, so those links did nothing at all in this window. That did not
   // matter while the app opened straight into a room; now that it opens ON the
@@ -872,9 +872,10 @@ app.whenReady().then(async () => {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // The guest display is the exception: it gets its own window, as it did
     // before the single-monitor change stopped opening one at startup. Asked
-    // for by the Rooms page's "Open display" and by Start when the room has no
-    // display (control_section/displayWindow.js). Navigating THIS window to it
-    // would have replaced the console with the players' screen.
+    // for by Start when the room has no display
+    // (control_section/displayWindow.js) - the Rooms page no longer offers it,
+    // since every room's display is its own kiosk PC. Navigating THIS window to
+    // it would have replaced the console with the players' screen.
     if (url.startsWith(`${localServer.origin}/`) && new URL(url).pathname === "/secondWindow.html") {
       showDisplayWindow(url);
       return { action: "deny" };

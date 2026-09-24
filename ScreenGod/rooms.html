@@ -101,22 +101,59 @@
         border-radius: 6px;
         padding: 16px 18px;
       }
-      .room.active { border-color: var(--green); }
       .room-head {
         display: flex;
-        align-items: baseline;
+        /* center, not baseline: the head now holds an icon beside the name,
+           and a baseline would hang the icon off the text's feet. */
+        align-items: center;
         gap: 10px;
         flex-wrap: wrap;
         margin-bottom: 10px;
       }
-      .room-name { font-size: 18px; font-weight: bold; }
-      .badge {
-        background: var(--green);
-        color: #fff;
-        font-size: 11px;
-        padding: 2px 8px;
-        border-radius: 10px;
-        text-transform: uppercase;
+      /* The way into a room's console. Square like the title bar's icon
+         buttons, and pushed to the far end of the head so it lands in the same
+         place on every card however long the room's name is. */
+      .enter-btn {
+        margin-left: auto;
+        flex: 0 0 auto;
+        width: 34px;
+        height: 34px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--panel-2);
+        color: var(--accent);
+        text-decoration: none;
+      }
+      .enter-btn:hover {
+        background: #333;
+        color: var(--text);
+      }
+      /* The room's own poster. Sized by height so three cards side by side
+         line up whatever shape each poster is, and object-fit keeps a poster
+         that is not the usual portrait from being stretched. */
+      .room-poster {
+        flex: 0 0 auto;
+        height: 72px;
+        width: 52px;
+        object-fit: cover;
+        border-radius: 3px;
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+      }
+
+      /* `flex: 1 1 0`, not `auto`: with a basis of `auto` the name's starting
+         width is the whole name, which fills the line on its own and pushes the
+         arrow beside it onto a line of its own. From a basis of 0 it grows into
+         whatever is left after the arrow, and a long name wraps inside itself
+         instead. */
+      .room-name {
+        font-size: 18px;
+        font-weight: bold;
+        flex: 1 1 0;
+        min-width: 0;
       }
       .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
       .meta strong { color: var(--text); font-weight: normal; }
@@ -130,15 +167,6 @@
         font-size: 14px;
         min-width: 180px;
       }
-      a.link {
-        color: var(--accent);
-        text-decoration: none;
-        font-size: 13px;
-        border: 1px solid var(--border);
-        padding: 8px 12px;
-        border-radius: 4px;
-      }
-      a.link:hover { background: var(--panel-2); }
       /* Progress bar. The track is one hour; .bar-overflow deliberately sits
          past the track's right edge so overtime visibly spills over. */
       .bar-wrap { margin: 4px 0 12px; padding-right: 28%; }
@@ -255,6 +283,18 @@
         transition: transform 120ms ease;
       }
       .media-toggle[aria-expanded="true"] .arrow { transform: rotate(90deg); }
+
+      /* "Room setup" reuses the media toggle's look above, so the two folding
+         sections on a card read as the same kind of control. The body is
+         indented under its toggle to show what belongs to it - the Media
+         toggle inside it is then visibly a section within the section. */
+      .room-setup { margin-top: 12px; }
+      .room-setup-body {
+        margin-top: 8px;
+        padding-left: 12px;
+        border-left: 1px solid var(--border);
+      }
+      .room-setup-body[hidden] { display: none; }
       .media-item {
         display: flex;
         align-items: center;
@@ -355,21 +395,55 @@
       #status.ok { color: #7ddc9a; }
 
       /* --- Admin area ------------------------------------------------------
-         Visually separate from the room list because it is a different kind of
-         thing: the list is where you go to RUN a room, this is where you change
-         what the rooms are. */
-      .admin {
+         A window of its own rather than a band above the room list. Unlocked,
+         this area is four stacked cards - stats, pending changes, updates,
+         backups - and in the page flow it pushed every room below the fold at
+         exactly the moment an admin also wanted to see them. It is opened
+         deliberately (the gear in the title bar) and closed again, so the room
+         list keeps the top of the screen no matter who is signed in.
+
+         Amber, like the band it replaces: on this page that colour means "this
+         changes what a room IS", as opposed to running one. */
+      dialog#admin-dialog {
+        background: #1c1a15;
+        color: var(--text);
         border: 1px solid #4a4030;
-        background: #221f19;
-        border-radius: 6px;
-        padding: 10px 12px;
-        margin: 0 0 14px;
+        border-radius: 8px;
+        padding: 0;
+        width: min(760px, 94vw);
+        max-width: none;
+        max-height: 86vh;
+        font-family: Arial, Helvetica, sans-serif;
+      }
+      dialog#admin-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+      /* Only when open: `display: flex` on a closed dialog would show it. The
+         column is what lets the head stay put while the cards below scroll. */
+      dialog#admin-dialog[open] {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
       }
       .admin-head {
         display: flex;
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
+        flex: 0 0 auto;
+        padding: 12px 16px;
+        background: #221f19;
+        border-bottom: 1px solid #4a4030;
+      }
+      .admin-head h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+      /* The scrolling part. A venue with a dozen pending changes and an update
+         card should scroll inside the window rather than grow taller than the
+         screen and put its own buttons out of reach. */
+      .admin-body {
+        flex: 1 1 auto;
+        overflow: auto;
+        padding: 4px 16px 16px;
       }
       #admin-state {
         color: #b9a97e;
@@ -402,29 +476,137 @@
         padding: 6px 10px;
         user-select: all;
       }
-      .admin-h2 {
-        font-size: 15px;
-        margin: 14px 0 6px;
+      /* --- Tabs ------------------------------------------------------------
+         The four things an admin does here - approve changes, end a game,
+         update, back up - are separate errands, almost never done in the same
+         visit. Stacked, they were one long scroll of unrelated cards where the
+         eye had to re-find its place; one at a time, each gets the window.
+
+         Horizontal rather than a side rail because the window is only 760px
+         wide, and a strip wraps onto a second line on a narrow screen where a
+         rail would have to eat the content's width. */
+      .admin-tabs {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        flex: 0 0 auto;
+        padding: 8px 12px 0;
+        background: #221f19;
+        border-bottom: 1px solid #4a4030;
       }
-      .admin-info {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      .admin-tab {
+        background: none;
+        border: 1px solid transparent;
+        border-bottom: none;
+        border-radius: 4px 4px 0 0;
+        color: #b9a97e;
+        padding: 7px 12px;
+        font-size: 14px;
+        /* The tab's own border doubles as the seam with the panel below, so it
+           has to sit ON the head's bottom border rather than above it. */
+        margin-bottom: -1px;
+      }
+      .admin-tab:hover { background: #2b2720; }
+      .admin-tab[aria-selected="true"] {
+        background: #1c1a15;
+        border-color: #4a4030;
+        color: var(--text);
+      }
+      /* The number that makes a closed tab worth opening: how many changes are
+         waiting, how many rooms have a game in progress. */
+      .tab-count {
+        display: inline-block;
+        min-width: 18px;
+        margin-left: 7px;
+        padding: 0 5px;
+        border-radius: 9px;
+        background: #d9a441;
+        color: #1a1408;
+        font-size: 11px;
+        font-weight: bold;
+        line-height: 17px;
+        text-align: center;
+      }
+
+      /* --- A section inside the window -------------------------------------
+         One shape for all four, so moving between tabs never rearranges where
+         the title and the buttons are: a head with the actions in it, one line
+         saying what the section is for, then the content. */
+      .section-head {
+        display: flex;
+        align-items: center;
         gap: 8px;
-        margin-top: 10px;
+        flex-wrap: wrap;
+        margin: 0 0 4px;
       }
-      .admin-stat {
+      .section-head h3 {
+        margin: 0;
+        font-size: 15px;
+        flex: 1 1 auto;
+      }
+      .section-head button { padding: 6px 11px; font-size: 13px; }
+      .section-lead {
+        margin: 0 0 10px;
+        color: #9a8f78;
+        font-size: 13px;
+      }
+
+      /* --- The Rooms tab ---------------------------------------------------
+         What is actually happening in the building, and the one control that
+         only an admin should have: ending someone else's game from another
+         room. See renderRoomsAdmin. */
+      .room-admin-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
         background: #1a1815;
         border: 1px solid #3a342a;
         border-radius: 4px;
         padding: 8px 10px;
+        margin-bottom: 6px;
       }
-      .admin-stat .k {
+      .room-admin-row .grow {
+        flex: 1 1 240px;
+        min-width: 0;
+      }
+      .room-admin-row .name {
+        display: block;
+        font-weight: bold;
+      }
+      .room-admin-row .sub {
         display: block;
         color: #9a8f78;
         font-size: 12px;
       }
-      .admin-stat .v {
-        font-size: 18px;
+      /* Live/paused/overtime/idle, in the same colours the room cards and the
+         restart gate already use for those states - an admin reading this list
+         should not have to learn a second colour language. */
+      .state-chip {
+        border-radius: 3px;
+        padding: 1px 7px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .state-chip.live {
+        background: #16241a;
+        border: 1px solid #2f5c3a;
+        color: #8fd0a0;
+      }
+      .state-chip.paused {
+        background: #3a3212;
+        border: 1px solid #7a6a24;
+        color: #e8d48a;
+      }
+      .state-chip.over {
+        background: #3a1f1a;
+        border: 1px solid #7a3b34;
+        color: #ffb3a8;
+      }
+      .state-chip.idle {
+        background: #1f1d18;
+        border: 1px solid #3a342a;
+        color: #9a8f78;
       }
       .pending-item {
         display: flex;
@@ -565,12 +747,21 @@
          right-hand end of the title bar. A SECOND element carrying it would
          take an equal share of the free space instead, stranding the two
          apart with a gap between them, so every one after the first gets no
-         margin and the bar's gap spaces it. */
+         margin and the bar's gap spaces it.
+
+         .inv-entry (declared below, with the badge it positions) is the
+         wrapper around the first of them, so it takes the auto margin on the
+         link's behalf - and the cancelling has to reach past it as well. A
+         `.cc-entry ~ .cc-entry` rule on its own would miss Leaderboard, whose
+         previous sibling is now the wrapper and not a link, and the group
+         would come apart. */
+      .inv-entry .cc-entry,
+      .inv-entry ~ .cc-entry,
       .cc-entry ~ .cc-entry {
         margin-left: 0;
       }
 
-      /* --- The inventory bell ---------------------------------------------
+      /* --- The inventory alert badge ---------------------------------------
          A notification the Game Master does not have to go looking for. The
          Rooms screen is the one page that is up on the office monitor all
          shift, so a count that is wrong here is worse than no count at all -
@@ -578,20 +769,71 @@
          (analytics/inventoryService.js:isBelowMinimum) and never by arithmetic
          done on this page.
 
-         The bell is ALWAYS present, dimmed when there is nothing to report,
-         rather than appearing only when something is wrong. An icon that comes
-         and goes is one nobody learns the position of, and "no badge" is a
-         reading in its own right: it says the kit was checked, not that the
-         check never ran. */
-      .bell-btn {
+         It rides on the Inventory link rather than on an icon of its own. The
+         count and the way in are the same errand - a GM who sees "3" is going
+         to the inventory page next - and a separate bell beside Refresh meant
+         two things on screen saying "inventory" with no way to tell which one
+         to press. The badge still opens the read-only summary on click, so
+         the glance and the walk-over are both one press from here.
+
+         The badge is a real <button>, and therefore a SIBLING of the link
+         rather than a child of it: HTML does not allow interactive content
+         inside an <a>, and nesting it would cost it its own keyboard focus.
+         .inv-entry is what positions it over the link's corner.
+
+         Unlike the bell it replaces, it is hidden when there is nothing to
+         report. The dimmed-but-present reading ("the kit was checked") now
+         belongs to the link itself, which is always there and always says
+         Inventory. */
+      .inv-entry {
+        margin-left: auto;
         position: relative;
-        color: var(--muted);
+        display: inline-flex;
       }
-      .bell-btn.has-alerts {
+      .inv-entry .cc-entry.has-alerts {
         color: #d9a441;
         border-color: #6b5520;
       }
-      .bell-badge {
+      .inv-badge {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border: 0;
+        border-radius: 9px;
+        background: #d9a441;
+        color: #1a1408;
+        font-size: 11px;
+        font-weight: bold;
+        line-height: 18px;
+        text-align: center;
+        cursor: pointer;
+        font-family: inherit;
+      }
+      .inv-badge:hover { background: #e8b95a; }
+
+      /* --- The admin gear --------------------------------------------------
+         Always present, dim until it has something to say - the last of the
+         icon cluster now that the inventory bell has moved onto the Inventory
+         link. It keeps the dimmed-not-hidden treatment because, unlike the
+         inventory count, it has no labelled button of its own further along
+         the bar to sit on. Its badge counts changes
+         waiting for approval, which is the one piece of the admin window that
+         someone who is NOT unlocked still needs to see from the room list -
+         it is why they would open it at all. The gear goes amber while the
+         connection is elevated, because an unlocked admin session lapses on
+         its own and there is otherwise nothing on screen saying it is live. */
+      .gear-btn {
+        position: relative;
+        color: var(--muted);
+      }
+      .gear-btn.elevated {
+        color: #d9a441;
+        border-color: #6b5520;
+      }
+      .gear-badge {
         position: absolute;
         top: -6px;
         right: -6px;
@@ -767,7 +1009,9 @@
         background: #5c211a;
         color: #ffb3a8;
       }
+
     </style>
+    <link rel="stylesheet" href="/styles/brand.css" />
   </head>
   <body>
     <!-- Title row: the page name, then its two actions as icons beside it.
@@ -775,6 +1019,7 @@
          live, the ?token= passphrase, binding to the LAN) are in README.md and
          .env.example; on screen they pushed every room below the fold. -->
     <div class="bar title-bar">
+      <img class="brand-logo" src="/assets/icons/escape-quest-logo.png" alt="Escape Quest" width="46" height="36" />
       <h1>Escape Quest Rooms</h1>
       <button
         class="icon-btn primary"
@@ -794,29 +1039,38 @@
       >
         &#8635;
       </button>
-      <!-- Inventory alerts. Beside Refresh rather than over by the Inventory
-           link because it is a STATE READOUT, not a way in: its job is to be
-           glanced at, and the icon cluster is where the eye already goes. -->
+      <!-- Everything that CHANGES a room, in a window of its own. Here among
+           the icons rather than among the page links on the right because
+           those go somewhere else; this opens a panel over this page and
+           comes back. -->
       <button
-        class="icon-btn bell-btn"
-        id="alerts"
+        class="icon-btn gear-btn"
+        id="admin-open"
         type="button"
-        title="Inventory alerts"
-        aria-label="Inventory alerts"
+        title="Admin settings"
+        aria-label="Admin settings"
       >
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
-        <span class="bell-badge" id="bell-badge" hidden></span>
+        <span class="gear-badge" id="gear-badge" hidden></span>
       </button>
       <!-- What the venue physically owns, and what state it is in. Reached
            from here rather than from a room console because an item is not
            owned by a room - a padlock moves between rooms, and the person who
            needs to see the whole list is usually the one standing at this
-           page. See inventory.html. -->
-      <a class="cc-entry" href="/inventory.html">Inventory</a>
+           page. See inventory.html.
+
+           The alert count rides on this link - see .inv-entry. The badge is
+           only rendered when something needs attention, and it is its own
+           button: pressing it opens the read-only summary, pressing anything
+           else on the link goes to the page. -->
+      <span class="inv-entry">
+        <a class="cc-entry" href="/inventory.html" id="inventory-link">Inventory</a>
+        <button class="inv-badge" id="inv-badge" type="button" hidden></button>
+      </span>
       <!-- Every room's games in one leaderboard, analytics and history. The
            same panel on a room's console is pinned to that room; this is the
            only place the venue-wide view lives, for the same reason as the
@@ -836,57 +1090,114 @@
     </div>
 
     <!-- Admin area. Everything that CHANGES a room lives behind the admin
-         password; running a room does not. See server/auth.js. -->
-    <div class="admin" id="admin">
+         password; running a room does not. See server/auth.js.
+
+         A <dialog> opened from the gear in the title bar. It stays in the
+         document here, where it used to be drawn, so the ids below keep
+         meaning what they did - refreshAdmin() still writes to #admin-state
+         and shows/hides #admin-panel, it just does so inside a window that is
+         usually closed. A closed dialog is display:none, so the room list now
+         starts immediately under the title bar for everyone. -->
+    <dialog id="admin-dialog">
       <div class="admin-head">
-        <strong>Admin</strong>
+        <h2>Admin</h2>
         <span id="admin-state">checking...</span>
         <button id="admin-unlock">Unlock</button>
         <button id="admin-lock" hidden>Lock</button>
+        <button id="admin-close">Close</button>
       </div>
 
-      <!-- First run only. The password ScreenGod generated for this machine,
-           shown until someone confirms they have recorded it. The server sends
-           it only to a browser on the server PC itself - see isLoopback in
-           server/auth.js - so a LAN operator never receives it. -->
-      <div id="admin-firstrun" hidden>
-        <p class="firstrun-lead">
-          No <code>.env</code> existed, so ScreenGod generated an admin password
-          for this machine and wrote it to <code id="firstrun-path">.env</code>.
-          <strong>Record it now.</strong> It is not shown again - after this it
-          only exists in that file.
-        </p>
-        <div class="firstrun-row">
-          <code id="firstrun-password"></code>
-          <button id="firstrun-copy">Copy</button>
-          <button id="firstrun-ack">I have saved this</button>
+      <!-- Hidden along with the panel below: with nothing unlocked there is
+           nothing behind any of these tabs, and four dead tabs over a "Locked"
+           line read as something broken rather than something private. -->
+      <div class="admin-tabs" id="admin-tabs" role="tablist" hidden>
+        <button class="admin-tab" type="button" role="tab" data-tab="changes" aria-selected="true">
+          Changes<span class="tab-count" id="tab-count-changes" hidden></span>
+        </button>
+        <button class="admin-tab" type="button" role="tab" data-tab="rooms" aria-selected="false">
+          Rooms<span class="tab-count" id="tab-count-rooms" hidden></span>
+        </button>
+        <button class="admin-tab" type="button" role="tab" data-tab="update" aria-selected="false">
+          Update
+        </button>
+        <button class="admin-tab" type="button" role="tab" data-tab="backups" aria-selected="false">
+          Backups
+        </button>
+      </div>
+
+      <div class="admin-body">
+        <!-- First run only. The password ScreenGod generated for this machine,
+             shown until someone confirms they have recorded it. The server sends
+             it only to a browser on the server PC itself - see isLoopback in
+             server/auth.js - so a LAN operator never receives it. -->
+        <div id="admin-firstrun" hidden>
+          <p class="firstrun-lead">
+            No <code>.env</code> existed, so ScreenGod generated an admin password
+            for this machine and wrote it to <code id="firstrun-path">.env</code>.
+            <strong>Record it now.</strong> It is not shown again - after this it
+            only exists in that file.
+          </p>
+          <div class="firstrun-row">
+            <code id="firstrun-password"></code>
+            <button id="firstrun-copy">Copy</button>
+            <button id="firstrun-ack">I have saved this</button>
+          </div>
+        </div>
+        <div id="admin-panel" hidden>
+          <section class="admin-section" data-panel="changes">
+            <div class="section-head"><h3>Changes awaiting approval</h3></div>
+            <p class="section-lead">
+              Edits an operator proposed from a room console. Nothing here has
+              taken effect yet.
+            </p>
+            <div id="pending-list"></div>
+          </section>
+
+          <!-- The venue as it stands right now, and the one control that has
+               to be an admin's: ending a game from outside the room it is
+               running in. Built by renderRoomsAdmin from the same list-rooms
+               reply the room cards use, so the two can never disagree. -->
+          <section class="admin-section" data-panel="rooms" hidden>
+            <div class="section-head"><h3>Rooms</h3></div>
+            <p class="section-lead">
+              Every room and what it is doing. A game in progress can be ended
+              from here when the room's own console cannot do it.
+            </p>
+            <div id="rooms-admin-list"></div>
+          </section>
+
+          <!-- PLAN.md Phase 8a. Reports what release is out there and whether
+               the venue could take it right now. It cannot download or apply
+               anything - that is deliberate and the card says so. -->
+          <section class="admin-section" data-panel="update" hidden>
+            <div class="section-head">
+              <h3>Software update</h3>
+              <button id="update-check">Check now</button>
+            </div>
+            <p class="section-lead">
+              What this machine is running, and what is published.
+            </p>
+            <div id="update-card" class="update-card"></div>
+          </section>
+
+          <!-- Daily state-only zip locally; weekly full zip (incl. media) into
+               a folder Google Drive for Desktop syncs. Same pattern as the
+               update card above: assembled fresh from a single status call. -->
+          <section class="admin-section" data-panel="backups" hidden>
+            <div class="section-head">
+              <h3>Backups</h3>
+              <button id="backup-daily-now">Back up now</button>
+              <button id="backup-weekly-now">Back up to Google Drive now</button>
+            </div>
+            <p class="section-lead">
+              Daily keeps rooms, clues and history. Weekly adds the media and
+              goes to Google Drive.
+            </p>
+            <div id="backup-card" class="update-card"></div>
+          </section>
         </div>
       </div>
-      <div id="admin-panel" hidden>
-        <div class="admin-info" id="admin-info"></div>
-        <h2 class="admin-h2">Changes awaiting approval</h2>
-        <div id="pending-list"></div>
-
-        <!-- PLAN.md Phase 8a. Reports what release is out there and whether
-             the venue could take it right now. It cannot download or apply
-             anything - that is deliberate and the card says so. -->
-        <h2 class="admin-h2">
-          Software update
-          <button id="update-check">Check now</button>
-        </h2>
-        <div id="update-card" class="update-card"></div>
-
-        <!-- Daily state-only zip locally; weekly full zip (incl. media) into
-             a folder Google Drive for Desktop syncs. Same pattern as the
-             update card above: assembled fresh from a single status call. -->
-        <h2 class="admin-h2">
-          Backups
-          <button id="backup-daily-now">Back up now</button>
-          <button id="backup-weekly-now">Back up to Google Drive now</button>
-        </h2>
-        <div id="backup-card" class="update-card"></div>
-      </div>
-    </div>
+    </dialog>
 
     <div class="rooms" id="rooms"></div>
     <div id="status"></div>
@@ -917,6 +1228,7 @@
         <button id="alerts-close">Close</button>
       </div>
     </dialog>
+
 
     <script src="control_section/updateButton.js"></script>
     <script>
@@ -1191,6 +1503,10 @@
       // Elements that the 1s tick refreshes in place. Rebuilding whole cards
       // every second would reset the clue-file dropdowns mid-selection.
       const dynamic = new Map();
+      // The last list-rooms reply, kept so the admin window's Rooms tab can be
+      // built from it rather than asking the server for the same answer the
+      // 1-second tick has already fetched.
+      let latestRooms = [];
 
       function fmt(totalSeconds) {
         const abs = Math.abs(Math.round(totalSeconds));
@@ -1278,6 +1594,13 @@
       // state is kept here or deleting one file would snap the list shut.
       // Not persisted: a fresh load starts tidy.
       const openMediaRooms = new Set();
+
+      // Rooms whose "Room setup" section is open. Same reasoning as the media
+      // list above: collapsed by default, because the copy-URL buttons, media
+      // and clue-file controls are set up once and then rarely touched, and a
+      // plain Set because render() rebuilds every card after an Assign or an
+      // upload, which would otherwise snap the section shut mid-task.
+      const openSetupRooms = new Set();
 
       // Media lives in the room's own folder; uploading here puts the file on
       // the server PC, which is the whole point - a remote operator has no file
@@ -1460,7 +1783,7 @@
       //
       // The server owns the rule (analytics/inventoryService.js:isBelowMinimum
       // and getAlerts). This page only ever RENDERS what it is told: nothing
-      // here compares a quantity to a minimum, so the bell and the inventory
+      // here compares a quantity to a minimum, so the badge and the inventory
       // page cannot drift into disagreeing about what counts as low.
       //
       // Room names are resolved from the list this page already holds rather
@@ -1490,32 +1813,34 @@
           const result = await rawInvoke("get-inventory-alerts");
           if (!result || !result.ok) return;
           alertState = result;
-          renderBell();
+          renderInventoryBadge();
         } catch (err) {
           /* transient - the next tick will retry */
         }
       }
 
-      function renderBell() {
+      function renderInventoryBadge() {
         const reviewDue = alertState.counts.reviewDue || 0;
         const total = alertState.counts.belowMinimum + alertState.counts.flagged + reviewDue;
-        const bell = document.getElementById("alerts");
-        const badge = document.getElementById("bell-badge");
+        const link = document.getElementById("inventory-link");
+        const badge = document.getElementById("inv-badge");
 
         // A three-digit badge would widen the title bar and says nothing more
         // than "a lot" does.
         badge.textContent = total > 99 ? "99+" : String(total);
         badge.hidden = total === 0;
-        bell.classList.toggle("has-alerts", total > 0);
+        link.classList.toggle("has-alerts", total > 0);
 
+        // The label goes on the BADGE, never on the link. The link's job is
+        // to announce itself as "Inventory" and go there; an aria-label here
+        // would overwrite that name with a sentence about stock levels, and
+        // whoever is on a screen reader would lose the way in entirely.
         const label =
-          total === 0
-            ? "Inventory alerts - nothing to report"
-            : total === 1 && reviewDue === 1
+          total === 1 && reviewDue === 1
             ? "Inventory alerts - the inventory review is due"
             : `Inventory alerts - ${total} item${total === 1 ? "" : "s"} need attention`;
-        bell.title = label;
-        bell.setAttribute("aria-label", label);
+        badge.title = label;
+        badge.setAttribute("aria-label", label);
       }
 
       function renderAlertsDialog() {
@@ -1539,7 +1864,7 @@
           return;
         }
 
-        // The bell is the venue's one inventory notification surface, so the
+        // The badge is the venue's one inventory notification surface, so the
         // "walk the whole list" reminder rides on it rather than getting its
         // own channel. It renders first, above the item lists, but as a calm
         // paragraph rather than a red row - nothing is broken here, the stock
@@ -1591,20 +1916,57 @@
         }
       }
 
+      // No "active room" on this page - no badge, no highlight, no Make active.
+      // Every room runs on its own PC in the kiosk app, which always connects
+      // with an explicit ?room=, so a venue-wide "the room" was a setting that
+      // changed nothing a person here could see, while its badge implied one
+      // room outranked the others. The server still keeps an active room as the
+      // fallback for a page opened without ?room=; a fixed install that needs a
+      // particular one sets ACTIVE_ROOM in .env.
       async function render() {
-        const { rooms, activeRoomId } = await invoke("list-rooms");
+        const { rooms } = await invoke("list-rooms");
+        latestRooms = rooms;
         roomNamesById = new Map(rooms.map((r) => [r.id, r.name]));
-        const activeRoom = rooms.find((r) => r.id === activeRoomId);
         const container = document.getElementById("rooms");
         container.textContent = "";
         dynamic.clear();
 
         for (const room of rooms) {
-          const card = el("div", "room" + (room.id === activeRoomId ? " active" : ""));
+          const card = el("div", "room");
 
           const head = el("div", "room-head");
+          // The room's poster, when its folder has one (Room.posterUrl). Small
+          // and beside the name rather than across the card: the posters are
+          // tall portraits, and at card width one would push everything a
+          // person came here to read below the fold.
+          if (room.posterUrl) {
+            const poster = el("img", "room-poster");
+            poster.src = room.posterUrl;
+            poster.alt = "";
+            poster.loading = "lazy";
+            head.append(poster);
+          }
+
           head.append(el("span", "room-name", room.name));
-          if (room.id === activeRoomId) head.append(el("span", "badge", "active"));
+
+          // The way into the room, on the room's own name line and nowhere
+          // else on the card: an arrow going through a doorway, which is what
+          // the click does. Kept an <a> with a real href, not a button, so
+          // middle-click and "open in new tab" still work - and so Electron's
+          // window-open handler (main.js) can route it to this window.
+          const enter = el("a", "enter-btn");
+          enter.href = `/index.html?room=${encodeURIComponent(room.id)}`;
+          enter.target = "_blank";
+          enter.title = `Open the ${room.name} console`;
+          enter.setAttribute("aria-label", `Open the ${room.name} console`);
+          enter.innerHTML =
+            '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+            'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>' +
+            '<polyline points="10 17 15 12 10 7"></polyline>' +
+            '<line x1="15" y1="12" x2="3" y2="12"></line></svg>';
+          head.append(enter);
+
           card.append(head);
 
           card.append(renderDescription(room));
@@ -1617,6 +1979,28 @@
           const progress = el("div", "progress-slot");
           card.append(progress);
           renderProgress(progress, room);
+
+          // The one thing done to a room on a normal day - open its console -
+          // is the arrow in the card's head. Everything else on the card is
+          // set-up work, done once per room and then left alone, so it folds
+          // away under "Room setup".
+          const setupOpen = openSetupRooms.has(room.id);
+          const setupToggle = el("button", "media-toggle setup-toggle");
+          setupToggle.type = "button";
+          setupToggle.setAttribute("aria-expanded", String(setupOpen));
+          setupToggle.append(el("span", "arrow", "▶"), el("span", null, "Room setup"));
+          const setupBody = el("div", "room-setup-body");
+          setupBody.hidden = !setupOpen;
+          setupToggle.onclick = () => {
+            const nowOpen = setupBody.hidden;
+            setupBody.hidden = !nowOpen;
+            setupToggle.setAttribute("aria-expanded", String(nowOpen));
+            if (nowOpen) openSetupRooms.add(room.id);
+            else openSetupRooms.delete(room.id);
+          };
+          const setup = el("div", "room-setup");
+          setup.append(setupToggle, setupBody);
+          card.append(setup);
 
           // The URL a room's display PC should be pointed at. Built from this
           // page's own origin, so opening the admin page from the LAN gives
@@ -1674,11 +2058,11 @@
             };
 
             line.append(copy);
-            card.append(line);
+            setupBody.append(line);
           }
 
           const media = el("div", "media");
-          card.append(media);
+          setupBody.append(media);
           await renderMedia(media, room);
 
           card.dataset.roomId = room.id;
@@ -1734,86 +2118,7 @@
           });
           row.append(createFile);
 
-          if (room.id !== activeRoomId) {
-            const activate = el("button", "danger", "Make active");
-            activate.title =
-              "The active room is the one this PC's local app controls.";
-
-            // Confirm first: this re-points the local machine and replaces a
-            // setting that persists across restarts, so it must not happen on
-            // a mis-click - especially mid-game.
-            activate.onclick = guard(async () => {
-              const current = activeRoom ? `"${activeRoom.name}"` : "the current room";
-
-              const paragraphs = [
-                `The active room is the one THIS computer's local app controls. ` +
-                  `This replaces the current setting (${current}) and is remembered ` +
-                  `across restarts.`,
-              ];
-
-              if (activeRoom && activeRoom.timer && activeRoom.timer.isRunning) {
-                paragraphs.push({
-                  warn: true,
-                  text:
-                    `${current} is running right now (${activeRoom.timer.timeString} ` +
-                    `on the clock). This PC's local windows will stop following it ` +
-                    `and switch to "${room.name}".`,
-                });
-              }
-
-              paragraphs.push(
-                "No room data is deleted and no running game is stopped - other " +
-                  "control pages keep working. This PC's local windows reload so " +
-                  "they pick up the new room."
-              );
-
-              const confirmed = await ask({
-                title: `Make "${room.name}" the active room on this PC?`,
-                paragraphs,
-                okLabel: "Make active",
-              });
-
-              if (!confirmed) {
-                setStatus("Active room unchanged", "");
-                return;
-              }
-
-              const result = await invoke("set-active-room", room.id);
-              result.success
-                ? (setStatus(`${room.name} is now the active room on this PC`, "ok"), render())
-                : setStatus(result.error, "error");
-            });
-            row.append(activate);
-          }
-
-          const control = el("a", "link", "Open control");
-          control.href = `/index.html?room=${encodeURIComponent(room.id)}`;
-          control.target = "_blank";
-          row.append(control);
-
-          // Its own small window, not a tab: the display is something to put
-          // on a screen and watch, not a page to browse. In Electron this
-          // reaches main.js, which opens a display window (fullscreen on a
-          // second monitor). Named per room, so pressing it again brings the
-          // same window forward. The href stays for middle-click and a browser
-          // that blocks the popup.
-          const display = el("a", "link", "Open display");
-          display.href = `/secondWindow.html?room=${encodeURIComponent(room.id)}`;
-          display.target = "_blank";
-          display.onclick = (event) => {
-            const opened = window.open(
-              display.href,
-              `screengod-display-${room.id}`,
-              "popup,width=800,height=450"
-            );
-            // Electron reports null because main.js opens the window itself;
-            // a browser reports null when it blocked the popup, and then the
-            // plain link below is the fallback.
-            if (opened || navigator.userAgent.includes("Electron")) event.preventDefault();
-          };
-          row.append(display);
-
-          card.append(row);
+          setupBody.append(row);
           container.append(card);
         }
       }
@@ -1883,13 +2188,160 @@
         return result;
       }
 
-      function renderAdminInfo(target, info) {
-        target.textContent = "";
-        for (const [key, value] of info) {
-          const box = el("div", "admin-stat");
-          box.append(el("span", "k", key), el("span", "v", String(value)));
-          target.append(box);
+      // --- the admin window's tabs ----------------------------------------
+      //
+      // Which tab is showing is page state, not server state: it survives a
+      // poll, and re-opening the window puts you back where you were, which is
+      // usually the errand you came back to finish.
+      let adminTab = "changes";
+
+      function showAdminTab(name) {
+        adminTab = name;
+        for (const tab of document.querySelectorAll(".admin-tab")) {
+          tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
         }
+        for (const section of document.querySelectorAll(".admin-section")) {
+          section.hidden = section.dataset.panel !== name;
+        }
+        // Back to the top: the panels differ in height, so a tab switch that
+        // kept the old scroll position could land mid-form or past the end.
+        const body = document.querySelector(".admin-body");
+        if (body) body.scrollTop = 0;
+
+        // Built from the tick's own data, so it costs nothing to redraw on the
+        // way in rather than showing what the room list looked like up to five
+        // seconds ago - the gap in which someone's game ends.
+        if (name === "rooms") renderRoomsAdmin();
+      }
+
+      // A count worth acting on, or nothing at all. A grey "0" on a tab is a
+      // thing to read and dismiss every time; an absent badge is read once.
+      function setTabCount(id, count) {
+        const badge = document.getElementById(id);
+        badge.hidden = !count;
+        badge.textContent = String(count || "");
+      }
+
+      // --- the Rooms tab ---------------------------------------------------
+      //
+      // The SAME test renderProgress uses on the room cards, kept in one
+      // function so the admin list and the card can never disagree about
+      // whether a game is in play - which is the question the Force end button
+      // hangs off.
+      function roomRunState(room) {
+        const duration = room.durationSeconds || ROOM_DURATION_FALLBACK;
+        const timer = room.timer;
+        const remaining = timer ? timer.totalSeconds : duration;
+        const elapsed = Math.max(0, duration - remaining);
+
+        if (!timer || (!timer.isRunning && elapsed <= 0)) {
+          return { inPlay: false, chip: "idle", chipText: "Idle", detail: "No game running" };
+        }
+        if (remaining < 0) {
+          return {
+            inPlay: true,
+            chip: "over",
+            chipText: "Overtime",
+            detail: `${fmt(-remaining)} over the ${fmt(duration)} booking`,
+          };
+        }
+        if (!timer.isRunning) {
+          return {
+            inPlay: true,
+            chip: "paused",
+            chipText: "Paused",
+            detail: `${fmt(remaining)} left of ${fmt(duration)}`,
+          };
+        }
+        return {
+          inPlay: true,
+          chip: "live",
+          chipText: "Live",
+          detail: `${fmt(remaining)} left of ${fmt(duration)}`,
+        };
+      }
+
+      function renderRoomsAdmin() {
+        const list = document.getElementById("rooms-admin-list");
+        list.textContent = "";
+
+        let inPlay = 0;
+        for (const room of latestRooms) {
+          const state = roomRunState(room);
+          if (state.inPlay) inPlay += 1;
+
+          const row = el("div", "room-admin-row");
+          const grow = el("div", "grow");
+          grow.append(el("span", "name", room.name));
+          grow.append(
+            el(
+              "span",
+              "sub",
+              `${state.detail} · ${room.controlClients} control / ${room.displayClients} display connected`
+            )
+          );
+          row.append(grow, el("span", `state-chip ${state.chip}`, state.chipText));
+
+          // Only for a game that is actually in play. A Force end button on an
+          // idle room is a button whose only possible effect is a mistake.
+          if (state.inPlay) {
+            const stop = el("button", "danger", "Force end game");
+            stop.onclick = guard(() => forceEndGame(room));
+            row.append(stop);
+          }
+          list.append(row);
+        }
+
+        if (!latestRooms.length) {
+          list.append(el("div", "pending-empty", "No rooms yet."));
+        }
+        setTabCount("tab-count-rooms", inPlay);
+      }
+
+      // Deliberately heavier than the room console's own Stop button. That one
+      // is pressed by someone standing in front of the team, who can see what
+      // they are ending; this one can be pressed from the office, for a room
+      // the person cannot see, so it names the room and says plainly that
+      // nobody in it gets a warning.
+      async function forceEndGame(room) {
+        const confirmed = await ask({
+          title: `Force end the game in ${room.name}?`,
+          paragraphs: [
+            {
+              text: "The clock stops at once, for the team and for the room's own console. No one in the room is asked first.",
+              warn: true,
+            },
+            "The session is recorded as finished, so it appears in history and stops holding up a software update.",
+            "Use this when the room's own console cannot do it - a crashed tab, or a PC nobody can get to.",
+          ],
+          okLabel: "Force end game",
+        });
+        if (!confirmed) return;
+
+        const result = await invoke("force-end-game", room.id);
+        if (result && result.success === false) {
+          setStatus(result.error || `Could not end the game in ${room.name}.`, "error");
+          return;
+        }
+        setStatus(`Game in ${room.name} ended.`, "ok");
+        await render();
+        await refreshAdmin();
+      }
+
+      // The window itself. Opening it renders the cards once rather than
+      // waiting for the next poll, so it is never briefly empty or stale.
+      const adminDialog = document.getElementById("admin-dialog");
+      let firstRunShown = false;
+
+      function openAdmin() {
+        if (adminDialog.open) return;
+        adminDialog.showModal();
+        // Put the panels back in step with the tab strip. They can drift while
+        // the window is closed - a lock and unlock rebuilds nothing - and a
+        // window that opens on a tab it is not showing is a bug people report
+        // as "the admin screen is blank".
+        showAdminTab(adminTab);
+        refreshAdmin().catch((err) => setStatus(err.message, "error"));
       }
 
       async function refreshAdmin() {
@@ -1900,6 +2352,12 @@
         const unlockBtn = document.getElementById("admin-unlock");
         const lockBtn = document.getElementById("admin-lock");
         const panel = document.getElementById("admin-panel");
+        const gear = document.getElementById("admin-open");
+        const gearBadge = document.getElementById("gear-badge");
+        const tabs = document.getElementById("admin-tabs");
+
+        gear.classList.toggle("elevated", Boolean(status.elevated));
+        tabs.hidden = !status.elevated;
 
         // A password this machine generated for itself, on the one run that
         // can still show it. It renders ABOVE the lock rather than replacing
@@ -1915,6 +2373,16 @@
             generated.password;
           document.getElementById("firstrun-path").textContent =
             generated.path || ".env";
+          // The one thing on this page nobody may miss: this password is shown
+          // on this run and never again. Behind a gear it could go unread and
+          // be lost with the window, so the window opens itself for it. Opened
+          // directly rather than through openAdmin(), which would call this
+          // function again from inside itself for no gain - the rest of this
+          // pass already fills the window now that it is open.
+          if (!firstRunShown && !adminDialog.open) {
+            firstRunShown = true;
+            adminDialog.showModal();
+          }
         }
 
         if (!status.configured) {
@@ -1924,6 +2392,7 @@
           unlockBtn.hidden = true;
           lockBtn.hidden = true;
           panel.hidden = true;
+          gearBadge.hidden = true;
           return;
         }
 
@@ -1932,8 +2401,14 @@
         lockBtn.hidden = !status.elevated;
         panel.hidden = !status.elevated;
 
+        // Read whether or not the window is open: the badge on the gear is
+        // the only thing telling the room list that someone proposed a change,
+        // and it has to be right for a closed window.
+        const { count } = await rawInvoke("pending-count");
+        gearBadge.hidden = !count;
+        gearBadge.textContent = String(count || "");
+
         if (!status.elevated) {
-          const { count } = await rawInvoke("pending-count");
           stateEl.textContent = count
             ? `Locked - ${count} change${count === 1 ? "" : "s"} waiting for approval in this room.`
             : "Locked. Unlock to review changes and manage rooms.";
@@ -1942,6 +2417,13 @@
 
         const minutes = Math.round(status.expiresInMs / 60000);
         stateEl.textContent = `Unlocked - locks itself after ${minutes} minute${minutes === 1 ? "" : "s"} idle, or on reload.`;
+
+        // Same rule as the inventory dialog: a closed window is not worth
+        // rebuilding. These each cost a server round trip, and the poll behind
+        // them runs every five seconds for as long as admin stays unlocked -
+        // which nobody would see.
+        if (!adminDialog.open) return;
+        renderRoomsAdmin();
         await renderPending();
         await renderUpdate();
         await renderBackups();
@@ -2461,17 +2943,11 @@
         }
         if (!result.changes.length) {
           list.append(el("div", "pending-empty", "Nothing waiting. Changes operators propose show up here."));
-          renderAdminInfo(document.getElementById("admin-info"), [
-            ["Rooms", dynamic.size],
-            ["Awaiting approval", 0],
-          ]);
+          setTabCount("tab-count-changes", 0);
           return;
         }
 
-        renderAdminInfo(document.getElementById("admin-info"), [
-          ["Rooms", dynamic.size],
-          ["Awaiting approval", result.changes.length],
-        ]);
+        setTabCount("tab-count-changes", result.changes.length);
 
         for (const change of result.changes) {
           const item = el("div", "pending-item");
@@ -2632,12 +3108,31 @@
       // Rendered on open rather than kept in sync while closed: the panel is
       // only ever looked at deliberately, and building it on every poll would
       // rebuild a hidden subtree fifteen times a minute for nobody.
-      document.getElementById("alerts").onclick = () => {
+      //
+      // The badge sits OVER the Inventory link, so a press here has to not
+      // also count as a press on the link. It does not - the badge is the
+      // link's sibling, not its child, so nothing bubbles into the <a> - but
+      // that is a property of the markup in the title bar, not an accident:
+      // moving the badge inside the link would start navigating on every
+      // press and the dialog would never be seen.
+      document.getElementById("inv-badge").onclick = () => {
         renderAlertsDialog();
         document.getElementById("alerts-dialog").showModal();
       };
       document.getElementById("alerts-close").onclick = () =>
         document.getElementById("alerts-dialog").close();
+
+      // The gear opens the window in whatever state the connection is in -
+      // locked, and the window offers Unlock. It deliberately does not ask for
+      // the password straight away: plenty of trips here are just to read the
+      // state line - what is waiting, whether admin is still unlocked - and
+      // being met by a password box teaches people the gear is not for them.
+      document.getElementById("admin-open").onclick = () => openAdmin();
+      document.getElementById("admin-close").onclick = () => adminDialog.close();
+
+      for (const tab of document.querySelectorAll(".admin-tab")) {
+        tab.onclick = () => showAdminTab(tab.dataset.tab);
+      }
       document.getElementById("retry").onclick = () => location.reload();
 
       // Live refresh. Only the meta line and the progress bar are touched;
@@ -2645,6 +3140,7 @@
       async function tick() {
         try {
           const { rooms } = await invoke("list-rooms");
+          latestRooms = rooms;
           roomNamesById = new Map(rooms.map((r) => [r.id, r.name]));
           const ids = rooms.map((r) => r.id).sort().join(",");
           const known = [...dynamic.keys()].sort().join(",");

@@ -54,6 +54,20 @@ test("the camera channels that hold real credentials are still admin-only", () =
   assert.equal(ADMIN_ONLY_CHANNELS.has("restart-camera-service"), true);
 });
 
+test("force-end-game is admin-only and is NOT room-locked", () => {
+  // The one channel that has to reach OUT of the socket's own room: an admin
+  // on the Rooms page ends a game in a room that page is not connected to.
+  // The room lock is what every other cross-room channel uses to stay honest,
+  // so the pair of assertions is the whole design:
+  //
+  //   - drop it from ADMIN_ONLY_CHANNELS and any operator on any console can
+  //     stop a game in a room down the corridor, with a team inside it;
+  //   - add it to ROOM_LOCKED_CHANNELS and it can only ever act on the
+  //     caller's own room, which is the one thing it exists to do differently.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("force-end-game"), true);
+  assert.equal(ROOM_LOCKED_CHANNELS.has("force-end-game"), false);
+});
+
 test("the rest of the admin list has not been quietly emptied", () => {
   for (const channel of [
     "create-room",
