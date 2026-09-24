@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="styles/media-control.css" />
     <link rel="stylesheet" href="styles/cameras.css" />
     <link rel="stylesheet" href="styles/camera-settings.css" />
+    <link rel="stylesheet" href="styles/room-inventory.css" />
     <link rel="stylesheet" href="styles/relay.css" />
     <link rel="stylesheet" href="styles/lights.css" />
     <link rel="stylesheet" href="styles/history.css" />
@@ -766,6 +767,18 @@
         >
           Cameras
         </button>
+        <!-- This room's spare parts, and nothing else's. Here rather than on
+             the Rooms page because the count changes during a shift, and the
+             person who just used the last spare battery is standing at this
+             console. See control_section/roomInventory.js. -->
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="room-inventory-open"
+          type="button"
+          title="This room's spare parts and how many are left"
+        >
+          Inventory
+        </button>
         <button
           class="camera-btn is-small console-dock-action"
           id="open-documents"
@@ -904,6 +917,36 @@
           >
             Delete
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         This room's inventory. A modal over the console for the same reason
+         the camera settings below are one: window.inventoryAPI is identical
+         over Electron IPC and the WS transport, so a browser tab on the floor
+         gets exactly this screen. Rows are built by
+         control_section/roomInventory.js, which also owns what the panel is
+         allowed to do - move a count, and nothing else.
+         ==================================================================== -->
+    <div class="room-inv-overlay hidden" id="room-inventory">
+      <div class="room-inv-panel">
+        <div class="room-inv-head">
+          <h2 id="room-inventory-title">Inventory</h2>
+          <button
+            class="room-inv-close"
+            id="room-inventory-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="room-inv-body" id="room-inventory-body"></div>
+        <!-- Everything this panel cannot do - add an item, rename one, move it
+             to another room, mark it broken - is one link away. -->
+        <div class="room-inv-foot">
+          <a href="/inventory.html">Open inventory</a>
         </div>
       </div>
     </div>
@@ -1878,6 +1921,7 @@
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
+    <script src="control_section/roomInventory.js"></script>
     <script src="control_section/relayFormat.js"></script>
     <script src="control_section/relay.js"></script>
     <script src="control_section/relaySettings.js"></script>

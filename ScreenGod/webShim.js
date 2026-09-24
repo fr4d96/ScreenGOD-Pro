@@ -663,6 +663,23 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
       uploadFile(file, { ...options, category }),
   };
 
+  // What the venue physically owns. Deliberately the smallest surface that
+  // lets a console count something: read the list, move one item's quantity.
+  // Creating, renaming, re-filing, flagging and setting minimums are all
+  // decisions rather than tallies, and they stay on inventory.html - see
+  // control_section/roomInventory.js for why the console only counts.
+  //
+  // Not room-scoped, and that is not an oversight: an item's room is a FIELD
+  // on the record, not the socket's room (ipc/inventoryHandlers.js), so the
+  // caller filters. `updateItem` takes a PARTIAL patch - passing only
+  // { itemId, quantity } leaves every other field of the record untouched,
+  // which is what stops a count change from writing back a stale name or note
+  // over someone else's edit.
+  window.inventoryAPI = {
+    getInventory: () => invoke("get-inventory"),
+    updateItem: (patch) => invoke("update-inventory-item", patch),
+  };
+
   window.cameraAPI = {
     getCameras: () => invoke("get-cameras"),
     getCameraStatus: () => invoke("get-camera-status"),
