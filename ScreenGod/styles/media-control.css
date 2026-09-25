@@ -2,15 +2,19 @@
 .virtual-screen-section {
   width: 550px;
   height: 310px;
-  background-color: #222;
-  padding: 5px;
+  /* The frame is on .virtual-screen itself (console-layout.css). */
+  background-color: transparent;
+  padding: 4px;
 }
 
 .media-section {
-  background: #222;
-  color: white;
+  background: var(--surface-2);
+  color: var(--text);
   padding: 8px;
-  font-family: Arial, sans-serif;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1), var(--highlight);
+  font-family: var(--font-ui);
   box-sizing: border-box;
   max-width: 100%;
 }
@@ -28,14 +32,20 @@
   font-size: 0.9rem;
   text-align: center;
   cursor: pointer;
-  background: #444;
-  border-radius: 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-weight: 500;
   user-select: none;
   transition: background-color 0.2s;
 }
 
 .tab.active {
-  background: #007bff;
+  border-color: var(--accent-strong);
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* Media row */
@@ -69,16 +79,18 @@
 }
 
 .media-btn {
-  background: #444;
-  border: none;
-  border-radius: 4px;
-  color: white;
+  background: var(--surface-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
   font-size: 1rem;
   padding: 6px 10px;
 }
 
 .media-btn:hover {
-  background: #0056b3;
+  background: var(--surface-5);
+  border-color: var(--line-strong);
+  color: var(--accent-soft);
 }
 
 .file-label {
@@ -95,7 +107,7 @@
 }
 
 .ping-btn:hover {
-  background: #111;
+  background: var(--surface-5);
 }
 
 .hidden {
@@ -157,23 +169,23 @@
   flex: 1 1 90px;
   min-width: 0;
   max-width: 100%;
-  background-color: #1b1a1a;
-  color: #ddd;
-  border: 1px solid #444;
-  border-radius: 3px;
+  background-color: var(--surface-1);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
   padding: 3px 4px;
   font-size: 12px;
 }
 
 .media-upload-btn {
   flex: 0 0 auto;
-  background-color: #444;
-  color: white;
-  border-radius: 3px;
+  background-color: var(--surface-5);
+  color: var(--text);
+  border-radius: var(--radius-xs);
   padding: 3px 8px;
   line-height: 1.2;
 }
 
 .media-upload-btn:hover {
-  background-color: #666;
+  background-color: var(--surface-6);
 }

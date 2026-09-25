@@ -32,9 +32,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  font-family: Arial, sans-serif;
-  color: white;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .relay-overlay.hidden {
@@ -46,10 +48,10 @@
   flex-direction: column;
   width: min(760px, 94vw);
   max-height: 88vh;
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
 }
 
 .relay-head {
@@ -57,26 +59,35 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line);
 }
 
 .relay-head h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: bold;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .relay-close {
-  background: none;
-  border: none;
-  color: #bbb;
-  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 16px;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 0;
+  border-radius: var(--radius-sm);
 }
 
 .relay-close:hover {
-  color: white;
+  background: var(--surface-4);
+  color: var(--text);
 }
 
 /* ---- board strip ------------------------------------------------------- */
@@ -86,8 +97,8 @@
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  border-bottom: 1px solid #3a3a3a;
-  background: #262626;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
   font-size: 13px;
 }
 
@@ -96,30 +107,31 @@
 }
 
 .relay-board-address {
-  color: #999;
-  font-family: monospace;
+  color: var(--muted);
+  font-family: var(--font-mono);
 }
 
 .relay-board-probe {
   margin-left: auto;
-  color: #aaa;
+  color: var(--muted);
   font-size: 12px;
   max-width: 320px;
   text-align: right;
 }
 
 .relay-test {
-  background: #3a3a3a;
-  border: 1px solid #555;
-  color: white;
-  border-radius: 4px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .relay-test:hover:not(:disabled) {
-  background: #454545;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 .relay-test:disabled {
@@ -138,9 +150,10 @@
 .relay-group-title {
   margin: 14px 0 6px;
   font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #8a8a8a;
+  color: var(--muted);
 }
 
 .relay-row {
@@ -152,10 +165,15 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 9px 10px;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  background: #323232;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
   margin-bottom: 6px;
+  transition: background-color 0.15s ease;
+}
+
+.relay-row:hover {
+  background: var(--surface-4);
 }
 
 .relay-row-label {
@@ -171,15 +189,15 @@
 .relay-row-meta {
   display: block;
   font-size: 11px;
-  color: #8a8a8a;
-  font-family: monospace;
+  color: var(--muted);
+  font-family: var(--font-mono);
 }
 
 /* Commanded state. Never a bare colour standing in for a fact - the text
  * always carries the "sent" wording and a time. */
 .relay-state {
   font-size: 11px;
-  color: #9a9a9a;
+  color: var(--muted);
   /* Enough for "Released, sent 11:09 AM" without forcing the label to collapse
    * when the text is the longer "Unknown" wording. */
   flex: 0 1 auto;
@@ -189,7 +207,7 @@
 }
 
 .relay-state.is-unknown {
-  color: #c9a227;
+  color: var(--accent);
 }
 
 /* ---- the two-segment control for a held channel ------------------------ */
@@ -200,31 +218,31 @@
  * click is an unambiguous instruction rather than a flip of something unseen. */
 .relay-segments {
   display: flex;
-  border: 1px solid #555;
-  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
 .relay-segment {
-  background: #3a3a3a;
+  background: var(--surface-4);
   border: none;
-  color: #ddd;
+  color: var(--text-2);
   padding: 5px 12px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .relay-segment + .relay-segment {
-  border-left: 1px solid #555;
+  border-left: 1px solid var(--line-strong);
 }
 
 .relay-segment:hover:not(:disabled) {
-  background: #464646;
+  background: var(--surface-5);
 }
 
 .relay-segment.is-commanded {
-  background: #5b6b7d;
-  color: white;
+  background: var(--surface-6);
+  color: var(--text);
   font-weight: bold;
 }
 
@@ -246,14 +264,14 @@
 .relay-blocked-reason {
   flex-basis: 100%;
   font-size: 11px;
-  color: #c9a227;
+  color: var(--accent);
   margin-top: 6px;
 }
 
 /* ---- empty + errors ---------------------------------------------------- */
 
 .relay-empty {
-  color: #999;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
   padding: 18px 4px;
@@ -266,11 +284,11 @@
 .relay-error {
   margin: 8px 0;
   padding: 8px 10px;
-  border: 1px solid #7a3030;
-  background: #3a2424;
-  border-radius: 4px;
+  border: 1px solid var(--danger);
+  background: var(--danger-deep);
+  border-radius: var(--radius-sm);
   font-size: 12px;
-  color: #f0c0c0;
+  color: var(--danger-soft);
 }
 
 .relay-error.hidden {
@@ -280,9 +298,9 @@
 /* ---- audit ------------------------------------------------------------- */
 
 .relay-audit {
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--line);
   padding: 10px 16px 14px;
-  background: #262626;
+  background: var(--surface-2);
   max-height: 30vh;
   overflow-y: auto;
 }
@@ -294,15 +312,16 @@
 .relay-audit-title {
   margin: 0 0 8px;
   font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #8a8a8a;
+  color: var(--muted);
 }
 
 .relay-audit-line {
-  font-family: monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
-  color: #a8a8a8;
+  color: var(--muted);
   padding: 2px 0;
   white-space: nowrap;
   overflow: hidden;
@@ -310,12 +329,12 @@
 }
 
 .relay-audit-line .relay-audit-remote {
-  color: #c9a227;
+  color: var(--accent);
 }
 
 .relay-audit-empty {
   font-size: 12px;
-  color: #777;
+  color: var(--faint);
 }
 
 /* =========================================================================
@@ -334,9 +353,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.65);
-  font-family: Arial, sans-serif;
-  color: white;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .relay-settings-overlay.hidden {
@@ -348,10 +369,10 @@
   flex-direction: column;
   width: min(820px, 94vw);
   max-height: 90vh;
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
 }
 
 .relay-settings-body {
@@ -365,16 +386,17 @@
 
 .relay-settings-section h3 {
   margin: 0 0 4px;
-  font-size: 13px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #9a9a9a;
+  color: var(--muted);
 }
 
 .relay-settings-hint {
   margin: 0 0 10px;
   font-size: 12px;
-  color: #8a8a8a;
+  color: var(--muted);
   line-height: 1.5;
 }
 
@@ -390,17 +412,17 @@
 
 .relay-grid label {
   font-size: 12px;
-  color: #ccc;
+  color: var(--text-2);
 }
 
 .relay-grid input[type="text"],
 .relay-grid input[type="number"],
 .relay-grid input[type="password"],
 .relay-grid select {
-  background: #1f1f1f;
-  border: 1px solid #4a4a4a;
-  border-radius: 3px;
-  color: white;
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
   padding: 6px 8px;
   font-size: 13px;
   font-family: inherit;
@@ -411,7 +433,7 @@
 .relay-grid input:focus,
 .relay-grid select:focus {
   outline: none;
-  border-color: #6b7f93;
+  border-color: var(--line-bright);
 }
 
 .relay-check {
@@ -419,7 +441,7 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #ccc;
+  color: var(--text-2);
 }
 
 .relay-check.hidden,
@@ -430,11 +452,11 @@
 /* The sign-off control is the only thing on this screen that lets software
  * drive a door, so it does not look like the other checkboxes. */
 .relay-check.is-signoff {
-  border: 1px solid #7a5b1e;
-  background: #37301f;
-  border-radius: 4px;
+  border: 1px solid var(--accent-deep);
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
-  color: #e8d5a8;
+  color: var(--accent-soft);
 }
 
 .relay-settings-actions {
@@ -444,26 +466,32 @@
 }
 
 .relay-btn {
-  background: #3f5a70;
-  border: 1px solid #567;
-  color: white;
-  border-radius: 4px;
+  background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  color: var(--on-accent);
+  border-radius: var(--radius-sm);
   padding: 6px 14px;
   cursor: pointer;
   font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
 }
 
 .relay-btn:hover {
-  background: #4a6a85;
+  filter: brightness(1.06);
+  color: var(--on-accent);
 }
 
 .relay-btn.is-secondary {
-  background: #3a3a3a;
-  border-color: #555;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  box-shadow: none;
 }
 
 .relay-btn.is-secondary:hover {
-  background: #464646;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 /* ---- channel table ------------------------------------------------------ */
@@ -477,16 +505,17 @@
 .relay-table th {
   text-align: left;
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #8a8a8a;
+  letter-spacing: 0.08em;
+  color: var(--muted);
   padding: 4px 8px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .relay-table td {
   padding: 7px 8px;
-  border-bottom: 1px solid #383838;
+  border-bottom: 1px solid var(--line);
 }
 
 /* Door rows are NOT highlighted, for the same reason nothing else in this
@@ -496,8 +525,8 @@
  * tint ever did, and says it unambiguously. */
 
 .relay-mono {
-  font-family: monospace;
-  color: #9a9a9a;
+  font-family: var(--font-mono);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -507,10 +536,10 @@
 }
 
 .relay-row-btn {
-  background: #3a3a3a;
-  border: 1px solid #555;
-  color: #ddd;
-  border-radius: 3px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
   padding: 3px 10px;
   cursor: pointer;
   font-size: 12px;
@@ -518,12 +547,14 @@
 }
 
 .relay-row-btn:hover {
-  background: #464646;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 .relay-row-btn.is-danger:hover {
-  background: #5c2b2b;
-  border-color: #7a3030;
+  background: var(--danger-deep);
+  border-color: var(--danger);
+  color: var(--danger-soft);
 }
 
 /* ---- messages ----------------------------------------------------------- */
@@ -531,7 +562,7 @@
 .relay-settings-message {
   margin: 0 16px 12px;
   padding: 8px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
 }
 
@@ -540,15 +571,15 @@
 }
 
 .relay-settings-message.is-error {
-  border: 1px solid #7a3030;
-  background: #3a2424;
-  color: #f0c0c0;
+  border: 1px solid var(--danger);
+  background: var(--danger-deep);
+  color: var(--danger-soft);
 }
 
 .relay-settings-message.is-ok {
-  border: 1px solid #3d5c3d;
-  background: #24321f;
-  color: #c8e0c0;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: var(--text-2);
 }
 
 .relay-channel-empty.hidden {
@@ -562,9 +593,9 @@
 .relay-channel-form {
   margin-top: 14px;
   padding: 12px;
-  border: 1px solid #4a4a4a;
-  border-radius: 4px;
-  background: #303030;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
 }
 
 .relay-channel-form h4 {
@@ -576,7 +607,7 @@
  * so it gets no colour of its own - it is the ordinary case. The two that are
  * NOT ordinary are the ones worth the eye. */
 .relay-audit-line.is-failed {
-  color: #e08b8b;
+  color: var(--danger-soft);
   /* The reason is the most useful part of a failure and the ellipsis was
    * eating it. Ordinary lines stay on one line so the list scans; a failure
    * is rare enough to be worth the space. */
@@ -586,7 +617,7 @@
 }
 
 .relay-audit-line.is-unknown {
-  color: #c9a227;
+  color: var(--accent);
 }
 
 /* =========================================================================
@@ -613,11 +644,12 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px;
-  background: #262626;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  padding: 7px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1), var(--highlight);
+  font-family: var(--font-ui);
   min-width: 0;
 }
 
@@ -626,10 +658,11 @@
 }
 
 .relay-strip-title {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #8a8a8a;
+  color: var(--muted);
   flex: 0 0 auto;
 }
 
@@ -648,12 +681,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px 7px 9px;
-  background: #323232;
-  border: 1px solid #444;
-  border-radius: 4px;
-  color: #ddd;
+  padding: 7px 13px 7px 9px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   flex: 0 0 auto;
@@ -661,7 +695,8 @@
 }
 
 .relay-chip:hover:not(:disabled) {
-  background: #3c3c3c;
+  background: var(--surface-4);
+  border-color: var(--line-bright);
 }
 
 .relay-chip:disabled {
@@ -686,22 +721,26 @@
 /* LOCKED - energised, holding. Yellow, and yellow means only this.
    It is the state a GM should be able to read across the room. */
 .relay-chip.is-locked .relay-chip-icon {
-  color: #e8c33a;
+  color: var(--accent-soft);
+  filter: drop-shadow(0 0 4px rgba(214, 168, 76, 0.55));
 }
 
 .relay-chip.is-locked {
-  border-color: #6b5a1e;
+  background: var(--accent-deep);
+  border-color: rgba(214, 168, 76, 0.45);
+  color: var(--text);
 }
 
 /* Released - de-energised, open. No colour at all: an open cabinet is not an
    alarm, it is a puzzle that has been solved. The absence of yellow IS the
    signal. */
 .relay-chip.is-released .relay-chip-icon {
-  color: #6a6a6a;
+  color: var(--faint);
 }
 
 .relay-chip.is-released {
-  color: #9a9a9a;
+  background: transparent;
+  color: var(--muted);
 }
 
 /* Unknown - nothing sent since ScreenGod started, so we genuinely do not know.
@@ -709,13 +748,13 @@
    claim. It must not look like "released" either, because that is a different
    claim. So: no colour, and a dashed edge saying the state is not established. */
 .relay-chip.is-unknown .relay-chip-icon {
-  color: #7a7a7a;
+  color: var(--faint);
 }
 
 .relay-chip.is-unknown {
   border-style: dashed;
-  border-color: #5a5a5a;
-  color: #9a9a9a;
+  border-color: var(--line-strong);
+  color: var(--muted);
 }
 
 .relay-chip-label {
@@ -727,12 +766,12 @@
 /* The strip's refresh control. Small, because it is a read: it re-reads what
  * ScreenGod knows and sends nothing to the board. */
 .relay-strip-refresh {
-  background: #3a3a3a;
-  border: 1px solid #4d4d4d;
-  color: #ccc;
-  border-radius: 3px;
-  width: 22px;
-  height: 22px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-round);
+  width: 24px;
+  height: 24px;
   line-height: 1;
   font-size: 14px;
   cursor: pointer;
@@ -741,8 +780,8 @@
 }
 
 .relay-strip-refresh:hover:not(:disabled) {
-  background: #464646;
-  color: white;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 .relay-strip-refresh:disabled {

@@ -13,28 +13,24 @@
     <meta name="apple-mobile-web-app-title" content="ScreenGod" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <title>Escape Quest Rooms</title>
+    <link rel="stylesheet" href="/styles/theme.css" />
     <style>
-      :root {
-        --bg: #121111;
-        --panel: #1e1e1e;
-        --panel-2: #262626;
-        --border: #3a3a3a;
-        --text: #f2f2f2;
-        --muted: #9a9a9a;
-        --accent: #3b82f6;
-        --green: #3fa45b;
-        --red: #c0392b;
-      }
       * { box-sizing: border-box; }
       body {
         margin: 0;
         padding: 24px;
         background: var(--bg);
         color: var(--text);
-        font-family: Arial, Helvetica, sans-serif;
+        font-family: var(--font-ui);
       }
-      h1 { margin: 0 0 4px; font-size: 24px; }
-      .title-bar { align-items: center; }
+      h1 { margin: 0 0 4px; font-size: 26px; }
+      .title-bar {
+        align-items: center;
+        margin: -24px -24px 20px;
+        padding: 16px 24px;
+        background: var(--surface-1);
+        border-bottom: 1px solid var(--line);
+      }
       .title-bar h1 { margin: 0 4px 0 0; }
       /* Square icon buttons beside the title. */
       .icon-btn {
@@ -46,7 +42,20 @@
         justify-content: center;
         font-size: 18px;
         line-height: 1;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        color: var(--text-2);
       }
+      .icon-btn:hover { background: var(--surface-4); color: var(--text); }
+      .icon-btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--on-accent);
+        font-weight: 600;
+        box-shadow: var(--shadow-1), var(--highlight);
+      }
+      .icon-btn.primary:hover { background: var(--accent-strong); }
       .bar {
         display: flex;
         gap: 8px;
@@ -54,11 +63,11 @@
         flex-wrap: wrap;
       }
       input[type="text"] {
-        background: var(--panel-2);
-        border: 1px solid var(--border);
+        background: var(--surface-1);
+        border: 1px solid var(--line-strong);
         color: var(--text);
         padding: 9px 12px;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         min-width: 220px;
         font-size: 14px;
       }
@@ -67,13 +76,19 @@
         border: 1px solid var(--border);
         color: var(--text);
         padding: 9px 14px;
-        border-radius: 4px;
+        border-radius: var(--radius-xs);
         cursor: pointer;
         font-size: 14px;
       }
-      button:hover { background: #333; }
-      button.primary { background: var(--accent); border-color: var(--accent); }
-      button.primary:hover { filter: brightness(1.1); }
+      button:hover { background: var(--surface-4); }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--on-accent);
+        font-weight: 600;
+        box-shadow: var(--shadow-1), var(--highlight);
+      }
+      button.primary:hover { background: var(--accent-strong); }
       /* Three across, so a nine-room venue is one screen with no scrolling -
          which is the whole point of this page for someone walking past it.
          Fixed 1fr columns rather than auto-fit/minmax: auto-fit reflows to a
@@ -96,10 +111,17 @@
         .rooms { grid-template-columns: 1fr; }
       }
       .room {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 6px;
-        padding: 16px 18px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        padding: 18px;
+        box-shadow: var(--shadow-2), var(--highlight);
+        transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+      }
+      .room:hover {
+        border-color: var(--line-strong);
+        transform: translateY(-1px);
+        box-shadow: var(--shadow-3), var(--highlight);
       }
       .room-head {
         display: flex;
@@ -121,14 +143,14 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        border: 1px solid var(--border);
-        border-radius: 4px;
-        background: var(--panel-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
         color: var(--accent);
         text-decoration: none;
       }
       .enter-btn:hover {
-        background: #333;
+        background: var(--surface-4);
         color: var(--text);
       }
       /* The room's own poster. Sized by height so three cards side by side
@@ -139,9 +161,10 @@
         height: 72px;
         width: 52px;
         object-fit: cover;
-        border-radius: 3px;
-        border: 1px solid var(--border);
-        background: var(--panel-2);
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--line);
+        background: var(--surface-3);
+        box-shadow: var(--shadow-1);
       }
 
       /* `flex: 1 1 0`, not `auto`: with a basis of `auto` the name's starting
@@ -150,20 +173,22 @@
          whatever is left after the arrow, and a long name wraps inside itself
          instead. */
       .room-name {
-        font-size: 18px;
-        font-weight: bold;
+        font-family: var(--font-display);
+        font-size: 19px;
+        font-weight: 600;
+        color: var(--text);
         flex: 1 1 0;
         min-width: 0;
       }
-      .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+      .meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
       .meta strong { color: var(--text); font-weight: normal; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       select {
-        background: var(--panel-2);
-        border: 1px solid var(--border);
+        background: var(--surface-1);
+        border: 1px solid var(--line-strong);
         color: var(--text);
         padding: 8px 10px;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         font-size: 14px;
         min-width: 180px;
       }
@@ -173,9 +198,9 @@
       .bar-track {
         position: relative;
         height: 10px;
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        border-radius: 5px;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
         overflow: visible;
       }
       .bar-fill {
@@ -185,13 +210,13 @@
         border-radius: 5px 0 0 5px;
         transition: width 0.5s linear;
       }
-      .bar-fill.warn { background: #d99a2b; }
+      .bar-fill.warn { background: var(--accent); color: var(--on-accent); }
       .bar-fill.over { background: var(--red); border-radius: 5px 0 0 5px; }
       .bar-overflow {
         position: absolute;
         left: 100%; top: -2px; bottom: -2px;
         background: repeating-linear-gradient(
-          45deg, var(--red), var(--red) 4px, #8e2318 4px, #8e2318 8px
+          45deg, var(--red), var(--red) 4px, var(--danger-strong) 4px, var(--danger-strong) 8px
         );
         border-radius: 0 5px 5px 0;
         transition: width 0.5s linear;
@@ -204,9 +229,17 @@
         color: var(--muted);
         margin-top: 6px;
       }
-      .bar-label .over-text { color: #ff7a6b; font-weight: bold; }
-      .bar-label .paused-text { color: #d99a2b; }
-      .idle { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+      .bar-label .over-text { color: var(--danger-soft); font-weight: bold; }
+      .bar-label .paused-text { color: var(--accent-soft); }
+      .idle {
+        display: inline-block;
+        color: var(--muted);
+        background: var(--surface-4);
+        font-size: 12px;
+        padding: 2px 9px;
+        border-radius: var(--radius-pill);
+        margin: 4px 0 12px;
+      }
 
       .kiosk {
         display: flex;
@@ -222,9 +255,9 @@
          card any more: two full URLs per room is most of a card's height in a
          three-across grid, spent on text nobody reads, only copies. */
       .kiosk-url {
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        border-radius: 4px;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
         padding: 4px 8px;
         color: var(--text);
         word-break: break-all;
@@ -292,7 +325,7 @@
       .room-setup-body {
         margin-top: 8px;
         padding-left: 12px;
-        border-left: 1px solid var(--border);
+        border-left: 1px solid var(--line);
       }
       .room-setup-body[hidden] { display: none; }
       .media-item {
@@ -300,9 +333,9 @@
         align-items: center;
         gap: 10px;
         font-size: 13px;
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        border-radius: 4px;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
         padding: 5px 8px;
       }
       .media-item .name { flex: 1; word-break: break-all; }
@@ -310,30 +343,31 @@
       .media-item button { padding: 3px 8px; font-size: 12px; }
       .progress-track {
         height: 6px;
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        border-radius: 3px;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
         overflow: hidden;
         margin-bottom: 8px;
       }
       .progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .15s linear; }
 
       dialog#ask {
-        background: var(--panel);
+        background: var(--surface-2);
         color: var(--text);
-        border: 1px solid var(--border);
-        border-radius: 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-3);
         padding: 20px 22px;
         max-width: 520px;
-        font-family: Arial, Helvetica, sans-serif;
+        font-family: var(--font-ui);
       }
-      dialog#ask::backdrop { background: rgba(0, 0, 0, 0.6); }
+      dialog#ask::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
       dialog#ask h2 { margin: 0 0 12px; font-size: 18px; }
-      dialog#ask p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: #d8d8d8; }
+      dialog#ask p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
       dialog#ask p.warn {
-        color: #ffb3a8;
+        color: var(--danger-soft);
         font-weight: bold;
-        border-left: 3px solid var(--red);
+        border-left: 3px solid var(--danger);
         padding-left: 10px;
       }
       dialog#ask input {
@@ -347,11 +381,11 @@
         min-height: 320px;
         margin: 4px 0 12px;
         padding: 10px 12px;
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        border-radius: 4px;
+        background: var(--surface-1);
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
         color: var(--text);
-        font: 14px/1.5 Arial, Helvetica, sans-serif;
+        font: 14px/1.5 var(--font-ui);
         resize: vertical;
       }
 
@@ -361,29 +395,36 @@
       .room-desc-text {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
-        font-size: 14px;
-        line-height: 1.5;
-        color: #d8d8d8;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--text-2);
         margin: 0 0 6px;
       }
       .room-desc-empty { color: var(--muted); font-size: 13px; font-style: italic; margin: 0 0 6px; }
       .room-desc-actions { display: flex; gap: 6px; }
-      .room-desc-actions button { padding: 3px 10px; font-size: 12px; }
+      .room-desc-actions button {
+        padding: 3px 10px;
+        font-size: 12px;
+        background: transparent;
+        border-color: var(--line);
+        color: var(--muted);
+      }
+      .room-desc-actions button:hover { background: var(--surface-3); color: var(--text); }
       .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
       .offline {
-        border: 1px solid #7a3b34;
-        background: #2a1c1a;
-        color: #ffb3a8;
+        border: 1px solid var(--danger);
+        background: var(--surface-2);
+        color: var(--danger-soft);
         padding: 12px 14px;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         margin-bottom: 18px;
         font-size: 14px;
       }
       .offline button { margin-left: 6px; }
 
-      button.danger { border-color: #7a3b34; color: #ffb3a8; }
-      button.danger:hover { background: #3a2320; }
+      button.danger { border-color: var(--danger); color: var(--danger-soft); }
+      button.danger:hover { background: var(--surface-4); }
 
       #status {
         margin-top: 18px;
@@ -391,8 +432,8 @@
         color: var(--muted);
         min-height: 18px;
       }
-      #status.error { color: #ff7a6b; }
-      #status.ok { color: #7ddc9a; }
+      #status.error { color: var(--danger-soft); }
+      #status.ok { color: var(--success-soft); }
 
       /* --- Admin area ------------------------------------------------------
          A window of its own rather than a band above the room list. Unlocked,
@@ -405,17 +446,18 @@
          Amber, like the band it replaces: on this page that colour means "this
          changes what a room IS", as opposed to running one. */
       dialog#admin-dialog {
-        background: #1c1a15;
+        background: var(--surface-2);
         color: var(--text);
-        border: 1px solid #4a4030;
-        border-radius: 8px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-3);
         padding: 0;
         width: min(760px, 94vw);
         max-width: none;
         max-height: 86vh;
-        font-family: Arial, Helvetica, sans-serif;
+        font-family: var(--font-ui);
       }
-      dialog#admin-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+      dialog#admin-dialog::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
       /* Only when open: `display: flex` on a closed dialog would show it. The
          column is what lets the head stay put while the cards below scroll. */
       dialog#admin-dialog[open] {
@@ -430,12 +472,17 @@
         flex-wrap: wrap;
         flex: 0 0 auto;
         padding: 12px 16px;
-        background: #221f19;
-        border-bottom: 1px solid #4a4030;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--line-strong);
       }
       .admin-head h2 {
         margin: 0;
-        font-size: 16px;
+        font-family: var(--font-ui);
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
       }
       /* The scrolling part. A venue with a dozen pending changes and an update
          card should scroll inside the window rather than grow taller than the
@@ -446,20 +493,20 @@
         padding: 4px 16px 16px;
       }
       #admin-state {
-        color: #b9a97e;
+        color: var(--accent-soft);
         flex: 1 1 auto;
         min-width: 0;
       }
       #admin-firstrun {
-        border: 1px solid #7a6a2a;
-        background: #2b2412;
-        border-radius: 6px;
+        border: 1px solid var(--accent);
+        background: var(--surface-2);
+        border-radius: var(--radius-sm);
         padding: 10px 12px;
         margin: 10px 0 0;
       }
       .firstrun-lead {
         margin: 0 0 8px;
-        color: #e8d9a8;
+        color: var(--accent-soft);
       }
       .firstrun-row {
         display: flex;
@@ -470,9 +517,9 @@
       #firstrun-password {
         font-size: 18px;
         letter-spacing: 1px;
-        background: #14120d;
-        border: 1px solid #4a4030;
-        border-radius: 4px;
+        background: var(--bg);
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-xs);
         padding: 6px 10px;
         user-select: all;
       }
@@ -491,25 +538,25 @@
         flex-wrap: wrap;
         flex: 0 0 auto;
         padding: 8px 12px 0;
-        background: #221f19;
-        border-bottom: 1px solid #4a4030;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--line-strong);
       }
       .admin-tab {
         background: none;
         border: 1px solid transparent;
         border-bottom: none;
         border-radius: 4px 4px 0 0;
-        color: #b9a97e;
+        color: var(--accent-soft);
         padding: 7px 12px;
         font-size: 14px;
         /* The tab's own border doubles as the seam with the panel below, so it
            has to sit ON the head's bottom border rather than above it. */
         margin-bottom: -1px;
       }
-      .admin-tab:hover { background: #2b2720; }
+      .admin-tab:hover { background: var(--surface-3); }
       .admin-tab[aria-selected="true"] {
-        background: #1c1a15;
-        border-color: #4a4030;
+        background: var(--surface-1);
+        border-color: var(--line-strong);
         color: var(--text);
       }
       /* The number that makes a closed tab worth opening: how many changes are
@@ -519,9 +566,9 @@
         min-width: 18px;
         margin-left: 7px;
         padding: 0 5px;
-        border-radius: 9px;
-        background: #d9a441;
-        color: #1a1408;
+        border-radius: var(--radius-md);
+        background: var(--accent);
+        color: var(--on-accent);
         font-size: 11px;
         font-weight: bold;
         line-height: 17px;
@@ -541,13 +588,18 @@
       }
       .section-head h3 {
         margin: 0;
-        font-size: 15px;
+        font-family: var(--font-ui);
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
         flex: 1 1 auto;
       }
       .section-head button { padding: 6px 11px; font-size: 13px; }
       .section-lead {
         margin: 0 0 10px;
-        color: #9a8f78;
+        color: var(--muted);
         font-size: 13px;
       }
 
@@ -560,9 +612,9 @@
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
-        background: #1a1815;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
+        background: var(--surface-1);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
         padding: 8px 10px;
         margin-bottom: 6px;
       }
@@ -576,46 +628,46 @@
       }
       .room-admin-row .sub {
         display: block;
-        color: #9a8f78;
+        color: var(--muted);
         font-size: 12px;
       }
       /* Live/paused/overtime/idle, in the same colours the room cards and the
          restart gate already use for those states - an admin reading this list
          should not have to learn a second colour language. */
       .state-chip {
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
         padding: 1px 7px;
         font-size: 12px;
         white-space: nowrap;
       }
       .state-chip.live {
-        background: #16241a;
-        border: 1px solid #2f5c3a;
-        color: #8fd0a0;
+        background: var(--surface-2);
+        border: 1px solid var(--success-deep);
+        color: var(--success-soft);
       }
       .state-chip.paused {
-        background: #3a3212;
-        border: 1px solid #7a6a24;
-        color: #e8d48a;
+        background: var(--surface-3);
+        border: 1px solid var(--accent);
+        color: var(--accent-soft);
       }
       .state-chip.over {
-        background: #3a1f1a;
-        border: 1px solid #7a3b34;
-        color: #ffb3a8;
+        background: var(--surface-3);
+        border: 1px solid var(--danger);
+        color: var(--danger-soft);
       }
       .state-chip.idle {
-        background: #1f1d18;
-        border: 1px solid #3a342a;
-        color: #9a8f78;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        color: var(--muted);
       }
       .pending-item {
         display: flex;
         align-items: center;
         gap: 10px;
         flex-wrap: wrap;
-        background: #1a1815;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
+        background: var(--surface-1);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
         padding: 8px 10px;
         margin-bottom: 6px;
       }
@@ -625,11 +677,11 @@
       }
       .pending-item .who {
         display: block;
-        color: #9a8f78;
+        color: var(--muted);
         font-size: 12px;
       }
       .pending-empty {
-        color: #9a8f78;
+        color: var(--muted);
       }
 
       /* --- Software update (PLAN.md Phase 8a) ------------------------------
@@ -637,9 +689,9 @@
          cannot do: a version number with no way to act on it, and no
          explanation, reads as a broken button. */
       .update-card {
-        background: #1a1815;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
+        background: var(--surface-1);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
         padding: 10px 12px;
       }
       .update-line {
@@ -652,36 +704,36 @@
         font-size: 18px;
       }
       .update-tag {
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
         padding: 1px 7px;
         font-size: 12px;
         white-space: nowrap;
       }
       .update-tag.available {
-        background: #3a3212;
-        border: 1px solid #7a6a24;
-        color: #e8d48a;
+        background: var(--surface-3);
+        border: 1px solid var(--accent);
+        color: var(--accent-soft);
       }
       .update-tag.current {
-        background: #16241a;
-        border: 1px solid #2f5c3a;
-        color: #8fd0a0;
+        background: var(--surface-2);
+        border: 1px solid var(--success-deep);
+        color: var(--success-soft);
       }
       .update-note {
-        color: #9a8f78;
+        color: var(--muted);
         font-size: 12px;
         margin-top: 6px;
       }
       .update-error {
-        color: #e0a0a0;
+        color: var(--danger-soft);
         font-size: 12px;
         margin-top: 6px;
       }
       .update-notes {
         white-space: pre-wrap;
-        background: #16140f;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
         padding: 8px 10px;
         margin-top: 8px;
         max-height: 160px;
@@ -690,17 +742,17 @@
       }
       .update-gate {
         margin-top: 10px;
-        border-top: 1px solid #3a342a;
+        border-top: 1px solid var(--line);
         padding-top: 8px;
       }
       .update-gate.clear {
-        color: #8fd0a0;
+        color: var(--success-soft);
       }
       .update-blocker {
-        color: #d9bb7a;
+        color: var(--accent-soft);
       }
       .update-blocker .room {
-        color: #e8e2d4;
+        color: var(--text-2);
       }
 
       /* --- Backups -----------------------------------------------------
@@ -715,11 +767,11 @@
       }
       .backup-form input[type="time"],
       .backup-form input[type="number"] {
-        background: var(--panel-2);
-        border: 1px solid var(--border);
+        background: var(--surface-1);
+        border: 1px solid var(--line-strong);
         color: var(--text);
         padding: 8px 10px;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         font-size: 14px;
       }
       .backup-form input[type="number"] { width: 70px; }
@@ -733,16 +785,21 @@
          buttons so it reads as an action, not a footnote. */
       .cc-entry {
         margin-left: auto;
-        background: var(--panel-2);
-        border: 1px solid var(--border);
-        color: var(--text);
-        padding: 9px 14px;
-        border-radius: 4px;
-        font-size: 14px;
+        display: inline-flex;
+        align-items: center;
+        height: 34px;
+        box-sizing: border-box;
+        background: var(--surface-3);
+        border: 1px solid var(--line);
+        color: var(--text-2);
+        padding: 0 14px;
+        border-radius: var(--radius-sm);
+        font-size: 13px;
+        font-weight: 500;
         text-decoration: none;
         white-space: nowrap;
       }
-      .cc-entry:hover { background: #333; }
+      .cc-entry:hover { background: var(--surface-4); color: var(--text); }
       /* `margin-left: auto` above is what pushes the first of these to the
          right-hand end of the title bar. A SECOND element carrying it would
          take an equal share of the free space instead, stranding the two
@@ -791,8 +848,8 @@
         display: inline-flex;
       }
       .inv-entry .cc-entry.has-alerts {
-        color: #d9a441;
-        border-color: #6b5520;
+        color: var(--accent-soft);
+        border-color: var(--accent-deep);
       }
       .inv-badge {
         position: absolute;
@@ -802,9 +859,9 @@
         height: 18px;
         padding: 0 5px;
         border: 0;
-        border-radius: 9px;
-        background: #d9a441;
-        color: #1a1408;
+        border-radius: var(--radius-md);
+        background: var(--accent);
+        color: var(--on-accent);
         font-size: 11px;
         font-weight: bold;
         line-height: 18px;
@@ -812,7 +869,7 @@
         cursor: pointer;
         font-family: inherit;
       }
-      .inv-badge:hover { background: #e8b95a; }
+      .inv-badge:hover { background: var(--accent); color: var(--on-accent); }
 
       /* --- The admin gear --------------------------------------------------
          Always present, dim until it has something to say - the last of the
@@ -830,8 +887,8 @@
         color: var(--muted);
       }
       .gear-btn.elevated {
-        color: #d9a441;
-        border-color: #6b5520;
+        color: var(--accent-soft);
+        border-color: var(--accent-deep);
       }
       .gear-badge {
         position: absolute;
@@ -840,9 +897,9 @@
         min-width: 18px;
         height: 18px;
         padding: 0 5px;
-        border-radius: 9px;
-        background: #d9a441;
-        color: #1a1408;
+        border-radius: var(--radius-md);
+        background: var(--accent);
+        color: var(--on-accent);
         font-size: 11px;
         font-weight: bold;
         line-height: 18px;
@@ -850,16 +907,17 @@
       }
 
       dialog#alerts-dialog {
-        background: var(--panel);
+        background: var(--surface-2);
         color: var(--text);
-        border: 1px solid var(--border);
-        border-radius: 8px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-3);
         padding: 20px 22px;
         width: min(560px, 92vw);
         max-width: none;
-        font-family: Arial, Helvetica, sans-serif;
+        font-family: var(--font-ui);
       }
-      dialog#alerts-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+      dialog#alerts-dialog::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
       dialog#alerts-dialog h2 { margin: 0 0 12px; font-size: 18px; }
       .alert-group-title {
         font-size: 13px;
@@ -874,9 +932,9 @@
         align-items: baseline;
         gap: 10px;
         padding: 7px 10px;
-        background: #1a1815;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
+        background: var(--surface-1);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
         margin-bottom: 5px;
         font-size: 14px;
       }
@@ -884,12 +942,12 @@
       .alert-room { color: var(--muted); font-size: 12px; }
       /* The numbers are the whole message ("2 left, minimum 5"), so they are
          not allowed to wrap away from the name they belong to. */
-      .alert-count { white-space: nowrap; color: #d9a441; font-size: 13px; }
-      .alert-count.is-flagged { color: #ffb3a8; }
+      .alert-count { white-space: nowrap; color: var(--accent-soft); font-size: 13px; }
+      .alert-count.is-flagged { color: var(--danger-soft); }
       .alert-clear {
         margin: 0;
         font-size: 14px;
-        color: #8fd0a0;
+        color: var(--success-soft);
       }
       /* The review reminder: amber, not .alert-clear's green (nothing is
          "all good" about it) and not a red row either (nothing is broken).
@@ -898,7 +956,7 @@
         margin: 0 0 6px;
         font-size: 14px;
         line-height: 1.45;
-        color: #f2c894;
+        color: var(--warning-soft);
       }
       .alerts-actions {
         display: flex;
@@ -918,8 +976,8 @@
          the approver sees what would CHANGE rather than a wall of unchanged
          text with one edit hidden in it. */
       .pending-detail {
-        background: #16140f;
-        border: 1px solid #3a342a;
+        background: var(--bg);
+        border: 1px solid var(--line);
         border-top: none;
         border-radius: 0 0 4px 4px;
         padding: 10px 12px;
@@ -932,7 +990,7 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        color: #b9a97e;
+        color: var(--accent-soft);
         font-size: 13px;
         margin-bottom: 6px;
       }
@@ -948,24 +1006,24 @@
         gap: 4px;
         max-width: 170px;
         padding: 8px;
-        border: 1px solid #3a342a;
-        border-radius: 4px;
-        background: #1a1815;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
+        background: var(--surface-1);
         font-size: 12px;
       }
       .clue-chip img {
         width: 100%;
         max-height: 110px;
         object-fit: contain;
-        background: #000;
-        border-radius: 3px;
+        background: var(--bg);
+        border-radius: var(--radius-xs);
       }
       .chip-text {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
       .chip-name {
-        color: #9a8f78;
+        color: var(--muted);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -978,26 +1036,26 @@
         font-size: 10px;
         letter-spacing: 0.04em;
         padding: 1px 6px;
-        border-radius: 3px;
+        border-radius: var(--radius-xs);
       }
       .clue-chip.added,
       .chip-badge.added {
-        border-color: #2f6b48;
+        border-color: var(--success);
       }
       .clue-chip.added .chip-badge,
       .chip-badge.added {
-        background: #1e3a2a;
-        color: #b7e7c8;
+        background: var(--surface-3);
+        color: var(--success-soft);
       }
       .clue-chip.changed {
-        border-color: #7a6a34;
+        border-color: var(--accent);
       }
       .clue-chip.changed .chip-badge {
-        background: #3b3320;
-        color: #f0dfa8;
+        background: var(--surface-4);
+        color: var(--accent-soft);
       }
       .clue-chip.removed {
-        border-color: #7a3b34;
+        border-color: var(--danger);
         opacity: 0.75;
       }
       .clue-chip.removed .chip-text,
@@ -1006,8 +1064,8 @@
       }
       .clue-chip.removed .chip-badge,
       .chip-badge.removed {
-        background: #5c211a;
-        color: #ffb3a8;
+        background: var(--danger-deep);
+        color: var(--danger-soft);
       }
 
     </style>

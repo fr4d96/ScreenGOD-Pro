@@ -27,32 +27,33 @@
 
 .game-history-leaderboard {
   flex: 0 0 auto;
-  background: #3a3a3a;
-  border: none;
-  border-radius: 3px;
-  color: #ffd479;
-  font-family: Arial, sans-serif;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--accent-soft);
+  font-family: var(--font-ui);
+  font-weight: 600;
   font-size: 0.75rem;
-  padding: 2px 8px;
+  padding: 3px 9px;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .game-history-leaderboard:hover {
-  background: #5a4a1c;
-  color: #ffe9b0;
+  background: var(--accent-deep);
+  color: var(--accent-soft);
 }
 
 /* The History button is the same control opened on a different tab. Gold is
    the trophy's colour; a plain text colour keeps "History" from reading as a
    second leaderboard. */
 .game-history-leaderboard.is-history {
-  color: #cfd8e3;
+  color: var(--text-2);
 }
 
 .game-history-leaderboard.is-history:hover {
-  background: #2f4058;
-  color: #ffffff;
+  background: var(--accent-deep);
+  color: var(--text);
 }
 
 /* --- the panel ----------------------------------------------------------- */
@@ -74,8 +75,8 @@
   align-items: center;
   gap: 10px 16px;
   padding: 10px 16px;
-  border-bottom: 1px solid #444;
-  background: #262626;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface-3);
 }
 
 .leaderboard-tabs {
@@ -85,25 +86,27 @@
 }
 
 .leaderboard-tab {
-  background: #333;
-  border: 1px solid #444;
-  border-radius: 4px;
-  color: #bbb;
-  font-family: Arial, sans-serif;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-weight: 600;
   font-size: 0.85rem;
-  padding: 6px 14px;
+  padding: 6px 16px;
   cursor: pointer;
 }
 
 .leaderboard-tab:hover {
-  background: #3d3d3d;
-  color: white;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 .leaderboard-tab.is-active {
-  background: #007bff;
-  border-color: #007bff;
-  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-1), var(--highlight);
 }
 
 .leaderboard-filters {
@@ -115,26 +118,27 @@
 }
 
 .leaderboard-filters label {
-  color: #999;
+  color: var(--muted);
+  font-weight: 600;
   font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
 .leaderboard-filters select {
-  background: #111;
-  color: white;
-  border: 1px solid #555;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
   font-size: 0.82rem;
-  padding: 4px 6px;
+  padding: 5px 8px;
   max-width: 160px;
 }
 
 .leaderboard-filters select:focus {
   outline: none;
-  border-color: #007bff;
+  border-color: var(--accent);
 }
 
 /* On the console the Room filter is pinned to the console's own room and the
@@ -171,11 +175,11 @@
 
 .leaderboard-subhead {
   margin: 6px 0 0;
-  color: #aaa;
-  font-size: 0.78rem;
-  font-weight: normal;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
 /* --- tables -------------------------------------------------------------- */
@@ -188,9 +192,10 @@
   min-width: 0;
   max-height: 46vh;
   overflow-y: auto;
-  background: #222;
-  border-radius: 3px;
-  padding: 4px 8px 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 6px 8px 8px;
 }
 
 .leaderboard-table-scroll.hidden {
@@ -208,21 +213,21 @@
   top: 0;
   z-index: 1;
   text-align: left;
-  padding: 6px 8px;
-  background: #222;
-  color: #aaa;
+  padding: 8px 8px;
+  background: var(--surface-2);
+  color: var(--muted);
   font-size: 0.72rem;
-  font-weight: normal;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line-strong);
   white-space: nowrap;
 }
 
 .leaderboard-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid #2c2c2c;
-  color: #ddd;
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
   white-space: nowrap;
   max-width: 260px;
   overflow: hidden;
@@ -230,7 +235,7 @@
 }
 
 .leaderboard-table tbody tr:hover td {
-  background: #2d2d2d;
+  background: var(--surface-3);
 }
 
 /* Times, hint counts and percentages: tabular figures so the columns stay
@@ -245,18 +250,18 @@
 .leaderboard-table th.is-rank {
   width: 52px;
   text-align: right;
-  color: #888;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .leaderboard-table .is-team {
   font-weight: bold;
-  color: white;
+  color: var(--text);
 }
 
 /* Overtime is the one number on the ranking that is bad news. */
 .leaderboard-table .is-overtime {
-  color: #ff9f43;
+  color: var(--warning-soft);
 }
 
 .leaderboard-table .is-clue {
@@ -268,17 +273,17 @@
    is not the only signal. */
 .leaderboard-table tr.is-rank-1 .is-rank,
 .leaderboard-table tr.is-rank-1 .is-team {
-  color: #ffd479;
+  color: var(--accent-soft);
 }
 
 .leaderboard-table tr.is-rank-2 .is-rank,
 .leaderboard-table tr.is-rank-2 .is-team {
-  color: #d8d8d8;
+  color: var(--text-2);
 }
 
 .leaderboard-table tr.is-rank-3 .is-rank,
 .leaderboard-table tr.is-rank-3 .is-team {
-  color: #d2a172;
+  color: var(--warning-soft);
 }
 
 /* --- expandable hint breakdown -------------------------------------------- */
@@ -291,7 +296,7 @@
   border: none;
   padding: 0;
   font: inherit;
-  color: #6aa9ff;
+  color: var(--accent-soft);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -299,33 +304,34 @@
 }
 
 .leaderboard-hint-toggle:hover {
-  color: #9cc6ff;
+  color: var(--accent-soft);
 }
 
 .leaderboard-hint-toggle.is-open {
-  color: #ffd479;
+  color: var(--accent-soft);
 }
 
 /* The row that slides in underneath. Recessed so it reads as belonging to the
    row above rather than as another game. */
 .leaderboard-hint-detail > td {
-  background: #202020;
-  border-left: 3px solid #3a6ea5;
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
   padding: 10px 14px 12px;
 }
 
 .leaderboard-hint-detail-head {
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #8a8a8a;
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
 .leaderboard-hint-list {
   margin: 0;
   padding-left: 22px;
-  color: #ccc;
+  color: var(--text-2);
 }
 
 .leaderboard-hint-list li {
@@ -337,20 +343,20 @@
 .leaderboard-hint-when {
   display: inline-block;
   min-width: 60px;
-  font-family: "SF Mono", Menlo, Consolas, monospace;
-  color: #8fb8e0;
+  font-family: var(--font-mono);
+  color: var(--accent-soft);
 }
 
 .leaderboard-hint-what {
-  color: #ddd;
+  color: var(--text-2);
 }
 
 .leaderboard-hint-tag {
   margin-left: 8px;
   padding: 1px 6px;
-  border-radius: 3px;
-  background: #3a3a3a;
-  color: #aaa;
+  border-radius: var(--radius-xs);
+  background: var(--surface-4);
+  color: var(--muted);
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -397,8 +403,8 @@
      keeps the button itself sitting where it looks like it should. */
   right: -8px;
   padding-right: 16px;
-  background: #222;
-  border-left: 1px solid #333;
+  background: var(--surface-2);
+  border-left: 1px solid var(--line-strong);
 }
 
 /* The header cell is sticky on BOTH axes - top from the rule above, right
@@ -409,7 +415,7 @@
 }
 
 .leaderboard-table tbody tr:hover td.is-action {
-  background: #2d2d2d;
+  background: var(--surface-3);
 }
 
 /* A rarely-used admin action sitting in every single row, which is exactly
@@ -429,19 +435,19 @@
 
 .leaderboard-delete-btn {
   background: none;
-  border: 1px solid #4a4a4a;
-  border-radius: 3px;
-  color: #888;
-  font-family: Arial, sans-serif;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: var(--font-ui);
   font-size: 0.72rem;
   padding: 2px 7px;
   cursor: pointer;
 }
 
 .leaderboard-delete-btn:hover {
-  background: #5c2b2b;
-  border-color: #7a3030;
-  color: #ffb3a8;
+  background: var(--danger-deep);
+  border-color: var(--danger);
+  color: var(--danger-soft);
 }
 
 .leaderboard-delete-btn:disabled {
@@ -455,19 +461,19 @@
    not borrow the "danger" cue that trains a GM to hesitate over Delete. */
 .leaderboard-edit-btn {
   background: none;
-  border: 1px solid #4a4a4a;
-  border-radius: 3px;
-  color: #888;
-  font-family: Arial, sans-serif;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-family: var(--font-ui);
   font-size: 0.72rem;
   padding: 2px 7px;
   cursor: pointer;
 }
 
 .leaderboard-edit-btn:hover {
-  background: #1c3a5c;
-  border-color: #2f5c8a;
-  color: #9cc6ff;
+  background: var(--accent-deep);
+  border-color: var(--accent);
+  color: var(--accent-soft);
 }
 
 .leaderboard-edit-btn:disabled {
@@ -487,23 +493,25 @@
 .leaderboard-confirm {
   z-index: 2100;
   width: min(420px, 92vw);
-  padding: 16px 18px;
-  background: #2b2b2b;
-  color: #e8e2d4;
-  border: 1px solid #444;
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
-  font-family: Arial, sans-serif;
+  padding: 18px 20px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
+  font-family: var(--font-ui);
   font-size: 0.85rem;
 }
 
 .leaderboard-confirm::backdrop {
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
 }
 
 .leaderboard-confirm-title {
-  font-size: 1.05rem;
-  font-weight: bold;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 600;
   margin-bottom: 8px;
 }
 
@@ -511,13 +519,13 @@
    tells two similar-looking test runs apart, so it is set apart in white
    rather than folded into the muted warning text below it. */
 .leaderboard-confirm-body {
-  color: white;
+  color: var(--text);
   margin-bottom: 8px;
   line-height: 1.4;
 }
 
 .leaderboard-confirm-warn {
-  color: #ffb3a8;
+  color: var(--danger-soft);
   margin-bottom: 14px;
   line-height: 1.4;
 }
@@ -529,29 +537,30 @@
 }
 
 .leaderboard-confirm-btn {
-  background: #444;
-  border: none;
-  border-radius: 4px;
-  color: white;
-  font-family: Arial, sans-serif;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-weight: 600;
   font-size: 0.85rem;
   padding: 8px 14px;
   cursor: pointer;
 }
 
 .leaderboard-confirm-btn:hover {
-  background: #565656;
+  background: var(--surface-5);
 }
 
 /* The one button in this dialog it is safe to reach for without reading -
    full-strength red, unlike the row button it was opened from. This is
    already the confirmation; nothing past it is a second safety net. */
 .leaderboard-confirm-btn.is-danger {
-  background: #8a3b2b;
+  background: var(--danger-strong);
 }
 
 .leaderboard-confirm-btn.is-danger:hover {
-  background: #a8452f;
+  background: var(--danger-strong);
 }
 
 /* The Save button on the edit dialog. Blue rather than red for the same
@@ -559,11 +568,16 @@
    anything, so it borrows the tab strip's own #007bff instead of the danger
    red the delete confirmation reaches for. */
 .leaderboard-confirm-btn.is-primary {
-  background: #0069d9;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-1), var(--highlight);
 }
 
 .leaderboard-confirm-btn.is-primary:hover {
-  background: #1a7dee;
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+  color: var(--on-accent);
 }
 
 .leaderboard-confirm-btn:disabled {
@@ -599,27 +613,28 @@
 }
 
 .leaderboard-edit-label {
-  color: #999;
+  color: var(--muted);
+  font-weight: 600;
   font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
 .leaderboard-edit-input {
-  background: #111;
-  color: white;
-  border: 1px solid #555;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
   font-size: 0.85rem;
-  padding: 7px 8px;
+  padding: 9px 10px;
   width: 100%;
   box-sizing: border-box;
 }
 
 .leaderboard-edit-input:focus {
   outline: none;
-  border-color: #007bff;
+  border-color: var(--accent);
 }
 
 .leaderboard-edit-input:disabled {
@@ -644,23 +659,23 @@
 }
 
 .leaderboard-table tr.is-result-escaped .is-result {
-  color: #6bcf7f;
+  color: var(--success-soft);
 }
 
 .leaderboard-table tr.is-result-failed .is-result {
-  color: #e57373;
+  color: var(--danger-soft);
 }
 
 /* An abort is not a loss - it is a game that did not count. Muted rather than
    red, so it does not read as a failure at a glance. */
 .leaderboard-table tr.is-result-aborted .is-result {
-  color: #9a9a9a;
+  color: var(--muted);
 }
 
 /* An escape the GM excluded from the leaderboard: training, a test run, a
    restart. Still recorded, still visible, just visibly set apart. */
 .leaderboard-table tr.is-ineligible .is-team {
-  color: #9a9a9a;
+  color: var(--muted);
   font-style: italic;
 }
 
@@ -668,7 +683,7 @@
    the slack instead of stretching the row. */
 .leaderboard-table .is-notes {
   max-width: 260px;
-  color: #a8a8a8;
+  color: var(--muted);
 }
 
 /* --- stat tiles ---------------------------------------------------------- */
@@ -682,22 +697,25 @@
 .leaderboard-stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
-  padding: 10px 12px;
-  background: #222;
-  border-radius: 3px;
+  padding: 12px 14px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--highlight);
 }
 
 .leaderboard-stat-label {
-  color: #aaa;
+  color: var(--muted);
+  font-weight: 600;
   font-size: 0.7rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
 .leaderboard-stat-value {
-  color: white;
+  color: var(--text);
   font-size: 1.35rem;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
@@ -708,7 +726,7 @@
    because the populations genuinely differ (aborts are out of the escape-rate
    denominator; timing figures are over ranked escapes only). */
 .leaderboard-stat-note {
-  color: #808080;
+  color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.3;
 }
@@ -721,17 +739,18 @@
 }
 
 .leaderboard-table-scroll::-webkit-scrollbar-track {
-  background: #1e1e1e;
+  background: var(--surface-2);
 }
 
 .leaderboard-table-scroll::-webkit-scrollbar-thumb {
-  background-color: #555;
-  border-radius: 5px;
-  border: 2px solid #1e1e1e;
+  background-color: var(--surface-6);
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--line);
 }
 
 .leaderboard-table-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: #888;
+  background-color: var(--paper-3);
+  color: var(--ink);
 }
 
 /* =========================================================================
@@ -765,12 +784,12 @@
   max-width: min(900px, calc(100vw - 40px));
   padding: 9px 12px;
 
-  background: #3a2f16;
-  border: 1px solid #b8860b;
-  border-radius: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
 
-  color: #f0dfae;
+  color: var(--accent-soft);
   font-size: 0.82rem;
   line-height: 1.35;
 }
@@ -783,7 +802,7 @@
 
 .workbook-status-icon {
   flex: 0 0 auto;
-  color: #ffc74d;
+  color: var(--accent-soft);
   font-size: 1.05rem;
 }
 
@@ -799,7 +818,7 @@
   flex: 0 0 auto;
   background: transparent;
   border: none;
-  color: #c8b688;
+  color: var(--accent-soft);
   cursor: pointer;
   font-size: 0.95rem;
   line-height: 1;
@@ -807,5 +826,5 @@
 }
 
 .workbook-status-dismiss:hover {
-  color: #fff;
+  color: var(--text);
 }

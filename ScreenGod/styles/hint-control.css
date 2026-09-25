@@ -1,17 +1,28 @@
+/* Custom hint: type a message, Send puts it on the players' screen. Send is
+   the primary action on this column after Start, so it takes the gold. */
 .custom-hint {
   flex: 1;
   display: flex;
-  gap: 7px;
-  padding: 7px;
-  background-color: #222;
+  gap: 6px;
+  padding: 6px;
+  min-height: 0;
+  background-color: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1), var(--highlight);
 }
 
 .clueText {
   flex: 7; /* 70% width */
   height: 100%;
   resize: none;
-  padding: 10px;
-  font-size: 1rem;
+  padding: 8px 10px;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: var(--text);
+  background-color: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   box-sizing: border-box;
 }
 
@@ -19,54 +30,72 @@
   flex: 3; /* 30% width */
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
+  min-height: 0;
 }
 
 .button-stack button {
   flex: 1; /* Split height evenly between Send and Clear */
-  padding: 10px;
-  font-size: 1rem;
+  min-height: 0;
+  padding: 4px 8px;
+  font-size: 0.95rem;
+  font-weight: 600;
   cursor: pointer;
-  border: none;
-  border-radius: 0.5em;
-  color: white;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--text);
 }
 
 .send-hint {
-  background-color: #007bff;
-}
-
-.clear-hint {
-  background-color: #6c757d;
+  background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  color: var(--on-accent);
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .send-hint:hover {
-  background-color: #0067d5; /* A darker shade of blue */
+  filter: brightness(1.06);
+  color: var(--on-accent);
+}
+
+.clear-hint {
+  background-color: var(--surface-4);
+  border-color: var(--line-strong);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .clear-hint:hover {
-  background-color: #767f87; /* A darker shade of gray */
+  background-color: var(--surface-5);
+  color: var(--text);
 }
 
 .remove-hint {
   display: flex;
   border: none;
   cursor: pointer;
-  color: white;
+  color: var(--text);
   align-items: center;
   justify-content: center;
 }
 
+/* Takes the hint off the players' screen. Amber: it is an action to notice,
+   not an alarm, and it must never be mistaken for Stop. */
 .remove-hint-btn {
   width: 100%;
-  padding: 10px;
-  background-color: #c74e1b;
-  color: white;
-  border-radius: 5px;
+  padding: 12px 10px;
+  background: linear-gradient(180deg, var(--warning), var(--warning-strong));
+  color: var(--text);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
   cursor: pointer;
-  font-size: 2em;
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .remove-hint-btn:hover {
-  background-color: #b44313;
+  filter: brightness(1.08);
 }

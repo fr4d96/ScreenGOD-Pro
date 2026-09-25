@@ -25,9 +25,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  font-family: Arial, sans-serif;
-  color: white;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .game-setup-overlay.hidden {
@@ -44,10 +45,10 @@
   flex-direction: column;
   width: min(520px, 92vw);
   max-height: 88vh;
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
 }
 
 /* --- head ---------------------------------------------------------------- */
@@ -57,31 +58,32 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .game-setup-head h2 {
   flex: 1 1 auto;
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: bold;
-  letter-spacing: 0.02em;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .game-setup-close {
   flex: 0 0 auto;
   background: none;
   border: none;
-  color: #bbb;
+  color: var(--text-2);
   font-size: 1rem;
   line-height: 1;
   padding: 4px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 .game-setup-close:hover {
-  background: #444;
-  color: white;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 /* --- body ---------------------------------------------------------------- */
@@ -108,38 +110,38 @@
 
 .game-setup-form label {
   font-size: 0.85rem;
-  color: #ddd;
+  color: var(--text-2);
 }
 
 .game-setup-form input[type="text"],
 .game-setup-form input[type="number"],
 .game-setup-form select {
   width: 100%;
-  padding: 6px 8px;
-  background: #111;
-  color: white;
-  border: 1px solid #555;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
   font-size: 0.9rem;
 }
 
 .game-setup-form input:focus,
 .game-setup-form select:focus {
   outline: none;
-  border-color: #007bff;
+  border-color: var(--accent);
 }
 
 .game-setup-form input.error,
 .game-setup-form select.error {
-  border-color: #e06c6c;
+  border-color: var(--danger);
 }
 
 /* A note that belongs to the field above it, in the value column. */
 .game-setup-hint {
   grid-column: 2;
   margin: -2px 0 4px;
-  color: #999;
+  color: var(--muted);
   font-size: 0.75rem;
 }
 
@@ -148,13 +150,13 @@
 .game-setup-notice {
   grid-column: 1 / -1;
   margin: 0 0 4px;
-  padding: 8px 10px;
-  border-radius: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
   font-size: 0.82rem;
   line-height: 1.35;
-  background: #3a3320;
-  border: 1px solid #6b5a24;
-  color: #ffd479;
+  background: var(--surface-4);
+  border: 1px solid var(--accent-deep);
+  color: var(--accent-soft);
 }
 
 .game-setup-notice.hidden {
@@ -162,9 +164,9 @@
 }
 
 .game-setup-notice.is-info {
-  background: #1f2c3a;
-  border-color: #2f5878;
-  color: #9ecbf0;
+  background: var(--surface-3);
+  border-color: var(--accent);
+  color: var(--accent-soft);
 }
 
 .game-setup-notice-actions {
@@ -183,23 +185,23 @@
 
 .game-setup-table th {
   text-align: left;
-  padding: 4px 8px 8px;
-  color: #aaa;
-  font-size: 0.75rem;
-  font-weight: normal;
+  padding: 6px 8px 10px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  border-bottom: 1px solid #444;
+  letter-spacing: 0.08em;
+  border-bottom: 1px solid var(--line);
 }
 
 .game-setup-table td {
-  padding: 8px;
-  border-bottom: 1px solid #383838;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 
 .game-setup-table tbody tr:hover td {
-  background: #333;
+  background: var(--surface-4);
 }
 
 .game-setup-table.hidden {
@@ -214,16 +216,16 @@
    read as an option. */
 .game-setup-staff-inactive .game-setup-staff-name {
   font-weight: normal;
-  color: #888;
+  color: var(--muted);
 }
 
 .game-setup-staff-state {
-  color: #7fc97f;
+  color: var(--success-soft);
   font-size: 0.8rem;
 }
 
 .game-setup-staff-state.is-inactive {
-  color: #999;
+  color: var(--muted);
 }
 
 .game-setup-row-actions {
@@ -237,7 +239,7 @@
 .game-setup-empty {
   margin: 0;
   padding: 24px 8px;
-  color: #999;
+  color: var(--muted);
   text-align: center;
 }
 
@@ -252,28 +254,28 @@
   align-items: center;
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--line-strong);
 }
 
 .game-setup-add-row input[type="text"] {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 6px 8px;
-  background: #111;
-  color: white;
-  border: 1px solid #555;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
   font-size: 0.9rem;
 }
 
 .game-setup-add-row input:focus {
   outline: none;
-  border-color: #007bff;
+  border-color: var(--accent);
 }
 
 .game-setup-add-row input.error {
-  border-color: #e06c6c;
+  border-color: var(--danger);
 }
 
 /* --- foot ---------------------------------------------------------------- */
@@ -283,7 +285,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--line-strong);
 }
 
 /* Takes the leftover width so the buttons stay hard against the right edge and
@@ -293,17 +295,17 @@
   flex: 1 1 auto;
   min-width: 0;
   font-size: 0.85rem;
-  color: #bbb;
+  color: var(--text-2);
   max-height: 3.2em;
   overflow-y: auto;
 }
 
 .game-setup-message.is-error {
-  color: #ff9f43;
+  color: var(--warning-soft);
 }
 
 .game-setup-message.is-success {
-  color: #4ce04c;
+  color: var(--success-soft);
 }
 
 .game-setup-actions {
@@ -354,6 +356,6 @@
   max-height: min(88vh, 560px);
   /* Stronger than the modal shadow plus a visible edge: with no scrim behind
      it, the panel has to separate itself from a busy console on its own. */
-  border-color: #5a5a5a;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.75);
+  border-color: var(--line-bright);
+  box-shadow: var(--shadow-3);
 }

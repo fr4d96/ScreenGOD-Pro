@@ -62,7 +62,7 @@ function createHALinkerWindow() {
       nodeIntegration: false,
     },
     title: "Home Assistant Linker",
-    backgroundColor: "#667eea",
+    backgroundColor: "#0d0b09",
   });
 
   // HA links are per-room, so the linker has to say which room it is editing.

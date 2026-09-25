@@ -18,9 +18,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
-  font-family: Arial, sans-serif;
-  color: white;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .lights-overlay.hidden {
@@ -32,10 +34,10 @@
   flex-direction: column;
   width: min(640px, 94vw);
   max-height: 88vh;
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
 }
 
 .lights-head {
@@ -43,40 +45,50 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line);
 }
 
 .lights-head h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: bold;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .lights-close {
-  background: none;
-  border: none;
-  color: #bbb;
-  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 16px;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 0;
 }
 
 .lights-close:hover {
-  color: white;
+  background: var(--surface-4);
+  color: var(--text);
 }
 
 .lights-test {
-  background: #3a3a3a;
-  border: 1px solid #555;
-  color: white;
-  border-radius: 4px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .lights-test:hover:not(:disabled) {
-  background: #454545;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 .lights-test:disabled {
@@ -98,10 +110,15 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 9px 10px;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  background: #323232;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
   margin-bottom: 6px;
+  transition: background-color 0.15s ease;
+}
+
+.lights-row:hover {
+  background: var(--surface-4);
 }
 
 .lights-row.is-disabled {
@@ -121,40 +138,40 @@
 .lights-row-meta {
   display: block;
   font-size: 11px;
-  color: #8a8a8a;
-  font-family: monospace;
+  color: var(--muted);
+  font-family: var(--font-mono);
 }
 
 /* ---- On / Off segment control -------------------------------------------- */
 
 .lights-segments {
   display: flex;
-  border: 1px solid #555;
-  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
   overflow: hidden;
   flex: 0 0 auto;
 }
 
 .lights-segment {
-  background: #3a3a3a;
+  background: var(--surface-4);
   border: none;
-  color: #ddd;
+  color: var(--text-2);
   padding: 5px 12px;
   cursor: pointer;
   font-size: 12px;
 }
 
 .lights-segment + .lights-segment {
-  border-left: 1px solid #555;
+  border-left: 1px solid var(--line-strong);
 }
 
 .lights-segment:hover:not(:disabled) {
-  background: #464646;
+  background: var(--surface-5);
 }
 
 .lights-segment.is-active {
-  background: #5b6b7d;
-  color: white;
+  background: var(--surface-6);
+  color: var(--text);
   font-weight: bold;
 }
 
@@ -175,7 +192,7 @@
 
 .lights-slider {
   flex: 1;
-  accent-color: #6b7f93;
+  accent-color: var(--accent);
 }
 
 .lights-slider:disabled {
@@ -185,42 +202,61 @@
 
 .lights-brightness-value {
   font-size: 11px;
-  color: #9a9a9a;
+  color: var(--muted);
   min-width: 32px;
   text-align: right;
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 /* ---- state pill ------------------------------------------------------------ */
 
 .lights-state {
   font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 10px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   flex: 0 0 auto;
   text-align: center;
 }
 
+/* On - holding the same gold the rest of the console uses for "commanded and
+   confirmed". Home Assistant reports the real bulb state here, so unlike the
+   relay board this one earns a solid, non-hedged fill. */
 .lights-state.is-on {
-  background: #37301f;
-  color: #e8c33a;
+  background: var(--accent-deep);
+  border-color: rgba(214, 168, 76, 0.35);
+  color: var(--accent-soft);
 }
 
+/* Off - no colour at all, same rule as a released relay: the absence of gold
+   is the signal, not a competing shade. */
 .lights-state.is-off {
-  background: #333;
-  color: #9a9a9a;
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--muted);
 }
 
-.lights-state.is-unavailable,
+/* Unknown - state not yet established. Dashed, not coloured, so it cannot be
+   mistaken for either On or an error. */
 .lights-state.is-unknown {
-  background: #3a2424;
-  color: #e0a0a0;
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--line-bright);
+  color: var(--muted);
+}
+
+/* Unavailable - the bulb/integration is unreachable. A real error. */
+.lights-state.is-unavailable {
+  background: var(--danger-deep);
+  border-color: var(--danger);
+  color: var(--danger-soft);
 }
 
 /* ---- empty + errors ------------------------------------------------------- */
 
 .lights-empty {
-  color: #999;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
   padding: 18px 4px;
@@ -233,11 +269,11 @@
 .lights-error {
   margin: 8px 16px;
   padding: 8px 10px;
-  border: 1px solid #7a3030;
-  background: #3a2424;
-  border-radius: 4px;
+  border: 1px solid var(--danger);
+  background: var(--danger-deep);
+  border-radius: var(--radius-sm);
   font-size: 12px;
-  color: #f0c0c0;
+  color: var(--danger-soft);
 }
 
 .lights-error.hidden {
@@ -251,17 +287,18 @@
 }
 
 .lights-config {
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--line);
   padding: 12px 16px 16px;
-  background: #262626;
+  background: var(--surface-2);
 }
 
 .lights-config h3 {
   margin: 0 0 10px;
-  font-size: 13px;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #9a9a9a;
+  color: var(--muted);
 }
 
 .lights-config-list {
@@ -277,9 +314,9 @@
   align-items: center;
   gap: 10px;
   padding: 6px 8px;
-  border: 1px solid #3d3d3d;
-  border-radius: 4px;
-  background: #303030;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
 }
 
 .lights-config-row-name {
@@ -289,17 +326,17 @@
 }
 
 .lights-config-row-id {
-  color: #8a8a8a;
-  font-family: monospace;
+  color: var(--muted);
+  font-family: var(--font-mono);
   font-size: 11px;
   display: block;
 }
 
 .lights-config-row input[type="text"] {
-  background: #1f1f1f;
-  border: 1px solid #4a4a4a;
-  border-radius: 3px;
-  color: white;
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
   padding: 5px 8px;
   font-size: 12px;
   font-family: inherit;
@@ -309,11 +346,11 @@
 
 .lights-config-row input[type="text"]:focus {
   outline: none;
-  border-color: #6b7f93;
+  border-color: var(--line-bright);
 }
 
 .lights-config-empty {
-  color: #999;
+  color: var(--muted);
   font-size: 12px;
   padding: 8px 4px;
 }
@@ -325,24 +362,30 @@
 }
 
 .lights-btn {
-  background: #3f5a70;
-  border: 1px solid #567;
-  color: white;
-  border-radius: 4px;
+  background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  color: var(--on-accent);
+  border-radius: var(--radius-sm);
   padding: 6px 14px;
   cursor: pointer;
   font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
 }
 
 .lights-btn:hover {
-  background: #4a6a85;
+  filter: brightness(1.06);
+  color: var(--on-accent);
 }
 
 .lights-btn.is-secondary {
-  background: #3a3a3a;
-  border-color: #555;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  box-shadow: none;
 }
 
 .lights-btn.is-secondary:hover {
-  background: #464646;
+  background: var(--surface-5);
+  color: var(--text);
 }

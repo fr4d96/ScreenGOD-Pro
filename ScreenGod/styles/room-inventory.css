@@ -16,8 +16,8 @@
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.6);
-  font-family: Arial, sans-serif;
-  color: white;
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .room-inv-overlay.hidden {
@@ -29,9 +29,9 @@
   flex-direction: column;
   width: min(560px, 92vw);
   max-height: 88vh;
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
 }
 
@@ -42,31 +42,34 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .room-inv-head h2 {
   flex: 1;
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: bold;
+  /* Drawer titles speak in the display face, like Lights, Documents,
+     AI Assist and Relays. */
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
 }
 
 .room-inv-close {
   flex: 0 0 auto;
   background: none;
   border: none;
-  color: #bbb;
+  color: var(--text-2);
   font-size: 1.1rem;
   line-height: 1;
   padding: 4px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
 .room-inv-close:hover {
-  background: #444;
-  color: white;
+  background: var(--surface-5);
+  color: var(--text);
 }
 
 /* --- body ---------------------------------------------------------------- */
@@ -85,9 +88,9 @@
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  background: #1f1f1f;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
   margin-bottom: 6px;
 }
 
@@ -108,15 +111,15 @@
 
 .room-inv-sub {
   font-size: 12px;
-  color: #9a9a9a;
+  color: var(--muted);
 }
 
 .room-inv-sub.is-low {
-  color: #d9a441;
+  color: var(--accent-soft);
 }
 
 .room-inv-sub.is-flagged {
-  color: #ffb3a8;
+  color: var(--danger-soft);
 }
 
 .room-inv-qty {
@@ -134,17 +137,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #3a3a3a;
-  border: 1px solid #555;
-  border-radius: 4px;
-  color: white;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text);
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
 }
 
 .room-inv-step:not(:disabled):hover {
-  background: #444;
+  background: var(--surface-5);
 }
 
 .room-inv-step:disabled {
@@ -157,7 +160,7 @@
 .room-inv-empty {
   margin: 0;
   font-size: 14px;
-  color: #999;
+  color: var(--muted);
   line-height: 1.45;
 }
 
@@ -168,7 +171,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--line-strong);
 }
 
 .room-inv-foot .spacer {
@@ -176,7 +179,7 @@
 }
 
 .room-inv-foot a {
-  color: #ddd;
+  color: var(--text-2);
   text-decoration: none;
 }
 

@@ -174,15 +174,15 @@
   justify-content: center;
   gap: 6px;
   padding: 6px 10px;
-  background: #333;
-  color: #cfc4ad;
-  border-radius: 4px;
+  background: var(--surface-4);
+  color: var(--text-2);
+  border-radius: var(--radius-xs);
   font-size: 0.9rem;
 }
 
 .media-collapse-toggle:hover {
-  color: #fff;
-  background: #444;
+  color: var(--text);
+  background: var(--surface-5);
 }
 
 .media-collapse-label {
@@ -551,8 +551,8 @@ body.dock-hidden {
     0 10px;
   height: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
 
-  background: rgba(24, 23, 23, 0.82);
-  border-bottom: 1px solid #3d3d3d;
+  background: rgba(18, 15, 12, 0.86);
+  border-bottom: 1px solid var(--line-strong);
   /* Progressive: browsers without it get the flat translucent colour above,
      which is legible on its own. */
   backdrop-filter: blur(10px);
@@ -560,11 +560,13 @@ body.dock-hidden {
 }
 
 .console-dock-room {
-  color: #e8e2d4;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  /* The room's name is the title of this page, so it speaks in the display
+     face like every other page title - not in shouting capitals. */
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -582,7 +584,7 @@ body.dock-hidden {
 }
 
 .console-dock-language-label {
-  color: #9c9382;
+  color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -593,16 +595,16 @@ body.dock-hidden {
   max-width: 190px;
   padding: 3px 6px;
 
-  background: rgba(24, 23, 23, 0.9);
-  color: #e8e2d4;
-  border: 1px solid #5a5348;
-  border-radius: 4px;
+  background: rgba(26, 23, 19, 0.92);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
   font-family: inherit;
   font-size: 13px;
 }
 
 .console-dock-language-select:hover {
-  border-color: #8a7f68;
+  border-color: var(--line-bright);
 }
 
 /* A dropdown that is mid-request is disabled by languageBar.js. Showing that
@@ -681,10 +683,10 @@ body.dock-hidden {
   align-items: center;
   justify-content: center;
 
-  background: rgba(24, 23, 23, 0.9);
-  color: #cfc4ad;
-  border: 1px solid #5a5348;
-  border-radius: 50%;
+  background: rgba(26, 23, 19, 0.92);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-round);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   font-size: 13px;
   line-height: 1;
@@ -693,8 +695,8 @@ body.dock-hidden {
 }
 
 .console-dock-toggle:hover {
-  color: #fff;
-  border-color: #8a7f68;
+  color: var(--text);
+  border-color: var(--line-bright);
 }
 
 /* A finger needs more than a mouse does - same reasoning as the touch block
@@ -712,4 +714,32 @@ body.dock-hidden {
   .console-dock-language-select {
     min-height: 36px;
   }
+}
+
+
+/* --- Console surfaces ------------------------------------------------------
+   Composition-level styling for the room console: the frames that hold the
+   components, rather than the components themselves (those live in their own
+   stylesheets). */
+
+/* The live copy of the players' screen - framed like a monitor, so it reads as
+   "what they see" rather than as another panel of controls. */
+.display-column .virtual-screen {
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-2), 0 0 0 4px var(--surface-1);
+  background: #000;
+}
+
+/* The dark band between the console's top half and the clue list. */
+.console-panel .separator-line {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
+  margin: 2px 0;
+}
+
+.media-collapse-toggle {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }

@@ -6,7 +6,9 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -14,15 +16,16 @@
 }
 
 .popup-content {
-  background: #444;
+  background: var(--surface-2);
   padding: 10px;
-  border-radius: 8px;
-  box-shadow: 0 0 10px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
   text-align: center;
   display: flex;
   flex-direction: column;
   gap: 8px; /* spacing between child elements */
-  color: white;
+  color: var(--text);
 }
 
 .popup-container .popup-content {
@@ -42,7 +45,9 @@
 
 .popup-content h3 {
   margin: 0;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 600;
 }
 
 .clueText {
@@ -54,8 +59,10 @@
   box-sizing: border-box;
   width: 100%; /* Optional, fill parent */
   font-family: inherit; /* Match your app’s font */
-  border-radius: 0.5em; /* Make it look clean */
-  border: 1px solid #ccc; /* Nice border */
+  border-radius: var(--radius-sm); /* Make it look clean */
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface-1);
+  color: var(--text);
 }
 
 .popup-container .clueText {
@@ -64,7 +71,7 @@
 }
 
 textarea.error {
-  border: 2px solid red;
+  border: 2px solid var(--danger);
 }
 
 .image-select {
@@ -77,26 +84,31 @@ textarea.error {
 .imageSelectBtn {
   padding: 8px 16px;
   font-size: 14px;
-  background-color: #007bff;
-  border-radius: 5px;
-  color: white;
+  background-color: var(--accent);
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-1), var(--highlight);
+  color: var(--on-accent);
 }
 
 .imageSelectBtn-hint:hover {
-  background-color: #0067d5; /* A darker shade of blue */
+  background-color: var(--accent-strong); /* A darker shade of blue */;
+  color: var(--on-accent);
 }
 
 .imagePathDisplay {
   font-size: 12px;
-  color: #d0cccc;
+  color: var(--text-2);
 }
 
 select.clueLevel {
   padding: 6px;
   font-size: 14px;
-  background-color: #111;
-  color: white;
-  border-radius: 5px;
+  background-color: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
 }
 
 .popup-buttons {
@@ -117,9 +129,9 @@ select.clueLevel {
   height: 40px;
   font-size: 14px;
   cursor: pointer;
-  border: none;
-  border-radius: 6px;
-  transition: background-color 0.2s;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
 }
 
 .confirm-popup-container button,
@@ -128,55 +140,65 @@ select.clueLevel {
 }
 
 .cancelBtn {
-  background-color: #ccc;
+  background-color: var(--surface-4);
+  border-color: var(--line-strong) !important;
+  color: var(--text-2);
 }
 
 .confirmBtn {
-  background-color: #4caf50;
-  color: white;
+  background: linear-gradient(180deg, var(--success), var(--success-strong));
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
 }
 
 .cancelBtn:hover {
-  background-color: #bbb;
+  background-color: var(--surface-5);
+  color: var(--text);
 }
 
 .confirmBtn:hover {
-  background-color: #45a049;
+  filter: brightness(1.1);
 }
 
 input:focus,
 textarea:focus,
 select:focus {
   outline: none; /* Remove default yellow outline */
-  border: 1px solid #4caf50; /* Add your own border color */
-  box-shadow: 0 0 4px rgba(76, 175, 80, 0.5); /* Optional subtle glow */
+  /* Same gold focus as every other page (theme.css) - this used to be green,
+     which made a focused field look like a completed one. */
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(214, 168, 76, 0.18);
 }
 
 .name-input {
   font-size: 18px;
-  background-color: #111;
-  color: white;
-  border-radius: 5px;
-  padding: 5px;
-  border: 1px solid #ffffff00;
+  background-color: var(--surface-1);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
 }
 
 .clue-context-menu {
   position: absolute;
-  background-color: white;
-  border: 1px solid #ccc;
-  box-shadow: 2px 2px 8px rgba(0, 0, 0, 0.2);
-  padding: 4px 0;
+  background-color: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-3), var(--highlight);
+  padding: 4px;
   z-index: 1000;
-  border-radius: 6px;
-  width: 120px;
+  border-radius: var(--radius-md);
+  width: 140px;
+  font-size: 13.5px;
+  color: var(--text-2);
 }
 .context-item {
-  padding: 8px 12px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .context-item:hover {
-  background-color: #eee;
+  background-color: var(--surface-5);
+  color: var(--text);
 }
 
 .hidden {

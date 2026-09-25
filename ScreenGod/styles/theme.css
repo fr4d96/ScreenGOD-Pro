@@ -1,0 +1,286 @@
+/* The shared look: palette, corner radii, depth and typefaces, as variables
+   the rest of the stylesheets read.
+
+   Every staff page loads this first, before its own stylesheet, so a page can
+   still override any of it - the point is a common starting point, not a
+   straitjacket. It is loaded the same way brand.css is (a <link> on each page)
+   because these pages share no other stylesheet: each was built carrying its
+   own look, and global.css, despite the name, only ever reached index.html and
+   leaderboard.html.
+
+   The direction: a Gold Rush control room. All three rooms are set in 1860s
+   Central Otago and the players' screen already speaks in Playfair, so the
+   console takes the same voice - warm ink-black instead of flat grey, parchment
+   text, antique gold for the main action - while staying what it is, a tool
+   someone runs a live game on. Contrast and scan speed win every tie.
+
+   No web fonts from a CDN. The venue's room PCs run this off a local server and
+   cannot be assumed to have internet, so the only face we can *guarantee* is
+   one bundled in styles/fonts/. Everything else is a system stack. */
+
+@font-face {
+  /* Already shipped for the players' screen (secondWindow.css declares it too,
+     for the pages that do not load this file). Declaring the same family twice
+     is harmless - the browser dedupes by family + src. */
+  font-family: "Playfair Display";
+  src: url("fonts/PlayfairDisplay-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Playfair Display";
+  src: url("fonts/PlayfairDisplay-Italic-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* --- Surfaces --------------------------------------------------------- */
+
+  /* Warm, not grey: every step carries a little brown so the stack reads as
+     lamplight on dark wood rather than a default dark mode. Each step up is a
+     surface that sits *on* the one below - page, panel, card, control, hover. */
+  --bg: #0d0b09;
+  --surface-1: #14110e;
+  --surface-2: #1a1713;
+  --surface-3: #221e19;
+  --surface-4: #2c2721;
+  --surface-5: #38322a;
+  --surface-6: #4a4237;
+
+  /* Light surfaces - the few places the old UI used a pale tile (clue text
+     cards) become parchment with dark ink, which is the one bit of theme that
+     earns its keep: a note card looks like a note. */
+  --paper: #ece2cb;
+  --paper-2: #ddd0b3;
+  --paper-3: #bfb193;
+  --ink: #1d170f;
+
+  /* Hairlines rather than grey boxes. Tinted, translucent, so a line on any
+     surface above reads as the same line. */
+  --line: rgba(240, 214, 160, 0.08);
+  --line-strong: rgba(240, 214, 160, 0.16);
+  --line-bright: rgba(240, 214, 160, 0.3);
+
+  /* --- Text ------------------------------------------------------------- */
+  --text: #f3ebdb;
+  --text-2: #d8cdb7;
+  --muted: #a4987f;
+  --faint: #756a5a;
+
+  /* --- Colour families -------------------------------------------------- */
+
+  /* Each family has four steps: -deep is a tinted dark surface (a badge or a
+     row that has to stand out against a panel), -strong is the pressed/hover
+     fill, the base is the fill, -soft is text or an icon on a dark surface. */
+
+  /* The main action. Replaces the stock #007bff blue everywhere. */
+  --accent-deep: #3a2d14;
+  --accent-strong: #b8892f;
+  --accent: #d6a84c;
+  --accent-soft: #ecc97f;
+  --on-accent: #1d170f;
+
+  /* Go - Start, connected, unlocked. */
+  --success-deep: #16291e;
+  --success-strong: #256b47;
+  --success: #2f8a5c;
+  --success-soft: #86d3a6;
+
+  /* Stop - Stop, failed, locked-out. Brick rather than fire-engine red. */
+  --danger-deep: #321612;
+  --danger-strong: #963a2e;
+  --danger: #b8483a;
+  --danger-soft: #f0a194;
+
+  /* Attention without alarm - pending, low stock, Remove Hint. */
+  --warning-deep: #36240f;
+  --warning-strong: #b86a1f;
+  --warning: #d9822b;
+  --warning-soft: #f5bf7a;
+
+  --info-deep: #12262e;
+  --info-strong: #2c6f8a;
+  --info: #3d8fae;
+  --info-soft: #9fd3e8;
+
+  /* --- Depth ------------------------------------------------------------ */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 1px rgba(0, 0, 0, 0.2);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-3: 0 18px 50px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35);
+  /* The top edge of a raised control catches the light. */
+  --highlight: inset 0 1px 0 rgba(255, 240, 210, 0.07);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(214, 168, 76, 0.7);
+
+  /* --- Old names ----------------------------------------------------- */
+
+  /* rooms.html, login.html and inventory.html each carried their own small
+     :root palette under these names. They now point here, so those pages'
+     rules follow the theme without being rewritten. */
+  --panel: var(--surface-2);
+  --panel-2: var(--surface-3);
+  --border: var(--line-strong);
+  --green: var(--success);
+  --red: var(--danger);
+
+  /* --- Type ------------------------------------------------------------ */
+
+  /* The interface face. Segoe UI Variable leads because the room PCs are
+     Windows 11 and it is the only one of these that is actually a variable
+     font there; "Segoe UI" catches Windows 10. The Apple and Inter entries are
+     for dev machines. Arial stays last so nothing ever falls through to a
+     serif default. */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif;
+
+  /* Titles, the room's name and the clock - the moments where the product
+     should sound like the venue. Same face the players see on their screen. */
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+
+  /* Codes and IDs. Cascadia ships with Windows Terminal, so the room PCs have
+     it. */
+  --font-mono: "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas,
+    "Courier New", monospace;
+
+  /* --- Corners ---------------------------------------------------------- */
+
+  /* Four steps. A bigger box takes a bigger radius, so a chip inside a card
+     does not look blunter than the card holding it.
+       xs  - chips, tags, swatches, thin strips
+       sm  - buttons, inputs, list rows, small controls
+       md  - cards, tiles, inner sections
+       lg  - the outermost containers: panels, dialogs, drawers */
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+}
+
+/* The page. Background and type only - layout stays with each page's own
+   stylesheet. The faint warm glow from the top is the lamp over the desk; it
+   is fixed so it does not scroll away on the long pages. */
+html {
+  background: var(--bg);
+}
+
+body {
+  font-family: var(--font-ui);
+  color: var(--text);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1200px 500px at 50% -180px, rgba(214, 168, 76, 0.07), transparent 70%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+::selection {
+  background: rgba(214, 168, 76, 0.35);
+  color: var(--text);
+}
+
+/* Form controls do not inherit the page font on their own. One rule instead
+   of "font-family: Arial" repeated on every button. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Every button gets the same feel - a short colour transition and a 1px press -
+   without any stylesheet having to ask for it. Colours and sizes stay with the
+   page. */
+button {
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease,
+    transform 0.08s ease;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* A visible focus ring for keyboard use, in the accent, and none for mouse
+   clicks (focus-visible makes that distinction). */
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(214, 168, 76, 0.18);
+}
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"],
+progress {
+  accent-color: var(--accent);
+}
+
+/* Scrollbars: thin, warm, out of the way. The clue list had its own; this
+   gives every other scrolling panel the same instead of the OS default. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-6) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--surface-5);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--surface-6);
+}
+
+/* The display face, used sparingly: only on a page's own title - "Escape Quest
+   Rooms", "ScreenGOD", "Inventory", the HA Linker. Deliberately NOT applied
+   to h2 and below: those are panel headings in dense operator screens, and a
+   serif at 16-18px is slower to scan while someone is running a live game. */
+h1 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Tabular figures wherever a number changes in place, so a running clock does
+   not jitter as digits change width. */
+.tabular-nums,
+.timer,
+.timer-display,
+.countdown {
+  font-variant-numeric: tabular-nums;
+}

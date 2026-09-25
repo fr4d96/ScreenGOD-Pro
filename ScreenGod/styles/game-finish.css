@@ -47,23 +47,23 @@
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 6px 12px;
   margin: 0 0 14px;
-  padding: 10px 12px;
-  background: #222;
-  border: 1px solid #3a3a3a;
-  border-radius: 4px;
+  padding: 12px 14px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   font-size: 0.85rem;
 }
 
 .finish-game-context dt {
-  color: #999;
+  color: var(--muted);
   font-size: 0.8rem;
 }
 
 .finish-game-context dd {
   margin: 0;
-  color: #eee;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -74,7 +74,7 @@
 
 /* Overtime only earns a colour when there actually is some. */
 #finish-game-overtime.is-over {
-  color: #ff9f43;
+  color: var(--warning-soft);
   font-weight: bold;
 }
 
@@ -93,19 +93,19 @@
 
 .finish-game-form textarea {
   width: 100%;
-  padding: 6px 8px;
-  background: #111;
-  color: white;
-  border: 1px solid #555;
-  border-radius: 4px;
-  font-family: Arial, sans-serif;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
   font-size: 0.9rem;
   resize: vertical;
 }
 
 .finish-game-form textarea:focus {
   outline: none;
-  border-color: #007bff;
+  border-color: var(--accent);
 }
 
 /* A wrapper that exists only so its two children can be shown and hidden
@@ -128,37 +128,38 @@
 }
 
 .finish-game-results.error {
-  outline: 1px solid #e06c6c;
+  outline: 1px solid var(--danger);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .finish-game-choice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 7px 9px;
-  background: #111;
-  border: 1px solid #555;
-  border-radius: 4px;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .finish-game-choice:hover {
-  border-color: #777;
-  background: #191919;
+  border-color: var(--line-bright);
+  background: var(--surface-2);
 }
 
 /* The chosen result has to be obvious across a dark room at a glance. */
 .finish-game-choice:has(input:checked) {
-  border-color: #007bff;
-  background: #12233a;
+  border-color: var(--accent);
+  background: var(--surface-3);
+  box-shadow: var(--highlight);
 }
 
 .finish-game-choice input {
   margin: 2px 0 0;
   flex: 0 0 auto;
-  accent-color: #007bff;
+  accent-color: var(--accent);
 }
 
 .finish-game-choice span {
@@ -170,13 +171,13 @@
 
 .finish-game-choice strong {
   font-size: 0.9rem;
-  color: white;
+  color: var(--text);
 }
 
 .finish-game-choice em {
   font-style: normal;
   font-size: 0.75rem;
-  color: #999;
+  color: var(--muted);
 }
 
 /* --- the eligibility checkbox -------------------------------------------- */
@@ -187,16 +188,16 @@
   gap: 8px;
   padding-top: 6px;
   font-size: 0.85rem;
-  color: #ddd;
+  color: var(--text-2);
   cursor: pointer;
 }
 
 .finish-game-check input {
-  accent-color: #007bff;
+  accent-color: var(--accent);
 }
 
 /* Forced off for a game whose clock was never stopped - its playing time is
  * unknown, so it cannot be ranked. */
 .finish-game-check input:disabled + span {
-  color: #777;
+  color: var(--faint);
 }

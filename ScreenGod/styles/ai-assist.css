@@ -21,8 +21,8 @@
      it should visually read as "disabled". */
   background: transparent;
   pointer-events: none;
-  font-family: Arial, sans-serif;
-  color: #f2f2f2;
+  font-family: var(--font-ui);
+  color: var(--text);
 }
 
 .ai-assist-overlay.hidden {
@@ -37,9 +37,13 @@
   width: min(420px, 100vw);
   display: flex;
   flex-direction: column;
-  background: #1e1e1e;
-  border-left: 1px solid #444;
-  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.55);
+  background: var(--surface-2);
+  border-left: 1px solid var(--line-strong);
+  /* Edge-docked to the right - only the exposed (left) corners get the panel
+     radius; top and bottom sit flush against the viewport edge. */
+  border-top-left-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
   pointer-events: auto;
   transform: translateX(100%);
   transition: transform 0.22s ease-out;
@@ -66,32 +70,40 @@
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-bottom: 1px solid #444;
-  background: #2b2b2b;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-3);
+  border-top-left-radius: var(--radius-lg);
 }
 
 .ai-assist-head h2 {
   flex: 1 1 auto;
   margin: 0;
-  font-size: 1.05rem;
-  font-weight: bold;
-  letter-spacing: 0.02em;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text);
 }
 
 .ai-assist-close {
   flex: 0 0 auto;
-  background: none;
-  border: none;
-  color: #bbb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
   font-size: 1rem;
   line-height: 1;
-  padding: 4px 6px;
-  border-radius: 3px;
+  padding: 0;
+  border-radius: var(--radius-sm);
 }
 
 .ai-assist-close:hover {
-  background: #444;
-  color: white;
+  background: var(--surface-4);
+  color: var(--text);
 }
 
 /* --- presets ------------------------------------------------------------ */
@@ -102,7 +114,7 @@
   flex-wrap: wrap;
   gap: 6px;
   padding: 10px 16px;
-  border-bottom: 1px solid #444;
+  border-bottom: 1px solid var(--line);
 }
 
 .ai-assist-presets.hidden {
@@ -110,17 +122,17 @@
 }
 
 .ai-assist-preset {
-  background: #2b2b2b;
-  border: 1px solid #444;
-  border-radius: 999px;
-  color: #e8e2d4;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
   font-size: 0.8rem;
   padding: 5px 12px;
 }
 
 .ai-assist-preset:hover:not(:disabled) {
-  background: #3a3a3a;
-  border-color: #666;
+  background: var(--surface-4);
+  border-color: var(--line-strong);
 }
 
 .ai-assist-preset:disabled {
@@ -157,7 +169,7 @@
 }
 
 .ai-assist-bubble {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 8px 12px;
   font-size: 0.9rem;
   line-height: 1.4;
@@ -165,23 +177,26 @@
   word-break: break-word;
 }
 
+/* User bubbles read as "spoken", not "gold-plated" - a tinted dark fill with a
+   thin gold hairline, not the full accent colour the primary buttons use. */
 .ai-assist-row.is-user .ai-assist-bubble {
-  background: #3a5a7a;
-  color: #f2f2f2;
+  background: var(--accent-deep);
+  border: 1px solid rgba(214, 168, 76, 0.35);
+  color: var(--text);
   border-bottom-right-radius: 2px;
 }
 
 .ai-assist-row.is-agent .ai-assist-bubble {
-  background: #2b2b2b;
-  color: #e8e2d4;
-  border: 1px solid #444;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
   border-bottom-left-radius: 2px;
 }
 
 .ai-assist-row.is-error .ai-assist-bubble {
-  background: #3a2323;
-  color: #f2c9c9;
-  border: 1px solid #663333;
+  background: var(--surface-4);
+  color: var(--danger-soft);
+  border: 1px solid var(--danger);
   border-bottom-left-radius: 2px;
 }
 
@@ -189,21 +204,21 @@
   display: block;
   margin-top: 6px;
   background: none;
-  border: 1px solid #663333;
-  color: #f2c9c9;
-  border-radius: 4px;
+  border: 1px solid var(--danger);
+  color: var(--danger-soft);
+  border-radius: var(--radius-xs);
   padding: 3px 10px;
   font-size: 0.8rem;
 }
 
 .ai-assist-retry:hover {
-  background: #4a2a2a;
+  background: var(--surface-4);
 }
 
 .ai-assist-row.is-status .ai-assist-bubble {
-  background: #2b2b2b;
-  color: #bbb;
-  border: 1px solid #444;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -214,9 +229,9 @@
 .ai-assist-spinner {
   width: 12px;
   height: 12px;
-  border-radius: 50%;
-  border: 2px solid #555;
-  border-top-color: #e8e2d4;
+  border-radius: var(--radius-round);
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--line-bright);
   animation: ai-assist-spin 0.8s linear infinite;
   flex: 0 0 auto;
 }
@@ -240,8 +255,9 @@
   display: flex;
   gap: 8px;
   padding: 10px 16px;
-  border-top: 1px solid #444;
-  background: #2b2b2b;
+  border-top: 1px solid var(--line);
+  background: var(--surface-3);
+  border-bottom-left-radius: var(--radius-lg);
 }
 
 .ai-assist-input {
@@ -249,13 +265,14 @@
   resize: none;
   min-height: 36px;
   max-height: 120px;
-  background: #121111;
-  color: #f2f2f2;
-  border: 1px solid #444;
-  border-radius: 4px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   font-family: inherit;
   font-size: 0.9rem;
+  box-sizing: border-box;
 }
 
 .ai-assist-input:disabled {
@@ -265,12 +282,19 @@
 .ai-assist-send {
   flex: 0 0 auto;
   align-self: flex-end;
-  background: #3a5a7a;
-  color: #f2f2f2;
-  border: none;
-  border-radius: 4px;
+  background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  color: var(--on-accent);
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: var(--radius-sm);
   padding: 8px 14px;
   font-size: 0.9rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+}
+
+.ai-assist-send:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 .ai-assist-send:disabled {

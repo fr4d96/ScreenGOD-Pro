@@ -104,7 +104,7 @@
 }
 
 .inv-tab:hover {
-  background: #1c1c1c;
+  background: var(--surface-2);
   color: var(--text);
 }
 
@@ -127,10 +127,10 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 9px;
-  border: 1px solid #d9a441;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
   background: rgba(217, 164, 65, 0.22);
-  color: #f0c884;
+  color: var(--accent-soft);
   font-size: 11px;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
@@ -151,16 +151,16 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 14px;
-  background: #1a1815;
-  border-radius: 4px;
+  background: var(--surface-1);
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 
 .inv-table th {
   text-align: left;
   padding: 8px 10px;
-  background: #222;
-  color: #aaa;
+  background: var(--surface-2);
+  color: var(--muted);
   font-size: 12px;
   font-weight: normal;
   text-transform: uppercase;
@@ -170,7 +170,7 @@
 
 .inv-table td {
   padding: 8px 10px;
-  border-bottom: 1px solid #2c2c2c;
+  border-bottom: 1px solid var(--line);
   color: var(--text);
   vertical-align: top;
   /* Wrap rather than clip - see the file-level comment above. */
@@ -179,7 +179,7 @@
 }
 
 .inv-table tbody tr:hover td {
-  background: #232323;
+  background: var(--surface-3);
 }
 
 .inv-table .is-num,
@@ -206,7 +206,7 @@
 }
 
 .inv-notes {
-  color: #c8c8c8;
+  color: var(--text-2);
   max-width: 320px;
 }
 
@@ -261,9 +261,9 @@
   display: inline-block;
   margin-left: 6px;
   padding: 2px 8px;
-  border-left: 3px solid #d9a441;
+  border-left: 3px solid var(--accent);
   background: rgba(217, 164, 65, 0.14);
-  color: #f0c884;
+  color: var(--accent-soft);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -287,7 +287,7 @@
 .status-pill {
   display: inline-block;
   padding: 2px 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: bold;
   text-transform: uppercase;
@@ -297,7 +297,7 @@
 
 .status-pill.status-ok {
   background: rgba(63, 164, 91, 0.18);
-  color: #7ddc9a;
+  color: var(--success-soft);
   border: 1px solid var(--green);
 }
 
@@ -306,13 +306,13 @@
    an operator tell "running low" apart from "cannot be used" at a glance. */
 .status-pill.status-low {
   background: rgba(217, 164, 65, 0.18);
-  color: #f0c884;
-  border: 1px solid #d9a441;
+  color: var(--accent-soft);
+  border: 1px solid var(--accent);
 }
 
 .status-pill.status-broken {
   background: rgba(192, 57, 43, 0.18);
-  color: #ff9a8d;
+  color: var(--danger-soft);
   border: 1px solid var(--red);
 }
 
@@ -333,9 +333,9 @@
 .inv-edit-btn,
 .inv-remove-btn {
   background: none;
-  border: 1px solid #4a4a4a;
-  border-radius: 3px;
-  color: #999;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--muted);
   font-size: 12px;
   padding: 4px 9px;
   cursor: pointer;
@@ -346,15 +346,15 @@
 }
 
 .inv-edit-btn:hover {
-  background: #1c3a5c;
-  border-color: #2f5c8a;
-  color: #9cc6ff;
+  background: var(--accent-deep);
+  border-color: var(--accent);
+  color: var(--accent-soft);
 }
 
 .inv-remove-btn:hover {
-  background: #5c2b2b;
-  border-color: #7a3030;
-  color: #ffb3a8;
+  background: var(--danger-deep);
+  border-color: var(--danger);
+  color: var(--danger-soft);
 }
 
 /* Design link: a real anchor to an external page, not a button that does
@@ -368,7 +368,7 @@
  */
 .inv-design-link {
   margin-left: 6px;
-  color: #6aa9e0;
+  color: var(--accent-soft);
   font-size: 12px;
   text-decoration: none;
   white-space: nowrap;
@@ -382,9 +382,9 @@
 
 .inv-empty {
   color: var(--muted);
-  background: #1a1815;
-  border: 1px solid #3a342a;
-  border-radius: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   padding: 24px;
   text-align: center;
   line-height: 1.5;
@@ -409,10 +409,10 @@
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 20px 22px;
   width: min(440px, 92vw);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-ui);
 }
 
 .inv-item-dialog::backdrop {
@@ -437,7 +437,7 @@
 }
 
 .inv-field label {
-  color: #999;
+  color: var(--muted);
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -466,10 +466,10 @@
 }
 
 .inv-form-error {
-  color: #ffb3a8;
-  background: #2a1c1a;
-  border: 1px solid #7a3b34;
-  border-radius: 4px;
+  color: var(--danger-soft);
+  background: var(--surface-2);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-xs);
   padding: 8px 10px;
   font-size: 13px;
   line-height: 1.4;
@@ -490,11 +490,11 @@
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 20px 22px;
   width: min(720px, 94vw);
   max-height: 86vh;
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-ui);
 }
 
 .inv-analytics-dialog::backdrop {
@@ -511,7 +511,7 @@
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #aaa;
+  color: var(--muted);
   font-weight: normal;
 }
 
@@ -535,7 +535,7 @@
 }
 
 .analytics-section + .analytics-section {
-  border-top: 1px solid #2c2c2c;
+  border-top: 1px solid var(--line);
   padding-top: 16px;
 }
 
@@ -567,7 +567,7 @@
 .analytics-stat-tile {
   background: var(--panel-2);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
 }
 
@@ -576,7 +576,7 @@
  * brief, without inventing a colour those other warnings do not already
  * use. */
 .analytics-stat-tile-warn {
-  border-color: #d9a441;
+  border-color: var(--accent);
   background: rgba(217, 164, 65, 0.14);
 }
 
@@ -587,7 +587,7 @@
 }
 
 .analytics-stat-tile-warn .analytics-stat-value {
-  color: #d9a441;
+  color: var(--accent-soft);
 }
 
 .analytics-stat-label {
@@ -640,7 +640,7 @@
   align-items: baseline;
   gap: 4px 10px;
   padding: 6px 0;
-  border-bottom: 1px solid #2c2c2c;
+  border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
 
@@ -753,7 +753,7 @@
    banner shown in the body when a review is due. Amber (#f59e0b) is deliberate:
    distinct from --red's "broken" and --accent's "primary action", because a due
    review means nothing is wrong yet, someone just has to go and look. */
-#review-btn.due { border-color: #f59e0b; color: #f59e0b; }
+#review-btn.due { border-color: var(--accent); color: var(--accent-soft); }
 /* A field whose input shares its line with a button or a unit word. The
    generic `.inv-field input { width: 100% }` above would shove that sibling
    out of the row, so the widths are set here explicitly instead. */
@@ -765,14 +765,14 @@
   margin: 0 0 14px;
   font-size: 14px;
   line-height: 1.45;
-  color: #d8d8d8;
+  color: var(--text-2);
 }
 .review-due {
-  border-left: 3px solid #f59e0b;
-  background: #2a2013;
-  color: #f2c894;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+  color: var(--warning-soft);
   padding: 12px 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin: 0 0 16px;
   font-size: 14px;
 }

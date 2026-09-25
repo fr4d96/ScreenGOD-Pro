@@ -11,12 +11,13 @@
 .game-history {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
-  padding: 6px 8px;
-  background: #222;
-  border-radius: 3px;
+  padding: 8px 10px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
 }
 
 .game-history-head {
@@ -28,27 +29,29 @@
 .game-history-title {
   flex: 1;
   min-width: 0;
-  color: #aaa;
-  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.78rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
 .game-history-clear {
   flex: 0 0 auto;
-  background: #3a3a3a;
-  border: none;
-  border-radius: 3px;
-  color: #ccc;
-  font-family: Arial, sans-serif;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-weight: 600;
   font-size: 0.75rem;
-  padding: 2px 8px;
+  padding: 3px 9px;
   cursor: pointer;
 }
 
 .game-history-clear:hover {
-  background: #0056b3;
-  color: white;
+  background: var(--accent-strong);
+  color: var(--on-accent);
 }
 
 .game-history-list {
@@ -66,7 +69,7 @@
   align-items: baseline;
   gap: 8px;
   padding: 1px 0;
-  border-bottom: 1px solid #2c2c2c;
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
@@ -75,13 +78,13 @@
 .history-clock {
   flex: 0 0 auto;
   width: 52px;
-  color: #888;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .history-label {
   flex: 0 0 auto;
-  color: #ddd;
+  color: var(--text-2);
 }
 
 /* The only part allowed to shrink - a long hint ellipsises instead of pushing
@@ -89,30 +92,30 @@
 .history-detail {
   flex: 1 1 auto;
   min-width: 0;
-  color: #8a8a8a;
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 /* Colour carries the category so the log can be read at a glance mid-game. */
 .history-time-add .history-label {
-  color: #4ce04c;
+  color: var(--success-soft);
 }
 
 .history-time-sub .history-label {
-  color: #ff9f43;
+  color: var(--warning-soft);
 }
 
 .history-hint .history-label {
-  color: #2f9bff;
+  color: var(--accent-soft);
 }
 
 .history-hint-off .history-label {
-  color: #888;
+  color: var(--muted);
 }
 
 .history-game .history-label {
-  color: white;
+  color: var(--text);
   font-weight: bold;
 }
 
@@ -121,15 +124,16 @@
 }
 
 .game-history-list::-webkit-scrollbar-track {
-  background: #1e1e1e;
+  background: var(--surface-3);
 }
 
 .game-history-list::-webkit-scrollbar-thumb {
-  background-color: #555;
-  border-radius: 5px;
-  border: 2px solid #1e1e1e;
+  background-color: var(--surface-6);
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--line);
 }
 
 .game-history-list::-webkit-scrollbar-thumb:hover {
-  background-color: #888;
+  background-color: var(--paper-3);
+  color: var(--ink);
 }

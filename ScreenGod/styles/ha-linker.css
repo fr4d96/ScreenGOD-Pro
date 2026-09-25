@@ -5,25 +5,25 @@
 }
 
 body {
-  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  font-family: var(--font-ui);
   padding: 20px;
-  color: #333;
+  color: var(--text-2);
 }
 
 .container {
-  background: white;
-  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2), var(--highlight);
   padding: 20px;
   max-width: 700px;
   margin: 0 auto;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
 }
 
 h1 {
   font-size: 20px;
   margin-bottom: 15px;
-  color: #667eea;
+  color: var(--text);
   text-align: center;
 }
 
@@ -33,20 +33,21 @@ h1 {
   justify-content: center;
   gap: 8px;
   padding: 8px;
-  background: #e8f0fe;
-  border-radius: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   margin-bottom: 15px;
   font-size: 13px;
 }
 
 .file-label {
-  color: #666;
+  color: var(--muted);
   font-weight: 600;
 }
 
 .file-name {
-  color: #667eea;
-  font-family: 'Courier New', monospace;
+  color: var(--accent-soft);
+  font-family: var(--font-mono);
   font-weight: 600;
 }
 
@@ -55,14 +56,14 @@ h1 {
   align-items: center;
   gap: 8px;
   padding: 8px;
-  background: #fff9e6;
-  border-radius: 6px;
+  background: var(--warning-deep);
+  border-radius: var(--radius-sm);
   margin-bottom: 8px;
-  border: 1px solid #ffd966;
+  border: 1px solid var(--line-strong);
 }
 
 .type-filter .label {
-  color: #856404;
+  color: var(--warning-soft);
   font-weight: 600;
   margin: 0;
   font-size: 11px;
@@ -82,22 +83,23 @@ h1 {
   justify-content: center;
   gap: 8px;
   padding: 10px;
-  background: #f0f0f0;
-  border-radius: 8px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   margin-bottom: 20px;
   font-size: 14px;
   transition: background 0.2s;
 }
 
 .connection-status:hover {
-  background: #e8e8e8;
+  background: var(--surface-4);
 }
 
 .status-dot {
   width: 10px;
   height: 10px;
-  border-radius: 50%;
-  background: #4caf50;
+  border-radius: var(--radius-round);
+  background: var(--success);
   animation: pulse 2s infinite;
 }
 
@@ -107,7 +109,7 @@ h1 {
 }
 
 .status-dot.disconnected {
-  background: #f44336;
+  background: var(--danger);
   animation: none;
 }
 
@@ -123,15 +125,15 @@ h1 {
   gap: 10px;
   margin-bottom: 15px;
   padding: 15px;
-  background: #f9f9f9;
-  border-radius: 8px;
-  transition: background 0.2s;
-  border: 2px solid #e0e0e0;
+  background: var(--surface-3);
+  border-radius: var(--radius-md);
+  transition: background 0.2s, border-color 0.2s;
+  border: 1px solid var(--line);
 }
 
 .link-row:hover {
-  background: #f0f0f0;
-  border-color: #667eea;
+  background: var(--surface-4);
+  border-color: var(--line-bright);
 }
 
 .row-section {
@@ -144,40 +146,42 @@ h1 {
 .section-title {
   font-size: 12px;
   font-weight: 600;
-  color: #667eea;
+  color: var(--muted);
   width: 100%;
   margin-bottom: 5px;
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.08em;
 }
 
 select, input {
   flex: 1;
   min-width: 150px;
   padding: 8px 12px;
-  border: 2px solid #e0e0e0;
-  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
   font-size: 13px;
-  background: white;
+  background: var(--surface-1);
+  color: var(--text);
   cursor: pointer;
   transition: border-color 0.2s;
 }
 
 select:focus, input:focus {
   outline: none;
-  border-color: #667eea;
+  border-color: var(--accent);
 }
 
 select:hover, input:hover {
-  border-color: #b0b0b0;
+  border-color: var(--line-bright);
 }
 
 .btn-delete {
-  background: #f44336;
-  color: white;
+  background: var(--danger);
+  color: var(--text);
   border: none;
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-1);
   cursor: pointer;
   font-size: 16px;
   transition: background 0.2s;
@@ -186,16 +190,16 @@ select:hover, input:hover {
 }
 
 .btn-delete:hover {
-  background: #d32f2f;
+  background: var(--danger-strong);
 }
 
 .btn-add {
   width: 100%;
   padding: 12px;
-  background: #667eea;
-  color: white;
-  border: none;
-  border-radius: 8px;
+  background: var(--surface-4);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   font-size: 16px;
   cursor: pointer;
   transition: background 0.2s;
@@ -203,16 +207,17 @@ select:hover, input:hover {
 }
 
 .btn-add:hover {
-  background: #5568d3;
+  background: var(--surface-5);
 }
 
 .btn-save {
   width: 100%;
   padding: 12px;
-  background: #4caf50;
-  color: white;
+  background: var(--accent);
+  color: var(--on-accent);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1), var(--highlight);
   font-size: 16px;
   cursor: pointer;
   transition: background 0.2s;
@@ -220,19 +225,19 @@ select:hover, input:hover {
 }
 
 .btn-save:hover {
-  background: #45a049;
+  background: var(--accent-soft);
 }
 
 .empty-state {
   text-align: center;
   padding: 30px;
-  color: #999;
+  color: var(--muted);
   font-size: 14px;
 }
 
 .label {
   font-size: 11px;
-  color: #666;
+  color: var(--muted);
   margin-bottom: 3px;
   display: block;
 }
@@ -249,8 +254,8 @@ select:hover, input:hover {
   align-items: center;
   gap: 8px;
   padding: 8px;
-  background: #e8f0fe;
-  border-radius: 6px;
+  background: var(--surface-3);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   user-select: none;
   width: fit-content;
@@ -266,29 +271,11 @@ select:hover, input:hover {
   display: none;
   margin-top: 10px;
   padding: 10px;
-  background: #f0f7ff;
-  border-radius: 6px;
-  border-left: 3px solid #667eea;
+  background: var(--info-deep);
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--info);
 }
 
 .condition-section.active {
   display: block;
-}
-
-::-webkit-scrollbar {
-  width: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #888;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #555;
 }

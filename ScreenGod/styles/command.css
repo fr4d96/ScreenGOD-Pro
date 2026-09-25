@@ -28,9 +28,9 @@ body {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #121111;
-  color: #e8e2d4;
-  font: 14px Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text-2);
+  font: 14px var(--font-ui);
   overflow: hidden;
 }
 
@@ -45,44 +45,49 @@ body {
   flex-wrap: wrap;
   gap: 8px 12px;
   padding: 8px 12px;
-  background: #1a1815;
-  border-bottom: 1px solid #2f2b24;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+.cc-header strong {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .cc-spacer {
   flex: 1 1 auto;
 }
 .cc-summary {
-  color: #9a8f78;
+  color: var(--muted);
 }
 .cc-header button,
 .cc-focus-bar button {
-  background: #444;
-  color: #fff;
+  background: var(--surface-5);
+  color: var(--text);
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 6px 12px;
   cursor: pointer;
 }
 .cc-header button:hover,
 .cc-focus-bar button:hover {
-  background: #666;
+  background: var(--surface-6);
 }
 .cc-link {
-  color: #6aa9e0;
+  color: var(--accent-soft);
   text-decoration: none;
 }
 
 .cc-offline {
   flex: 0 0 auto;
-  background: #5c211a;
-  color: #ffb3a8;
+  background: var(--danger-deep);
+  color: var(--danger-soft);
   padding: 8px 12px;
 }
 .cc-offline button {
-  background: #7a3b34;
-  color: #fff;
+  background: var(--danger-strong);
+  color: var(--text);
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 4px 10px;
   cursor: pointer;
 }
@@ -149,26 +154,27 @@ body {
   gap: 8px;
   min-width: 0;
   min-height: 0;
-  background: #1a1815;
-  border: 1px solid #2f2b24;
-  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2), var(--highlight);
   padding: 10px;
 }
 .cc-room.is-running {
-  border-color: #2f6b48;
+  border-color: var(--success);
 }
 
 /* The whole block is the target, so it should look like one. */
 .cc-room:hover {
-  border-color: #6aa9e0;
+  border-color: var(--accent);
 }
 .cc-strip-room {
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 4px;
 }
 .cc-strip-room:hover {
-  background: #232019;
+  background: var(--surface-2);
 }
 
 .cc-room-head {
@@ -178,27 +184,28 @@ body {
   min-width: 0;
 }
 .cc-room-name {
-  font-weight: bold;
+  font-family: var(--font-display);
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .cc-room-state {
-  color: #9a8f78;
+  color: var(--muted);
   font-size: 12px;
   margin-left: auto;
   white-space: nowrap;
 }
 .cc-room-timer {
-  font-family: "Courier New", monospace;
+  font-family: var(--font-mono);
   font-size: 22px;
   letter-spacing: 0.02em;
 }
 .cc-room-timer.is-red {
-  color: #ff8a7a;
+  color: var(--danger-soft);
 }
 .cc-room-timer.is-idle {
-  color: #6b6459;
+  color: var(--faint);
 }
 
 /* --- cameras -------------------------------------------------------------- */
@@ -213,9 +220,12 @@ body {
 
 .cc-cam {
   position: relative;
-  background: #000;
-  border: 1px solid #2f2b24;
-  border-radius: 4px;
+  /* The frame around the picture, not the picture itself - video/canvas below
+     keep their own true-black background so the feed is never tinted. */
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
   overflow: hidden;
   min-height: 0;
 }
@@ -232,31 +242,50 @@ body {
   position: absolute;
   left: 4px;
   bottom: 3px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: rgba(8, 6, 4, 0.75);
   font-size: 11px;
-  color: #cfc7b5;
-  text-shadow: 0 1px 2px #000;
+  color: var(--text-2);
   pointer-events: none;
 }
 .cc-cam .cc-cam-state {
   position: absolute;
   right: 4px;
   bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: rgba(8, 6, 4, 0.75);
   font-size: 11px;
-  text-shadow: 0 1px 2px #000;
   pointer-events: none;
 }
+/* A small glowing dot ahead of the state word - "live"/"offline" already say
+   it, the dot lets it be read at a glance across a wall of rooms. currentColor
+   keeps it in lockstep with whichever semantic colour the state below sets. */
+.cc-cam-state::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: currentColor;
+  box-shadow: 0 0 8px color-mix(in srgb, currentColor 55%, transparent);
+}
 .cc-cam-state.live {
-  color: #7fe0a0;
+  color: var(--success-soft);
 }
 .cc-cam-state.connecting {
-  color: #e6c25a;
+  color: var(--accent-soft);
 }
 .cc-cam-state.offline,
 .cc-cam-state.error {
-  color: #ff8a7a;
+  color: var(--danger-soft);
 }
 .cc-cam-state.disabled {
-  color: #6b6459;
+  color: var(--faint);
 }
 
 /* Substream <-> main stream, per camera. Top-right, clear of the label and
@@ -279,20 +308,20 @@ body {
   font-weight: 700;
   letter-spacing: 0.03em;
   line-height: 1.3;
-  color: #cfc7b5;
+  color: var(--text-2);
   background: rgba(0, 0, 0, 0.55);
-  border: 1px solid #4a443a;
-  border-radius: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s;
 }
 .cc-cam .cc-cam-quality:hover:not(:disabled) {
-  color: #fff;
-  border-color: #8a8172;
+  color: var(--text);
+  border-color: var(--line-bright);
 }
 .cc-cam .cc-cam-quality.is-main {
-  color: #7fd1ff;
-  border-color: #7fd1ff;
+  color: var(--accent-soft);
+  border-color: var(--accent);
 }
 .cc-cam .cc-cam-quality:disabled {
   opacity: 0.35;
@@ -302,7 +331,7 @@ body {
 /* A slot with no camera in it. Present rather than absent, so three cameras
    read as "three of four" instead of silently reflowing the grid. */
 .cc-cam.is-empty {
-  background: #232019;
+  background: var(--surface-2);
   border-style: dashed;
 }
 
@@ -324,10 +353,10 @@ body {
   top: 4px;
   left: 4px;
   background: rgba(59, 51, 32, 0.9);
-  color: #f0dfa8;
+  color: var(--accent-soft);
   font-size: 10px;
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   pointer-events: none;
 }
 
@@ -357,8 +386,8 @@ body {
   max-width: 100%;
   justify-self: center;
   background: #000;
-  border: 1px solid #2f2b24;
-  border-radius: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 .cc-display iframe {
@@ -383,16 +412,21 @@ body {
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  background: #1a1815;
-  border-bottom: 1px solid #2f2b24;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--line);
+}
+#focus-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 .cc-focus-timer {
   margin-left: auto;
-  font-family: "Courier New", monospace;
+  font-family: var(--font-mono);
   font-size: 20px;
 }
 .cc-focus-timer.is-red {
-  color: #ff8a7a;
+  color: var(--danger-soft);
 }
 
 .cc-focus-body {
@@ -410,8 +444,8 @@ body {
 /* The other rooms, still watchable while a hint is being given. Narrow on
    purpose: it is peripheral vision, not a second console. */
 .cc-strip {
-  border-left: 1px solid #2f2b24;
-  background: #16140f;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
   overflow-y: auto;
   padding: 8px;
 }
@@ -423,15 +457,15 @@ body {
   align-items: baseline;
   gap: 6px;
   font-size: 12px;
-  color: #9a8f78;
+  color: var(--muted);
   margin-bottom: 4px;
 }
 .cc-strip-timer {
   margin-left: auto;
-  font-family: "Courier New", monospace;
+  font-family: var(--font-mono);
 }
 .cc-strip-timer.is-red {
-  color: #ff8a7a;
+  color: var(--danger-soft);
 }
 .cc-strip-cams {
   display: grid;
@@ -449,7 +483,7 @@ body {
   }
   .cc-strip {
     border-left: none;
-    border-top: 1px solid #2f2b24;
+    border-top: 1px solid var(--line);
     max-height: 30dvh;
   }
   .cc-strip-cams {
@@ -471,9 +505,9 @@ body {
   z-index: 20;
   min-width: 240px;
   padding: 8px;
-  background: #1a1815;
-  border: 1px solid #3a342a;
-  border-radius: 6px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
 }
 .cc-picker-row {
@@ -481,11 +515,11 @@ body {
   align-items: center;
   gap: 8px;
   padding: 5px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 .cc-picker-row:hover {
-  background: #232019;
+  background: var(--surface-2);
 }
 .cc-picker-row input {
   cursor: pointer;
@@ -498,7 +532,7 @@ body {
   white-space: nowrap;
 }
 .cc-picker-meta {
-  color: #9a8f78;
+  color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -507,7 +541,7 @@ body {
   gap: 6px;
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid #3a342a;
+  border-top: 1px solid var(--line);
 }
 .cc-picker-actions button {
   flex: 1 1 auto;
@@ -516,7 +550,7 @@ body {
 }
 .cc-empty {
   margin: auto;
-  color: #9a8f78;
+  color: var(--muted);
   text-align: center;
   padding: 24px;
 }
@@ -530,11 +564,11 @@ body {
   gap: 8px;
   margin-top: 2px;
   padding: 6px 8px;
-  background: #3b3320;
-  border: 1px solid #7a6a34;
-  border-radius: 4px;
+  background: var(--surface-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-xs);
   font-size: 12px;
-  color: #f0dfa8;
+  color: var(--accent-soft);
 }
 .cc-hint-text {
   flex: 1 1 auto;
@@ -545,30 +579,30 @@ body {
 }
 .cc-hint-remove {
   flex: 0 0 auto;
-  background: #7a3b34;
-  color: #fff;
+  background: var(--danger-strong);
+  color: var(--text);
   border: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 5px 10px;
   cursor: pointer;
   white-space: nowrap;
 }
 .cc-hint-remove:hover {
-  background: #9c4b42;
+  background: var(--danger-strong);
 }
 
 /* Room activity. "intro" is its own state because a team watching their intro
    is not an idle room, and an operator scanning the overview should be able to
    tell the difference at a glance rather than by reading the clock. */
 .cc-room-state.is-running {
-  color: #7fe0a0;
+  color: var(--success-soft);
 }
 .cc-room-state.is-intro {
-  color: #e6c25a;
+  color: var(--accent-soft);
 }
 .cc-room-state.is-video {
-  color: #6aa9e0;
+  color: var(--accent-soft);
 }
 .cc-room-state.is-idle {
-  color: #6b6459;
+  color: var(--faint);
 }
