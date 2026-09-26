@@ -710,6 +710,17 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // the controls that take one (volume, preset name); the rest ignore it.
     control: (id, action, value) => invoke("camera-control", id, action, value),
     controlState: (id) => invoke("camera-control-state", id),
+    // The gear panel on a Home Assistant camera's tile. A setting is named by
+    // its `key` from listControls - never an entity id; the server looks the
+    // entity up itself (see "camera-setting-set" in server/localServer.js).
+    listControls: (id) => invoke("camera-settings-list", id),
+    setControl: (id, key, value) => invoke("camera-setting-set", id, key, value),
+    // A tile's presence badge. presenceState() is who this room's cameras saw
+    // lately, as [{ cameraId, kind, ageMs }], for a console that just opened;
+    // onPresence then fires with { cameraId, kind, ageMs: 0 } on each new
+    // sighting. `kind` is "person" or "motion". See camera/cameraPresence.js.
+    presenceState: () => invoke("camera-presence-state"),
+    onPresence: (callback) => on("camera-presence", callback),
     // The wall order, as camera ids. Array order is the order they are shown in.
     reorderCameras: (ids) => invoke("reorder-cameras", ids),
   };

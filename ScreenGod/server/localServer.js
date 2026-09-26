@@ -11,6 +11,8 @@ const haHandlers = require("../ipc/haHandlers.js");
 const lightHandlers = require("../ipc/lightHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
+const { CameraControlsDirectory } = require("../camera/homeAssistantCameraControls.js");
+const { CameraPresence } = require("../camera/cameraPresence.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
@@ -404,6 +406,9 @@ const ROOM_LOCKED_CHANNELS = new Set([
   "save-volumes",
   // physically steers a camera in a room
   "camera-ptz",
+  // A camera's own settings: its siren, speaker and microphone act on the
+  // players in the room, so the same pin as camera-ptz.
+  "camera-setting-set",
   // Switches a real bulb in front of the players. Same reasoning as camera-ptz:
   // an operator changes the room they are standing in, not one down the hall.
   "light-set",
@@ -866,6 +871,8 @@ function buildInvokeHandlers({
   getRelayService,
   getHaWebrtcSessions,
   haPtzController,
+  cameraControlsDirectory,
+  cameraPresence,
   installUpdate,
   restartApp,
 }) {
@@ -1054,6 +1061,16 @@ function buildInvokeHandlers({
     // `camera`/`homeAssistant` off in ipc/cameraHandlers.js.
     "camera-ptz": async (room, id, action) =>
       cameraHandlers.ptzCommand(cameraService(), room, id, action, haPtzController),
+
+    // The gear panel on a Home Assistant camera's tile. The panel names a
+    // setting by key; the entity behind it is looked up here, never sent.
+    "camera-settings-list": async (room, id) =>
+      cameraHandlers.cameraSettingsList(cameraService(), room, id, cameraControlsDirectory),
+    "camera-setting-set": async (room, id, key, value) =>
+      cameraHandlers.cameraSettingSet(cameraService(), room, id, key, value, cameraControlsDirectory, getHaClient),
+    // Who each of this room's cameras saw lately, for a console that has just
+    // opened; after that, "camera-presence" pushes keep it current.
+    "camera-presence-state": async (room) => (cameraPresence ? cameraPresence.snapshot(room) : []),
 
     // The web transport has no native file dialog - webShim.js opens a browser
     // file picker and POSTs to /upload/<roomId> instead, so this channel is
@@ -1893,12 +1910,50 @@ function startLocalServer({
   // stop() below). callService is a thin adapter onto the same long-lived
   // haClient get-ha-areas/get-ha-entities already call through getHaClient();
   // this never opens a second connection to Home Assistant.
+  // What each Home Assistant camera's device offers - its gear-panel
+  // settings and, for a button camera like a Tapo, its move buttons. One per
+  // process so its registry cache is shared by the panel and the pad.
+  const cameraControlsDirectory = new CameraControlsDirectory({
+    getClient: () => (getHaClient ? getHaClient() : null),
+  });
+
+  // A camera tile's presence badge: a Home Assistant state_changed for a
+  // camera's person/motion sensor becomes a "camera-presence" message for the
+  // consoles of that camera's room only. The HA client is one object for the
+  // life of the process (main.js builds it before this server starts, and
+  // reconnects reuse it), so one listener here covers every reconnect.
+  const cameraPresence = new CameraPresence({
+    listCameras: () => {
+      const service = getCameraService ? getCameraService() : null;
+      if (!service) return [];
+      const all = [];
+      for (const room of roomRegistry.listRooms()) {
+        let cameras = [];
+        try {
+          cameras = service.storeFor(room).listCameras() || [];
+        } catch {
+          cameras = [];
+        }
+        for (const camera of cameras) all.push({ room, camera });
+      }
+      return all;
+    },
+    presenceSensor: (entityId) => cameraControlsDirectory.presenceSensor(entityId),
+    push: (room, payload) => displayHub.toControl("camera-presence", payload, room),
+  });
+  const haClientForPresence = getHaClient ? getHaClient() : null;
+  const onHaEventForPresence = (event) => {
+    if (event && event.event_type === "state_changed") cameraPresence.handleStateChanged(event.data);
+  };
+  if (haClientForPresence) haClientForPresence.on("event", onHaEventForPresence);
+
   const haPtzController = new HomeAssistantPtz({
     callService: (domain, service, serviceData) => {
       const client = getHaClient ? getHaClient() : null;
       if (!client) return Promise.reject(new Error("Home Assistant is not connected."));
       return client.callService(domain, service, serviceData);
     },
+    resolveButtons: (entityId) => cameraControlsDirectory.ptzButtons(entityId),
   });
 
   const invokeHandlers = buildInvokeHandlers({
@@ -1907,6 +1962,8 @@ function startLocalServer({
     getRelayService,
     getHaWebrtcSessions,
     haPtzController,
+    cameraControlsDirectory,
+    cameraPresence,
     installUpdate,
     restartApp,
   });
@@ -2272,6 +2329,7 @@ function startLocalServer({
         // re-nudging a camera (or keep the process alive) after the server
         // that could still receive its "stop" message has gone away.
         haPtzController.stopAll();
+        if (haClientForPresence) haClientForPresence.removeListener("event", onHaEventForPresence);
         wss.close(() => httpServer.close(resolve));
       }),
   };

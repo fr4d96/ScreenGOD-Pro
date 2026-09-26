@@ -1,6 +1,10 @@
 const WebSocket = require('ws');
 const EventEmitter = require('events');
 
+// How often the connection is checked for life (see startHeartbeat). A dead
+// socket is noticed within two of these - about 40 s after a sleep or drop.
+const HEARTBEAT_INTERVAL_MS = 20 * 1000;
+
 class HomeAssistantClient extends EventEmitter {
   constructor(config) {
     super();
@@ -61,8 +65,13 @@ class HomeAssistantClient extends EventEmitter {
 
       this.ws.on('close', () => {
         console.log('WebSocket connection closed');
+        this.stopHeartbeat();
         this.connected = false;
         this.authenticated = false;
+        // Their answers were on the socket that just closed and will never
+        // arrive; without this each caller sits out its full 10 s timeout -
+        // a camera settings panel stuck on "Loading" for no visible reason.
+        this.rejectPending(new Error('The connection to Home Assistant dropped - try again in a few seconds.'));
         this.attemptReconnect();
       });
 
@@ -85,6 +94,7 @@ class HomeAssistantClient extends EventEmitter {
       case 'auth_ok':
         console.log('Authentication successful');
         this.authenticated = true;
+        this.startHeartbeat();
         this.emit('authenticated');
         if (resolve) resolve();
         break;
@@ -97,6 +107,10 @@ class HomeAssistantClient extends EventEmitter {
 
       case 'event':
         this.handleEvent(message.event);
+        break;
+
+      case 'pong':
+        this.awaitingPong = null;
         break;
 
       case 'result':
@@ -144,6 +158,43 @@ class HomeAssistantClient extends EventEmitter {
 
   triggerAction(event) {
     console.log('Triggering action from event:', event);
+  }
+
+  // A socket can die without ever raising 'close': the machine sleeps, or the
+  // network under it drops, and Home Assistant's end is gone while this one
+  // still reads OPEN. Nothing then arrives - no events, no answers - and the
+  // reconnect in the 'close' handler never runs, because there is no close.
+  // Home Assistant answers {type:"ping"} with {type:"pong"}; a ping still
+  // unanswered when the next one is due means the socket is dead, and
+  // terminate() raises the 'close' that reconnects it.
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this.awaitingPong = null;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.ws) return;
+      if (this.awaitingPong !== null) {
+        console.warn('No pong from Home Assistant - the connection is dead, reconnecting.');
+        this.ws.terminate();
+        return;
+      }
+      this.awaitingPong = this.messageId++;
+      this.send({ id: this.awaitingPong, type: 'ping' });
+    }, HEARTBEAT_INTERVAL_MS);
+    this.heartbeatTimer.unref?.();
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+    this.awaitingPong = null;
+  }
+
+  // Fails every request still waiting on an answer. Each one's own timeout
+  // later finds it gone from pendingRequests and does nothing.
+  rejectPending(error) {
+    const pending = Array.from(this.pendingRequests.values());
+    this.pendingRequests.clear();
+    for (const { reject } of pending) reject(error);
   }
 
   send(message) {
@@ -232,6 +283,38 @@ class HomeAssistantClient extends EventEmitter {
     });
   }
 
+  // A registry list, the same round trip getAreas makes. The entity and
+  // device registries are how a camera's settings panel finds the switches
+  // and selects that share its device (camera/homeAssistantCameraControls.js):
+  // get_states alone has no device_id on it.
+  listRegistry(type) {
+    return new Promise((resolve, reject) => {
+      if (!this.authenticated) {
+        reject(new Error('Not authenticated'));
+        return;
+      }
+
+      const id = this.messageId++;
+      this.pendingRequests.set(id, { resolve, reject });
+      this.send({ id, type });
+
+      setTimeout(() => {
+        if (this.pendingRequests.has(id)) {
+          this.pendingRequests.delete(id);
+          reject(new Error('Request timeout after 10 seconds'));
+        }
+      }, 10000);
+    });
+  }
+
+  getEntityRegistry() {
+    return this.listRegistry('config/entity_registry/list');
+  }
+
+  getDeviceRegistry() {
+    return this.listRegistry('config/device_registry/list');
+  }
+
   // Updated: Return a Promise
   callService(domain, service, serviceData = {}) {
     return new Promise((resolve, reject) => {
@@ -293,6 +376,7 @@ class HomeAssistantClient extends EventEmitter {
   disconnect() {
     return new Promise((resolve) => {
       this.intentionalDisconnect = true;
+      this.stopHeartbeat();
       if (this.ws) {
         this.ws.close();
         this.ws = null;

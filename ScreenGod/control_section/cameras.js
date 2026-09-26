@@ -76,6 +76,13 @@
   const ZOOM_MAX = 6;
   const ZOOM_STEP = 1.25;
 
+  // A presence sighting is a momentary PULSE - the camera fires once when
+  // someone appears and stays silent while they simply stand there, and there
+  // is no "gone" message at all. So the badge cannot mirror a live state; it
+  // can only hold for a while after the latest pulse and restart that hold on
+  // the next one.
+  const PRESENCE_HOLD_MS = 15000;
+
 
 
 
@@ -213,6 +220,13 @@ controlsOpen: false,
     knownOrder: [],
     controlState: null,
     controlToken: 0,
+    // id of the tile whose per-camera settings panel is open, if any - only
+    // one is ever open at a time.
+    settingsOpenId: null,
+    // Presence is a property of the CAMERA, not the tile: id -> { kind, until,
+    // timer }, so a hold survives destroyTiles()/rebuild() and just gets
+    // re-applied to whatever tile shows up next for that camera.
+    presence: new Map(),
   };
 
   function labelFor(state) {
@@ -305,6 +319,175 @@ controlsOpen: false,
     tile.zoomEl.textContent = zoomed ? `${level.toFixed(1)}x` : "";
   }
 
+  // --- presence -------------------------------------------------------------
+  //
+  // Presence lives on view.presence, keyed by camera id, NOT on the tile - a
+  // rebuild destroys and recreates every tile, but a person still standing in
+  // front of a camera does not care about that, so the hold has to survive it.
+  // Each entry is { kind, until, timer }; the timer is what actually ends the
+  // hold, `until` just being kept for anyone who wants to know when.
+
+  function ensurePresenceBadge(tile) {
+    if (tile.presenceBadge) return tile.presenceBadge;
+    const badge = document.createElement("span");
+    badge.className = "camera-tile-presence-badge";
+    tile.root.appendChild(badge);
+    tile.presenceBadge = badge;
+    // The pulse is one-shot: without this it would still be sitting on the
+    // tile, finished, the next time a restart tries to replay it.
+    tile.root.addEventListener("animationend", (event) => {
+      if (event.animationName === "camera-tile-presence-pulse") {
+        tile.root.classList.remove("camera-tile-presence-pulse");
+      }
+    });
+    return badge;
+  }
+
+  // A running stick figure in place of the word "Person" - read at a glance
+  // across the room, in any language. Drawn as inline SVG rather than the 🏃
+  // emoji: an emoji is drawn by the OS, differently on each kiosk and in its
+  // own colours, where these strokes take the badge's own `color`. Built once
+  // per badge; a refresh of the same hold leaves it as it is.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const RUNNER_STROKES = [
+    "13 9 9 8 7 10", // back arm
+    "13 9 16 11 19 10", // front arm
+    "14 7 11 14", // body
+    "11 14 14 17 13 21", // front leg
+    "11 14 8 17 5 17", // back leg
+  ];
+
+  function showRunnerIcon(badge) {
+    badge.setAttribute("role", "img");
+    badge.setAttribute("aria-label", "Person seen");
+    if (badge.classList.contains("is-icon")) return;
+    badge.classList.add("is-icon");
+    badge.textContent = "";
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2.2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+
+    const head = document.createElementNS(SVG_NS, "circle");
+    head.setAttribute("cx", "15.5");
+    head.setAttribute("cy", "4");
+    head.setAttribute("r", "2");
+    head.setAttribute("fill", "currentColor");
+    svg.appendChild(head);
+
+    RUNNER_STROKES.forEach((points) => {
+      const line = document.createElementNS(SVG_NS, "polyline");
+      line.setAttribute("points", points);
+      svg.appendChild(line);
+    });
+
+    badge.appendChild(svg);
+  }
+
+  // fresh = this is the hold's first arrival, not a refresh/re-application of
+  // one already in progress - only a fresh arrival gets the pulse animation.
+  function applyPresenceToTile(tile, entry, fresh) {
+    const badge = ensurePresenceBadge(tile);
+    if (entry.kind === "person") {
+      showRunnerIcon(badge);
+    } else {
+      badge.classList.remove("is-icon");
+      badge.removeAttribute("role");
+      badge.removeAttribute("aria-label");
+      badge.textContent = "Motion";
+    }
+    tile.root.classList.add("camera-tile-presence");
+    tile.root.classList.toggle("is-person", entry.kind === "person");
+    tile.root.classList.toggle("is-motion", entry.kind === "motion");
+    if (fresh) {
+      // Force a reflow between removing and re-adding so the browser sees a
+      // real class change even if a previous run of the same animation never
+      // reached animationend (a new sighting landing mid-pulse).
+      tile.root.classList.remove("camera-tile-presence-pulse");
+      void tile.root.offsetWidth;
+      tile.root.classList.add("camera-tile-presence-pulse");
+    }
+  }
+
+  function clearPresenceFromTile(tile) {
+    tile.root.classList.remove(
+      "camera-tile-presence",
+      "is-person",
+      "is-motion",
+      "camera-tile-presence-pulse"
+    );
+    if (tile.presenceBadge) {
+      // is-icon goes with the icon it marks, or the next sighting would find
+      // it set and skip drawing the runner into what is now an empty badge.
+      tile.presenceBadge.classList.remove("is-icon");
+      tile.presenceBadge.textContent = "";
+    }
+  }
+
+  // The hold expiring - there is no "gone" message from the camera, so this
+  // timer IS the only way a badge ever goes away.
+  function endPresenceHold(cameraId) {
+    view.presence.delete(cameraId);
+    const tile = view.tiles.get(cameraId);
+    if (tile) clearPresenceFromTile(tile);
+  }
+
+  function markPresence({ cameraId, kind, ageMs }) {
+    const remaining = PRESENCE_HOLD_MS - (ageMs || 0);
+    if (remaining <= 0) return; // already stale by the time it got here
+
+    const existing = view.presence.get(cameraId);
+    // A person sighting outranks motion for the rest of the hold: someone IS
+    // there, and their own movement firing a later motion pulse must not
+    // demote that back to the vaguer label.
+    const kept = existing && existing.kind === "person" ? "person" : kind;
+    const fresh = !existing;
+
+    if (existing && existing.timer !== null) window.clearTimeout(existing.timer);
+
+    const entry = {
+      kind: kept,
+      until: Date.now() + remaining,
+      timer: window.setTimeout(() => endPresenceHold(cameraId), remaining),
+    };
+    view.presence.set(cameraId, entry);
+
+    const tile = view.tiles.get(cameraId);
+    if (tile) applyPresenceToTile(tile, entry, fresh);
+  }
+
+  // Called once after every rebuild: the new tiles start with no idea any
+  // camera has an operator-visible hold in progress, so whatever is still
+  // live in view.presence has to be painted onto them by hand.
+  function reapplyPresence() {
+    view.presence.forEach((entry, cameraId) => {
+      const tile = view.tiles.get(cameraId);
+      if (tile) applyPresenceToTile(tile, entry, false);
+    });
+  }
+
+  // Best-effort catch-up for a console that just (re)built its wall - a sighting
+  // that happened moments before is still worth a badge. Silent on failure: the
+  // badge is an extra, never something the grid depends on. Live holds from
+  // BEFORE this rebuild are re-applied by the caller regardless of how this
+  // turns out - they do not depend on the camera API replying again.
+  async function loadPresenceState(token) {
+    if (typeof window.cameraAPI?.presenceState !== "function") return;
+    try {
+      const sightings = await window.cameraAPI.presenceState();
+      // A newer rebuild (or a view switch) happened while we were awaiting.
+      if (token !== view.rebuildToken || view.current !== "cameras") return;
+      sightings.forEach((sighting) => markPresence(sighting));
+    } catch (error) {
+      console.warn("[cameras] Could not read presence state:", error);
+    }
+  }
+
   function destroyTiles() {
     view.tiles.forEach((tile) => {
       if (tile.zoom) tile.zoom.detach();
@@ -315,6 +498,7 @@ controlsOpen: false,
     });
     view.tiles.clear();
     if (view.audibleId !== null && !view.expanded) view.audibleId = null;
+    view.settingsOpenId = null;
   }
 
   function createTile(camera, streamInfo) {
@@ -372,6 +556,18 @@ controlsOpen: false,
     fullscreenBtn.textContent = "⛶";
     root.appendChild(fullscreenBtn);
 
+    // Only a Home Assistant camera has anything behind it worth adjusting - a
+    // MediaMTX source is just a stream URL, with no entity to ask for controls.
+    let settingsBtn = null;
+    if (camera.source === "homeassistant") {
+      settingsBtn = document.createElement("button");
+      settingsBtn.className = "camera-tile-settings-btn";
+      settingsBtn.type = "button";
+      settingsBtn.title = "Camera settings";
+      settingsBtn.textContent = "⚙";
+      root.appendChild(settingsBtn);
+    }
+
     const zoomEl = document.createElement("span");
     zoomEl.className = "camera-zoom hidden";
     bar.appendChild(zoomEl);
@@ -386,6 +582,7 @@ controlsOpen: false,
       audioBtn,
       qualityBtn,
       fullscreenBtn,
+      settingsBtn,
       zoomEl,
       // Held on the tile so the quality button can answer "is there even a
       // main stream for this camera?" without going back to the API.
@@ -395,6 +592,18 @@ controlsOpen: false,
       dragReorder: null,
       stream: null,
       apiState: camera.enabled ? null : "disabled",
+      // The settings panel is built lazily on first open - most tiles never
+      // open one, and the ones that do only need it after the operator asks.
+      settingsPanel: null,
+      settingsBody: null,
+      settingsMessage: null,
+      settingsOpen: false,
+      // Bumped on every listControls() call so a reply that comes back after
+      // the panel was closed and reopened (or the tile rebuilt) is ignored.
+      settingsToken: 0,
+      // Built lazily the first time this tile has presence to show - see
+      // ensurePresenceBadge().
+      presenceBadge: null,
     };
 
     const enabled = camera.enabled && hasPlayableStream(streamInfo);
@@ -443,6 +652,14 @@ controlsOpen: false,
       openExpanded(camera.id);
     });
 
+    if (settingsBtn) {
+      settingsBtn.addEventListener("click", (event) => {
+        // Without this the click also lands on the tile and re-selects it.
+        event.stopPropagation();
+        toggleCameraSettings(tile);
+      });
+    }
+
     if (enabled) {
       tile.stream.start();
     } else {
@@ -479,6 +696,472 @@ controlsOpen: false,
 
     renderTileQuality(tile);
 
+  }
+
+  // --- per-camera settings panel (Home Assistant cameras only) -------------
+  //
+  // A Foscam wired straight through MediaMTX is just a stream URL - there is
+  // no entity behind it to ask "what can this camera do?". A Home Assistant
+  // camera has one, and window.cameraAPI.listControls/setControl (built
+  // alongside this file) is how a tile finds out and acts on it. The panel is
+  // built lazily, on first open, and reused after that.
+
+  function ensureSettingsPanel(tile) {
+    if (tile.settingsPanel) return tile.settingsPanel;
+
+    const panel = document.createElement("div");
+    panel.className = "camera-tile-settings-panel";
+    // A click on the panel is a setting being changed, not the tile being
+    // (re-)selected - the same reason every other on-tile control does this.
+    panel.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+
+    const body = document.createElement("div");
+    body.className = "camera-tile-settings-body";
+    panel.appendChild(body);
+
+    const message = document.createElement("div");
+    message.className = "camera-tile-settings-message hidden";
+    panel.appendChild(message);
+
+    tile.root.appendChild(panel);
+    tile.settingsPanel = panel;
+    tile.settingsBody = body;
+    tile.settingsMessage = message;
+    return panel;
+  }
+
+  function setSettingsMessage(tile, text) {
+    if (!tile.settingsMessage) return;
+    tile.settingsMessage.textContent = text || "";
+    tile.settingsMessage.classList.toggle("hidden", !text);
+  }
+
+  function toggleCameraSettings(tile) {
+    if (tile.settingsOpen) {
+      closeCameraSettings(tile);
+    } else {
+      openCameraSettings(tile);
+    }
+  }
+
+  function closeCameraSettings(tile) {
+    tile.settingsOpen = false;
+    if (tile.settingsPanel) tile.settingsPanel.classList.remove("is-open");
+    if (tile.settingsBtn) tile.settingsBtn.classList.remove("is-open");
+    if (view.settingsOpenId === tile.id) view.settingsOpenId = null;
+  }
+
+  function openCameraSettings(tile) {
+    // Only one panel open at a time - two overlapping panels on a 2x2 wall
+    // would just cover each other's pictures.
+    if (view.settingsOpenId && view.settingsOpenId !== tile.id) {
+      const other = view.tiles.get(view.settingsOpenId);
+      if (other) closeCameraSettings(other);
+    }
+
+    ensureSettingsPanel(tile);
+    tile.settingsOpen = true;
+    view.settingsOpenId = tile.id;
+    tile.settingsPanel.classList.add("is-open");
+    if (tile.settingsBtn) tile.settingsBtn.classList.add("is-open");
+
+    loadCameraSettings(tile);
+  }
+
+  // Token-guarded, and re-checked against view.tiles, the same two ways
+  // rebuild() and loadControlState() already guard their own async replies:
+  // the tile can be destroyed (grid rebuild) or the panel closed and reopened
+  // while this is in flight, and a stale answer must not paint over either.
+  async function loadCameraSettings(tile) {
+    renderSettingsLoading(tile);
+
+    if (!window.cameraAPI || typeof window.cameraAPI.listControls !== "function") {
+      renderSettingsError(tile, "Camera settings are not available in this build.");
+      return;
+    }
+
+    const token = (tile.settingsToken += 1);
+
+    let result;
+    try {
+      result = await window.cameraAPI.listControls(tile.id);
+    } catch (error) {
+      if (view.tiles.get(tile.id) !== tile || tile.settingsToken !== token) return;
+      renderSettingsError(tile, error.message || "Could not read this camera's settings.");
+      return;
+    }
+
+    if (view.tiles.get(tile.id) !== tile || tile.settingsToken !== token) return;
+
+    if (!result || !result.ok) {
+      renderSettingsError(tile, (result && result.error) || "Could not read this camera's settings.");
+      return;
+    }
+
+    if (!result.controls || !result.controls.length) {
+      renderSettingsEmpty(tile);
+      return;
+    }
+
+    renderSettingsControls(tile, result.controls);
+  }
+
+  function renderSettingsLoading(tile) {
+    if (!tile.settingsBody) return;
+    tile.settingsBody.textContent = "";
+    const note = document.createElement("div");
+    note.className = "camera-tile-settings-note";
+    note.textContent = "Loading…";
+    tile.settingsBody.appendChild(note);
+    setSettingsMessage(tile, "");
+  }
+
+  function renderSettingsError(tile, message) {
+    if (!tile.settingsBody) return;
+    tile.settingsBody.textContent = "";
+    const note = document.createElement("div");
+    note.className = "camera-tile-settings-note";
+    note.textContent = message;
+    tile.settingsBody.appendChild(note);
+  }
+
+  function renderSettingsEmpty(tile) {
+    if (!tile.settingsBody) return;
+    tile.settingsBody.textContent = "";
+    const note = document.createElement("div");
+    note.className = "camera-tile-settings-note";
+    note.textContent = "No adjustable settings for this camera.";
+    tile.settingsBody.appendChild(note);
+  }
+
+  function renderSettingsControls(tile, controls) {
+    if (!tile.settingsBody) return;
+    tile.settingsBody.textContent = "";
+    setSettingsMessage(tile, "");
+    controls.forEach((control) => {
+      tile.settingsBody.appendChild(createSettingsRow(tile, control));
+    });
+  }
+
+  function createSettingsRow(tile, control) {
+    const row = document.createElement("div");
+    row.className = "camera-tile-settings-row";
+    if (control.unavailable) row.classList.add("is-unavailable");
+
+    const label = document.createElement("span");
+    label.className = "camera-tile-settings-label";
+    label.textContent = control.label || control.key;
+    row.appendChild(label);
+
+    const field = document.createElement("div");
+    field.className = "camera-tile-settings-field";
+
+    let input = null;
+    if (control.kind === "toggle") {
+      input = createToggleControl(tile, control);
+    } else if (control.kind === "slider") {
+      input = createSliderControl(tile, control);
+    } else if (control.kind === "toggle+slider") {
+      input = createToggleSliderControl(tile, control);
+    } else if (control.kind === "toggle+select") {
+      input = createToggleSelectControl(tile, control);
+    } else if (control.kind === "select") {
+      input = createSelectControl(tile, control);
+    } else if (control.kind === "button") {
+      input = createButtonControl(tile, control);
+    }
+    if (input) field.appendChild(input);
+
+    if (control.unavailable) {
+      field.querySelectorAll("input, select, button").forEach((el) => {
+        el.disabled = true;
+      });
+      const note = document.createElement("span");
+      note.className = "camera-tile-settings-unavailable";
+      note.textContent = "unavailable";
+      field.appendChild(note);
+    }
+
+    row.appendChild(field);
+    return row;
+  }
+
+  // Sends one setControl call and reports what came back, the same shape as
+  // applyControl() above for the PTZ panel: disable the control while the
+  // request is in flight, revert it on failure, and leave the failure sentence
+  // on screen rather than closing anything. Returns whether it succeeded, so
+  // the caller knows whether to keep its own optimistic state.
+  async function runControlChange(tile, control, value, revert, elements) {
+    if (!window.cameraAPI || typeof window.cameraAPI.setControl !== "function") {
+      setSettingsMessage(tile, "Camera settings are not available in this build.");
+      if (revert) revert();
+      return false;
+    }
+
+    elements.forEach((el) => {
+      el.disabled = true;
+    });
+
+    let result;
+    try {
+      result = await window.cameraAPI.setControl(tile.id, control.key, value);
+    } catch (error) {
+      // The tile this control belonged to may be gone by now (grid rebuild) -
+      // touching its detached DOM would be pointless at best.
+      if (view.tiles.get(tile.id) !== tile) return false;
+      elements.forEach((el) => {
+        el.disabled = false;
+      });
+      if (revert) revert();
+      setSettingsMessage(tile, error.message || "Could not change this setting.");
+      return false;
+    }
+
+    if (view.tiles.get(tile.id) !== tile) return false;
+    elements.forEach((el) => {
+      el.disabled = false;
+    });
+
+    if (!result || !result.ok) {
+      if (revert) revert();
+      setSettingsMessage(tile, (result && result.error) || "The camera refused the change.");
+      return false;
+    }
+
+    setSettingsMessage(tile, "");
+    return true;
+  }
+
+  function createToggleControl(tile, control) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.className = "camera-tile-settings-switch";
+    input.checked = !!control.state;
+    input.addEventListener("change", async () => {
+      const previous = control.state;
+      const next = input.checked;
+      const ok = await runControlChange(tile, control, next, () => {
+        input.checked = !!previous;
+      }, [input]);
+      if (ok) control.state = next;
+    });
+    return input;
+  }
+
+  function createSliderControl(tile, control) {
+    const wrap = document.createElement("span");
+    wrap.className = "camera-tile-settings-slider";
+
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = String(control.min != null ? control.min : 0);
+    range.max = String(control.max != null ? control.max : 100);
+    range.step = String(control.step != null ? control.step : 1);
+    range.value = String(control.state);
+
+    const value = document.createElement("span");
+    value.className = "camera-tile-settings-value";
+    value.textContent = String(control.state);
+
+    // Live while dragging, but only sent to Home Assistant on release - one
+    // request per pixel of drag would flood it for no benefit.
+    range.addEventListener("input", () => {
+      value.textContent = range.value;
+    });
+    range.addEventListener("change", async () => {
+      const previous = control.state;
+      const next = Number(range.value);
+      const ok = await runControlChange(tile, control, next, () => {
+        range.value = String(previous);
+        value.textContent = String(previous);
+      }, [range]);
+      if (ok) control.state = next;
+    });
+
+    wrap.appendChild(range);
+    wrap.appendChild(value);
+    return wrap;
+  }
+
+  function createToggleSliderControl(tile, control) {
+    const wrap = document.createElement("span");
+    wrap.className = "camera-tile-settings-toggle-slider";
+
+    const min = control.min != null ? control.min : 0;
+    const max = control.max != null ? control.max : 100;
+
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.className = "camera-tile-settings-switch";
+    toggle.checked = control.state > 0;
+
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = String(min);
+    range.max = String(max);
+    range.step = String(control.step != null ? control.step : 1);
+    // A muted microphone reports state 0 but keeps its volume in `level`;
+    // the greyed-out slider shows that kept volume, which unmuting restores.
+    const shown = control.state > 0 ? control.state : control.level != null ? control.level : control.state;
+    range.value = String(shown);
+    range.disabled = !(control.state > 0);
+
+    const value = document.createElement("span");
+    value.className = "camera-tile-settings-value";
+    value.textContent = String(shown);
+
+    // The level to come back on at when the switch is flicked on again after
+    // being turned off at 0, which the camera itself has forgotten by then.
+    // The descriptor's own `level` (its last non-zero setting) wins when the
+    // camera reports one; only fall back to the current state or max when it
+    // does not.
+    let lastLevel = control.level != null ? control.level : control.state > 0 ? control.state : max;
+
+    toggle.addEventListener("change", async () => {
+      const turningOn = toggle.checked;
+      const previous = control.state;
+      const next = turningOn ? lastLevel : 0;
+      const ok = await runControlChange(tile, control, next, () => {
+        toggle.checked = previous > 0;
+        range.disabled = !(previous > 0);
+      }, [toggle, range]);
+      if (ok) {
+        control.state = next;
+        range.value = String(next);
+        value.textContent = String(next);
+        range.disabled = !turningOn;
+      }
+    });
+
+    range.addEventListener("input", () => {
+      value.textContent = range.value;
+    });
+    range.addEventListener("change", async () => {
+      const previous = control.state;
+      const next = Number(range.value);
+      const ok = await runControlChange(tile, control, next, () => {
+        range.value = String(previous);
+        value.textContent = String(previous);
+      }, [range]);
+      if (ok) {
+        control.state = next;
+        if (next > 0) lastLevel = next;
+        toggle.checked = next > 0;
+      }
+    });
+
+    wrap.appendChild(toggle);
+    wrap.appendChild(range);
+    wrap.appendChild(value);
+    return wrap;
+  }
+
+  // Detection controls (motion, person, baby cry, tamper...) come back from
+  // Home Assistant as a select with an "off" option rather than as a number,
+  // but they are still logically a switch plus a level - "off" is the switch,
+  // and whichever sensitivity word is left is the select.
+  function createToggleSelectControl(tile, control) {
+    const wrap = document.createElement("span");
+    wrap.className = "camera-tile-settings-toggle-select";
+
+    const levels = (control.options || []).filter((option) => option !== "off");
+
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.className = "camera-tile-settings-switch";
+    toggle.checked = control.state !== "off";
+
+    const select = document.createElement("select");
+    select.className = "camera-tile-settings-select";
+    levels.forEach((option) => {
+      const opt = document.createElement("option");
+      opt.value = option;
+      opt.textContent = option;
+      select.appendChild(opt);
+    });
+    if (control.state !== "off") select.value = control.state;
+    select.disabled = control.state === "off";
+
+    // The level to come back ON at - the descriptor's own `level` (its last
+    // non-off setting) when the camera reports one, "normal" when that is one
+    // of the options (the least surprising middle choice), otherwise whatever
+    // non-off option is first.
+    let lastLevel =
+      control.level != null
+        ? control.level
+        : levels.includes("normal")
+        ? "normal"
+        : levels[0];
+    if (control.state !== "off") lastLevel = control.state;
+    // While off, the greyed-out picker shows the level switching on will
+    // restore, not merely the first option in the list.
+    if (control.state === "off" && lastLevel) select.value = lastLevel;
+
+    toggle.addEventListener("change", async () => {
+      const turningOn = toggle.checked;
+      const previous = control.state;
+      const next = turningOn ? lastLevel : "off";
+      const ok = await runControlChange(tile, control, next, () => {
+        toggle.checked = previous !== "off";
+        select.disabled = previous === "off";
+      }, [toggle, select]);
+      if (ok) {
+        control.state = next;
+        if (next !== "off") select.value = next;
+        select.disabled = !turningOn;
+      }
+    });
+
+    select.addEventListener("change", async () => {
+      const previous = control.state;
+      const next = select.value;
+      const ok = await runControlChange(tile, control, next, () => {
+        select.value = previous;
+      }, [select]);
+      if (ok) {
+        control.state = next;
+        lastLevel = next;
+      }
+    });
+
+    wrap.appendChild(toggle);
+    wrap.appendChild(select);
+    return wrap;
+  }
+
+  function createSelectControl(tile, control) {
+    const select = document.createElement("select");
+    select.className = "camera-tile-settings-select";
+    (control.options || []).forEach((option) => {
+      const opt = document.createElement("option");
+      opt.value = option;
+      opt.textContent = option;
+      select.appendChild(opt);
+    });
+    select.value = control.state;
+    select.addEventListener("change", async () => {
+      const previous = control.state;
+      const next = select.value;
+      const ok = await runControlChange(tile, control, next, () => {
+        select.value = previous;
+      }, [select]);
+      if (ok) control.state = next;
+    });
+    return select;
+  }
+
+  function createButtonControl(tile, control) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "camera-tile-settings-button";
+    button.textContent = "Run";
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      runControlChange(tile, control, true, null, [button]);
+    });
+    return button;
   }
 
   // The grid fills whatever box the layout gives it (see "full-screen
@@ -902,6 +1585,12 @@ controlsOpen: false,
     // renderPtzTargets() ran before these tiles existed, so paint the selection
     // now that there is something to paint it on.
     renderTileSelection();
+
+    // Same idea for presence: any hold already in progress belongs on these
+    // new tiles immediately, not just once the network round trip below
+    // returns.
+    reapplyPresence();
+    loadPresenceState(token);
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -1386,9 +2075,10 @@ controlsOpen: false,
 
     const onPointerDown = (event) => {
       // Left button only, and never from the tile's own controls - the audio
-      // and fullscreen buttons are inside this element.
+      // and fullscreen buttons are inside this element, and so is the settings
+      // panel, whose volume sliders are dragged sideways by design.
       if (event.button !== 0) return;
-      if (event.target.closest("button")) return;
+      if (event.target.closest("button, .camera-tile-settings-panel")) return;
 
       drag.active = true;
       drag.moved = false;
@@ -1740,6 +2430,13 @@ controlsOpen: false,
 
     // Application close / navigation: nothing survives the page.
     window.addEventListener("pagehide", stopCameras);
+
+    // Presence sightings, subscribed ONCE for the life of the page - a rebuild
+    // recreates tiles but must not re-subscribe, or every past rebuild's
+    // listener would still be firing into the void.
+    if (typeof window.cameraAPI.onPresence === "function") {
+      window.cameraAPI.onPresence(markPresence);
+    }
 
     // Read-only introspection, used to prove readers are not leaked.
     window.__screengodCameras = {

@@ -6,6 +6,7 @@ const foscamPtz = require("../camera/foscamPtz.js");
 const cameraConfigStore = require("../camera/cameraConfigStore.js");
 const homeAssistantCamera = require("../camera/homeAssistantCamera.js");
 const homeAssistantPtz = require("../camera/homeAssistantPtz.js");
+const homeAssistantCameraControls = require("../camera/homeAssistantCameraControls.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
 
@@ -989,6 +990,68 @@ async function ptzCommandOverHomeAssistant(camera, action, haPtz) {
   return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
 }
 
+// The gear panel on a Home Assistant camera's tile: whatever that camera's
+// Home Assistant DEVICE offers (camera/homeAssistantCameraControls.js), drawn
+// from a live discovery every time the panel opens. `directory` is the one
+// shared CameraControlsDirectory built in server/localServer.js.
+//
+// Entity ids are stripped before anything reaches the renderer. The panel
+// names a control by `key` on the way back, and cameraSettingSet looks that
+// key up in a FRESH discovery here - so a console page can only ever change
+// a control this camera's device really has, never an entity it names.
+async function cameraSettingsList(cameraService, room, id, directory) {
+  const resolved = resolveHomeAssistantCamera(cameraService, room, id, directory);
+  if (!resolved.ok) return { ok: false, error: resolved.error, controls: [] };
+
+  const result = await directory.discover(resolved.camera.haEntityId);
+  if (!result.ok) return { ok: false, error: safeMessage(result.error, "Could not reach Home Assistant."), controls: [] };
+
+  return {
+    ok: true,
+    deviceName: result.deviceName,
+    controls: result.controls.map(({ entityId, muteEntityId, ...rendererSafe }) => rendererSafe),
+  };
+}
+
+async function cameraSettingSet(cameraService, room, id, key, value, directory, getHaClient) {
+  const resolved = resolveHomeAssistantCamera(cameraService, room, id, directory);
+  if (!resolved.ok) return { ok: false, error: resolved.error };
+
+  const result = await directory.discover(resolved.camera.haEntityId);
+  if (!result.ok) return { ok: false, error: safeMessage(result.error, "Could not reach Home Assistant.") };
+
+  const control = result.controls.find((c) => c.key === key);
+  if (!control) return { ok: false, error: "This camera has no such setting." };
+
+  const plan = homeAssistantCameraControls.planControlCall(control, value);
+  if (!plan.ok) return { ok: false, error: plan.error };
+
+  const client = getHaClient ? getHaClient() : null;
+  if (!client) return { ok: false, error: "Home Assistant is not connected." };
+
+  // In order, not in parallel: an unmute must land before the volume that
+  // follows it, or the camera briefly reports the new level while muted.
+  try {
+    for (const call of plan.calls) {
+      await client.callService(call.domain, call.service, call.data);
+    }
+  } catch (error) {
+    return { ok: false, error: safeMessage(error && error.message, "Home Assistant refused the change.") };
+  }
+  return { ok: true };
+}
+
+// resolveDevice's Home Assistant branch, turned the right way round for the
+// settings panel: a Home Assistant camera is the only kind it serves.
+function resolveHomeAssistantCamera(cameraService, room, id, directory) {
+  if (!directory) return { ok: false, error: "Home Assistant is not connected." };
+  const resolved = resolveDevice(cameraService, room, id);
+  if (resolved.ok || !resolved.homeAssistant) {
+    return { ok: false, error: resolved.ok ? "This camera has no adjustable settings." : resolved.error };
+  }
+  return { ok: true, camera: resolved.camera };
+}
+
 // Phase C11: the image, night-vision, audio and preset controls that sit beside
 // the pad. Same contract as ptzCommand - the renderer sends an action key and,
 // where the control takes one, a value whose shape camera/foscamPtz.js declares
@@ -1056,6 +1119,8 @@ module.exports = {
   reorderCameras,
   cameraControl,
   cameraControlState,
+  cameraSettingsList,
+  cameraSettingSet,
   // Exported for tests and for the web transport's channel table.
   RENDERER_CAMERA_STATES,
   TEST_RESULTS,

@@ -1,6 +1,8 @@
 // Turns the pan/tilt pad's press-and-hold model into Home Assistant's TIMED
-// foscam.ptz nudges, for the Electron MAIN process. No DOM, never
-// require("electron").
+// foscam.ptz nudges - or, for a camera whose integration exposes pan/tilt as
+// move BUTTONS instead (a Tapo through tapo_control), into repeated button
+// presses; see BUTTON_PRESS_INTERVAL_MS. For the Electron MAIN process. No
+// DOM, never require("electron").
 //
 // WHY THIS EXISTS
 //   A Foscam camera driven directly (camera/foscamPtz.js) moves continuously
@@ -67,6 +69,29 @@ const MOVEMENT_BY_ACTION = {
   "bottom-right": "bottom_right",
 };
 
+// A camera whose integration exposes pan/tilt as BUTTON entities instead of
+// a service (tapo_control: button.<name>_move_up and friends) moves one
+// fixed step per press - 15 degrees on a C212, its number.*_movement_angle -
+// and has no timed movement to overlap. So a held pad button re-presses far
+// less often than it re-nudges: presses are queued by the camera, and
+// pressing every NUDGE_INTERVAL_MS would stack up steps it would still be
+// working through after the pad was released. MAX_MOVE_MS still caps a hold,
+// so a lost stop costs at most MAX_MOVE_MS / BUTTON_PRESS_INTERVAL_MS steps.
+const BUTTON_PRESS_INTERVAL_MS = 1000;
+
+// A diagonal on a button camera is one press of each axis; there is no
+// diagonal button.
+const BUTTONS_BY_ACTION = {
+  up: ["up"],
+  down: ["down"],
+  left: ["left"],
+  right: ["right"],
+  "top-left": ["up", "left"],
+  "top-right": ["up", "right"],
+  "bottom-left": ["down", "left"],
+  "bottom-right": ["down", "right"],
+};
+
 function isMovementAction(action) {
   return Object.prototype.hasOwnProperty.call(MOVEMENT_BY_ACTION, action);
 }
@@ -82,12 +107,18 @@ function isSupportedAction(action) {
 class HomeAssistantPtz {
   constructor({
     callService,
+    // (haEntityId) => Promise<{ up, down, left, right } | null> - that
+    // camera's move BUTTON entity ids, or null for a camera that moves
+    // through foscam.ptz. Optional: without it every camera takes the
+    // foscam.ptz path, exactly as before button cameras existed.
+    resolveButtons = null,
     setIntervalFn = setInterval,
     clearIntervalFn = clearInterval,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
   } = {}) {
     this.callService = callService;
+    this.resolveButtons = resolveButtons;
     this.setIntervalFn = setIntervalFn;
     this.clearIntervalFn = clearIntervalFn;
     this.setTimeoutFn = setTimeoutFn;
@@ -96,12 +127,20 @@ class HomeAssistantPtz {
     // haEntityId -> { intervalId, capTimeoutId }. One entry per camera
     // currently being nudged.
     this.active = new Map();
+
+    // haEntityId -> a counter every stop() bumps. move() awaits the button
+    // lookup before it starts anything, and a stop (a quick tap's release)
+    // can land inside that await; comparing the counter afterwards is how
+    // move() learns it was cancelled before it began, rather than starting
+    // a repeat nobody is left to stop.
+    this.generations = new Map();
   }
 
   // Cancels entityId's repeat, if any. Idempotent - a stop with nothing
   // running is a no-op, the same posture HomeAssistantWebrtcSessions'
   // closeSession takes on an unknown session id.
   stop(entityId) {
+    this.generations.set(entityId, (this.generations.get(entityId) || 0) + 1);
     const move = this.active.get(entityId);
     if (!move) return;
     this.clearIntervalFn(move.intervalId);
@@ -132,26 +171,65 @@ class HomeAssistantPtz {
 
     // A new move replaces whatever this camera was already doing.
     this.stop(entityId);
+    const generation = this.generations.get(entityId);
 
-    const movement = MOVEMENT_BY_ACTION[action];
+    const buttons = await this.lookupButtons(entityId);
+    // A stop, or a newer move, arrived during the lookup. This move is
+    // already cancelled; starting its repeat now would leave the camera
+    // stepping until MAX_MOVE_MS with nobody holding the pad.
+    if (this.generations.get(entityId) !== generation) return { ok: true };
+
+    const nudge = buttons
+      ? () => this.pressButtons(entityId, buttons, action)
+      : () => this.sendNudge(entityId, MOVEMENT_BY_ACTION[action]);
 
     const capTimeoutId = this.setTimeoutFn(() => this.stop(entityId), MAX_MOVE_MS);
     capTimeoutId.unref?.();
 
     const intervalId = this.setIntervalFn(() => {
-      this.sendNudge(entityId, movement).catch(() => {
-        // Already stopped by sendNudge()'s own catch; nothing else to do -
+      nudge().catch(() => {
+        // Already stopped by the nudge's own catch; nothing else to do -
         // there is no caller left awaiting a repeat's result.
       });
-    }, NUDGE_INTERVAL_MS);
+    }, buttons ? BUTTON_PRESS_INTERVAL_MS : NUDGE_INTERVAL_MS);
     intervalId.unref?.();
 
     this.active.set(entityId, { intervalId, capTimeoutId });
 
-    return this.sendNudge(entityId, movement).then(
+    return nudge().then(
       () => ({ ok: true }),
       (error) => ({ ok: false, error: (error && error.message) || "The camera refused the command." })
     );
+  }
+
+  // The camera's move buttons, or null for the foscam.ptz path. A failed
+  // lookup is also null rather than a refusal: foscam.ptz is what every
+  // Home Assistant camera used before button cameras, so falling back to it
+  // is never worse than before.
+  async lookupButtons(entityId) {
+    if (typeof this.resolveButtons !== "function") return null;
+    try {
+      const buttons = await this.resolveButtons(entityId);
+      return buttons && typeof buttons === "object" ? buttons : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // One step on a button camera: a button.press per axis the action needs.
+  // Stops the repeat on failure, for the same reason sendNudge does.
+  pressButtons(entityId, buttons, action) {
+    const presses = (BUTTONS_BY_ACTION[action] || []).map((direction) => buttons[direction]);
+    if (!presses.length || presses.some((button) => typeof button !== "string")) {
+      this.stop(entityId);
+      return Promise.reject(new Error("This camera has no button for that direction."));
+    }
+    return Promise.all(
+      presses.map((button) => this.callService("button", "press", { entity_id: button }))
+    ).catch((error) => {
+      this.stop(entityId);
+      throw error;
+    });
   }
 
   // One foscam.ptz call. Stops the repeat on failure - re-sending into a
@@ -179,5 +257,7 @@ module.exports = {
   MAX_MOVE_MS,
   NUDGE_TRAVEL_TIME_S,
   NUDGE_INTERVAL_MS,
+  BUTTON_PRESS_INTERVAL_MS,
+  BUTTONS_BY_ACTION,
   ENTITY_ID_PATTERN,
 };

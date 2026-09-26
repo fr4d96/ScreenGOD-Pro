@@ -7,7 +7,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { HomeAssistantPtz, MAX_MOVE_MS, NUDGE_TRAVEL_TIME_S, NUDGE_INTERVAL_MS } = require("./homeAssistantPtz.js");
+const { HomeAssistantPtz, MAX_MOVE_MS, NUDGE_TRAVEL_TIME_S, NUDGE_INTERVAL_MS, BUTTON_PRESS_INTERVAL_MS } = require("./homeAssistantPtz.js");
 
 // A minimal fake clock: setTimeout/setInterval register a due time instead of
 // actually scheduling anything, and advance(ms) fires whatever is due, in
@@ -87,6 +87,30 @@ function makeController(outcomes) {
   });
   return { ptz, clock, calls: ha.calls };
 }
+
+// Same wiring as makeController, but with a resolveButtons hook so a test
+// can drive the button-camera path (tapo_control: button.<name>_move_up and
+// friends) instead of foscam.ptz.
+function makeButtonController({ resolveButtons, outcomes } = {}) {
+  const clock = createFakeClock();
+  const ha = fakeCallService(outcomes);
+  const ptz = new HomeAssistantPtz({
+    callService: ha.callService,
+    resolveButtons,
+    setIntervalFn: clock.setIntervalFn,
+    clearIntervalFn: clock.clearIntervalFn,
+    setTimeoutFn: clock.setTimeoutFn,
+    clearTimeoutFn: clock.clearTimeoutFn,
+  });
+  return { ptz, clock, calls: ha.calls };
+}
+
+const FOUR_BUTTONS = {
+  up: "button.jp1_move_up",
+  down: "button.jp1_move_down",
+  left: "button.jp1_move_left",
+  right: "button.jp1_move_right",
+};
 
 test("a press sends one immediate nudge with the right movement and entity", async () => {
   const { ptz, calls } = makeController();
@@ -229,6 +253,90 @@ test("with no callService configured, move() fails instead of throwing", async (
   const result = await ptz.move("camera.jp_4", "up");
   assert.equal(result.ok, false);
   assert.match(result.error, /Home Assistant/);
+});
+
+test("a button camera presses its move button, not foscam.ptz, and repeats on BUTTON_PRESS_INTERVAL_MS", async () => {
+  const { ptz, clock, calls } = makeButtonController({ resolveButtons: async () => FOUR_BUTTONS });
+
+  const result = await ptz.move("camera.jp1_sd_stream", "up");
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    domain: "button",
+    service: "press",
+    serviceData: { entity_id: "button.jp1_move_up" },
+  });
+
+  clock.advance(NUDGE_INTERVAL_MS);
+  assert.equal(calls.length, 1, "a button camera must not repeat on the (shorter) foscam nudge interval");
+
+  clock.advance(BUTTON_PRESS_INTERVAL_MS - NUDGE_INTERVAL_MS);
+  assert.equal(calls.length, 2, "a button camera repeats on BUTTON_PRESS_INTERVAL_MS");
+});
+
+test("a diagonal on a button camera presses both axis buttons", async () => {
+  const { ptz, calls } = makeButtonController({ resolveButtons: async () => FOUR_BUTTONS });
+
+  const result = await ptz.move("camera.jp1_sd_stream", "top-left");
+
+  assert.equal(result.ok, true);
+  const entityIds = calls.map((call) => call.serviceData.entity_id);
+  assert.ok(entityIds.includes("button.jp1_move_up"));
+  assert.ok(entityIds.includes("button.jp1_move_left"));
+});
+
+test("resolveButtons returning null falls back to foscam.ptz", async () => {
+  const { ptz, calls } = makeButtonController({ resolveButtons: async () => null });
+
+  const result = await ptz.move("camera.jp1_sd_stream", "up");
+
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].domain, "foscam");
+  assert.equal(calls[0].service, "ptz");
+});
+
+test("resolveButtons throwing also falls back to foscam.ptz", async () => {
+  const { ptz, calls } = makeButtonController({
+    resolveButtons: async () => {
+      throw new Error("registry lookup failed");
+    },
+  });
+
+  const result = await ptz.move("camera.jp1_sd_stream", "up");
+
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].domain, "foscam");
+  assert.equal(calls[0].service, "ptz");
+});
+
+test("a stop() that lands while resolveButtons is still pending leaves nothing running once it resolves", async () => {
+  let resolveButtonsPromise;
+  const pending = new Promise((resolve) => {
+    resolveButtonsPromise = resolve;
+  });
+  const { ptz, clock, calls } = makeButtonController({ resolveButtons: () => pending });
+
+  const movePromise = ptz.move("camera.jp1_sd_stream", "up");
+  ptz.stop("camera.jp1_sd_stream"); // arrives before the button lookup resolves
+  resolveButtonsPromise(FOUR_BUTTONS);
+
+  const result = await movePromise;
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 0, "no press should have been sent for a move cancelled before it began");
+
+  clock.advance(5000);
+  assert.equal(calls.length, 0, "no interval or timeout should have been left active");
+});
+
+test("MAX_MOVE_MS still caps a button-camera repeat", async () => {
+  const { ptz, clock, calls } = makeButtonController({ resolveButtons: async () => FOUR_BUTTONS });
+
+  await ptz.move("camera.jp1_sd_stream", "right");
+  clock.advance(MAX_MOVE_MS);
+  const callsAtCap = calls.length;
+
+  clock.advance(5000);
+  assert.equal(calls.length, callsAtCap, "the cap must stop a button camera's repeat too, with no stop() ever sent");
 });
 
 test("stopAll clears every camera's repeat, for shutdown", async () => {

@@ -101,6 +101,305 @@
   opacity: 1;
 }
 
+/* Same corner, one slot further left, so it never overlaps the fullscreen
+   button: 22px wide + 4px gap + the fullscreen button's own 4px offset. Only
+   a Home Assistant camera gets one - see createTile() - so most tiles never
+   show it at all. */
+.camera-tile-settings-btn {
+  position: absolute;
+  top: 4px;
+  right: 30px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.camera-tile:hover .camera-tile-settings-btn {
+  opacity: 1;
+}
+
+.camera-tile-settings-btn:hover,
+.camera-tile-settings-btn.is-open {
+  background: var(--accent);
+  opacity: 1;
+  color: var(--on-accent);
+}
+
+/* Presence badge: top-LEFT, so it never competes with the fullscreen/settings
+   corner (top-right) or the bottom bar. pointer-events: none on both the
+   badge and the outline below - a person standing in frame must never make
+   the tile harder to click or drag. The outline is an inset box-shadow, not a
+   border, so it adds no layout shift on top of the tile's own 1px border. */
+.camera-tile-presence-badge {
+  display: none;
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 1;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.camera-tile-presence .camera-tile-presence-badge {
+  display: block;
+}
+
+/* The running figure that stands in for "Person": a square chip, sized to sit
+   where the word did, the figure drawn in the badge's own text colour. */
+.camera-tile-presence .camera-tile-presence-badge.is-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+}
+
+.camera-tile-presence-badge.is-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+/* Person: warm amber - reads as "someone is there". Motion: muted grey-blue -
+   reads as "something moved", a step down from an actual person. Both are
+   inset so they never nudge the grid layout. */
+.camera-tile-presence.is-person {
+  box-shadow: inset 0 0 0 2px var(--warning);
+}
+
+.camera-tile-presence.is-person .camera-tile-presence-badge {
+  background: rgba(224, 160, 32, 0.85);
+  color: var(--ink);
+}
+
+.camera-tile-presence.is-motion {
+  box-shadow: inset 0 0 0 2px #5b7a99;
+}
+
+.camera-tile-presence.is-motion .camera-tile-presence-badge {
+  background: rgba(91, 122, 153, 0.85);
+}
+
+/* One-shot pulse on the first arrival of a hold, not on refreshes - see
+   markPresence()/applyPresenceToTile(). Plays once and is removed on
+   animationend, so it never loops for a hold that just keeps extending. */
+@keyframes camera-tile-presence-pulse {
+  0% {
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.9), inset 0 0 16px rgba(255, 255, 255, 0.5);
+  }
+  100% {
+    box-shadow: inset 0 0 0 2px transparent, inset 0 0 0 rgba(255, 255, 255, 0);
+  }
+}
+
+.camera-tile-presence-pulse {
+  animation: camera-tile-presence-pulse 0.6s ease-out;
+}
+
+/* The panel this button opens. Anchored under the corner it lives in and
+   sized to sit comfortably inside a grid tile without spilling past it. */
+.camera-tile-settings-panel {
+  display: none;
+  position: absolute;
+  top: 30px;
+  right: 4px;
+  z-index: 2;
+  width: 260px;
+  max-width: calc(100% - 8px);
+  max-height: calc(100% - 38px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+.camera-tile-settings-panel.is-open {
+  display: block;
+}
+
+.camera-tile-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camera-tile-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.camera-tile-settings-row.is-unavailable {
+  opacity: 0.5;
+}
+
+.camera-tile-settings-label {
+  color: var(--text-2);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camera-tile-settings-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.camera-tile-settings-unavailable {
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.camera-tile-settings-note {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.camera-tile-settings-message {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-strong);
+  color: var(--danger-soft);
+  font-size: 0.68rem;
+}
+
+.camera-tile-settings-message.hidden {
+  display: none;
+}
+
+/* Checkbox styled as a switch, rather than the plain checkbox the PTZ panel
+   uses - the toggle here sits on its own, with no adjoining word to make the
+   hit target obvious the way .camera-ctl-check's label text does. */
+.camera-tile-settings-switch {
+  appearance: none;
+  position: relative;
+  width: 30px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-5);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.camera-tile-settings-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-round);
+  background: var(--paper-2);
+  transition: transform 0.15s, background-color 0.15s;
+  color: var(--ink);
+}
+
+.camera-tile-settings-switch:checked {
+  background: var(--accent);
+}
+
+.camera-tile-settings-switch:checked::before {
+  background: var(--paper);
+  transform: translateX(14px);
+  color: var(--ink);
+}
+
+.camera-tile-settings-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.camera-tile-settings-slider,
+.camera-tile-settings-toggle-slider,
+.camera-tile-settings-toggle-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.camera-tile-settings-slider input[type="range"],
+.camera-tile-settings-toggle-slider input[type="range"] {
+  width: 84px;
+  accent-color: #5a9;
+  cursor: pointer;
+}
+
+.camera-tile-settings-value {
+  color: var(--text-2);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.5ch;
+  text-align: right;
+}
+
+.camera-tile-settings-select {
+  appearance: none;
+  max-width: 100px;
+  box-sizing: border-box;
+  background: var(--surface-1);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 2px 4px;
+  font-size: 0.7rem;
+}
+
+.camera-tile-settings-button {
+  appearance: none;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.camera-tile-settings-button:hover {
+  background: var(--surface-4);
+}
+
+.camera-tile-settings-button:disabled,
+.camera-tile-settings-select:disabled,
+.camera-tile-settings-slider input:disabled,
+.camera-tile-settings-toggle-slider input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 /* `contain`, not `cover` (C5 used cover): at monitoring size a cropped tile
    loses real field of view, and the four cameras will not all be the same
    model or aspect ratio once they are pointed at different rooms. The cells

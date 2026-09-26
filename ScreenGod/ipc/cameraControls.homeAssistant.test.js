@@ -21,7 +21,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { ptzCommand, cameraControl, cameraControlState, TEST_RESULTS } = require("./cameraHandlers.js");
+const { ptzCommand, cameraControl, cameraControlState, cameraSettingsList, cameraSettingSet, TEST_RESULTS } = require("./cameraHandlers.js");
 
 // Just enough of CameraService for resolveDevice(): a room's store that can
 // hand back one camera. buildMediaMtxPaths() is what the password lookup
@@ -152,4 +152,168 @@ test("a MediaMTX camera with no stored password still reports the password messa
   const result = await cameraControlState(service, room, "jp-1");
   assert.equal(result.ok, false);
   assert.equal(result.error, TEST_RESULTS.noPassword);
+});
+
+// A fake camera/homeAssistantCameraControls.js CameraControlsDirectory: no
+// real registries or states, just a canned discover() result so
+// cameraSettingsList/cameraSettingSet can be tested without a live Home
+// Assistant connection.
+function fakeDirectory(discoverResult) {
+  const calls = { discover: [] };
+  return {
+    calls,
+    discover: async (entityId) => {
+      calls.discover.push(entityId);
+      return discoverResult;
+    },
+  };
+}
+
+// A fake HomeAssistantClient exposing just callService, the only method
+// cameraSettingSet uses once it has a plan.
+function fakeHaClient(outcome = { ok: true }) {
+  const calls = [];
+  return {
+    calls,
+    callService: (domain, service, data) => {
+      calls.push({ domain, service, data });
+      return outcome.ok ? Promise.resolve() : Promise.reject(new Error(outcome.error || "boom"));
+    },
+  };
+}
+
+test("cameraSettingsList strips entityId and muteEntityId before the controls reach the renderer", async () => {
+  const { service } = serviceWith(homeAssistantCamera);
+  const directory = fakeDirectory({
+    ok: true,
+    deviceName: "JP1",
+    controls: [
+      { key: "privacy", label: "Privacy mode", kind: "toggle", entityId: "switch.jp1_privacy", domain: "switch", state: false, unavailable: false },
+      {
+        key: "microphone",
+        label: "Microphone",
+        kind: "toggle+slider",
+        entityId: "number.jp1_microphone_volume",
+        muteEntityId: "switch.jp1_microphone_mute",
+        domain: "number",
+        state: 0,
+        level: 80,
+        min: 0,
+        max: 100,
+        step: 1,
+        unavailable: false,
+      },
+    ],
+    ptz: null,
+  });
+
+  const result = await cameraSettingsList(service, room, "jp-4", directory);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.controls.length, 2);
+  for (const control of result.controls) {
+    assert.equal("entityId" in control, false, "entityId must never reach the renderer");
+    assert.equal("muteEntityId" in control, false, "muteEntityId must never reach the renderer");
+  }
+  assert.deepEqual(result.controls.find((c) => c.key === "microphone"), {
+    key: "microphone",
+    label: "Microphone",
+    kind: "toggle+slider",
+    domain: "number",
+    state: 0,
+    level: 80,
+    min: 0,
+    max: 100,
+    step: 1,
+    unavailable: false,
+  });
+});
+
+test("cameraSettingSet with an unknown key fails without ever calling Home Assistant", async () => {
+  const { service } = serviceWith(homeAssistantCamera);
+  const directory = fakeDirectory({ ok: true, deviceName: "JP1", controls: [], ptz: null });
+  const client = fakeHaClient();
+
+  const result = await cameraSettingSet(service, room, "jp-4", "bogus-key", true, directory, () => client);
+
+  assert.equal(result.ok, false);
+  assert.equal(client.calls.length, 0);
+});
+
+test("cameraSettingSet with a known key runs the planned calls in order through the client", async () => {
+  const { service } = serviceWith(homeAssistantCamera);
+  const directory = fakeDirectory({
+    ok: true,
+    deviceName: "JP1",
+    controls: [
+      {
+        key: "microphone",
+        label: "Microphone",
+        kind: "toggle+slider",
+        entityId: "number.jp1_microphone_volume",
+        muteEntityId: "switch.jp1_microphone_mute",
+        domain: "number",
+        state: 80,
+        min: 0,
+        max: 100,
+        step: 1,
+        unavailable: false,
+      },
+    ],
+    ptz: null,
+  });
+  const client = fakeHaClient();
+
+  const result = await cameraSettingSet(service, room, "jp-4", "microphone", 60, directory, () => client);
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(client.calls, [
+    { domain: "switch", service: "turn_off", data: { entity_id: "switch.jp1_microphone_mute" } },
+    { domain: "number", service: "set_value", data: { entity_id: "number.jp1_microphone_volume", value: 60 } },
+  ]);
+});
+
+test("cameraSettingSet reports a callService rejection instead of throwing", async () => {
+  const { service } = serviceWith(homeAssistantCamera);
+  const directory = fakeDirectory({
+    ok: true,
+    deviceName: "JP1",
+    controls: [{ key: "privacy", label: "Privacy mode", kind: "toggle", entityId: "switch.jp1_privacy", domain: "switch", state: false, unavailable: false }],
+    ptz: null,
+  });
+  const client = fakeHaClient({ ok: false, error: "Home Assistant said no." });
+
+  const result = await cameraSettingSet(service, room, "jp-4", "privacy", true, directory, () => client);
+
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Home Assistant said no\./);
+});
+
+test("cameraSettingsList on a MediaMTX camera fails instead of listing controls", async () => {
+  const { service } = serviceWith({
+    id: "jp-1",
+    name: "JP 1",
+    enabled: true,
+    source: "mediamtx",
+    host: "192.168.178.36",
+    rtspPort: 88,
+    username: "Admin",
+  });
+  const directory = fakeDirectory({ ok: true, deviceName: "JP1", controls: [], ptz: null });
+
+  const result = await cameraSettingsList(service, room, "jp-1", directory);
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.controls, []);
+  assert.equal(directory.calls.discover.length, 0, "a non-Home-Assistant camera must never reach discover()");
+});
+
+test("cameraSettingsList and cameraSettingSet fail instead of throwing when there is no directory", async () => {
+  const { service } = serviceWith(homeAssistantCamera);
+
+  const listResult = await cameraSettingsList(service, room, "jp-4", null);
+  assert.equal(listResult.ok, false);
+
+  const setResult = await cameraSettingSet(service, room, "jp-4", "privacy", true, null, () => fakeHaClient());
+  assert.equal(setResult.ok, false);
 });
