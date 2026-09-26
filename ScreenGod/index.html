@@ -1447,20 +1447,8 @@
       <div class="game-setup-panel is-leaderboard">
         <div class="game-setup-head">
           <h2>🏆 Leaderboard</h2>
-          <button
-            class="game-setup-close"
-            id="leaderboard-close"
-            type="button"
-            title="Close"
-          >
-            ✕
-          </button>
-        </div>
-
-        <!-- Tabs + filters. The filters sit OUTSIDE the tab panels on purpose:
-             one filter set applies to both tabs, so switching tabs never
-             silently changes which games you are looking at. -->
-        <div class="leaderboard-controls">
+          <!-- The tabs sit on the title row, after the title: they choose what
+               the whole panel shows, so they belong with its name. -->
           <div class="leaderboard-tabs" id="leaderboard-tabs" role="tablist">
             <button
               class="leaderboard-tab is-active"
@@ -1488,6 +1476,20 @@
               🕐 History
             </button>
           </div>
+          <button
+            class="game-setup-close"
+            id="leaderboard-close"
+            type="button"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Filters. They sit OUTSIDE the tab panels on purpose:
+             one filter set applies to both tabs, so switching tabs never
+             silently changes which games you are looking at. -->
+        <div class="leaderboard-controls">
 
           <div class="leaderboard-filters">
             <label for="leaderboard-room">Room</label>

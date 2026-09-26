@@ -67,8 +67,9 @@
 
 /* --- tabs + filters ------------------------------------------------------ */
 
-/* One strip between the head and the body. The filters are OUTSIDE the tab
-   panels on purpose - one filter set drives both tabs. */
+/* The filter strip between the head and the body (the tabs moved up onto the
+   title row). The filters are OUTSIDE the tab panels on purpose - one filter
+   set drives every tab. */
 .leaderboard-controls {
   display: flex;
   flex-wrap: wrap;
@@ -83,6 +84,24 @@
   display: flex;
   gap: 4px;
   flex: 0 0 auto;
+}
+
+/* The tabs live on the title row (both pages' markup), straight after the
+   title. The shared .game-setup-head lets the title stretch to push the close
+   button right, which would shove the tabs over against the close button - so
+   here the title keeps its own width and the close button takes the slack
+   instead. Scoped to .is-leaderboard: the Start and Finish dialogs share this
+   head and keep their stretching title. */
+.is-leaderboard .game-setup-head {
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.is-leaderboard .game-setup-head h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.is-leaderboard .game-setup-head .game-setup-close {
+  margin-left: auto;
 }
 
 .leaderboard-tab {
@@ -109,11 +128,17 @@
   box-shadow: var(--shadow-1), var(--highlight);
 }
 
+/* A flat row of label, select, label, select, ... - the markup has no wrapper
+   per pair, because the Room pair is hidden one element at a time on the
+   console (see the .hidden rule below). So the grouping has to come from the
+   spacing: a tight gap binds a label to its own control, and the wider gap
+   before the next label comes from a margin on the select, which is hidden
+   along with its own label and so never leaves a stray gap behind. */
 .leaderboard-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -132,8 +157,32 @@
   border-radius: var(--radius-sm);
   font-family: var(--font-ui);
   font-size: 0.82rem;
-  padding: 5px 8px;
+  /* An explicit height rather than padding alone: the buttons beside these
+     come from .camera-btn, which sets its own height, and the two have to
+     agree or the row reads as ragged. */
+  height: 30px;
+  padding: 0 8px;
+  /* Content-sized within bounds. A floor so "All Time" and "All Staff" do not
+     shrink to stubs beside the room names, and the existing ceiling so a long
+     room name cannot push the buttons off the row. */
+  min-width: 118px;
   max-width: 160px;
+  /* The wider half of the grouping gap. On the select, not the next label, so
+     that hiding the Room pair removes this space with it. */
+  margin-right: 10px;
+}
+
+/* Refresh and Export. .camera-btn.is-small is 28px on the console dock, where
+   it sits alone in a slim bar; here it shares a row with 30px selects, so it
+   matches them. Scoped, so the dock keeps its own height. */
+.leaderboard-filters .camera-btn {
+  height: 30px;
+}
+
+/* The last select's trailing margin already separates the filters from the
+   buttons, so the pair of buttons only needs its own tight gap. */
+.leaderboard-filters .camera-btn + .camera-btn {
+  margin-left: 0;
 }
 
 .leaderboard-filters select:focus {
