@@ -65,7 +65,20 @@ test("camera/capabilities reporting web_rtc and hls yields both flags true", asy
     name: "Fi9900e",
     supportsWebRtc: true,
     supportsHls: true,
+    available: true,
   });
+});
+
+test("an entity HA reports as unavailable is still listed, but not available", async () => {
+  const sendCommand = fakeTransport({
+    get_states: () => [{ ...fi9900eState(), state: "unavailable" }],
+    "camera/capabilities": () => ({ frontend_stream_types: ["web_rtc", "hls"] }),
+  });
+
+  const cameras = await homeAssistantCamera.listCameraEntities(CONFIG, { sendCommand });
+
+  assert.equal(cameras.length, 1);
+  assert.equal(cameras[0].available, false);
 });
 
 test("a failing camera/capabilities command falls back to the supported_features bit", async () => {

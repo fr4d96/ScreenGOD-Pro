@@ -21,9 +21,9 @@
 //       the friction this change removed), or
 //     - reorder-cameras loses its room lock (letting an operator repaint
 //       another room's wall), or
-//     - a channel that actually needs credentials (save-camera holds RTSP
-//       credentials; restart-camera-service restarts the camera bridge)
-//       gets swept out of ADMIN_ONLY_CHANNELS along with it, or
+//     - save-camera / delete-camera (opened to operators on purpose) lose
+//       their room lock, or restart-camera-service (restarts the camera
+//       bridge for every room) gets swept out of ADMIN_ONLY_CHANNELS, or
 //     - the core admin list (room/venue-shaping channels) gets quietly
 //       trimmed, or
 //     - a channel ends up in BOTH sets at once, which the enforcement order
@@ -46,11 +46,21 @@ test("reorder-cameras is pinned to the operator's own room", () => {
   assert.equal(ROOM_LOCKED_CHANNELS.has("reorder-cameras"), true);
 });
 
-test("the camera channels that hold real credentials are still admin-only", () => {
-  // save-camera holds RTSP credentials; restart-camera-service restarts the
-  // camera bridge. Both must stay gated, or "reorder-cameras is now open"
-  // reads as "camera stuff is now open".
-  assert.equal(ADMIN_ONLY_CHANNELS.has("save-camera"), true);
+test("adding, editing and deleting a camera no longer need the admin password", () => {
+  // A deliberate venue decision: managing a room's cameras is a Game Master
+  // job. save-camera's password travels in only, so nothing stored leaks.
+  assert.equal(ADMIN_ONLY_CHANNELS.has("save-camera"), false);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("delete-camera"), false);
+});
+
+test("adding, editing and deleting a camera are pinned to the operator's own room", () => {
+  assert.equal(ROOM_LOCKED_CHANNELS.has("save-camera"), true);
+  assert.equal(ROOM_LOCKED_CHANNELS.has("delete-camera"), true);
+});
+
+test("restarting the camera bridge is still admin-only", () => {
+  // It restarts every room's cameras at once, so opening save-camera must
+  // not read as "camera stuff is now open".
   assert.equal(ADMIN_ONLY_CHANNELS.has("restart-camera-service"), true);
 });
 

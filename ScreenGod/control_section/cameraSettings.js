@@ -39,6 +39,16 @@
   // Same cadence the camera wall polls at.
   const STATUS_POLL_INTERVAL_MS = 4000;
 
+  // getCameraStatus() can never say whether a Home Assistant camera is really
+  // reachable - cameraService.js reports "connecting" for every one of them
+  // unconditionally, because that question is only settled by actually
+  // resolving its stream (control_section/cameras.js does this with
+  // getStreamInfo() before it ever builds a player). Re-resolving on every
+  // STATUS_POLL_INTERVAL_MS tick would mean hammering Home Assistant with a
+  // fresh request every 4s for as long as this screen is open, so a resolved
+  // camera - reachable or not - is only rechecked this often instead.
+  const HA_STATUS_RECHECK_MS = 15000;
+
   const DEFAULTS = {
     rtspPort: 88,
     subStreamPath: "videoSub",
@@ -62,6 +72,12 @@
     view: "list", // "list" | "form"
     cameras: [], // credential-free records from cameraAPI.getCameras()
     status: new Map(), // id -> { state, lastError }
+    // Home Assistant cameras only: id -> { state, lastError, checkedAt }. Kept
+    // separately from `status` (which is rebuilt from scratch every poll) so a
+    // resolution survives until HA_STATUS_RECHECK_MS says it is time to ask
+    // again - see resolveHomeAssistantStatus.
+    haStatus: new Map(),
+    haChecking: new Set(), // ids with a getStreamInfo() still in flight
     editing: null, // the camera being edited, or null when adding
     passwordTouched: false,
     pendingDeleteId: null,
@@ -130,6 +146,7 @@
       ((status && status.cameras) || []).forEach((entry) => {
         state.status.set(entry.id, { state: entry.state, lastError: entry.lastError });
       });
+      resolveHomeAssistantStatus();
       return status;
     } catch (error) {
       // error.message here is the transport's own message; a camera credential
@@ -138,6 +155,67 @@
       setMessage("Could not read the camera configuration.", "error");
       return null;
     }
+  }
+
+  // getCameraStatus() (above) reports every Home Assistant camera as
+  // "connecting", unconditionally - see cameraService.js's _cameraState,
+  // which can only say that for a camera whose real state is settled by a
+  // WebRTC/HLS negotiation it does not perform. That left this screen stuck
+  // on "Connecting" forever, including for a camera that will never connect
+  // (Home Assistant unreachable, wrong entity, bad token).
+  //
+  // getStreamInfo() is how control_section/cameras.js already answers that
+  // same question before it builds a player: it resolves the camera through
+  // Home Assistant and, when that fails, comes back with a safe `state:
+  // "offline"` and a redacted `lastError` instead of throwing (see
+  // ipc/cameraHandlers.js). Reusing it here - rather than polling Home
+  // Assistant on every STATUS_POLL_INTERVAL_MS tick, which getStreamInfo() was
+  // never built for - turns a genuine failure into a real state instead of a
+  // permanent "Connecting".
+  //
+  // Not awaited by loadCameras: an unreachable Home Assistant takes its full
+  // request timeout (10s) to fail, and the list must not sit blank for that.
+  // Rows show "Connecting" until their check lands, then redraw.
+  function resolveHomeAssistantStatus() {
+    const now = Date.now();
+    const due = state.cameras.filter((camera) => {
+      if (camera.source !== "homeassistant" || !camera.enabled) return false;
+      if (state.haChecking.has(camera.id)) return false;
+      const cached = state.haStatus.get(camera.id);
+      return !cached || now - cached.checkedAt >= HA_STATUS_RECHECK_MS;
+    });
+
+    due.forEach(async (camera) => {
+      state.haChecking.add(camera.id);
+      let info = null;
+      try {
+        info = await window.cameraAPI.getStreamInfo(camera.id);
+      } catch (error) {
+        console.error(`[cameraSettings] Could not resolve "${camera.id}" via Home Assistant:`, error);
+      }
+      state.haChecking.delete(camera.id);
+      const resolved = {
+        // A resolved stream (info.state absent) means Home Assistant
+        // answered and does not report the entity as unavailable - the
+        // best "live" signal available without negotiating a stream.
+        state: (info && info.state) || (info ? "online" : "offline"),
+        lastError: (info && info.lastError) || (info ? null : "Could not reach Home Assistant."),
+        checkedAt: Date.now(),
+      };
+      state.haStatus.set(camera.id, resolved);
+      state.status.set(camera.id, { state: resolved.state, lastError: resolved.lastError });
+      if (state.open && state.view === "list" && !state.pendingDeleteId) renderList();
+    });
+
+    applyHomeAssistantStatus();
+  }
+
+  function applyHomeAssistantStatus() {
+    state.cameras.forEach((camera) => {
+      if (camera.source !== "homeassistant") return;
+      const resolved = state.haStatus.get(camera.id);
+      if (resolved) state.status.set(camera.id, { state: resolved.state, lastError: resolved.lastError });
+    });
   }
 
   // -------------------------------------------------------------------------

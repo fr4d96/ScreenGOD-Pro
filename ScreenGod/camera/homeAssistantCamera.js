@@ -281,6 +281,10 @@ async function listCameraEntities(config, options = {}) {
         name: attributes.friendly_name || state.entity_id,
         supportsWebRtc: flags.supportsWebRtc,
         supportsHls: flags.supportsHls,
+        // HA keeps a dead camera in get_states with state "unavailable"
+        // rather than dropping it, so being listed says nothing about
+        // whether it is up.
+        available: state.state !== "unavailable",
       };
     })
   );

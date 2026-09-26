@@ -300,7 +300,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "create-clue-file",
   "assign-clue-file",
   "assign-room-media",
-  "save-camera",
+  // save-camera is deliberately NOT here: adding and editing a room's cameras
+  // is a Game Master job, the same as deleting one (see PROPOSAL_CHANNELS).
+  // The password travels in only - nothing in the camera API returns it - so
+  // opening the channel exposes no stored credential. It is pinned to the
+  // sender's own room in ROOM_LOCKED_CHANNELS instead.
   "restart-camera-service",
   "save-ha-links",
   // Which Home Assistant bulbs a room may touch at all. The saved list IS the
@@ -383,11 +387,11 @@ const PROPOSAL_CHANNELS = {
     summary: `Delete media "${args[1]}"`,
     payload: { roomId: args[0], fileName: args[1] },
   }),
-  "delete-camera": (room, args) => ({
-    kind: "delete-camera",
-    summary: `Delete camera "${args[0]}"`,
-    payload: { id: args[0] },
-  }),
+  // delete-camera is deliberately NOT here. It used to propose like the other
+  // deletions above, but a camera is room hardware, not shift-facing content -
+  // there is nothing for an admin to review that the "Delete?" confirm in
+  // control_section/cameraSettings.js hasn't already covered. It goes straight
+  // through cameraHandlers.deleteCamera instead (see the dispatch table below).
   "delete-document": (room, args) => ({
     kind: "delete-document",
     summary: `Delete document "${args[2]}" (${args[1]})`,
@@ -421,6 +425,11 @@ const ROOM_LOCKED_CHANNELS = new Set([
   // is that room's own console (control_section/cameras.js), so nothing needs
   // the override.
   "reorder-cameras",
+  // Adding, editing and deleting a camera left the admin gate for the same
+  // reason and get the same pin: the only caller is the Cameras window in a
+  // room's own console (control_section/cameraSettings.js).
+  "save-camera",
+  "delete-camera",
   "history-record",
   "history-clear",
   "assign-room-media",
@@ -787,7 +796,7 @@ function handleHttpRequest(req, res, { appRootPath }) {
 // Turns an approved proposal into the thing it proposed. One place, so the
 // approval path and the direct (already-elevated) path cannot drift apart in
 // what they actually do.
-async function applyPendingChange(room, entry, { cameraService }) {
+async function applyPendingChange(room, entry) {
   switch (entry.kind) {
     case "clues": {
       room.saveClues(entry.payload);
@@ -808,10 +817,6 @@ async function applyPendingChange(room, entry, { cameraService }) {
       fs.rmSync(absolute, { force: true });
       console.log(`[room:${target.id}] Approved deletion of ${safe}`);
       return { success: true };
-    }
-    case "delete-camera": {
-      const service = cameraService ? cameraService() : null;
-      return cameraHandlers.deleteCamera(service, room, entry.payload.id);
     }
     case "delete-document": {
       const target = roomRegistry.getRoom(entry.payload.roomId) || room;
@@ -1547,7 +1552,7 @@ function buildInvokeHandlers({
       if (!entry) return { success: false, error: "That change is no longer waiting" };
 
       try {
-        const applied = await applyPendingChange(target, entry, { cameraService });
+        const applied = await applyPendingChange(target, entry);
         if (!applied.success) return applied;
       } catch (error) {
         return safeFailure(target, "Approving the change", error);

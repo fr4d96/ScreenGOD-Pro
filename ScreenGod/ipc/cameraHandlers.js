@@ -275,6 +275,11 @@ async function getStreamInfo(cameraService, room, id, haConfig) {
       const entities = await homeAssistantCamera.listCameraEntities(config);
       const entity = entities.find((candidate) => candidate.entityId === camera.haEntityId);
 
+      // Thrown so the catch below reports it like any other dead stream.
+      if (entity && entity.available === false) {
+        throw new Error(`Home Assistant reports ${camera.haEntityId} as unavailable.`);
+      }
+
       if (entity && entity.supportsWebRtc) {
         return {
           ...common,
