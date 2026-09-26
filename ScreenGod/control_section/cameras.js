@@ -963,7 +963,8 @@ controlsOpen: false,
 
     const value = document.createElement("span");
     value.className = "camera-tile-settings-value";
-    value.textContent = String(control.state);
+    // An unavailable control has no state; its row already says "unavailable".
+    value.textContent = control.state == null ? "" : String(control.state);
 
     // Live while dragging, but only sent to Home Assistant on release - one
     // request per pixel of drag would flood it for no benefit.
@@ -1010,7 +1011,7 @@ controlsOpen: false,
 
     const value = document.createElement("span");
     value.className = "camera-tile-settings-value";
-    value.textContent = String(shown);
+    value.textContent = shown == null ? "" : String(shown);
 
     // The level to come back on at when the switch is flicked on again after
     // being turned off at 0, which the camera itself has forgotten by then.

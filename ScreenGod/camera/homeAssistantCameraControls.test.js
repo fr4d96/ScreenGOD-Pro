@@ -511,12 +511,15 @@ test("CameraControlsDirectory.discover resolves ok:false instead of throwing whe
   assert.deepEqual(result.controls, []);
 });
 
-test("CameraControlsDirectory.ptzButtons returns the four button ids without fetching states", async () => {
+test("CameraControlsDirectory.ptzButtons returns the four button ids, fetching states at most once per ttl", async () => {
   const fixture = c212Fixture();
   const client = fakeHaClient(fixture);
-  const directory = new CameraControlsDirectory({ getClient: () => client });
+  let now = 0;
+  const directory = new CameraControlsDirectory({ getClient: () => client, now: () => now, ttlMs: 1000 });
 
   const buttons = await directory.ptzButtons("camera.jp1_sd_stream");
+  now = 500;
+  await directory.ptzButtons("camera.jp1_sd_stream");
 
   assert.deepEqual(buttons, {
     up: "button.jp1_move_up",
@@ -524,7 +527,7 @@ test("CameraControlsDirectory.ptzButtons returns the four button ids without fet
     left: "button.jp1_move_left",
     right: "button.jp1_move_right",
   });
-  assert.equal(client.calls.states, 0, "ptzButtons needs no live states");
+  assert.equal(client.calls.states, 1, "a second press within the ttl must not wait on get_states");
 });
 
 // --- discoverPresence / CameraControlsDirectory#presenceSensor -----------
@@ -647,7 +650,7 @@ test("presence: an unknown camera entity id yields ok:false and presence:null", 
   assert.equal(result.presence, null);
 });
 
-test("CameraControlsDirectory#presenceSensor returns the person sensor from cached registries alone, without fetching states", async () => {
+test("CameraControlsDirectory#presenceSensor returns the person sensor, reusing the states snapshot within the ttl", async () => {
   const entityRegistry = [
     { entity_id: "camera.jp1_sd_stream", device_id: "dev-c212", original_name: "SD Stream", name: null, disabled_by: null },
     presenceEntity("binary_sensor.tapo_camera_jp1_cell_motion_detection", "Cell Motion Detection"),
@@ -659,7 +662,116 @@ test("CameraControlsDirectory#presenceSensor returns the person sensor from cach
   const directory = new CameraControlsDirectory({ getClient: () => client });
 
   const sensor = await directory.presenceSensor("camera.jp1_sd_stream");
+  await directory.presenceSensor("camera.jp1_sd_stream");
 
   assert.deepEqual(sensor, { entityId: "binary_sensor.tapo_camera_jp1_person_detection", kind: "person" });
-  assert.equal(client.calls.states, 0, "presenceSensor must not fetch live states");
+  assert.equal(client.calls.states, 1, "presenceSensor must reuse the states snapshot within the ttl");
+});
+
+// --- renamed entities: a dead duplicate beside every live one ---------------
+//
+// The venue's JP 1 C212, as Home Assistant really holds it: tapo_control
+// renamed its entity ids (button.jp1_move_up -> button.tapo_camera_jp_1_tapo_
+// move_up), and the old registry entries stayed on the SAME device, restored
+// as "unavailable". The dead ids are shorter and registered first, so every
+// name-based tie-break used to pick them - the pad pressed a dead button and
+// the panel greyed out privacy/LED/speaker. The live move buttons read
+// "unknown" because nobody has pressed them yet; that is alive, not dead.
+
+function renamedFixture() {
+  const entity = (entity_id, original_name) => ({ entity_id, device_id: "dev-jp1", original_name, name: null, disabled_by: null });
+  const entityRegistry = [
+    entity("camera.jp1_hd_stream", "HD Stream"),
+    entity("button.jp1_move_up", "Move Up"),
+    entity("button.jp1_move_down", "Move Down"),
+    entity("button.jp1_move_left", "Move Left"),
+    entity("button.jp1_move_right", "Move Right"),
+    entity("switch.jp1_privacy", "Privacy"),
+    entity("number.jp1_speaker_volume", "Speaker volume"),
+    entity("switch.jp1_microphone_mute", "Microphone - Mute"),
+    entity("number.jp1_microphone_volume", "Microphone volume"),
+    entity("binary_sensor.jp1_person_detection", "Person Detection"),
+    entity("button.tapo_camera_jp_1_tapo_move_up", "Move Up"),
+    entity("button.tapo_camera_jp_1_tapo_move_down", "Move Down"),
+    entity("button.tapo_camera_jp_1_tapo_move_left", "Move Left"),
+    entity("button.tapo_camera_jp_1_tapo_move_right", "Move Right"),
+    entity("switch.tapo_camera_jp_1_tapo_privacy", "Privacy"),
+    entity("number.tapo_camera_jp_1_tapo_speaker_volume", "Speaker volume"),
+    entity("switch.tapo_camera_jp_1_tapo_microphone_mute", "Microphone - Mute"),
+    entity("number.tapo_camera_jp_1_tapo_microphone_volume", "Microphone volume"),
+    entity("binary_sensor.tapo_camera_jp_1_tapo_person_detection", "Person Detection"),
+  ];
+  const states = [
+    state("camera.jp1_hd_stream", "idle"),
+    ...entityRegistry
+      .filter((e) => e.entity_id.includes(".jp1_") && !e.entity_id.startsWith("camera."))
+      .map((e) => state(e.entity_id, "unavailable", { restored: true })),
+    state("button.tapo_camera_jp_1_tapo_move_up", "unknown"),
+    state("button.tapo_camera_jp_1_tapo_move_down", "unknown"),
+    state("button.tapo_camera_jp_1_tapo_move_left", "unknown"),
+    state("button.tapo_camera_jp_1_tapo_move_right", "unknown"),
+    state("switch.tapo_camera_jp_1_tapo_privacy", "off"),
+    state("number.tapo_camera_jp_1_tapo_speaker_volume", "100", { min: 0, max: 100, step: 1 }),
+    state("switch.tapo_camera_jp_1_tapo_microphone_mute", "off"),
+    state("number.tapo_camera_jp_1_tapo_microphone_volume", "80", { min: 0, max: 100, step: 1 }),
+    state("binary_sensor.tapo_camera_jp_1_tapo_person_detection", "off", { device_class: "motion" }),
+  ];
+  const deviceRegistry = [{ id: "dev-jp1", name: "JP 1 TAPO", manufacturer: "TP-Link", model: "C212" }];
+  return { entityRegistry, deviceRegistry, states };
+}
+
+test("renamed entities: the live duplicate wins every control, PTZ and presence over the shorter dead id", async () => {
+  const fixture = renamedFixture();
+  const result = await discoverCameraControls({ ...fixture, entityId: "camera.jp1_hd_stream" });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.ptz, {
+    kind: "buttons",
+    buttons: {
+      up: "button.tapo_camera_jp_1_tapo_move_up",
+      down: "button.tapo_camera_jp_1_tapo_move_down",
+      left: "button.tapo_camera_jp_1_tapo_move_left",
+      right: "button.tapo_camera_jp_1_tapo_move_right",
+    },
+  });
+  const byKey = Object.fromEntries(result.controls.map((c) => [c.key, c]));
+  assert.equal(byKey.privacy.entityId, "switch.tapo_camera_jp_1_tapo_privacy");
+  assert.equal(byKey.privacy.unavailable, false);
+  assert.equal(byKey.privacy.state, false);
+  assert.equal(byKey.speaker.entityId, "number.tapo_camera_jp_1_tapo_speaker_volume");
+  assert.equal(byKey.speaker.state, 100);
+  assert.equal(byKey.microphone.entityId, "number.tapo_camera_jp_1_tapo_microphone_volume");
+  assert.equal(byKey.microphone.muteEntityId, "switch.tapo_camera_jp_1_tapo_microphone_mute");
+  assert.equal(byKey.microphone.state, 80);
+  assert.deepEqual(result.presence, { entityId: "binary_sensor.tapo_camera_jp_1_tapo_person_detection", kind: "person" });
+});
+
+test("renamed entities: when every duplicate is dead, the old shortest-id choice still stands", async () => {
+  const fixture = renamedFixture();
+  const states = fixture.states.map((s) => (s.entity_id.startsWith("camera.") ? s : state(s.entity_id, "unavailable")));
+  const result = await discoverCameraControls({ ...fixture, states, entityId: "camera.jp1_hd_stream" });
+
+  const privacy = result.controls.find((c) => c.key === "privacy");
+  assert.equal(privacy.entityId, "switch.jp1_privacy");
+  assert.equal(privacy.unavailable, true);
+  assert.equal(result.ptz.buttons.up, "button.jp1_move_up");
+});
+
+test("renamed entities: with no states at all, discovery falls back to registry order and shortest id", async () => {
+  const fixture = renamedFixture();
+  const result = await discoverCameraControls({ ...fixture, states: [], entityId: "camera.jp1_hd_stream" });
+
+  assert.equal(result.ptz.buttons.right, "button.jp1_move_right");
+  assert.equal(result.controls.find((c) => c.key === "privacy").entityId, "switch.jp1_privacy");
+});
+
+test("CameraControlsDirectory.ptzButtons picks the live buttons, and a failed get_states falls back without throwing", async () => {
+  const fixture = renamedFixture();
+  const client = fakeHaClient(fixture);
+  const directory = new CameraControlsDirectory({ getClient: () => client });
+  assert.equal((await directory.ptzButtons("camera.jp1_hd_stream")).right, "button.tapo_camera_jp_1_tapo_move_right");
+
+  const failing = { ...fakeHaClient(fixture), getStates: async () => { throw new Error("socket closed"); } };
+  const fallback = new CameraControlsDirectory({ getClient: () => failing });
+  assert.equal((await fallback.ptzButtons("camera.jp1_hd_stream")).right, "button.jp1_move_right");
 });

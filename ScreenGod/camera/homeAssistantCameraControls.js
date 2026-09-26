@@ -139,6 +139,28 @@ function isUnavailable(stateRecord) {
   return raw == null || UNAVAILABLE_STATES.has(raw);
 }
 
+// Of several entities that match the same control, the ones that are still
+// alive - or all of them, when none are or no states were given.
+//
+// One device can carry TWO entities per control: tapo_control renamed its
+// entity ids at some point (button.jp1_move_up became
+// button.tapo_camera_jp_1_tapo_move_up), and Home Assistant keeps the old
+// registry entry, same device and all, restored as "unavailable" forever.
+// Every name-based tie-break then favours the dead one - it has the shorter
+// id - so liveness has to be decided first.
+//
+// "Dead" is stricter than isUnavailable: only "unavailable", or no state at
+// all. A button that has never been pressed reads "unknown" and is perfectly
+// alive - it is the live move buttons that read "unknown" on a C212.
+function preferLive(matches, states) {
+  if (!asArray(states).length) return matches;
+  const live = matches.filter((e) => {
+    const record = lookupState(states, e.entity_id);
+    return record && record.state != null && record.state !== "unavailable";
+  });
+  return live.length ? live : matches;
+}
+
 function buildControl(rule, entity, states) {
   const stateRecord = lookupState(states, entity.entity_id);
   const attributes = (stateRecord && stateRecord.attributes) || {};
@@ -182,13 +204,14 @@ function buildControl(rule, entity, states) {
   return control;
 }
 
-// Of the entities that match a rule, the one with the SHORTEST id suffix.
+// Of the entities that match a rule, the live ones (preferLive) first, and
+// of those the one with the SHORTEST id suffix.
 // Registry order is not something Home Assistant promises, and a C212 has
 // both switch.jp1_privacy and switch.jp1_privacy_zones: the bare name is
 // the control itself, the longer one a sub-feature of it. Shortest-first
 // picks the bare one whichever order the registry lists them in.
-function bestMatch(rule, entities) {
-  const matches = entities.filter((e) => ruleMatches(rule, e));
+function bestMatch(rule, entities, states) {
+  const matches = preferLive(entities.filter((e) => ruleMatches(rule, e)), states);
   if (!matches.length) return null;
   return matches.reduce((best, e) =>
     suffixOf(e.entity_id || "").length < suffixOf(best.entity_id || "").length ? e : best
@@ -202,8 +225,11 @@ function bestMatch(rule, entities) {
 function attachMicrophoneMute(controls, entities, states) {
   const microphone = controls.find((c) => c.key === "microphone" && c.domain === "number");
   if (!microphone) return;
-  const mute = entities.find(
-    (e) => domainOf(e.entity_id || "") === "switch" && matchTexts(e).some((t) => MICROPHONE_MUTE.test(t))
+  const [mute] = preferLive(
+    entities.filter(
+      (e) => domainOf(e.entity_id || "") === "switch" && matchTexts(e).some((t) => MICROPHONE_MUTE.test(t))
+    ),
+    states
   );
   if (!mute) return;
 
@@ -227,23 +253,30 @@ const MOTION_SENSOR = /motion/i;
 
 function discoverPresence(deviceEntities, states) {
   const sensors = deviceEntities.filter((e) => domainOf(e.entity_id || "") === "binary_sensor");
-  const person = sensors.find((e) => matchTexts(e).some((t) => PERSON_SENSOR.test(t)));
+  const [person] = preferLive(
+    sensors.filter((e) => matchTexts(e).some((t) => PERSON_SENSOR.test(t))),
+    states
+  );
   if (person) return { entityId: person.entity_id, kind: "person" };
-  const motion = sensors.find((e) => {
-    const deviceClass = (lookupState(states, e.entity_id) || { attributes: {} }).attributes?.device_class;
-    return deviceClass === "motion" || matchTexts(e).some((t) => MOTION_SENSOR.test(t));
-  });
+  const [motion] = preferLive(
+    sensors.filter((e) => {
+      const deviceClass = (lookupState(states, e.entity_id) || { attributes: {} }).attributes?.device_class;
+      return deviceClass === "motion" || matchTexts(e).some((t) => MOTION_SENSOR.test(t));
+    }),
+    states
+  );
   return motion ? { entityId: motion.entity_id, kind: "motion" } : null;
 }
 
-// Finds this device's four directional button entities, in registry order,
-// requiring every direction to be present - a panel missing an arrow is
-// worse than one with no pan/tilt at all.
-function discoverPtz(deviceEntities) {
+// Finds this device's four directional button entities - live ones first
+// (preferLive), then registry order - requiring every direction to be
+// present: a panel missing an arrow is worse than one with no pan/tilt at all.
+function discoverPtz(deviceEntities, states) {
   const buttons = {};
   for (const direction of PTZ_DIRECTIONS) {
-    const entity = deviceEntities.find(
-      (e) => domainOf(e.entity_id || "") === "button" && entityHasToken(e, direction)
+    const [entity] = preferLive(
+      deviceEntities.filter((e) => domainOf(e.entity_id || "") === "button" && entityHasToken(e, direction)),
+      states
     );
     if (entity) buttons[direction] = entity.entity_id;
   }
@@ -282,7 +315,7 @@ async function discoverCameraControls({ entityRegistry, deviceRegistry, states, 
   const claimedKeys = new Set();
   for (const rule of RULES) {
     if (claimedKeys.has(rule.key)) continue;
-    const entity = bestMatch(rule, deviceEntities);
+    const entity = bestMatch(rule, deviceEntities, states);
     if (!entity) continue;
     claimedKeys.add(rule.key);
     controls.push(buildControl(rule, entity, states));
@@ -290,7 +323,7 @@ async function discoverCameraControls({ entityRegistry, deviceRegistry, states, 
 
   attachMicrophoneMute(controls, deviceEntities, states);
 
-  const ptz = discoverPtz(deviceEntities);
+  const ptz = discoverPtz(deviceEntities, states);
   const presence = discoverPresence(deviceEntities, states);
 
   return { ok: true, deviceId, deviceName, controls, ptz, presence };
@@ -381,8 +414,12 @@ function snapToRange(value, control) {
 const REGISTRY_TTL_MS = 60 * 1000;
 
 // The one place the process asks Home Assistant what a camera's device
-// offers. Registries are cached (REGISTRY_TTL_MS); states never are, so an
-// opened panel shows what the camera is doing now, not a minute ago.
+// offers. Registries are cached (REGISTRY_TTL_MS). The settings panel always
+// reads fresh states, so it shows what the camera is doing now, not a minute
+// ago; the PTZ and presence lookups read a states snapshot cached on the same
+// ttl instead, because they only need to know which of two duplicate
+// entities is alive (see preferLive), and a pad press must not wait on a
+// get_states round trip to learn that.
 // `getClient` returns the long-lived HomeAssistantClient or null, injected
 // like homeAssistantPtz.js's callService so tests never open a connection.
 class CameraControlsDirectory {
@@ -391,6 +428,7 @@ class CameraControlsDirectory {
     this.now = now;
     this.ttlMs = ttlMs;
     this.registries = null; // { at, entities, devices }
+    this.statesSnapshot = null; // { at, states }
   }
 
   client() {
@@ -407,34 +445,50 @@ class CameraControlsDirectory {
     return this.registries;
   }
 
+  // Cached states for preferLive. A failed fetch yields [] - preferLive then
+  // keeps every match, which is exactly how discovery behaved before it
+  // looked at liveness at all - and is not cached, so the next call retries.
+  async cachedStates() {
+    if (this.statesSnapshot && this.now() - this.statesSnapshot.at < this.ttlMs) return this.statesSnapshot.states;
+    try {
+      const states = await this.client().getStates();
+      this.statesSnapshot = { at: this.now(), states };
+      return states;
+    } catch {
+      return [];
+    }
+  }
+
   // Full discovery with live states: what the settings panel draws, and
   // what a setting change is checked against.
   async discover(entityId) {
     try {
       const { entities, devices } = await this.loadRegistries();
       const states = await this.client().getStates();
+      this.statesSnapshot = { at: this.now(), states };
       return discoverCameraControls({ entityRegistry: entities, deviceRegistry: devices, states, entityId });
     } catch (error) {
       return { ok: false, error: (error && error.message) || "Could not reach Home Assistant.", controls: [], ptz: null };
     }
   }
 
-  // Just the move buttons, from the cached registries alone - PTZ needs no
-  // states, so a pad press costs no round trip once the cache is warm.
-  // Shaped for HomeAssistantPtz's resolveButtons.
+  // Just the move buttons, from the cached registries and states snapshot, so
+  // a pad press costs no round trip once the cache is warm. Shaped for
+  // HomeAssistantPtz's resolveButtons.
   async ptzButtons(entityId) {
     const { entities, devices } = await this.loadRegistries();
-    const result = await discoverCameraControls({ entityRegistry: entities, deviceRegistry: devices, states: [], entityId });
+    const states = await this.cachedStates();
+    const result = await discoverCameraControls({ entityRegistry: entities, deviceRegistry: devices, states, entityId });
     return result.ok && result.ptz && result.ptz.kind === "buttons" ? result.ptz.buttons : null;
   }
 
   // This camera's presence sensor ({ entityId, kind } or null), from the
-  // cached registries alone - the same shortcut ptzButtons takes. Without
-  // states a motion sensor is only found by name, not device_class; every
-  // one tapo_control makes has "motion" in its name, so that is enough.
+  // cached registries and states snapshot - the same shortcut ptzButtons
+  // takes.
   async presenceSensor(entityId) {
     const { entities, devices } = await this.loadRegistries();
-    const result = await discoverCameraControls({ entityRegistry: entities, deviceRegistry: devices, states: [], entityId });
+    const states = await this.cachedStates();
+    const result = await discoverCameraControls({ entityRegistry: entities, deviceRegistry: devices, states, entityId });
     return result.ok ? result.presence : null;
   }
 }
