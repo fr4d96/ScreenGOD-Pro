@@ -60,6 +60,20 @@ test("the server app does not ship the kiosk", () => {
   );
 });
 
+// `directories.buildResources` is "assets", and electron-builder leaves the
+// build-resources folder OUT of the packaged app however broad "**/*" is. So
+// anything under assets/ that a page loads at runtime must be put back by name.
+// assets/icons/ was not: the Escape Quest logo (2.2.4) and the PWA icons
+// (Sep 10) were missing from every exe, and the Rooms page showed a broken
+// image - while running from source, where nothing is excluded, looked fine.
+test("the server app ships the icons its pages load", () => {
+  assert.equal(build.directories.buildResources, "assets");
+  assert.ok(
+    build.files.includes("assets/icons/**/*"),
+    "package.json build.files must re-include assets/icons/"
+  );
+});
+
 // The kiosk's firewall prompt and startup shortcut, pinned - the same two
 // hazards as above, for the same reasons.
 //
