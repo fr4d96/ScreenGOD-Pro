@@ -885,7 +885,19 @@ function startGame(details) {
   // whether there is a payload; the details now arrive later, on
   // `update-session-details`, which is an invoke and therefore cannot get
   // ahead of the reset below.
-  window.gameSession.notifyGameStarted(details);
+  //
+  // The stale-Start guard: `knownSessionId` rides along so the main process
+  // can tell a Start that agrees with what is actually live from one typed
+  // against a world that has since moved on (a Start that sat in a weak
+  // connection's buffer while the room was restarted from elsewhere). It is
+  // this client's own belief, from the same read that drives the Start
+  // button's disabled state - see control_section/startButton.js - and is
+  // null, not omitted, when this client believes no game is running.
+  const knownSessionId =
+    window.startButtonState && typeof window.startButtonState.getKnownSessionId === "function"
+      ? window.startButtonState.getKnownSessionId()
+      : null;
+  window.gameSession.notifyGameStarted({ ...(details || {}), knownSessionId });
 
   // That call is also what tells the ROOM its clock is waiting for the intro -
   // the server hangs the latch on this same event (withIntroLatch in

@@ -2,7 +2,7 @@ const http = require("http");
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
-const { WebSocketServer } = require("ws");
+const { WebSocketServer, WebSocket } = require("ws");
 
 const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
 const clueHandlers = require("../ipc/clueHandlers.js");
@@ -1845,7 +1845,11 @@ function withIntroLatch(handlers) {
     const existing = handlers[channel];
     handlers[channel] = (data, ctx) => {
       extra(data, ctx);
-      if (existing) existing(data, ctx);
+      // Returns whatever `existing` returns (undefined for every handler
+      // except sessionHandlers' "game-started", which returns its outcome
+      // promise) so the WS router's event-ack support below still sees it
+      // through this wrapper.
+      return existing ? existing(data, ctx) : undefined;
     };
   };
 
@@ -1988,6 +1992,24 @@ function startLocalServer({
     : http.createServer(onRequest);
 
   const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+
+  // The weak-connection heartbeat.
+  //
+  // Browser JS cannot see WebSocket ping/pong frames (those are handled below
+  // the JS layer), so "is this socket actually alive" has to be an ordinary
+  // application message a client CAN see. Every open client gets one every
+  // 5s; webShim.js treats any incoming message - this one included - as proof
+  // of life, and warns or reconnects on its own timers if they stop arriving.
+  // This interval carries no per-client state and never touches a room, so it
+  // is unconditional - unlike roomTimer's clocks, there is nothing here to
+  // pause when a room is idle.
+  const HEARTBEAT_INTERVAL_MS = 5000;
+  const heartbeatInterval = setInterval(() => {
+    const payload = JSON.stringify({ type: "heartbeat" });
+    for (const client of wss.clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(payload);
+    }
+  }, HEARTBEAT_INTERVAL_MS);
 
   wss.on("connection", (ws, req) => {
     const url = new URL(req.url, "http://localhost");
@@ -2293,11 +2315,46 @@ function startLocalServer({
           console.warn(`[localServer] Event for unknown room: ${msg.room}`);
           return;
         }
-        handler(msg.data, {
+        const outcome = handler(msg.data, {
           room: msgRoom,
           ws,
           reply: (channel, data) => displayHub.sendEventToClient(ws, channel, data),
         });
+
+        // Confirmation for a caller that asked for one (an `id` rode along
+        // with the event, exactly like an invoke's), without turning the
+        // channel into an invoke: every effect above already ran, fire-and-
+        // forget, the moment `handler` was called - this only reports what it
+        // resolved to, once it does. Today only "game-started" returns a
+        // promise here (see sessionHandlers.js and withIntroLatch's `also`
+        // above); every other event handler returns undefined and this block
+        // is a no-op for it, id or not.
+        if (outcome && typeof outcome.then === "function") {
+          const ackId = msg.id;
+          outcome
+            .then((result) => {
+              if (!ackId) return;
+              ws.send(
+                JSON.stringify({ type: "event-ack", id: ackId, channel: msg.channel, ok: true, result })
+              );
+            })
+            .catch((error) => {
+              // The handler itself already logged this failure - this
+              // .catch exists only so a promise nobody asked to be told about
+              // does not become an unhandled rejection, and so an id DOES get
+              // told.
+              if (!ackId) return;
+              ws.send(
+                JSON.stringify({
+                  type: "event-ack",
+                  id: ackId,
+                  channel: msg.channel,
+                  ok: false,
+                  error: error.message,
+                })
+              );
+            });
+        }
       }
     });
   });
@@ -2336,6 +2393,10 @@ function startLocalServer({
         // Clear any running room clocks first - a stray interval would keep
         // the process alive after the server closed.
         roomTimer.stopAll(roomRegistry.listRooms());
+        // Same reason: the heartbeat above is unconditional and would
+        // otherwise keep firing (and keep the process alive) after nothing is
+        // left to receive it.
+        clearInterval(heartbeatInterval);
         // Same reason: a held pad button's repeat timer must not keep
         // re-nudging a camera (or keep the process alive) after the server
         // that could still receive its "stop" message has gone away.

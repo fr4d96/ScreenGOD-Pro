@@ -102,14 +102,30 @@ const eventHandlers = {
   // optional - the service normalizes whatever arrives (control_section/
   // gameDetails.js) and falls back to the Stage 2 placeholders when a caller
   // sends nothing, so no client is broken by the addition.
+  //
+  // RETURNS ITS PROMISE (unlike every other handler in this table), so that
+  // server/localServer.js's WS router can attach a reply for a caller that
+  // asked for one - see the "event-ack" handling there. This is what lets the
+  // Start button on a weak connection find out
+  // whether the tap actually reached here, INCLUDING gameSessionService's
+  // stale-Start verdict (item 3), without changing anything about this being
+  // fire-and-forget for every caller that does not ask for an id back - the
+  // logging below still runs exactly as before, on the same promise chain.
   "game-started": (data, ctx) => {
     const roomId = ctx && ctx.room && ctx.room.id;
-    gameSessionService
+    return gameSessionService
       .startGame(data, roomId)
       .then((outcome) => {
+        if (outcome.stale) {
+          // gameSessionService already logged the detailed warning; this is
+          // just the same-shaped line the duplicate/superseded branches below
+          // leave in this log.
+          console.log("[session] Stale Start ignored - see the warning above.");
+          return outcome;
+        }
         if (outcome.duplicate) {
           console.log("[session] Duplicate Start ignored - a game is already set up.");
-          return;
+          return outcome;
         }
         if (outcome.supersededSessionId) {
           console.warn(
@@ -117,8 +133,18 @@ const eventHandlers = {
           );
         }
         console.log(`[session] Started ${outcome.session?.sessionId || "(id pending)"}`);
+        return outcome;
       })
-      .catch((error) => console.error("[session] game-started failed:", error));
+      .catch((error) => {
+        // Swallowed here, exactly as before this handler started returning
+        // its promise: an event handler must never reject where Electron's
+        // ipcMain.on() (register(), below) discards the return value without
+        // ever attaching a .catch of its own - that would be an unhandled
+        // rejection in the desktop build. The failure still reaches an "event-
+        // ack" caller, as an `ok: false` result rather than a thrown error.
+        console.error("[session] game-started failed:", error);
+        return { ok: false, error: error.message };
+      });
   },
 
   // Stop pressed. STAGE 5 made this phase 1 of a two-phase finish - freeze the

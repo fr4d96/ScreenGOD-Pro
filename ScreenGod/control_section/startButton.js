@@ -63,6 +63,15 @@
     // Set once a refresh is requested while another is in flight, so the
     // answer that comes back cannot be the stale one.
     again: false,
+    // The stale-Start guard: this client's best current belief about which
+    // session (if any) is live, from the same get-active-session read that
+    // drives the button's own disabled state. A Start tap rides this along so
+    // the main process can tell a Start that agrees with what actually
+    // happened from one that was typed against a world that has since moved
+    // on (see gameSessionService.startGame's stale-Start check). Null, never
+    // undefined, when no session is believed live - undefined is reserved for
+    // "this client has no opinion at all", which is not the case here.
+    knownSessionId: null,
   };
 
   const ENABLED_TITLE = "Play video and timer";
@@ -111,6 +120,10 @@
         active = null;
         failed = true;
       }
+      // A failed read gets the same treatment as failOpen above: this client
+      // has no reliable opinion about what is live, so knownSessionId says so
+      // (null) rather than carrying a stale id forward on the next Start.
+      state.knownSessionId = failed ? null : (active && active.sessionId) || null;
       apply(Boolean(active), failed);
     } finally {
       state.inFlight = false;
@@ -150,6 +163,9 @@
     window.startButtonState = {
       refresh,
       isDisabled: () => state.disabled === true,
+      // The stale-Start guard: read by clues_section/clues.js's startGame()
+      // to attach `knownSessionId` to every Start it sends.
+      getKnownSessionId: () => state.knownSessionId,
     };
   }
 

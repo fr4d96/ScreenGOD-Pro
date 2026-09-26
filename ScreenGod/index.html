@@ -582,6 +582,15 @@
               <!-- Write "ESCAPED!" on the screen-->
               <button class="btn-stop" title="End game">Stop</button>
             </div>
+            <!-- The weak-connection heartbeat: a weak or silent WebSocket connection
+                 (an iPad over Tailscale on bad wifi is the case this exists
+                 for). Toggled by webShim.js's heartbeat watchdog - reuses the
+                 existing .game-setup-notice look rather than a new one; see
+                 styles/game-setup.css. Hidden by default; never shown on a
+                 guest display. -->
+            <p class="game-setup-notice hidden" id="weak-connection-notice">
+              Weak connection - start the game from the room PC.
+            </p>
             <!-- Stop no longer opens the Finish Game dialog: the game is saved
                  as Escaped the moment the clock freezes (control_section/
                  gameFinish.js still owns the orphan prompt at startup, but no

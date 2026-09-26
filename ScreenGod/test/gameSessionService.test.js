@@ -317,6 +317,96 @@ test("a Start after the countdown began aborts the abandoned game instead of orp
   assert.equal(played.completionSeconds, 20 * 60);
 });
 
+// ---------------------------------------------------------------------------
+// The stale-Start guard. A Start that sat in a slow client's
+// buffer can arrive after the room has already moved on to a different game;
+// `knownSessionId` is the client's belief about what was live when the tap
+// happened, and these four pin exactly when that belief is trusted.
+// ---------------------------------------------------------------------------
+
+test("a Start whose known-session id disagrees with the live one is ignored as stale", async () => {
+  const first = await service.startGame();
+  service.notifyTimerRunning();
+  advance(12 * MINUTE);
+
+  const stale = await service.startGame({ knownSessionId: "some-other-session" });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.duplicate, false);
+  assert.equal(stale.supersededSessionId, null);
+  // Nothing changed: the live session is still the first one, still running.
+  assert.equal(stale.session.sessionId, first.session.sessionId);
+
+  advance(20 * MINUTE);
+  await service.stopGame();
+
+  const sessions = await sessionStore.readSessions();
+  assert.equal(sessions.length, 1, "the stale Start wrote nothing and aborted nothing");
+  assert.equal(sessions[0].sessionId, first.session.sessionId);
+  assert.equal(sessions[0].result, "ESCAPED");
+  assert.equal(sessions[0].completionSeconds, 32 * 60, "the original game's clock, uninterrupted");
+});
+
+test("a Start whose known-session id matches the live one still supersedes it", async () => {
+  const first = await service.startGame();
+  service.notifyTimerRunning();
+  advance(12 * MINUTE);
+
+  const restarted = await service.startGame({ knownSessionId: first.session.sessionId });
+  assert.equal(restarted.stale, undefined);
+  assert.equal(restarted.duplicate, false);
+  assert.equal(restarted.supersededSessionId, first.session.sessionId);
+
+  service.notifyTimerRunning();
+  advance(20 * MINUTE);
+  await service.stopGame();
+
+  const sessions = await sessionStore.readSessions();
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].result, "ABORTED");
+  assert.equal(sessions[1].result, "ESCAPED");
+});
+
+test("a Start with no known-session field at all keeps today's supersede behaviour", async () => {
+  // An older client that has never heard of `knownSessionId` - the field is
+  // simply ABSENT, not sent as null - must not be treated as "believes no
+  // game is running" (which would make every one of its Starts read as
+  // stale the moment a game had started). Absence means "no opinion".
+  await service.startGame();
+  service.notifyTimerRunning();
+  advance(12 * MINUTE);
+
+  const restarted = await service.startGame(); // no details object at all
+  assert.equal(restarted.stale, undefined);
+  assert.equal(restarted.duplicate, false);
+  assert.ok(restarted.supersededSessionId);
+
+  service.notifyTimerRunning();
+  advance(20 * MINUTE);
+  await service.stopGame();
+
+  const sessions = await sessionStore.readSessions();
+  assert.equal(sessions.length, 2);
+});
+
+test("the duplicate branch (timer not yet started) is unaffected by knownSessionId", async () => {
+  // The duplicate check runs BEFORE the stale check and returns first - a
+  // knownSessionId that disagrees with the live (not-yet-started) session
+  // must not turn an ordinary double-click into a stale-Start warning.
+  const first = await service.startGame();
+  const second = await service.startGame({ knownSessionId: "nonsense" });
+
+  assert.equal(second.duplicate, true);
+  assert.equal(second.stale, undefined);
+  assert.equal(second.session.sessionId, first.session.sessionId);
+
+  service.notifyTimerRunning();
+  advance(10 * MINUTE);
+  await service.stopGame();
+
+  const sessions = await sessionStore.readSessions();
+  assert.equal(sessions.length, 1);
+});
+
 test("the pause that stopGame() performs on its way out is not counted", async () => {
   // Mirrors clues.js's real ordering: notify the stop first, then pause the
   // visual timer. The pause must land on nothing.

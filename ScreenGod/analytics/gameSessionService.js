@@ -509,11 +509,14 @@ function buildRecord(
  * booking-sheet integration — should not have to make two calls.
  *
  * @param {{teamName?: string, teamSize?: (number|string|null),
- *          staffId?: string|null, staffName?: string}} [details] optional
- *   up-front values. Normalized here, not trusted: see control_section/
- *   gameDetails.js. Absent or partial details fall back to the placeholders,
- *   which is exactly the Stage 2 behaviour.
- * @returns {Promise<{session: object, duplicate: boolean, supersededSessionId: (string|null)}>}
+ *          staffId?: string|null, staffName?: string,
+ *          knownSessionId?: (string|null)}} [details] optional up-front
+ *   values. Normalized here, not trusted: see control_section/gameDetails.js.
+ *   Absent or partial details fall back to the placeholders, which is exactly
+ *   the Stage 2 behaviour. `knownSessionId` is not part of that normalization
+ *   - see the stale-Start check below.
+ * @returns {Promise<{session: object, duplicate: boolean, stale?: boolean,
+ *                    supersededSessionId: (string|null)}>}
  */
 async function startGame(details, explicitRoomId) {
   const roomId = resolveRoomId(explicitRoomId);
@@ -528,6 +531,23 @@ async function startGame(details, explicitRoomId) {
   });
   let superseded = null;
 
+  // STALE STARTS. A Start sent over a weak connection (a laggy iPad) can sit
+  // in a TCP buffer and arrive after the GM has already started a new game
+  // from the room PC - by the time it lands, superseding the live session
+  // would abort the very game the GM is watching run. The client attaches the
+  // id of the session IT believed was live when the tap happened
+  // (`knownSessionId`, null if it believed none was); a live, started session
+  // whose id disagrees with that belief means this Start is talking about a
+  // world that no longer exists, so it is dropped rather than acted on.
+  //
+  // `"knownSessionId" in details` (not merely a truthy value) is what lets a
+  // client that has never heard of this field - an older build, or a test
+  // that only cares about teamName - fall through to today's behaviour
+  // unchanged: the field's ABSENCE is not evidence of anything.
+  const hasKnownSessionId =
+    Boolean(details) && Object.prototype.hasOwnProperty.call(details, "knownSessionId");
+  const knownSessionId = hasKnownSessionId ? asTrimmed(details.knownSessionId) || null : undefined;
+
   if (getLive(roomId)) {
     if (getLive(roomId).timerStartedAt === null) {
       return {
@@ -536,6 +556,21 @@ async function startGame(details, explicitRoomId) {
         supersededSessionId: null,
       };
     }
+
+    if (hasKnownSessionId && knownSessionId !== getLive(roomId).sessionId) {
+      logger.warn?.(
+        `[session] Stale Start ignored for room ${roomId}: client believed ` +
+          `${knownSessionId || "no session"} was live, but ${getLive(roomId).sessionId} ` +
+          `is running. Nothing changed.`
+      );
+      return {
+        session: getActiveSession(),
+        duplicate: false,
+        stale: true,
+        supersededSessionId: null,
+      };
+    }
+
     superseded = getLive(roomId).sessionId;
     await stopGame({
       result: "ABORTED",

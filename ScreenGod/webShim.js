@@ -110,7 +110,58 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
   const ready = new Promise((resolve) => ws.addEventListener("open", resolve));
 
+  // The Start confirmation: acks for `send()`-shaped events that asked for
+  // one, keyed the same way `pending` keys invoke replies. Separate map
+  // because an ack is a different message type ("event-ack") from an
+  // invoke's ("invoke-reply") and must never be confused for one - see
+  // sendWithAck() below.
+  const pendingAcks = new Map(); // id -> (msg) => void
+
+  // --- connection heartbeat --------------------------------------------------
+  //
+  // The weak-connection heartbeat. The server (server/localServer.js) sends a plain
+  // {type:"heartbeat"} message to every connected client every 5s - browser JS
+  // cannot see WebSocket ping/pong frames, so aliveness has to be an ordinary
+  // message a client's own code can see. ANY message counts as proof of life,
+  // not just a heartbeat one: a socket that is busy relaying real events all
+  // game is exactly as alive as one sitting idle between them.
+  //
+  // This is what catches a Start that is not merely slow but never going to
+  // arrive at all - a GM on an iPad over weak wifi taps Start and, with no
+  // heartbeat, gets no signal anything is wrong until the button itself
+  // silently does nothing.
+  const HEARTBEAT_WARN_MS = 12000;
+  const HEARTBEAT_CLOSE_MS = 30000;
+  let lastMessageAt = Date.now();
+
+  function setWeakConnectionWarning(visible) {
+    // Never on a guest display, matching showDisconnected()'s own rule: the
+    // operator has to know the panel is stale, players never see the plumbing.
+    if (role === "display") return;
+    const el = document.getElementById("weak-connection-notice");
+    if (!el) return; // a page with no Start button has nowhere to show this
+    el.classList.toggle("hidden", !visible);
+  }
+
+  const heartbeatWatchdog = window.setInterval(() => {
+    const silentFor = Date.now() - lastMessageAt;
+    if (silentFor >= HEARTBEAT_CLOSE_MS) {
+      // The existing reconnect path (beginReconnect, via the "close" listener
+      // below) takes over from here - this only decides WHEN a silent socket
+      // stops being given the benefit of the doubt.
+      setWeakConnectionWarning(false);
+      try { ws.close(); } catch {}
+      return;
+    }
+    setWeakConnectionWarning(silentFor >= HEARTBEAT_WARN_MS);
+  }, 2000);
+
   ws.addEventListener("message", (event) => {
+    lastMessageAt = Date.now();
+    // A message of ANY kind is proof of life, so this runs before the
+    // heartbeat's own warning can be cleared below.
+    setWeakConnectionWarning(false);
+
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -132,10 +183,25 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
         if (!early.has(msg.channel)) early.set(msg.channel, []);
         early.get(msg.channel).push(msg.data);
       }
+    } else if (msg.type === "event-ack") {
+      const entry = pendingAcks.get(msg.id);
+      if (!entry) return; // timed out already, or acks a channel nobody awaited
+      pendingAcks.delete(msg.id);
+      entry(msg);
     }
+    // "heartbeat", and anything else this build of the page does not
+    // recognise, is deliberately not an else-branch error: updating
+    // lastMessageAt above is its entire job, and a future message type must
+    // not have to be taught to this router just to avoid a warning.
   });
 
   ws.addEventListener("close", (event) => {
+    // Nothing left for the watchdog to watch - beginReconnect()/probe() below
+    // reload the page on success, which wipes this interval along with
+    // everything else; on 4401 this socket is done for good either way.
+    window.clearInterval(heartbeatWatchdog);
+    setWeakConnectionWarning(false);
+
     // 4401 is the server saying "authenticate first" (PLAN.md Phase 4). Send
     // the operator to the login page rather than leaving a dead page that
     // silently ignores every click.
@@ -280,6 +346,49 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
 
   function send(channel, data) {
     ready.then(() => ws.send(JSON.stringify({ type: "event", channel, data })));
+  }
+
+  // The Start confirmation: `send()` with a reply, for the one event that
+  // must not be allowed to vanish silently - the Start button.
+  //
+  // Deliberately NOT built on `ready` (which resolves once, on the FIRST open,
+  // and stays resolved forever after - see its own comment above): the whole
+  // point here is to notice a socket that is not open RIGHT NOW, which `ready`
+  // can no longer tell us once the page has been open a while. `ws.readyState`
+  // is checked at the moment of the call instead.
+  //
+  // Resolves, never rejects - `{reached:false}` covers "never sent" (not
+  // open) and "sent but nothing came back in time" alike, and the caller does
+  // not need to tell those apart to know what to say to the GM. A later ack
+  // for a call this already timed out on is harmless: its id has already been
+  // dropped from `pendingAcks`, so the ack is looked up, found missing, and
+  // ignored - it can no longer resolve anything or double a message.
+  function sendWithAck(channel, data, timeoutMs) {
+    return new Promise((resolve) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        resolve({ reached: false });
+        return;
+      }
+
+      const id = `e${nextId++}`;
+      let settled = false;
+
+      const timer = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        pendingAcks.delete(id);
+        resolve({ reached: false });
+      }, timeoutMs);
+
+      pendingAcks.set(id, (msg) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve({ reached: true, ok: msg.ok, result: msg.result, error: msg.error });
+      });
+
+      ws.send(JSON.stringify({ type: "event", id, channel, data }));
+    });
   }
 
   function on(channel, callback) {
@@ -556,10 +665,44 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   // preload.js exactly - see the three-place rule in LEADERBOARD_PLAN.md.
   // Without this a browser control tab would run a game that never gets
   // recorded, with no error anywhere.
+  // The Start confirmation's timeout: long enough that an ordinary round trip
+  // never trips it, short enough that a GM on a dead connection is told
+  // quickly rather than left wondering.
+  const START_ACK_TIMEOUT_MS = 3000;
+
   window.sessionAPI = {
     // Stage 3: the Start Game dialog's values ride along on the same
-    // fire-and-forget notification.
-    notifyGameStarted: (details) => send("game-started", details),
+    // notification.
+    //
+    // The Start confirmation: no longer truly fire-and-forget. The tap now
+    // waits (briefly) for the server to say the message actually arrived -
+    // see sendWithAck() above - because the alternative on a weak connection
+    // is a GM who presses Start and, with nothing telling them otherwise,
+    // assumes it worked. Still never THROWS or retries: a dropped Start is
+    // reported once, here, and left for the GM to press again themselves (see
+    // clues_section/clues.js and control_section/startButton.js for why an
+    // automatic retry is exactly what could double-start a game).
+    notifyGameStarted: (details) => {
+      sendWithAck("game-started", details, START_ACK_TIMEOUT_MS).then((ack) => {
+        if (!ack.reached) {
+          showToast(
+            "Start didn't reach ScreenGod - start the game from the room PC.",
+            "error"
+          );
+          return;
+        }
+        // The stale-Start guard: gameSessionService.startGame() ignored this
+        // Start because it disagreed with the session actually running -
+        // that is not "it didn't reach", it is "it reached, and a game is
+        // already going".
+        if (ack.result && ack.result.stale) {
+          showToast("A game is already running in this room.", "error");
+        }
+        // Any other outcome (started, duplicate, superseded) already has its
+        // own on-screen life - the timer starting, the board resetting - and
+        // needs no extra toast here.
+      });
+    },
     notifyGameStopped: () => send("game-stopped"),
 
     // The other direction: an admin ended this room's game from the Rooms
