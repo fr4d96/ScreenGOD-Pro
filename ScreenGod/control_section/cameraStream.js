@@ -34,11 +34,11 @@
   const ICE_GATHERING_TIMEOUT_MS = 2000;
 
   const STATE_LABELS = {
-    live: "● Live",
-    connecting: "○ Connecting",
-    offline: "● Offline",
-    error: "! Error",
-    disabled: "○ Disabled",
+    live: "Live",
+    connecting: "Connecting",
+    offline: "Offline",
+    error: "Error",
+    disabled: "Disabled",
   };
 
   // Every CameraStream that has been created and not yet closed. Used by the

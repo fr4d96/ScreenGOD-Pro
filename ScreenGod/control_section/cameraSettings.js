@@ -59,11 +59,11 @@
   // The five states ipc/cameraHandlers.js may report, plus the CSS class each
   // one borrows from styles/cameras.css so the wall and this list agree.
   const STATE_VIEW = {
-    online: { label: "● Live", cls: "state-live" },
-    connecting: { label: "○ Connecting", cls: "state-connecting" },
-    offline: { label: "● Offline", cls: "state-offline" },
-    error: { label: "! Error", cls: "state-error" },
-    disabled: { label: "○ Disabled", cls: "state-disabled" },
+    online: { label: "Live", cls: "state-live" },
+    connecting: { label: "Connecting", cls: "state-connecting" },
+    offline: { label: "Offline", cls: "state-offline" },
+    error: { label: "Error", cls: "state-error" },
+    disabled: { label: "Disabled", cls: "state-disabled" },
   };
 
   const state = {
