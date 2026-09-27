@@ -51,7 +51,13 @@
   color: var(--text-2);
 }
 
+/* `select` styled alongside input/textarea: the "Reported by" field is one
+   or the other depending on whether the venue has active staff to pick from
+   (control_section/issuesPanel.js's buildNameField falls back to a plain
+   text input when the staff list is empty or unreadable), and the two must
+   look like the same field regardless of which one this GM gets. */
 .issues-form input[type="text"],
+.issues-form select,
 .issues-form textarea {
   width: 100%;
   box-sizing: border-box;
@@ -64,7 +70,8 @@
   padding: 6px 8px;
 }
 
-.issues-form input[type="text"] {
+.issues-form input[type="text"],
+.issues-form select {
   height: 30px;
 }
 
@@ -78,6 +85,7 @@
 }
 
 .issues-form input:focus,
+.issues-form select:focus,
 .issues-form textarea:focus {
   outline: none;
   border-color: var(--accent);
@@ -197,8 +205,13 @@
   color: var(--text-2);
 }
 
+/* `select` styled alongside input/textarea here too, for the same reason as
+   .issues-form above: "Resolved by" is a select when there is staff to pick
+   from and a plain input when there is not, on both the console panel and
+   rooms.html's own resolve form. */
 .issues-resolve-form textarea,
-.issues-resolve-form input[type="text"] {
+.issues-resolve-form input[type="text"],
+.issues-resolve-form select {
   width: 100%;
   box-sizing: border-box;
   background: var(--surface-1);
@@ -216,12 +229,14 @@
   line-height: 1.4;
 }
 
-.issues-resolve-form input[type="text"] {
+.issues-resolve-form input[type="text"],
+.issues-resolve-form select {
   height: 30px;
 }
 
 .issues-resolve-form textarea:focus,
-.issues-resolve-form input[type="text"]:focus {
+.issues-resolve-form input[type="text"]:focus,
+.issues-resolve-form select:focus {
   outline: none;
   border-color: var(--accent);
 }

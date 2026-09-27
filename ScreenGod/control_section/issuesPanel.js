@@ -51,6 +51,11 @@
     issues: [],
     open: false,
     submitting: false,
+    // Active staff for the "Reported by" / "Resolved by" pickers. Refetched
+    // on every open (see loadStaff) rather than cached across opens - Stage
+    // 3's own staff API is deliberately pass-through with no cache, since a
+    // second console can add or retire someone between one open and the next.
+    activeStaff: [],
     els: {},
   };
 
@@ -130,6 +135,64 @@
 
   function openIssueCount(issues) {
     return issues.filter((issue) => issue.status !== "resolved").length;
+  }
+
+  // ---- staff, for the "Reported by" / "Resolved by" pickers ---------------
+
+  // Same source control_section/gameSetup.js already reads for the Start Game
+  // dialog's staff select (window.gameSession, which forwards to Stage 3's
+  // get-active-staff over whichever transport this page has - preload.js in
+  // Electron, webShim.js in a browser tab). Copied rather than re-derived, so
+  // this panel's dropdown and the Start dialog's can never disagree about who
+  // counts as "active".
+  async function loadStaff() {
+    if (!window.gameSession || typeof window.gameSession.getActiveStaff !== "function") {
+      state.activeStaff = [];
+      return;
+    }
+    try {
+      const active = await window.gameSession.getActiveStaff();
+      state.activeStaff = Array.isArray(active) ? active : [];
+    } catch (error) {
+      console.error("[issuesPanel] Could not read the staff list:", error);
+      state.activeStaff = [];
+    }
+  }
+
+  // Builds the "Reported by" / "Resolved by" control itself: a <select> of
+  // active staff names when the list is usable, or a plain text input when
+  // it is empty or unreadable - never an empty, unpickable dropdown. Either
+  // way the element this returns has a plain `.value`, so callers (submitIssue,
+  // buildResolveForm) never need to know which one they got.
+  //
+  // The value stored and sent is always the staff NAME, not an id: the
+  // existing reportedBy/resolvedBy records are free text (there is already a
+  // live record naming "Emily"), and a select of ids would mean migrating
+  // that field's shape. A blank first option keeps the field optional.
+  function buildNameField(id) {
+    if (state.activeStaff.length === 0) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.maxLength = MAX_NAME_LENGTH;
+      input.placeholder = "Optional";
+      input.id = id;
+      return input;
+    }
+
+    const select = document.createElement("select");
+    select.id = id;
+    const blank = document.createElement("option");
+    blank.value = "";
+    blank.textContent = "Optional";
+    select.appendChild(blank);
+    for (const member of state.activeStaff) {
+      if (!member || !member.staffName) continue;
+      const option = document.createElement("option");
+      option.value = member.staffName;
+      option.textContent = member.staffName;
+      select.appendChild(option);
+    }
+    return select;
   }
 
   // ---- the button + badge, living inside #relay-strip ---------------------
@@ -240,14 +303,14 @@
     descInput.placeholder = "Details a Game Master fixing it later would want";
 
     const nameLabel = el("label", null, "Reported by");
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.maxLength = MAX_NAME_LENGTH;
-    nameInput.placeholder = "Optional";
     nameLabel.htmlFor = "issues-field-name";
-    nameInput.id = "issues-field-name";
+    // A plain wrapper, not the field itself: the field swaps between a
+    // <select> and a text <input> depending on whether the staff list came
+    // back usable (see buildNameField/renderReportNameField), and this is
+    // what gets cleared and refilled when it does.
+    const nameWrap = el("div", "issues-field-name-wrap");
 
-    form.append(titleLabel, titleInput, descLabel, descInput, nameLabel, nameInput);
+    form.append(titleLabel, titleInput, descLabel, descInput, nameLabel, nameWrap);
 
     // The submit button sits under the value column, in line with the fields
     // above it rather than the label column - .issues-form-actions pins it to
@@ -272,9 +335,7 @@
       if (event.key === "Escape" && state.open) closePanel();
     });
 
-    submit.addEventListener("click", () =>
-      submitIssue({ titleInput, descInput, nameInput, submit })
-    );
+    submit.addEventListener("click", () => submitIssue());
 
     state.els.overlay = overlay;
     state.els.title = title;
@@ -282,7 +343,26 @@
     state.els.error = error;
     state.els.titleInput = titleInput;
     state.els.descInput = descInput;
-    state.els.nameInput = nameInput;
+    state.els.nameWrap = nameWrap;
+    state.els.submit = submit;
+  }
+
+  // Rebuilds the report form's "Reported by" field from the current
+  // state.activeStaff - called every time the panel loads (see load()), so a
+  // staff member added or retired on another console shows up the next time
+  // this one is opened, the same "no cache" rule the staff API itself uses.
+  function renderReportNameField() {
+    const wrap = state.els.nameWrap;
+    if (!wrap) return;
+    const previous = state.els.nameInput ? state.els.nameInput.value : "";
+    wrap.textContent = "";
+    const field = buildNameField("issues-field-name");
+    // Keep whatever the GM had already picked or typed, if that value still
+    // makes sense on the rebuilt field - a staff refresh mid-report should
+    // not silently clear a field the GM is halfway through filling in.
+    field.value = previous;
+    wrap.appendChild(field);
+    state.els.nameInput = field;
   }
 
   function showError(message) {
@@ -292,8 +372,9 @@
     e.hidden = !message;
   }
 
-  async function submitIssue({ titleInput, descInput, nameInput, submit }) {
+  async function submitIssue() {
     if (state.submitting) return;
+    const { titleInput, descInput, nameInput, submit } = state.els;
     const title = titleInput.value.trim();
     if (!title) {
       showError("A title is required.");
@@ -447,12 +528,11 @@
     noteInput.id = "issues-resolve-note-" + issue.id;
 
     const nameLabel = el("label", null, "Resolved by");
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.maxLength = MAX_NAME_LENGTH;
-    nameInput.placeholder = "Optional";
     nameLabel.htmlFor = "issues-resolve-name-" + issue.id;
-    nameInput.id = "issues-resolve-name-" + issue.id;
+    // Built from the same active-staff list the report form's field uses -
+    // load() refreshes state.activeStaff on every open, and this form is
+    // only ever opened after that, so it is never more than one open stale.
+    const nameInput = buildNameField("issues-resolve-name-" + issue.id);
 
     form.append(noteLabel, noteInput, nameLabel, nameInput);
 
@@ -540,6 +620,9 @@
         ? (roomName || state.roomId) + " issues"
         : "Issues";
     }
+
+    await loadStaff();
+    renderReportNameField();
 
     if (!window.issuesAPI || !state.roomId) {
       state.issues = [];

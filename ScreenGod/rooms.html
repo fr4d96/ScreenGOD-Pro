@@ -796,6 +796,7 @@
         margin-left: auto;
         display: inline-flex;
         align-items: center;
+        gap: 6px;
         height: 34px;
         box-sizing: border-box;
         background: var(--surface-3);
@@ -809,6 +810,12 @@
         white-space: nowrap;
       }
       .cc-entry:hover { background: var(--surface-4); color: var(--text); }
+      /* Every .cc-entry now carries a small leading icon (inline SVG, never
+         an icon font or emoji - see the buttons themselves) beside its
+         label. `currentColor` already gives it the link's own text colour on
+         both states above; this just stops it from ever stretching or
+         shrinking away from its drawn 14x14. */
+      .cc-entry svg { flex: 0 0 auto; }
       /* `margin-left: auto` above is what pushes the first of these to the
          right-hand end of the title bar. A SECOND element carrying it would
          take an equal share of the free space instead, stranding the two
@@ -820,8 +827,16 @@
          link's behalf - and the cancelling has to reach past it as well. A
          `.cc-entry ~ .cc-entry` rule on its own would miss Leaderboard, whose
          previous sibling is now the wrapper and not a link, and the group
-         would come apart. */
+         would come apart.
+
+         .issues-entry (declared below, with its own badge) is the same kind
+         of wrapper around Issues, so its nested .cc-entry needs the same
+         reset - `.inv-entry ~ .cc-entry` does not reach it, because by then
+         Issues is no longer a DIRECT sibling of .inv-entry, only a
+         grandchild of one. Command centre, straight after it, is still a
+         plain .cc-entry sibling and needs no extra rule of its own. */
       .inv-entry .cc-entry,
+      .issues-entry .cc-entry,
       .inv-entry ~ .cc-entry,
       .cc-entry ~ .cc-entry {
         margin-left: 0;
@@ -879,6 +894,39 @@
         font-family: inherit;
       }
       .inv-badge:hover { background: var(--accent); color: var(--on-accent); }
+
+      /* --- The issues badge -------------------------------------------------
+         Same job as .inv-badge above (an unresolved count nobody has to go
+         looking for) and the same positioning trick (.issues-entry plays
+         .inv-entry's role, sizing and placing the badge over the button's
+         corner) - but a plain <span>, not a button. Pressing #issues-open
+         anywhere already opens the one dialog this count is about; unlike
+         the inventory badge there is no second, more-specific place a click
+         here would usefully go, so it is not a second focus stop for the
+         same action. It is still a SIBLING of the button rather than a
+         child, matching .inv-badge's own markup rather than introducing a
+         second convention for the same kind of corner badge. */
+      .issues-entry {
+        position: relative;
+        display: inline-flex;
+      }
+      .issues-badge {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: var(--radius-md);
+        background: var(--accent);
+        color: var(--on-accent);
+        font-size: 11px;
+        font-weight: bold;
+        line-height: 18px;
+        text-align: center;
+        font-family: inherit;
+        pointer-events: none;
+      }
 
       /* --- The admin gear --------------------------------------------------
          Always present, dim until it has something to say - the last of the
@@ -1198,7 +1246,15 @@
            button: pressing it opens the read-only summary, pressing anything
            else on the link goes to the page. -->
       <span class="inv-entry">
-        <a class="cc-entry" href="/inventory.html" id="inventory-link">Inventory</a>
+        <a class="cc-entry" href="/inventory.html" id="inventory-link">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21 8-9-5-9 5 9 5 9-5Z"></path>
+            <path d="M3 8v8l9 5 9-5V8"></path>
+            <path d="M12 13v8"></path>
+          </svg>
+          Inventory
+        </a>
         <button class="inv-badge" id="inv-badge" type="button" hidden></button>
       </span>
       <!-- Every room's games in one leaderboard, analytics and history. The
@@ -1206,17 +1262,54 @@
            only place the venue-wide view lives, for the same reason as the
            inventory - the person comparing rooms is standing here, not at one
            of them. See leaderboard.html. -->
-      <a class="cc-entry" href="/leaderboard.html">Leaderboard</a>
+      <a class="cc-entry" href="/leaderboard.html">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7 4h10v5a5 5 0 0 1-10 0V4Z"></path>
+          <path d="M7 5H4a1 1 0 0 0-1 1v1a4 4 0 0 0 4 4"></path>
+          <path d="M17 5h3a1 1 0 0 1 1 1v1a4 4 0 0 1-4 4"></path>
+          <path d="M8 21h8"></path>
+          <path d="M12 17v4"></path>
+        </svg>
+        Leaderboard
+      </a>
       <!-- Every room's troubleshooting history in one place, the same reason
            Leaderboard and Inventory live here rather than on a console -
            the person comparing rooms is standing here, not at one of them.
            A button, not a link: it opens a dialog on THIS page rather than
            navigating away, the same treatment the gear and the inventory
-           badge get. -->
-      <button class="cc-entry" id="issues-open" type="button">Issues</button>
+           badge get.
+
+           The unresolved count rides on this button the same way the alert
+           count rides on Inventory - see .issues-entry. Unlike the
+           inventory badge it is a plain span, not a second button: this
+           button already opens the one dialog the count is about, so there
+           is no second, more specific destination for a click on the badge
+           to offer. -->
+      <span class="issues-entry">
+        <button class="cc-entry" id="issues-open" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"></path>
+            <path d="M12 9v4"></path>
+            <path d="M12 17h.01"></path>
+          </svg>
+          Issues
+        </button>
+        <span class="issues-badge" id="issues-badge" hidden></span>
+      </span>
       <!-- One screen, every room at once - for an operator covering a shift
            from somewhere else. See command.html. -->
-      <a class="cc-entry" href="/command.html">Command centre</a>
+      <a class="cc-entry" href="/command.html">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+        </svg>
+        Command centre
+      </a>
     </div>
 
     <div class="offline" id="offline" hidden>
@@ -1360,7 +1453,15 @@
       <h2>Inventory alerts</h2>
       <div id="alerts-body"></div>
       <div class="alerts-actions">
-        <a class="cc-entry" href="/inventory.html">Open inventory</a>
+        <a class="cc-entry" href="/inventory.html">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m21 8-9-5-9 5 9 5 9-5Z"></path>
+            <path d="M3 8v8l9 5 9-5V8"></path>
+            <path d="M12 13v8"></path>
+          </svg>
+          Open inventory
+        </a>
         <span class="spacer"></span>
         <button id="alerts-close">Close</button>
       </div>
@@ -2071,9 +2172,15 @@
 
       // ---- Issues dialog: every room's troubleshooting history, as tabs ----
       //
-      // Loaded on open, not kept in sync while closed - like the alerts
-      // dialog above, this is only ever looked at deliberately, and refetching
-      // on a timer nobody is watching would just be wasted journal reads.
+      // The TABS and BODY are only rebuilt on open, a tab switch, or a
+      // resolve/reopen on this page - like the alerts dialog above, the list
+      // itself is only ever looked at deliberately, and repainting it on a
+      // timer nobody is watching would just throw away whatever a GM was in
+      // the middle of reading or writing. loadIssues() itself, though, is
+      // also polled in the background (see tick()'s alertTicks block) purely
+      // to keep the #issues-open badge current - that refetch never touches
+      // the tabs or body, so it is safe to run while the dialog is closed OR
+      // open.
       //
       // `issuesByRoom` is rebuilt from ONE venue-wide "get-issues" call
       // (ipc/issueHandlers.js's cross-room list) rather than one call per
@@ -2082,12 +2189,68 @@
       let issuesByRoom = new Map();
       let activeIssuesRoomId = null;
 
+      // Active staff for the resolve form's "Resolved by" picker - same
+      // shape and same channel control_section/issuesPanel.js reads
+      // (get-active-staff), just called through this page's own `invoke`
+      // rather than window.gameSession, which this page never loads. Kept
+      // alongside issuesByRoom and refreshed the same way (see loadIssues).
+      let activeStaffNames = [];
+
+      async function loadIssueStaff() {
+        try {
+          const staff = (await invoke("get-active-staff")) || [];
+          activeStaffNames = staff
+            .map((member) => member && member.staffName)
+            .filter(Boolean);
+        } catch (_err) {
+          activeStaffNames = []; // buildIssueNameField falls back to a text input
+        }
+      }
+
+      // Same fallback rule as control_section/issuesPanel.js's own
+      // buildNameField: a <select> of active staff names when the list is
+      // usable, a plain text input when it is empty or unreadable - never an
+      // empty dropdown. The value is always the staff NAME (see that file
+      // for why), and either element this returns has a plain `.value`.
+      function buildIssueNameField(id) {
+        if (activeStaffNames.length === 0) {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.maxLength = 80;
+          input.placeholder = "Optional";
+          input.id = id;
+          return input;
+        }
+
+        const select = document.createElement("select");
+        select.id = id;
+        const blank = document.createElement("option");
+        blank.value = "";
+        blank.textContent = "Optional";
+        select.appendChild(blank);
+        for (const name of activeStaffNames) {
+          const option = document.createElement("option");
+          option.value = name;
+          option.textContent = name;
+          select.appendChild(option);
+        }
+        return select;
+      }
+
       async function loadIssues() {
         // rawInvoke resolves straight to the handler's own return value
         // ("get-issues" hands back the sorted array itself, not a wrapper),
         // and rejects on failure - same envelope every other rawInvoke call
         // on this page relies on.
-        const issues = (await rawInvoke("get-issues")) || [];
+        //
+        // Staff is re-read alongside it rather than once at page load, same
+        // "no cache" rule the get-active-staff API itself is built for - a
+        // staff member added or retired on a console should show up here the
+        // next time the resolve form is opened, not after a full reload.
+        const [issues] = await Promise.all([
+          rawInvoke("get-issues").then((result) => result || []),
+          loadIssueStaff(),
+        ]);
         issuesByRoom = new Map();
         for (const room of latestRooms) issuesByRoom.set(room.id, []);
         for (const issue of issues) {
@@ -2100,6 +2263,21 @@
         if (!activeIssuesRoomId || !issuesByRoom.has(activeIssuesRoomId)) {
           activeIssuesRoomId = latestRooms[0] ? latestRooms[0].id : null;
         }
+
+        // The #issues-open badge counts every unresolved issue venue-wide,
+        // not just the active tab's room - the same total-across-rooms rule
+        // the per-room tab counts already use, just summed. Updated here,
+        // not just after tabs/body render, so the background poll in tick()
+        // (which never touches the tabs or body) still keeps it current
+        // while the dialog is closed.
+        renderIssuesBadge(issues.filter((issue) => issue.status !== "resolved").length);
+      }
+
+      function renderIssuesBadge(count) {
+        const badge = document.getElementById("issues-badge");
+        if (!badge) return;
+        badge.textContent = count > 99 ? "99+" : String(count);
+        badge.hidden = count === 0;
       }
 
       function renderIssuesTabs() {
@@ -2260,12 +2438,12 @@
         noteInput.id = "issues-resolve-note-" + issue.id;
 
         const nameLabel = el("label", null, "Resolved by");
-        const nameInput = document.createElement("input");
-        nameInput.type = "text";
-        nameInput.maxLength = 80;
-        nameInput.placeholder = "Optional";
         nameLabel.htmlFor = "issues-resolve-name-" + issue.id;
-        nameInput.id = "issues-resolve-name-" + issue.id;
+        // A <select> of active staff when there is staff to pick from, a
+        // plain text input otherwise - see buildIssueNameField. loadIssues()
+        // refreshes activeStaffNames every time this dialog's data loads, so
+        // this is never more than one load stale.
+        const nameInput = buildIssueNameField("issues-resolve-name-" + issue.id);
 
         form.append(noteLabel, noteInput, nameLabel, nameInput);
 
@@ -3578,6 +3756,15 @@
           // journal reads a day to catch a change that happens twice a week.
           alertTicks = (alertTicks + 1) % 15;
           if (alertTicks === 0) await refreshAlerts();
+
+          // Same cadence, same reasoning, for the #issues-open badge: an
+          // issue reported or resolved from a room console should turn up
+          // here without a reload, but it changes about as often as stock
+          // does, not once a second. loadIssues() only rebuilds issuesByRoom
+          // and the badge (see its own comment) - it never touches the
+          // dialog's tabs or body, so this is safe to run while the dialog
+          // is closed, and harmless if it happens to be open.
+          if (alertTicks === 0) await loadIssues();
         } catch (err) {
           /* transient - the next tick will retry */
         }
@@ -3607,6 +3794,10 @@
       render()
         .then(() => refreshAdmin())
         .then(() => refreshAlerts())
+        // So the #issues-open badge already has a real count the first time
+        // this page paints, rather than sitting hidden until either the
+        // dialog is opened or the first 15-tick poll lands.
+        .then(() => loadIssues())
         .then(() => setInterval(tick, 1000))
         .catch((err) => setStatus(err.message, "error"));
     </script>
