@@ -21,7 +21,7 @@ test("init() creates the journals and the backups folder when missing", async ()
   const dir = freshDataFolder();
   const result = await sessionStore.init();
 
-  for (const name of ["sessions.json", "hint-events.json", "staff.json", "inventory-events.json"]) {
+  for (const name of ["sessions.json", "hint-events.json", "staff.json", "inventory-events.json", "issues.json"]) {
     const file = path.join(dir, name);
     assert.ok(fs.existsSync(file), `${name} should have been created`);
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -29,9 +29,9 @@ test("init() creates the journals and the backups folder when missing", async ()
   }
 
   assert.ok(fs.existsSync(path.join(dir, "backups")));
-  // 4 named journals + the backups folder. No per-room (or venue) inventory
+  // 5 named journals + the backups folder. No per-room (or venue) inventory
   // file is pre-created — see init()'s doc comment for why.
-  assert.equal(result.created.length, 5);
+  assert.equal(result.created.length, 6);
   assert.equal(fs.existsSync(path.join(dir, "inventory-_venue.json")), false);
 
   assert.deepEqual(await sessionStore.readSessions(), []);
@@ -40,6 +40,7 @@ test("init() creates the journals and the backups folder when missing", async ()
   assert.deepEqual(await sessionStore.readInventoryEvents(), []);
   assert.deepEqual(await sessionStore.readAllInventory(), []);
   assert.deepEqual(await sessionStore.listInventoryRoomIds(), []);
+  assert.deepEqual(await sessionStore.readIssues(), []);
 });
 
 test("init() is idempotent and never rewrites an existing journal", async () => {
@@ -745,6 +746,128 @@ test("init() with no legacy inventory.json present migrates nothing and never fa
   assert.equal(fs.existsSync(path.join(dir, "inventory.json")), false);
   assert.equal(fs.existsSync(path.join(dir, "inventory.json.migrated")), false);
   assert.deepEqual(await sessionStore.readAllInventory(), []);
+});
+
+// ---------------------------------------------------------------------------
+// Troubleshooting issues — cross-room, one file, resolve-in-place (mirrors
+// the appendInventoryEvent tests above, plus the update behaviour staff has).
+// ---------------------------------------------------------------------------
+
+test("appendIssue then readIssues/readIssuesForRoom round-trips the record", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  const stored = await sessionStore.appendIssue({
+    id: "ISS001",
+    roomId: "jackpot",
+    title: "Camera 2 is frozen",
+    description: "Frame stuck since this morning's reset.",
+    reportedBy: "S001",
+    reportedAt: "2026-09-27T00:00:00.000Z",
+    status: "open",
+    resolvedAt: null,
+    resolvedBy: null,
+  });
+
+  assert.equal(stored.id, "ISS001");
+  assert.deepEqual(await sessionStore.readIssues(), [stored]);
+  assert.deepEqual(await sessionStore.readIssuesForRoom("jackpot"), [stored]);
+  assert.deepEqual(await sessionStore.readIssuesForRoom("greatheist"), []);
+});
+
+test("appendIssue rejects an issue with no id", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await assert.rejects(() => sessionStore.appendIssue({ roomId: "jackpot", title: "No id" }));
+  assert.deepEqual(await sessionStore.readIssues(), []);
+});
+
+test("updateIssue resolves an issue in place — the record stays, only status/resolvedAt/resolvedBy change", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendIssue({
+    id: "ISS001",
+    roomId: "jackpot",
+    title: "Camera 2 is frozen",
+    description: "",
+    reportedBy: "S001",
+    reportedAt: "2026-09-27T00:00:00.000Z",
+    status: "open",
+    resolvedAt: null,
+    resolvedBy: null,
+  });
+
+  const resolved = await sessionStore.updateIssue("ISS001", {
+    status: "resolved",
+    resolvedAt: "2026-09-27T01:00:00.000Z",
+    resolvedBy: "S002",
+  });
+
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.resolvedBy, "S002");
+  assert.equal(resolved.title, "Camera 2 is frozen"); // untouched fields survive the merge
+
+  const issues = await sessionStore.readIssues();
+  assert.equal(issues.length, 1); // resolving is not deleting
+  assert.equal(issues[0].status, "resolved");
+});
+
+test("updateIssue carries a resolution through resolve, and unresolve clears it", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await sessionStore.appendIssue({
+    id: "ISS001",
+    roomId: "jackpot",
+    title: "Camera 2 is frozen",
+    description: "",
+    reportedBy: "S001",
+    reportedAt: "2026-09-27T00:00:00.000Z",
+    status: "open",
+    resolvedAt: null,
+    resolvedBy: null,
+    resolution: null,
+  });
+
+  const resolved = await sessionStore.updateIssue("ISS001", {
+    status: "resolved",
+    resolvedAt: "2026-09-27T01:00:00.000Z",
+    resolvedBy: "S002",
+    resolution: "Power-cycled the camera; it re-joined and holds focus now.",
+  });
+
+  assert.equal(
+    resolved.resolution,
+    "Power-cycled the camera; it re-joined and holds focus now."
+  );
+
+  const reopened = await sessionStore.updateIssue("ISS001", {
+    status: "open",
+    resolvedAt: null,
+    resolvedBy: null,
+    resolution: null,
+  });
+
+  assert.equal(reopened.resolution, null);
+  assert.equal(reopened.status, "open");
+});
+
+test("updateIssue throws for an unknown id", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  await assert.rejects(() => sessionStore.updateIssue("ISS-nope", { status: "resolved" }));
+});
+
+test("nextIssueId produces ISS001 then ISS002", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  assert.equal(await sessionStore.nextIssueId(), "ISS001");
+  await sessionStore.appendIssue({ id: "ISS001", roomId: "jackpot", title: "x" });
+  assert.equal(await sessionStore.nextIssueId(), "ISS002");
 });
 
 test.after(async () => {

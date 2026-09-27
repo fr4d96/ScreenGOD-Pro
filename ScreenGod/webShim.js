@@ -831,6 +831,18 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     updateItem: (patch) => invoke("update-inventory-item", patch),
   };
 
+  // The troubleshooting tracker (ipc/issueHandlers.js). Cross-room like
+  // inventoryAPI just above: pass a roomId to filter to one room's issues -
+  // what the console's own Report Issues panel wants - or call with none for
+  // the venue-wide list rooms.html's issues tab is built from.
+  window.issuesAPI = {
+    getIssues: (roomId) => invoke("get-issues", roomId),
+    createIssue: (issue) => invoke("create-issue", issue),
+    resolveIssue: (id, resolvedBy, resolution) =>
+      invoke("resolve-issue", { id, resolvedBy, resolution }),
+    unresolveIssue: (id) => invoke("unresolve-issue", { id }),
+  };
+
   window.cameraAPI = {
     getCameras: () => invoke("get-cameras"),
     getCameraStatus: () => invoke("get-camera-status"),

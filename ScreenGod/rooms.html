@@ -15,6 +15,14 @@
     <link rel="icon" href="/assets/icons/favicon.ico" sizes="any" />
     <title>ScreenGOD - Escape Quest Rooms</title>
     <link rel="stylesheet" href="/styles/theme.css" />
+    <!-- Full unification with the room console's own Issues panel
+         (control_section/issuesPanel.js): the issue rows, the empty state
+         and the inline resolve form are the same .issues-list-* /
+         .issues-empty / .issues-resolve-form rules on both pages now.
+         Linked before this page's own <style> block, which only still
+         carries what is genuinely specific to this dialog - the per-room
+         tabs and the plain-<button> skin issues.css does not paint. -->
+    <link rel="stylesheet" href="/styles/issues.css" />
     <style>
       * { box-sizing: border-box; }
       body {
@@ -907,7 +915,8 @@
         text-align: center;
       }
 
-      dialog#alerts-dialog {
+      dialog#alerts-dialog,
+      dialog#issues-dialog {
         background: var(--surface-2);
         color: var(--text);
         border: 1px solid var(--line);
@@ -918,8 +927,70 @@
         max-width: none;
         font-family: var(--font-ui);
       }
-      dialog#alerts-dialog::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
-      dialog#alerts-dialog h2 { margin: 0 0 12px; font-size: 18px; }
+      dialog#alerts-dialog::backdrop,
+      dialog#issues-dialog::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
+      dialog#alerts-dialog h2,
+      dialog#issues-dialog h2 { margin: 0 0 12px; font-size: 18px; }
+
+      /* --- Issues dialog: one tab per room, its issues below ---------------
+         Tabs rather than one long list because the whole point of this view
+         is comparing rooms - "which room keeps having this problem" - and a
+         single feed interleaving three rooms' histories answers that worse
+         than three short lists do. Built from list-rooms (see #issues-tabs's
+         render function), never a fixed set, so a room added or renamed
+         shows up here without a code change. */
+      .issues-tabs {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      .issues-tab {
+        background: var(--surface-3);
+        color: var(--text-2);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        padding: 5px 12px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .issues-tab:hover { background: var(--surface-4); color: var(--text); }
+      .issues-tab.is-active {
+        background: var(--accent);
+        color: var(--on-accent);
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+      /* An amber count rather than red - an open issue is not yet an alarm,
+         it is a thing to get to, the same distinction .alert-count draws
+         against .alert-count.is-flagged. */
+      .issues-tab-count { color: var(--accent-soft); font-size: 12px; }
+      .issues-tab.is-active .issues-tab-count { color: var(--on-accent); }
+      /* The issue rows themselves, the empty state and the inline resolve
+         form's layout all come from styles/issues.css now - the same
+         .issues-list-row / .issues-list-row-main / .issues-empty /
+         .issues-resolve-form rules the room console's own Issues panel uses,
+         so the two look like one design instead of two. Only the plain
+         <button> skin stays here: this page's buttons carry no .camera-btn
+         class (it does not load cameras.css), so issues.css - which only
+         lays the buttons out, never paints them - would leave them bare. */
+      .issues-list-row-main button,
+      .issues-resolve-form button {
+        background: var(--surface-4);
+        color: var(--text-2);
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-xs);
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .issues-list-row-main button:hover,
+      .issues-resolve-form button:hover { background: var(--surface-5); color: var(--text); }
+      /* The row's own Resolve button is disabled while its form is open, the
+         same as in the room console - it needs the greyed look too, or it
+         reads as still clickable. */
+      .issues-list-row-main button:disabled,
+      .issues-resolve-form button:disabled { opacity: 0.5; cursor: default; }
       .alert-group-title {
         font-size: 13px;
         color: var(--muted);
@@ -1136,6 +1207,13 @@
            inventory - the person comparing rooms is standing here, not at one
            of them. See leaderboard.html. -->
       <a class="cc-entry" href="/leaderboard.html">Leaderboard</a>
+      <!-- Every room's troubleshooting history in one place, the same reason
+           Leaderboard and Inventory live here rather than on a console -
+           the person comparing rooms is standing here, not at one of them.
+           A button, not a link: it opens a dialog on THIS page rather than
+           navigating away, the same treatment the gear and the inventory
+           badge get. -->
+      <button class="cc-entry" id="issues-open" type="button">Issues</button>
       <!-- One screen, every room at once - for an operator covering a shift
            from somewhere else. See command.html. -->
       <a class="cc-entry" href="/command.html">Command centre</a>
@@ -1285,6 +1363,22 @@
         <a class="cc-entry" href="/inventory.html">Open inventory</a>
         <span class="spacer"></span>
         <button id="alerts-close">Close</button>
+      </div>
+    </dialog>
+
+    <!-- Every room's troubleshooting issues, as tabs - one per room from
+         list-rooms (never hardcoded; see #issues-tabs's render function).
+         Same <dialog> treatment as #alerts-dialog above, reusing its
+         dialog#alerts-dialog chrome via the shared alerts-dialog id rule
+         below rather than declaring a second copy of the same nine
+         properties. -->
+    <dialog id="issues-dialog">
+      <h2>Troubleshooting issues</h2>
+      <div class="issues-tabs" id="issues-tabs"></div>
+      <div id="issues-body"></div>
+      <div class="alerts-actions">
+        <span class="spacer"></span>
+        <button id="issues-close">Close</button>
       </div>
     </dialog>
 
@@ -1973,6 +2067,257 @@
             body.append(row);
           }
         }
+      }
+
+      // ---- Issues dialog: every room's troubleshooting history, as tabs ----
+      //
+      // Loaded on open, not kept in sync while closed - like the alerts
+      // dialog above, this is only ever looked at deliberately, and refetching
+      // on a timer nobody is watching would just be wasted journal reads.
+      //
+      // `issuesByRoom` is rebuilt from ONE venue-wide "get-issues" call
+      // (ipc/issueHandlers.js's cross-room list) rather than one call per
+      // room - the rooms themselves come from `latestRooms`
+      // (list-rooms, already polled by the 1s tick), never hardcoded.
+      let issuesByRoom = new Map();
+      let activeIssuesRoomId = null;
+
+      async function loadIssues() {
+        // rawInvoke resolves straight to the handler's own return value
+        // ("get-issues" hands back the sorted array itself, not a wrapper),
+        // and rejects on failure - same envelope every other rawInvoke call
+        // on this page relies on.
+        const issues = (await rawInvoke("get-issues")) || [];
+        issuesByRoom = new Map();
+        for (const room of latestRooms) issuesByRoom.set(room.id, []);
+        for (const issue of issues) {
+          const list = issuesByRoom.get(issue.roomId);
+          if (list) list.push(issue);
+          // An issue whose room was since deleted has nowhere to render -
+          // dropped rather than invented a tab for a room that no longer
+          // exists.
+        }
+        if (!activeIssuesRoomId || !issuesByRoom.has(activeIssuesRoomId)) {
+          activeIssuesRoomId = latestRooms[0] ? latestRooms[0].id : null;
+        }
+      }
+
+      function renderIssuesTabs() {
+        const tabs = document.getElementById("issues-tabs");
+        tabs.textContent = "";
+        for (const room of latestRooms) {
+          const list = issuesByRoom.get(room.id) || [];
+          const openCount = list.filter((i) => i.status !== "resolved").length;
+
+          const tab = el("button", "issues-tab");
+          tab.type = "button";
+          if (room.id === activeIssuesRoomId) tab.classList.add("is-active");
+          tab.append(document.createTextNode(room.name + " "));
+          tab.append(el("span", "issues-tab-count", String(openCount)));
+          tab.onclick = () => {
+            activeIssuesRoomId = room.id;
+            renderIssuesTabs();
+            renderIssuesBody();
+          };
+          tabs.append(tab);
+        }
+      }
+
+      // "19:42" in the viewer's own locale, or "27 Sep 19:42" once it is not
+      // today - the same rule control_section/relayFormat.js (and, copied
+      // from there, control_section/issuesPanel.js) already use, so a time
+      // on this page reads the same as the console's.
+      function formatIssueWhen(iso) {
+        if (!iso) return null;
+        const at = new Date(iso);
+        if (Number.isNaN(at.getTime())) return null;
+        const now = new Date();
+        const sameDay =
+          at.getFullYear() === now.getFullYear() &&
+          at.getMonth() === now.getMonth() &&
+          at.getDate() === now.getDate();
+        const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return sameDay
+          ? time
+          : `${at.toLocaleDateString([], { day: "2-digit", month: "short" })} ${time}`;
+      }
+
+      // Renders one issue exactly the way control_section/issuesPanel.js's
+      // own renderRow does, down to the shared .issues-list-* classes from
+      // styles/issues.css - the two Issues UIs are meant to read as one
+      // design, not two independently-built ones that happen to agree.
+      function renderIssueRow(issue) {
+        const resolved = issue.status === "resolved";
+        const row = el("div", "issues-list-row " + (resolved ? "is-resolved" : "is-open"));
+
+        // The row body + action button share their own flex line
+        // (.issues-list-row-main), so the inline resolve form appended
+        // straight to `row` below can span the row's full width instead of
+        // squeezing in beside the button.
+        const main = el("div", "issues-list-row-main");
+
+        const rowBody = el("div", "issues-list-body");
+        rowBody.append(el("div", "issues-list-title", issue.title));
+
+        if (issue.description) {
+          rowBody.append(el("div", "issues-list-description", issue.description));
+        }
+        if (resolved && issue.resolution) {
+          rowBody.append(
+            el(
+              "div",
+              "issues-list-description issues-list-resolution",
+              "Fixed: " + issue.resolution
+            )
+          );
+        }
+
+        const meta = el("div", "issues-list-meta");
+        const metaParts = [];
+        if (issue.reportedBy) metaParts.push("Reported by " + issue.reportedBy);
+        const reportedWhen = formatIssueWhen(issue.reportedAt);
+        if (reportedWhen) metaParts.push(reportedWhen);
+        if (resolved && issue.resolvedBy) metaParts.push("Resolved by " + issue.resolvedBy);
+        meta.textContent = metaParts.length ? metaParts.join(" · ") + " · " : "";
+        meta.append(el("span", "issues-list-status", resolved ? "Resolved" : "Open"));
+        rowBody.append(meta);
+
+        main.append(rowBody);
+
+        const action = el("button", null, resolved ? "Reopen" : "Resolve");
+        action.type = "button";
+        if (resolved) {
+          action.onclick = guard(async () => {
+            action.disabled = true;
+            await invoke("unresolve-issue", { id: issue.id });
+            await loadIssues();
+            renderIssuesTabs();
+            renderIssuesBody();
+          });
+        } else {
+          // Resolving needs a fix note first - opens the inline form below
+          // instead of calling the API immediately. A second click while
+          // the form is open cancels it.
+          action.onclick = () => {
+            const existing = row.querySelector(".issues-resolve-form");
+            if (existing) {
+              existing.remove();
+              action.disabled = false;
+              return;
+            }
+            action.disabled = true;
+            const form = buildIssueResolveForm(issue, action);
+            row.append(form);
+            form.querySelector("textarea").focus();
+          };
+        }
+        main.append(action);
+
+        row.append(main);
+        return row;
+      }
+
+      function renderIssuesBody() {
+        const body = document.getElementById("issues-body");
+        // No guard here for an open resolve form, unlike
+        // control_section/issuesPanel.js's refreshBadge: this page's 1s
+        // tick() (see below) never calls renderIssuesTabs/renderIssuesBody -
+        // it only touches the room cards, and rebuilds them from scratch
+        // only when the SET of rooms changes - so nothing repaints this
+        // dialog out from under a GM who did not ask for it. The only
+        // callers of this function are the dialog opening fresh, a tab
+        // switch, and the aftermath of resolving/reopening a row on THIS
+        // page, all of which are supposed to redraw the list.
+        body.textContent = "";
+
+        const list = issuesByRoom.get(activeIssuesRoomId) || [];
+        if (list.length === 0) {
+          body.append(el("p", "issues-empty", "Nothing reported for this room. Good."));
+          return;
+        }
+
+        // Open first, newest first within each group - the same ordering
+        // ipc/issueHandlers.js's sortIssues already applies before this ever
+        // reaches the page.
+        for (const issue of list) body.append(renderIssueRow(issue));
+      }
+
+      // The inline "what was fixed" form for one Resolve click: a required
+      // note (Confirm is disabled until it holds non-whitespace text) and an
+      // optional "Resolved by". Built with createElement/textContent, like
+      // every other issue field on this page, so a fix note can never be
+      // parsed as HTML. Shares its look with control_section/issuesPanel.js's
+      // own resolve form via styles/issues.css's .issues-resolve-form rules.
+      function buildIssueResolveForm(issue, triggerButton) {
+        const form = el("div", "issues-resolve-form");
+
+        const noteLabel = el("label", null, "What was fixed");
+        const noteInput = document.createElement("textarea");
+        noteInput.maxLength = 2000;
+        noteInput.rows = 2;
+        noteInput.placeholder = "What was done to fix it";
+        noteLabel.htmlFor = "issues-resolve-note-" + issue.id;
+        noteInput.id = "issues-resolve-note-" + issue.id;
+
+        const nameLabel = el("label", null, "Resolved by");
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.maxLength = 80;
+        nameInput.placeholder = "Optional";
+        nameLabel.htmlFor = "issues-resolve-name-" + issue.id;
+        nameInput.id = "issues-resolve-name-" + issue.id;
+
+        form.append(noteLabel, noteInput, nameLabel, nameInput);
+
+        const error = el("p", "issues-resolve-error");
+        error.hidden = true;
+        form.append(error);
+
+        const actions = el("div", "issues-resolve-actions");
+        const cancel = el("button", null, "Cancel");
+        cancel.type = "button";
+        const confirm = el("button", null, "Confirm");
+        confirm.type = "button";
+        confirm.disabled = true;
+        actions.append(cancel, confirm);
+        form.append(actions);
+
+        noteInput.addEventListener("input", () => {
+          confirm.disabled = !noteInput.value.trim();
+        });
+
+        cancel.addEventListener("click", () => {
+          form.remove();
+          triggerButton.disabled = false;
+        });
+
+        confirm.addEventListener(
+          "click",
+          guard(async () => {
+            const resolution = noteInput.value.trim();
+            if (!resolution) return;
+            confirm.disabled = true;
+            cancel.disabled = true;
+            error.hidden = true;
+            try {
+              await invoke("resolve-issue", {
+                id: issue.id,
+                resolvedBy: nameInput.value.trim(),
+                resolution,
+              });
+              await loadIssues();
+              renderIssuesTabs();
+              renderIssuesBody();
+            } catch (err) {
+              error.textContent = (err && err.message) || "Could not resolve that issue.";
+              error.hidden = false;
+              confirm.disabled = false;
+              cancel.disabled = false;
+            }
+          })
+        );
+
+        return form;
       }
 
       // No "active room" on this page - no badge, no highlight, no Make active.
@@ -3180,6 +3525,15 @@
       };
       document.getElementById("alerts-close").onclick = () =>
         document.getElementById("alerts-dialog").close();
+
+      document.getElementById("issues-open").onclick = guard(async () => {
+        await loadIssues();
+        renderIssuesTabs();
+        renderIssuesBody();
+        document.getElementById("issues-dialog").showModal();
+      });
+      document.getElementById("issues-close").onclick = () =>
+        document.getElementById("issues-dialog").close();
 
       // The gear opens the window in whatever state the connection is in -
       // locked, and the window offers Unlock. It deliberately does not ask for

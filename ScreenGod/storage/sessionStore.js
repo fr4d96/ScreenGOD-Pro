@@ -46,11 +46,14 @@ const SCHEMA_VERSION = 1;
 // `inventoryFileName` down in the Inventory section) and no longer has a
 // single fixed path this table can describe. `inventoryEvents` stays put:
 // see the Inventory section for why its history does not split by room.
+// `issues` (the troubleshooting tracker) is the same shape of decision as
+// `inventoryEvents` — see the Troubleshooting issues section below.
 const JOURNALS = {
   sessions: { fileName: "sessions.json", key: "sessions" },
   hintEvents: { fileName: "hint-events.json", key: "hintEvents" },
   staff: { fileName: "staff.json", key: "staff" },
   inventoryEvents: { fileName: "inventory-events.json", key: "inventoryEvents" },
+  issues: { fileName: "issues.json", key: "issues" },
 };
 
 const BACKUPS_FOLDER_NAME = "backups";
@@ -276,7 +279,7 @@ function mutateKeyedJsonFile(targetPath, key, mutate) {
 
 /**
  * Read-modify-write one named journal inside the write queue.
- * @param {"sessions"|"hintEvents"|"staff"|"inventoryEvents"} name
+ * @param {"sessions"|"hintEvents"|"staff"|"inventoryEvents"|"issues"} name
  * @param {(records: object[]) => object[]|void} mutate receives the record
  *   array; may mutate it in place or return a replacement.
  */
@@ -1103,6 +1106,95 @@ async function nextInventoryEventId() {
   return `E${String(highest + 1).padStart(3, "0")}`;
 }
 
+// ---------------------------------------------------------------------------
+// Troubleshooting issues
+// ---------------------------------------------------------------------------
+//
+// Record shape: { id, roomId, title, description, reportedBy, reportedAt,
+//                 status: "open" | "resolved", resolvedAt, resolvedBy }
+//
+// ONE FILE, CROSS-ROOM — the same call `inventoryEvents` makes, and for the
+// same reason (see the Inventory section above). This journal is a running
+// HISTORY of what has gone wrong across the whole venue, not a snapshot of
+// one room's current state, so splitting it per room the way `inventory`
+// (current stock) is split would scatter "what keeps breaking in this room"
+// across a file per room and lose the venue-wide view rooms.html's issues
+// tab wants (every room's issues, at once). Every record still carries
+// `roomId` so a console can filter to just its own room — the same field
+// `inventoryEvents` carries for the same reason.
+//
+// UNLIKE `inventoryEvents`, this journal is NOT append-only: an issue gets
+// resolved, and can be reopened, in place — the same shallow-merge treatment
+// `updateStaff`/`updateSession` give their own records (see `updateIssue`).
+// A resolved issue is not deleted; it stays in the file with a `status` that
+// flips, because it is history a GM can look back on ("has this door done
+// this before"), not a thing to make disappear the moment it is fixed.
+
+/** @returns {Promise<object[]>} every issue, in insertion order. */
+async function readIssues() {
+  const journal = await readJournalFile("issues");
+  return journal.issues;
+}
+
+/**
+ * One room's issues, in insertion order.
+ * @returns {Promise<object[]>}
+ */
+async function readIssuesForRoom(roomId) {
+  const issues = await readIssues();
+  return issues.filter((i) => i.roomId === roomId);
+}
+
+/**
+ * Append a new issue record.
+ * @param {object} issue must carry a unique `id`.
+ * @returns {Promise<object>} the stored record.
+ */
+function appendIssue(issue) {
+  if (!issue || !issue.id) {
+    return Promise.reject(new Error("appendIssue requires an id"));
+  }
+  return mutateJournal("issues", (records) => {
+    if (records.some((r) => r.id === issue.id)) {
+      throw new Error(`Issue ${issue.id} already exists`);
+    }
+    records.push(issue);
+  }).then(() => issue);
+}
+
+/**
+ * Shallow-merge `patch` into an existing issue — how resolve/unresolve work
+ * (`{ status: "resolved", resolvedAt, resolvedBy }` and its reverse).
+ * @returns {Promise<object>} the updated record.
+ */
+function updateIssue(id, patch) {
+  let updated = null;
+  return mutateJournal("issues", (records) => {
+    const index = records.findIndex((r) => r.id === id);
+    if (index === -1) throw new Error(`Unknown issue ${id}`);
+    updated = { ...records[index], ...patch };
+    records[index] = updated;
+  }).then(() => updated);
+}
+
+/**
+ * Next sequential issue id in the `ISS001` format, mirroring `nextStaffId` /
+ * `nextInventoryId` / `nextInventoryEventId`.
+ * @returns {Promise<string>}
+ */
+async function nextIssueId() {
+  const issues = await readIssues();
+  let highest = 0;
+  for (const issue of issues) {
+    if (typeof issue.id !== "string") continue;
+    const match = /^ISS(\d+)$/.exec(issue.id);
+    if (!match) continue;
+    const value = parseInt(match[1], 10);
+    if (Number.isFinite(value) && value > highest) highest = value;
+  }
+  return `ISS${String(highest + 1).padStart(3, "0")}`;
+}
+
 module.exports = {
   SCHEMA_VERSION,
   BACKUPS_FOLDER_NAME,
@@ -1145,4 +1237,10 @@ module.exports = {
   readInventoryEventsForItem,
   appendInventoryEvent,
   nextInventoryEventId,
+
+  readIssues,
+  readIssuesForRoom,
+  appendIssue,
+  updateIssue,
+  nextIssueId,
 };

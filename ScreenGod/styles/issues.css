@@ -1,0 +1,263 @@
+/* Troubleshooting issues panel: the "Report Issues" dialog control_section/
+ * issuesPanel.js builds at runtime. The overlay/panel/head/body chrome around
+ * it is the shared .room-inv-* set from room-inventory.css - this file only
+ * covers what is specific to issues: the report form and the issue list.
+ *
+ * The form used to borrow relay.css's .relay-grid, which is a grid of
+ * hardware relay BUTTONS, not a form - that mismatch is what made Title and
+ * "Reported by" sit indented while Description spanned oddly. This file
+ * gives the form its own two-column layout instead, modelled directly on
+ * .camera-settings-form (styles/camera-settings.css) so it reads like every
+ * other settings form in this console.
+ *
+ * Fully shared with rooms.html's own venue-wide Issues dialog too, for every
+ * rule below EXCEPT .issues-form: the report form only exists in this
+ * console (rooms.html's dialog has no "file a new issue" field, only the
+ * list and its resolve flow), but the row list (.issues-list-*), the empty
+ * state (.issues-empty) and the inline resolve form (.issues-resolve-form
+ * and friends) are the exact same classes on both pages, so the two read as
+ * one design. rooms.html keeps its own per-room tabs (nothing here plays
+ * that role) and its own plain-<button> skin (its buttons carry no
+ * .camera-btn class, so the layout rules here would otherwise leave them
+ * unpainted).
+ */
+
+/* --- the report form ------------------------------------------------------ */
+
+/* Label column sized the same as camera-settings-form's, value column takes
+   the rest. Title, Description and Reported by all land in that one value
+   column, so nothing looks like it drifted out of alignment with the rest. */
+.issues-form {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+  /* The form sits directly in .room-inv-panel, not inside .room-inv-body, so
+     it gets none of the body's 12px 16px padding. Match that padding here or
+     the labels sit flush against the panel edge while the issue list below
+     them is inset. */
+  padding: 12px 16px 0;
+}
+
+.issues-form label {
+  /* align-items is "start" (not camera-settings-form's "center") because the
+     Description row's label sits beside a multi-line textarea - center it
+     against just the first line and it reads as un-aligned with its own
+     field. This lines the label up with the value column's top edge instead,
+     for every row including the single-line ones. */
+  padding-top: 7px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.issues-form input[type="text"],
+.issues-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  padding: 6px 8px;
+}
+
+.issues-form input[type="text"] {
+  height: 30px;
+}
+
+.issues-form textarea {
+  /* Tall enough for a couple of sentences without scrolling immediately -
+     this is the field a GM actually explains the problem in - but still
+     resizable for the rare longer report. */
+  min-height: 64px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.issues-form input:focus,
+.issues-form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.issues-form-actions {
+  grid-column: 2;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* --- the issue list -------------------------------------------------------- */
+
+.issues-list-row {
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  margin-bottom: 6px;
+}
+
+/* The body + action button, kept in their own flex row so the inline resolve
+   form below (a sibling of this, straight inside .issues-list-row) can span
+   the row's full width instead of being squeezed beside the button. */
+.issues-list-row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* An open issue gets a warm left edge so the list reads at a glance - the
+   same "amber, not yet an alarm" colour rooms.html's own issues tabs use for
+   an open count. */
+.issues-list-row.is-open {
+  border-left: 3px solid var(--accent);
+}
+
+/* A resolved row steps back rather than disappearing - the history stays
+   visible, it just should not compete with what is still open. */
+.issues-list-row.is-resolved {
+  opacity: 0.62;
+  border-left: 3px solid var(--success-strong);
+}
+
+.issues-list-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.issues-list-title {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.issues-list-row.is-resolved .issues-list-title {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-bright);
+}
+
+.issues-list-description {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 3px;
+  /* Long free text should wrap inside the row, never stretch it sideways. */
+  overflow-wrap: anywhere;
+}
+
+.issues-list-meta {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.issues-list-status {
+  font-weight: 600;
+}
+
+.issues-list-row.is-open .issues-list-status {
+  color: var(--accent-soft);
+}
+
+.issues-list-row.is-resolved .issues-list-status {
+  color: var(--success-soft);
+}
+
+.issues-list-row-main button {
+  flex: 0 0 auto;
+}
+
+/* The "what was fixed" note a resolved issue carries. Same look as the
+   original description right above it - it is de-emphasised the same way,
+   by the row's own .is-resolved opacity, not by a separate colour here. */
+.issues-list-resolution {
+  margin-top: 2px;
+}
+
+/* --- the inline resolve form ----------------------------------------------- */
+
+/* Opened in place of an immediate resolve, on Resolve - a fix note is
+   required before an issue can close (see control_section/issuesPanel.js's
+   buildResolveForm). Same two-column label/value convention as .issues-form
+   above, just narrower: this sits inside a list row, not the panel's full
+   width, and "Resolved by" does not need a whole row to itself. */
+.issues-resolve-form {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.issues-resolve-form label {
+  padding-top: 7px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.issues-resolve-form textarea,
+.issues-resolve-form input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  padding: 6px 8px;
+}
+
+.issues-resolve-form textarea {
+  min-height: 52px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.issues-resolve-form input[type="text"] {
+  height: 30px;
+}
+
+.issues-resolve-form textarea:focus,
+.issues-resolve-form input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.issues-resolve-error {
+  grid-column: 2;
+  margin: 0;
+  color: var(--danger-soft);
+  font-size: 0.8rem;
+}
+
+.issues-resolve-error:empty,
+.issues-resolve-error[hidden] {
+  display: none;
+}
+
+.issues-resolve-actions {
+  grid-column: 2;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* --- empty state ------------------------------------------------------------ */
+
+/* Its own colour/sizing (not just borrowed from room-inv-empty, which
+   rooms.html's dialog does not use at all) plus its own breathing room, so
+   "Nothing reported" reads as a deliberate state rather than a stray
+   paragraph left over from a list that failed to render. Harmless overlap
+   with room-inv-empty where the console panel combines the two classes -
+   same colour and size, just declared once more. */
+.issues-empty {
+  margin: 0;
+  padding: 18px 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}

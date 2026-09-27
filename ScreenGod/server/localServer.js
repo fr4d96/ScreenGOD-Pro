@@ -16,6 +16,7 @@ const { CameraPresence } = require("../camera/cameraPresence.js");
 const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
+const issueHandlers = require("../ipc/issueHandlers.js");
 const backupHandlers = require("../ipc/backupHandlers.js");
 const agentHandlers = require("../ipc/agentHandlers.js");
 const backupScheduler = require("../backup/backupScheduler.js");
@@ -897,6 +898,17 @@ function buildInvokeHandlers({
     // adaptSessionInvokes gives the cross-room staff channels.
     ...Object.fromEntries(
       Object.entries(inventoryHandlers.invokeHandlers).map(([channel, fn]) => [
+        channel,
+        (_room, ...args) => fn(...args),
+      ])
+    ),
+
+    // Troubleshooting issues. Cross-room, never room-scoped, for the same
+    // reason as inventory just above — an issue's room is a field on the
+    // record, not the socket's connected room, so the socket's own room is
+    // dropped rather than passed and ignored.
+    ...Object.fromEntries(
+      Object.entries(issueHandlers.invokeHandlers).map(([channel, fn]) => [
         channel,
         (_room, ...args) => fn(...args),
       ])
