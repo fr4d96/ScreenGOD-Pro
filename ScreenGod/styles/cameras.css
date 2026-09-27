@@ -106,9 +106,10 @@
 }
 
 /* Same corner, one slot further left, so it never overlaps the fullscreen
-   button: 22px wide + 4px gap + the fullscreen button's own 4px offset. Only
-   a Home Assistant camera gets one - see createTile() - so most tiles never
-   show it at all. */
+   button: 22px wide + 4px gap + the fullscreen button's own 4px offset. Every
+   tile gets one now - it opens the audio/quality controls that used to live
+   in the bottom bar, plus the Home Assistant entity settings when there are
+   any - see createTile(). */
 .camera-tile-settings-btn {
   position: absolute;
   top: 4px;
@@ -242,6 +243,24 @@
 
 .camera-tile-settings-panel.is-open {
   display: block;
+}
+
+/* Audio and quality used to be bottom-bar controls; the panel is now their
+   only home, so they get the first section, ahead of anything Home
+   Assistant-specific below. */
+.camera-tile-settings-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Sits between the audio/quality controls and the Home Assistant entity
+   settings, and only exists at all when that second section does - see
+   ensureSettingsPanel() in cameras.js. */
+.camera-tile-settings-divider {
+  height: 1px;
+  margin: 8px 0;
+  background: var(--line-strong);
 }
 
 .camera-tile-settings-body {
@@ -532,6 +551,18 @@
 .camera-quality-btn:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* Both controls now sit on the panel's own flat surface instead of the
+   video's dark gradient bar, so they get a touch more breathing room and a
+   slightly larger hit target than the cramped bottom-bar version had. */
+.camera-tile-settings-controls .camera-audio-btn,
+.camera-tile-settings-controls .camera-quality-btn {
+  padding: 3px 6px;
+}
+
+.camera-tile-settings-controls .camera-audio-btn {
+  font-size: 1.1rem;
 }
 
 /* Digital zoom badge - only visible while a tile is actually zoomed. */

@@ -523,21 +523,21 @@ controlsOpen: false,
     name.textContent = camera.name || camera.id;
     bar.appendChild(name);
 
+    // Audio and the stream-quality toggle used to sit in this bar, but both
+    // are settings for this one picture, not a status the operator needs at a
+    // glance across the whole wall - they now live in the gear panel below,
+    // built here so renderTileState()/renderTileQuality() can keep painting
+    // them whether or not the panel happens to be open right now.
     const audioBtn = document.createElement("button");
     audioBtn.className = "camera-audio-btn";
     audioBtn.type = "button";
     audioBtn.title = "Audio";
     audioBtn.textContent = "🔇"; // muted speaker
     audioBtn.disabled = true;
-    bar.appendChild(audioBtn);
 
-    // Substream <-> main stream, per tile. It sits beside the audio button
-    // because it is the same kind of control: a property of this one picture,
-    // not something that replaces the whole wall the way expanding does.
     const qualityBtn = document.createElement("button");
     qualityBtn.className = "camera-quality-btn";
     qualityBtn.type = "button";
-    bar.appendChild(qualityBtn);
 
     const stateEl = document.createElement("span");
     stateEl.className = "camera-state state-connecting";
@@ -556,17 +556,15 @@ controlsOpen: false,
     fullscreenBtn.textContent = "⛶";
     root.appendChild(fullscreenBtn);
 
-    // Only a Home Assistant camera has anything behind it worth adjusting - a
-    // MediaMTX source is just a stream URL, with no entity to ask for controls.
-    let settingsBtn = null;
-    if (camera.source === "homeassistant") {
-      settingsBtn = document.createElement("button");
-      settingsBtn.className = "camera-tile-settings-btn";
-      settingsBtn.type = "button";
-      settingsBtn.title = "Camera settings";
-      settingsBtn.textContent = "⚙";
-      root.appendChild(settingsBtn);
-    }
+    // Every tile gets a gear now, whatever its source - audio and quality are
+    // properties of any picture, and only a Home Assistant camera additionally
+    // has an entity behind it worth adjusting (see ensureSettingsPanel()).
+    const settingsBtn = document.createElement("button");
+    settingsBtn.className = "camera-tile-settings-btn";
+    settingsBtn.type = "button";
+    settingsBtn.title = "Camera controls";
+    settingsBtn.textContent = "⚙";
+    root.appendChild(settingsBtn);
 
     const zoomEl = document.createElement("span");
     zoomEl.className = "camera-zoom hidden";
@@ -652,13 +650,11 @@ controlsOpen: false,
       openExpanded(camera.id);
     });
 
-    if (settingsBtn) {
-      settingsBtn.addEventListener("click", (event) => {
-        // Without this the click also lands on the tile and re-selects it.
-        event.stopPropagation();
-        toggleCameraSettings(tile);
-      });
-    }
+    settingsBtn.addEventListener("click", (event) => {
+      // Without this the click also lands on the tile and re-selects it.
+      event.stopPropagation();
+      toggleCameraSettings(tile);
+    });
 
     if (enabled) {
       tile.stream.start();
@@ -698,13 +694,16 @@ controlsOpen: false,
 
   }
 
-  // --- per-camera settings panel (Home Assistant cameras only) -------------
+  // --- per-camera settings panel ---------------------------------------
   //
-  // A Foscam wired straight through MediaMTX is just a stream URL - there is
-  // no entity behind it to ask "what can this camera do?". A Home Assistant
-  // camera has one, and window.cameraAPI.listControls/setControl (built
-  // alongside this file) is how a tile finds out and acts on it. The panel is
-  // built lazily, on first open, and reused after that.
+  // Audio and stream quality are properties of any picture, so every tile's
+  // panel opens with those two controls. A Foscam wired straight through
+  // MediaMTX is just a stream URL, though - there is no entity behind it to
+  // ask "what can this camera do?". A Home Assistant camera has one, and
+  // window.cameraAPI.listControls/setControl (built alongside this file) is
+  // how a tile finds out and acts on it, so the rest of the panel (the
+  // divider, the body, the message line) only exists for that source. The
+  // panel is built lazily, on first open, and reused after that.
 
   function ensureSettingsPanel(tile) {
     if (tile.settingsPanel) return tile.settingsPanel;
@@ -717,18 +716,34 @@ controlsOpen: false,
       event.stopPropagation();
     });
 
-    const body = document.createElement("div");
-    body.className = "camera-tile-settings-body";
-    panel.appendChild(body);
+    const controls = document.createElement("div");
+    controls.className = "camera-tile-settings-controls";
+    controls.appendChild(tile.audioBtn);
+    controls.appendChild(tile.qualityBtn);
+    panel.appendChild(controls);
 
-    const message = document.createElement("div");
-    message.className = "camera-tile-settings-message hidden";
-    panel.appendChild(message);
+    // A non-HA camera has nothing behind the divider, so it never gets one -
+    // an empty section or a "not available" note would just be clutter for
+    // every Foscam on the wall.
+    if (tile.camera.source === "homeassistant") {
+      const divider = document.createElement("div");
+      divider.className = "camera-tile-settings-divider";
+      panel.appendChild(divider);
+
+      const body = document.createElement("div");
+      body.className = "camera-tile-settings-body";
+      panel.appendChild(body);
+
+      const message = document.createElement("div");
+      message.className = "camera-tile-settings-message hidden";
+      panel.appendChild(message);
+
+      tile.settingsBody = body;
+      tile.settingsMessage = message;
+    }
 
     tile.root.appendChild(panel);
     tile.settingsPanel = panel;
-    tile.settingsBody = body;
-    tile.settingsMessage = message;
     return panel;
   }
 
@@ -767,7 +782,11 @@ controlsOpen: false,
     tile.settingsPanel.classList.add("is-open");
     if (tile.settingsBtn) tile.settingsBtn.classList.add("is-open");
 
-    loadCameraSettings(tile);
+    // Only a Home Assistant camera has anything to fetch here - see
+    // ensureSettingsPanel(). A Foscam's panel is done as soon as it opens.
+    if (tile.camera.source === "homeassistant") {
+      loadCameraSettings(tile);
+    }
   }
 
   // Token-guarded, and re-checked against view.tiles, the same two ways
