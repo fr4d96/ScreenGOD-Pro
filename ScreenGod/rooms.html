@@ -189,6 +189,100 @@
         flex: 1 1 0;
         min-width: 0;
       }
+      /* The room's first camera, small on purpose - a look into the room from
+         the home page, not a monitoring wall. 4:3 matches the venue's Foscams
+         (640x480 main / 320x240 sub). A camera that is connecting or has
+         dropped must not pass for a live black picture, so its state is
+         painted over the tile until it is actually live. */
+      .room-cam {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        background: #000;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-md);
+        overflow: hidden;
+        margin-bottom: 12px;
+      }
+      .room-cam video {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        background: #000;
+      }
+      .room-cam-label {
+        position: absolute;
+        left: 6px;
+        bottom: 6px;
+        font-size: 11px;
+        color: var(--text);
+        background: rgba(0, 0, 0, 0.55);
+        padding: 2px 6px;
+        border-radius: var(--radius-sm);
+        /* Above the state overlay: which camera is down matters most exactly
+           when it says "No picture". */
+        z-index: 1;
+      }
+      .room-cam-state {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        color: var(--muted);
+        background: var(--surface-3);
+      }
+      .room-cam-state[hidden] { display: none; }
+      /* No camera configured, or the lookup itself failed - a small muted
+         line rather than an empty black box. */
+      .room-cam.is-empty {
+        aspect-ratio: auto;
+        background: none;
+        border: none;
+        display: block;
+        margin-bottom: 8px;
+      }
+      .room-cam.is-empty .room-cam-state {
+        position: static;
+        display: block;
+        background: none;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      /* Left/right camera switcher, only added when a room has more than one
+         camera (Jackpot has exactly one, so it gets neither arrow). Sit above
+         the video and the "Connecting"/"No picture" state text so a switch
+         can be made at any time. */
+      .room-cam-arrow {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.45);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        color: var(--text);
+      }
+      .room-cam-arrow:hover { background: var(--surface-4); }
+      .room-cam-arrow.prev { left: 6px; }
+      .room-cam-arrow.next { right: 6px; }
+      .room-cam-count {
+        position: absolute;
+        right: 6px;
+        bottom: 6px;
+        font-size: 11px;
+        color: var(--text);
+        background: rgba(0, 0, 0, 0.55);
+        padding: 2px 6px;
+        border-radius: var(--radius-sm);
+      }
       .meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
       .meta strong { color: var(--text); font-weight: normal; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -411,14 +505,31 @@
       }
       .room-desc-empty { color: var(--muted); font-size: 13px; font-style: italic; margin: 0 0 6px; }
       .room-desc-actions { display: flex; gap: 6px; }
-      .room-desc-actions button {
+      .room-desc-actions button,
+      .room-desc-toggle {
         padding: 3px 10px;
         font-size: 12px;
         background: transparent;
         border-color: var(--line);
         color: var(--muted);
       }
-      .room-desc-actions button:hover { background: var(--surface-3); color: var(--text); }
+      .room-desc-actions button:hover,
+      .room-desc-toggle:hover { background: var(--surface-3); color: var(--text); }
+
+      /* The toggle sits directly under the room title, above the camera -
+         collapsed by default on every render(), never remembered across one. */
+      .room-desc-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin: 0 0 10px;
+      }
+      .room-desc-toggle-chevron {
+        display: inline-flex;
+        transition: transform 120ms ease;
+      }
+      .room-desc-toggle[aria-expanded="true"] .room-desc-toggle-chevron { transform: rotate(180deg); }
+      .room-desc[hidden] { display: none; }
       .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
       .offline {
@@ -1484,6 +1595,11 @@
     </dialog>
 
 
+    <!-- CameraStream is page-agnostic (see its header comment) - loaded here
+         the same way command.html does, so this page's first-camera
+         thumbnails reuse it rather than a second streaming implementation. -->
+    <script src="vendor/mediamtx/reader.js"></script>
+    <script src="control_section/cameraStream.js"></script>
     <script src="control_section/updateButton.js"></script>
     <script>
       // Minimal WebSocket client speaking the same envelope as webShim.js.
@@ -1562,6 +1678,261 @@
 
         if (!(await promptForAdmin())) return result;
         return rawInvoke(channel, ...args);
+      }
+
+      // --- room camera thumbnails -------------------------------------------
+      //
+      // This page's own socket connects with no ?room= (see `ws` above), so it
+      // has no room of its own to ask for cameras - and unlike command.js's
+      // multi-room invoke(), the one above never sends a `room` override
+      // (ROOM_LOCKED_CHANNELS / server/localServer.js honours that field for
+      // exactly the camera channels used here). This is the same override,
+      // scoped to one call, so a thumbnail can ask for a specific room's
+      // camera regardless of which room (if any) the socket itself is bound
+      // to.
+      function invokeForRoom(channel, roomId, ...args) {
+        if (ws.readyState !== WebSocket.OPEN && ws.readyState !== WebSocket.CONNECTING) {
+          showOffline();
+          return Promise.reject(new Error(OFFLINE_MESSAGE));
+        }
+        return ready.then(
+          () =>
+            new Promise((resolve, reject) => {
+              const id = `t${nextId++}`;
+              pending.set(id, { resolve, reject });
+              ws.send(JSON.stringify({ type: "invoke", id, channel, args, room: roomId }));
+            })
+        );
+      }
+
+      // cameraStream.js is loaded before this script (see the <script> tags
+      // above) specifically so its reusable CameraStream survives here.
+      const {
+        CameraStream,
+        resolveWhepUrl,
+        whepUrlFor,
+        hasPlayableStream,
+        QUALITY_SUB,
+      } = window.ScreenGodCameraKit;
+
+      // roomId -> the CameraStream currently playing that room's card
+      // thumbnail. render() rebuilds every card from scratch (see below), so
+      // without this a re-render would leak one WebRTC reader per room every
+      // time the room list changes or an upload/assign action runs.
+      const cameraThumbStreams = new Map();
+
+      function closeCameraThumbStreams() {
+        for (const stream of cameraThumbStreams.values()) {
+          try {
+            stream.close();
+          } catch (error) {
+            /* already gone */
+          }
+        }
+        cameraThumbStreams.clear();
+      }
+
+      // Bumped once per render() call. A thumbnail build is async (two round
+      // trips to the server), so a room list change can start a second
+      // render() before the first one's thumbnails finish loading - this is
+      // how a late-arriving build recognises it is stale and backs off
+      // instead of planting a stream (or a DOM node) a newer render() already
+      // replaced.
+      let cameraRenderGeneration = 0;
+
+      // Belt and braces alongside closeCameraThumbStreams() at the top of
+      // render(): a tab/window close does not necessarily run through render()
+      // again first.
+      window.addEventListener("pagehide", closeCameraThumbStreams);
+
+      // Starts (or restarts) the WHEP stream for one camera in a room's
+      // thumbnail tile. Reused by the initial build below and by the
+      // left/right switcher, so there is exactly one place that constructs a
+      // CameraStream for a thumbnail. Whatever this room previously had open
+      // is closed FIRST, synchronously, before anything is awaited - the Map
+      // (keyed by roomId, one entry per room) never holds two live streams
+      // for the same room, even for the moment a switch is in flight.
+      // Per-room switch counter. cameraRenderGeneration only moves on a full
+      // render(), so on its own it cannot tell two arrow clicks apart: both
+      // would clear the fence, both would open a stream, and the one the Map
+      // lost track of would never be closed. Only the newest switch for a
+      // room may attach its stream.
+      const cameraSwitchSeq = new Map();
+
+      async function startCameraStream(roomId, camera, generation, { video, paint }) {
+        const seq = (cameraSwitchSeq.get(roomId) || 0) + 1;
+        cameraSwitchSeq.set(roomId, seq);
+        const isStale = () =>
+          generation !== cameraRenderGeneration || cameraSwitchSeq.get(roomId) !== seq;
+
+        const existing = cameraThumbStreams.get(roomId);
+        if (existing) {
+          try {
+            existing.close();
+          } catch (error) {
+            /* already gone */
+          }
+          cameraThumbStreams.delete(roomId);
+        }
+
+        // Only a live, playing stream hides the state text, so a black
+        // picture is always real video, never a camera that is stuck or dead.
+        paint("connecting");
+
+        let streamInfo = null;
+        try {
+          streamInfo = await invokeForRoom("get-camera-stream-info", roomId, camera.id);
+        } catch (error) {
+          streamInfo = null;
+        }
+
+        // A later render() or a further switch has already moved on - back
+        // off rather than paint or open a stream for a camera nobody is
+        // looking at any more.
+        if (isStale()) return;
+
+        if (camera.enabled === false || !hasPlayableStream(streamInfo)) {
+          paint("offline");
+          return;
+        }
+
+        // Home Assistant cameras negotiate per-connection (see
+        // cameraStream.js's HomeAssistantWebrtcReader); this page has no
+        // window.cameraAPI of its own (that is webShim's, bound to one
+        // room), so it hands CameraStream a signal pair the same way
+        // command.js does for its multi-room view.
+        const webrtcSignal = {
+          offer: (cameraId, offerSdp) =>
+            invokeForRoom("camera-webrtc-offer", roomId, cameraId, offerSdp),
+          close: (sessionId) => invokeForRoom("camera-webrtc-close", roomId, sessionId),
+        };
+
+        const stream = new CameraStream({
+          url: resolveWhepUrl(whepUrlFor(streamInfo, QUALITY_SUB), streamInfo),
+          auth: streamInfo.streamAuth,
+          video,
+          label: `${roomId}/${camera.id}`,
+          onState: (state) => paint(state),
+          id: camera.id,
+          streamKind: streamInfo && streamInfo.streamKind,
+          signal: webrtcSignal,
+        });
+
+        if (isStale()) {
+          stream.close();
+          return;
+        }
+        cameraThumbStreams.set(roomId, stream);
+        stream.start();
+      }
+
+      // Builds one room's thumbnail. Never throws - every path a real camera
+      // failure can take is caught here and turned into a small "No picture"
+      // state, so one room's broken camera cannot break render() for the
+      // others. Starts on camera index 0; when a room has more than one
+      // camera, left/right arrows switch which one is showing (wrapping
+      // around at either end) via startCameraStream() above.
+      async function buildRoomCameraThumb(roomId, generation) {
+        const wrap = el("div", "room-cam");
+        try {
+          let cameras;
+          try {
+            cameras = (await invokeForRoom("get-cameras", roomId)) || [];
+          } catch (error) {
+            wrap.classList.add("is-empty");
+            wrap.append(el("span", "room-cam-state", "No picture"));
+            return wrap;
+          }
+
+          if (generation !== cameraRenderGeneration) return null;
+
+          if (!cameras.length) {
+            // No camera configured for this room - say so rather than draw
+            // an empty black box that looks like a feed.
+            wrap.classList.add("is-empty");
+            wrap.append(el("span", "room-cam-state", "No camera"));
+            return wrap;
+          }
+
+          const video = document.createElement("video");
+          video.autoplay = true;
+          video.muted = true;
+          video.playsInline = true;
+          wrap.append(video);
+
+          const labelEl = el("span", "room-cam-label", "");
+          wrap.append(labelEl);
+          const stateEl = el("span", "room-cam-state", "Connecting");
+          wrap.append(stateEl);
+
+          const countEl = cameras.length > 1 ? el("span", "room-cam-count", "") : null;
+          if (countEl) wrap.append(countEl);
+
+          function paint(state) {
+            if (state === "live") {
+              stateEl.hidden = true;
+              return;
+            }
+            stateEl.hidden = false;
+            stateEl.textContent = state === "connecting" ? "Connecting" : "No picture";
+          }
+
+          let index = 0;
+
+          function paintCurrent() {
+            const camera = cameras[index];
+            labelEl.textContent = camera.name || camera.id;
+            if (countEl) countEl.textContent = `${index + 1} / ${cameras.length}`;
+          }
+
+          // Wraps around at either end (index -1 -> the last camera, index
+          // length -> the first) rather than stopping, since the arrows have
+          // no other way to signal "no further camera that way".
+          function selectCamera(nextIndex) {
+            index = (nextIndex + cameras.length) % cameras.length;
+            paintCurrent();
+            startCameraStream(roomId, cameras[index], generation, { video, paint });
+          }
+
+          if (cameras.length > 1) {
+            const prevBtn = el("button", "room-cam-arrow prev");
+            prevBtn.type = "button";
+            prevBtn.setAttribute("aria-label", "Previous camera");
+            prevBtn.innerHTML =
+              '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+              'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+              '<polyline points="15 18 9 12 15 6"></polyline></svg>';
+            prevBtn.addEventListener("click", (event) => {
+              event.stopPropagation();
+              selectCamera(index - 1);
+            });
+
+            const nextBtn = el("button", "room-cam-arrow next");
+            nextBtn.type = "button";
+            nextBtn.setAttribute("aria-label", "Next camera");
+            nextBtn.innerHTML =
+              '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+              'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+              '<polyline points="9 18 15 12 9 6"></polyline></svg>';
+            nextBtn.addEventListener("click", (event) => {
+              event.stopPropagation();
+              selectCamera(index + 1);
+            });
+
+            wrap.append(prevBtn, nextBtn);
+          }
+
+          paintCurrent();
+          await startCameraStream(roomId, cameras[index], generation, { video, paint });
+
+          if (generation !== cameraRenderGeneration) return null;
+
+          return wrap;
+        } catch (error) {
+          const fallback = el("div", "room-cam is-empty");
+          fallback.append(el("span", "room-cam-state", "No picture"));
+          return fallback;
+        }
       }
 
       // XHR rather than fetch: fetch reports no upload progress, and a room's
@@ -2000,17 +2371,16 @@
         slot.append(list);
       }
 
-      function renderDescription(room) {
-        const wrap = el("div", "room-desc");
+      // Builds the two pieces of a room's description: a small toggle button
+      // (placed directly under the room title) and the body it controls
+      // (placed under the camera - see render()). The toggle only exists
+      // when there is text to hide; a room with no description just shows
+      // the existing "No description yet." affordance in the body, same as
+      // before. Collapsed is the only starting state: render() rebuilds
+      // every card from scratch, so nothing here reads or writes any state
+      // that would carry a previous "open" across that rebuild.
+      function buildDescriptionBlock(room) {
         const text = room.description || "";
-
-        if (text) {
-          wrap.append(el("p", "room-desc-text", text));
-        } else {
-          wrap.append(el("p", "room-desc-empty", "No description yet."));
-        }
-
-        const actions = el("div", "room-desc-actions");
 
         const editBtn = el("button", null, text ? "Edit description" : "Add description");
         editBtn.type = "button";
@@ -2027,10 +2397,44 @@
           setStatus(`Saved the description for ${room.name}`, "ok");
           render();
         });
+
+        const actions = el("div", "room-desc-actions");
         actions.append(editBtn);
 
-        wrap.append(actions);
-        return wrap;
+        const body = el("div", "room-desc");
+
+        if (!text) {
+          body.append(el("p", "room-desc-empty", "No description yet."));
+          body.append(actions);
+          return { toggle: null, body };
+        }
+
+        body.append(el("p", "room-desc-text", text));
+        body.append(actions);
+        body.hidden = true;
+
+        const toggle = el("button", "room-desc-toggle");
+        toggle.type = "button";
+        toggle.setAttribute("aria-expanded", "false");
+
+        const chevron = el("span", "room-desc-toggle-chevron");
+        chevron.setAttribute("aria-hidden", "true");
+        chevron.innerHTML =
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+          'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+        const label = el("span", null, "Description");
+        toggle.append(chevron, label);
+
+        toggle.onclick = () => {
+          const willOpen = body.hidden;
+          body.hidden = !willOpen;
+          toggle.setAttribute("aria-expanded", String(willOpen));
+          label.textContent = willOpen ? "Hide description" : "Description";
+        };
+
+        return { toggle, body };
       }
 
       // --- Inventory alerts -------------------------------------------------
@@ -2506,6 +2910,13 @@
       // fallback for a page opened without ?room=; a fixed install that needs a
       // particular one sets ACTIVE_ROOM in .env.
       async function render() {
+        // Every card - and every camera thumbnail on it - is about to be
+        // rebuilt from scratch. Close out the previous batch of thumbnail
+        // streams (and fence off any of their still-in-flight builds) before
+        // any of that happens, or a re-render leaks a WebRTC reader per room.
+        cameraRenderGeneration += 1;
+        closeCameraThumbStreams();
+
         const { rooms } = await invoke("list-rooms");
         latestRooms = rooms;
         roomNamesById = new Map(rooms.map((r) => [r.id, r.name]));
@@ -2551,7 +2962,33 @@
 
           card.append(head);
 
-          card.append(renderDescription(room));
+          // The description toggle sits directly under the title, and the
+          // text it reveals opens right beneath it (pushing the camera down)
+          // so it appears where it was asked for, not further down the card.
+          const descBlock = buildDescriptionBlock(room);
+          if (descBlock.toggle) card.append(descBlock.toggle);
+          card.append(descBlock.body);
+
+          // The room's first camera - see the .room-cam rules above. Built
+          // async (two server round trips), so a placeholder goes in now and
+          // is swapped for the real thing when it resolves; the captured
+          // generation is how that swap knows a later render() has not
+          // already moved on without it. The placeholder is a full-size
+          // "Connecting" tile, so the card does not jump when the camera lands.
+          const camSlot = el("div", "room-cam");
+          camSlot.append(el("span", "room-cam-state", "Connecting"));
+          card.append(camSlot);
+          const camGeneration = cameraRenderGeneration;
+          buildRoomCameraThumb(room.id, camGeneration)
+            .then((node) => {
+              if (camGeneration !== cameraRenderGeneration) return;
+              if (node) camSlot.replaceWith(node);
+              else camSlot.remove();
+            })
+            .catch(() => {
+              if (camGeneration !== cameraRenderGeneration) return;
+              camSlot.remove();
+            });
 
           const meta = el("div", "meta");
           card.append(meta);
