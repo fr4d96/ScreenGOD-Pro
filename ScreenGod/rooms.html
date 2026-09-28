@@ -1730,6 +1730,12 @@
           }
         }
         cameraThumbStreams.clear();
+        // Every render() rebuilds the room list from scratch, and a room can
+        // come back with a different camera assigned to the same id (an
+        // Assign action, a camera swap) - so a stream-info cache that outlived
+        // the render it was fetched for could hand a rebuilt tile the WRONG
+        // camera's url. Cleared here rather than left to expire on its own.
+        cameraStreamInfoCache.clear();
       }
 
       // Bumped once per render() call. A thumbnail build is async (two round
@@ -1759,6 +1765,25 @@
       // room may attach its stream.
       const cameraSwitchSeq = new Map();
 
+      // "roomId/cameraId" -> that camera's get-camera-stream-info reply.
+      //
+      // A camera's WHEP url and stream kind do not change from one arrow
+      // press to the next - it is a card describing how to reach a camera,
+      // not a live reading - so fetching it again on every switch was pure
+      // waste. Worse than waste: startCameraStream() used to await that round
+      // trip AFTER already closing the old stream and painting "Connecting",
+      // so every arrow press froze the tile for however long the server took
+      // to answer. command.js's makeCameraTile() never has this problem
+      // because buildCameraTiles() fetches every camera's stream info ONCE,
+      // up front, in parallel (see its Promise.all) - this cache is the same
+      // fix applied per-switch instead of per-build, since a thumbnail's
+      // cameras arrive one at a time as the operator clicks through them
+      // rather than all at once. Cleared alongside cameraThumbStreams on
+      // every render(), so a room that gets reassigned a different camera
+      // list can never read a stale entry for a camera id that used to mean
+      // something else.
+      const cameraStreamInfoCache = new Map();
+
       async function startCameraStream(roomId, camera, generation, { video, paint }) {
         const seq = (cameraSwitchSeq.get(roomId) || 0) + 1;
         cameraSwitchSeq.set(roomId, seq);
@@ -1779,17 +1804,22 @@
         // picture is always real video, never a camera that is stuck or dead.
         paint("connecting");
 
-        let streamInfo = null;
-        try {
-          streamInfo = await invokeForRoom("get-camera-stream-info", roomId, camera.id);
-        } catch (error) {
-          streamInfo = null;
+        const cacheKey = `${roomId}/${camera.id}`;
+        let streamInfo = cameraStreamInfoCache.get(cacheKey) || null;
+        if (!streamInfo) {
+          try {
+            streamInfo = await invokeForRoom("get-camera-stream-info", roomId, camera.id);
+          } catch (error) {
+            streamInfo = null;
+          }
+          // A later render() or a further switch has already moved on - back
+          // off rather than paint, cache, or open a stream for a camera
+          // nobody is looking at any more. Skipped entirely on a cache hit,
+          // which is exactly what makes switching BETWEEN already-seen
+          // cameras on a room's card feel instant instead of laggy.
+          if (isStale()) return;
+          if (streamInfo) cameraStreamInfoCache.set(cacheKey, streamInfo);
         }
-
-        // A later render() or a further switch has already moved on - back
-        // off rather than paint or open a stream for a camera nobody is
-        // looking at any more.
-        if (isStale()) return;
 
         if (camera.enabled === false || !hasPlayableStream(streamInfo)) {
           paint("offline");

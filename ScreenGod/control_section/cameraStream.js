@@ -19,6 +19,17 @@
   "use strict";
 
   const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
+  // A stream that has been live this long is treated as genuinely recovered,
+  // so the NEXT failure starts the backoff over from RECONNECT_BACKOFF_MS[0].
+  // Without this floor, a camera that flaps - connects, fires "playing" for a
+  // moment, then drops again before anyone would call it stable - reset the
+  // backoff to its fastest step on every single one of those brief "playing"
+  // events, and the reconnect loop never climbed past one second between
+  // attempts. That is exactly what a stuck RTSP describe on a Foscam
+  // substream looks like from the tile: a picture that "connects", then
+  // disconnects and reconnects every one to two seconds, forever, instead of
+  // backing off like a stream that is actually just slow to come up.
+  const MIN_STABLE_LIVE_MS = 4000;
   // How long a reader may sit connected without the <video> ever producing a
   // frame before we give up and restart it.
   const FIRST_FRAME_TIMEOUT_MS = 12000;
@@ -347,6 +358,7 @@
       this.reconnectTimer = null;
       this.firstFrameTimer = null;
       this.stallTimer = null;
+      this.stabilityTimer = null;
       this.lastTime = -1;
       this.stallStrikes = 0;
       this.lastDelayMs = null;
@@ -357,10 +369,19 @@
       this.onPlaying = () => {
         if (this.destroyed || !this.reader) return;
         this.clearFirstFrameTimer();
-        this.attempt = 0;
         this.lastError = null;
         this.setState("live");
         this.startStallWatchdog();
+        // The backoff itself is NOT reset here - see MIN_STABLE_LIVE_MS above.
+        // "playing" fired at all just means a frame arrived, not that the
+        // connection is good; a flapping camera fires this every cycle. Only
+        // count it as recovered, and give the next failure the fast retry
+        // again, once the picture has actually held for a while.
+        this.clearStabilityTimer();
+        this.stabilityTimer = window.setTimeout(() => {
+          this.stabilityTimer = null;
+          this.attempt = 0;
+        }, MIN_STABLE_LIVE_MS);
       };
       this.video.addEventListener("playing", this.onPlaying);
 
@@ -464,6 +485,7 @@
       this.clearReconnectTimer();
       this.clearFirstFrameTimer();
       this.clearStallWatchdog();
+      this.clearStabilityTimer();
       this.closeReader();
       this.video.removeEventListener("playing", this.onPlaying);
       try {
@@ -493,6 +515,11 @@
       this.lastError = typeof error === "string" ? error : String(error);
       this.clearFirstFrameTimer();
       this.clearStallWatchdog();
+      // A failure before the stability timer fired means the picture never
+      // held for MIN_STABLE_LIVE_MS - leave `attempt` exactly where it was so
+      // scheduleReconnect() keeps climbing the backoff instead of restarting
+      // it at the fast end for what is actually the same flapping camera.
+      this.clearStabilityTimer();
       // Closing the reader here is what stops reader.js from running its own
       // 2s retry loop alongside ours.
       this.closeReader();
@@ -557,6 +584,12 @@
       if (this.stallTimer === null) return;
       window.clearInterval(this.stallTimer);
       this.stallTimer = null;
+    }
+
+    clearStabilityTimer() {
+      if (this.stabilityTimer === null) return;
+      window.clearTimeout(this.stabilityTimer);
+      this.stabilityTimer = null;
     }
 
     setState(state) {
