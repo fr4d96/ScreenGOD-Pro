@@ -42,7 +42,14 @@
       font: 11px Arial, Helvetica, sans-serif; color: #e8d48a;
     }
     .update-fab-progress[hidden] { display: none; }
-    .update-fab.inline { position: static; width: 24px; height: 24px; flex: none; }
+    /* padding: 0 is repeated here on purpose. The plain .update-fab rule above
+       sets it, but a host page's own button rules can be more specific:
+       rooms.html has ".section-head button { padding: 6px 11px }", and the
+       inline button sits inside a .section-head. That rule won, left 24px -
+       2px border - 22px padding = 0px of room inside the circle, and the
+       flex item holding the arrow shrank to nothing: an empty amber ring.
+       Two classes here outrank one class plus one element. */
+    .update-fab.inline { position: static; width: 24px; height: 24px; padding: 0; flex: none; }
     .update-fab.inline svg { width: 14px; height: 14px; }
     .update-fab-progress.inline { position: static; align-self: center; white-space: nowrap; }
   `;
