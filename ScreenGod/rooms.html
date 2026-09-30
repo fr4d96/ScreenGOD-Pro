@@ -4182,12 +4182,40 @@
       document.getElementById("issues-close").onclick = () =>
         document.getElementById("issues-dialog").close();
 
-      // The gear opens the window in whatever state the connection is in -
-      // locked, and the window offers Unlock. It deliberately does not ask for
-      // the password straight away: plenty of trips here are just to read the
-      // state line - what is waiting, whether admin is still unlocked - and
-      // being met by a password box teaches people the gear is not for them.
-      document.getElementById("admin-open").onclick = () => openAdmin();
+      // The gear asks for the admin password BEFORE the window opens, and the
+      // window then opens already unlocked. It used to open locked and offer
+      // Unlock inside, but the window is where everything sensitive lives, so
+      // the door is now the gate. The in-window Unlock button and the hidden
+      // panels stay as the fallback - elevation lapses on its own while the
+      // window is open, and that is the state they cover.
+      //
+      // adminState is only as fresh as the last refreshAdmin(), which the
+      // poll runs every five ticks, so it can be several seconds stale - long
+      // enough to prompt someone whose 15 minutes just ended or to skip the
+      // prompt for someone whose unlock just lapsed. One admin-status read at
+      // click time settles it. If that read fails the window opens anyway,
+      // locked: the server still refuses every action, so failing open here
+      // costs nothing and a dead connection should not brick the gear.
+      //
+      // Two cases never prompt. No ADMIN_PASSWORD set means nothing is
+      // protected, and the window has to open to say so. Already unlocked
+      // means there is nothing to prove. A cancelled prompt or a wrong
+      // password leaves the window shut; promptForAdmin() reports a wrong
+      // password through setStatus, which is the #status line under the room
+      // grid and so is visible with the window closed.
+      document.getElementById("admin-open").onclick = async () => {
+        if (adminDialog.open) return;
+        try {
+          const status = await rawInvoke("admin-status");
+          adminState = status;
+          if (status.configured && !status.elevated) {
+            if (!(await promptForAdmin("Opening the admin window needs the admin password."))) return;
+          }
+        } catch (err) {
+          /* fall through and open locked, see above */
+        }
+        openAdmin();
+      };
       document.getElementById("admin-close").onclick = () => adminDialog.close();
 
       for (const tab of document.querySelectorAll(".admin-tab")) {
