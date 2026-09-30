@@ -44,6 +44,54 @@
   // forever.
   const ICE_GATHERING_TIMEOUT_MS = 2000;
 
+  // -------------------------------------------------------------------------
+  // Disconnect log
+  // -------------------------------------------------------------------------
+  //
+  // Cameras drop briefly in production and nothing recorded why. Every outage
+  // is written to data/camera-disconnects.log by the main process (one JSON
+  // line per event - see camera/cameraDisconnectLog.js for the shape); this
+  // file only says WHEN something happened. It is purely observational: it
+  // reads state the reconnect logic already keeps and never feeds anything
+  // back into it, so the backoff and flap handling above are untouched.
+  //
+  // One outage spans the whole flap: fail() opens it, and only the stability
+  // timer in onPlaying() closes it. A camera that "connects" for a moment and
+  // drops again is ONE long outage with several failures, not a string of
+  // short ones - counting each brief "playing" as a recovery is precisely the
+  // mistake MIN_STABLE_LIVE_MS exists to avoid.
+  //
+  // Diagnostic only: the renderer has no file access (this page is also served
+  // to plain browsers), so the line goes over window.cameraAPI, and when that
+  // is missing or fails we console.warn and carry on. It must never throw into
+  // a reconnect.
+  //
+  // A multi-room page (command.js) has no window.cameraAPI and passes its own
+  // room-bound `signal` instead; its logDisconnect is preferred when present.
+  function reportDisconnect(record, signal) {
+    try {
+      const api = window.cameraAPI;
+      const send =
+        signal && typeof signal.logDisconnect === "function"
+          ? signal.logDisconnect
+          : api && typeof api.logCameraDisconnect === "function"
+            ? api.logCameraDisconnect
+            : null;
+      if (!send) {
+        console.warn("[cameras] Disconnect not logged (no bridge):", record);
+        return;
+      }
+      const pending = send(record);
+      if (pending && typeof pending.catch === "function") {
+        pending.catch((error) => {
+          console.warn("[cameras] Disconnect not logged:", error, record);
+        });
+      }
+    } catch (error) {
+      console.warn("[cameras] Disconnect not logged:", error, record);
+    }
+  }
+
   const STATE_LABELS = {
     live: "Live",
     connecting: "Connecting",
@@ -333,7 +381,7 @@
   // -------------------------------------------------------------------------
 
   class CameraStream {
-    constructor({ url, auth, video, label, onState, id, streamKind, signal }) {
+    constructor({ url, auth, video, label, onState, id, streamKind, signal, roomId }) {
       this.url = url;
       // MediaMTX credentials, when camera streams are network-exposed.
       this.auth = auth || null;
@@ -349,6 +397,9 @@
       // Only a Home Assistant reader uses this; null means the single-room
       // window.cameraAPI default (see HomeAssistantWebrtcReader above).
       this.signal = signal || null;
+      // Only used to label the disconnect log. Optional: a page that does not
+      // pass it gets the server's active room recorded instead.
+      this.roomId = roomId || null;
 
       this.reader = null;
       this.state = "connecting";
@@ -365,12 +416,19 @@
       this.hasAudio = false;
       this.muted = true;
       this.lastError = null;
+      // The open outage, or null. See "Disconnect log" above.
+      this.outage = null;
+      this.outageCount = 0;
 
       this.onPlaying = () => {
         if (this.destroyed || !this.reader) return;
         this.clearFirstFrameTimer();
         this.lastError = null;
         this.setState("live");
+        // First picture since the last failure. The outage lasted until here;
+        // the MIN_STABLE_LIVE_MS wait below only confirms it, so it is not
+        // counted as downtime.
+        if (this.outage && this.outage.pictureAt === null) this.outage.pictureAt = Date.now();
         this.startStallWatchdog();
         // The backoff itself is NOT reset here - see MIN_STABLE_LIVE_MS above.
         // "playing" fired at all just means a frame arrived, not that the
@@ -380,6 +438,8 @@
         this.clearStabilityTimer();
         this.stabilityTimer = window.setTimeout(() => {
           this.stabilityTimer = null;
+          // Read BEFORE the reset: the attempts it took are the point.
+          this.closeOutage("up");
           this.attempt = 0;
         }, MIN_STABLE_LIVE_MS);
       };
@@ -481,6 +541,7 @@
     close() {
       if (this.destroyed) return;
       this.destroyed = true;
+      this.closeOutage("abandoned");
       this.generation += 1; // fences any callback already in flight
       this.clearReconnectTimer();
       this.clearFirstFrameTimer();
@@ -512,7 +573,9 @@
 
     fail(error) {
       if (this.destroyed) return;
+      const wasLive = this.state === "live";
       this.lastError = typeof error === "string" ? error : String(error);
+      this.openOutage(wasLive, error);
       this.clearFirstFrameTimer();
       this.clearStallWatchdog();
       // A failure before the stability timer fired means the picture never
@@ -526,6 +589,59 @@
       this.video.srcObject = null;
       this.setState("offline");
       this.scheduleReconnect();
+    }
+
+    // Starts the outage record on the first failure and only counts later
+    // ones - see "Disconnect log" above. The reason kept is the FIRST one,
+    // because the ones after it are usually just the reconnect failing to
+    // undo it.
+    openOutage(wasLive, error) {
+      if (this.outage) {
+        this.outage.failures += 1;
+        this.outage.pictureAt = null;
+        return;
+      }
+      this.outageCount += 1;
+      const now = Date.now();
+      this.outage = {
+        disconnectId: `${this.cameraId || this.label}-${now}-${this.outageCount}`,
+        downAtMs: now,
+        downAt: new Date(now).toISOString(),
+        pictureAt: null,
+        failures: 1,
+        reason: error == null || error === "" ? "unknown" : this.lastError,
+      };
+      reportDisconnect({ ...this.outageFields(), event: "down", wasLive }, this.signal);
+    }
+
+    // "up" when the picture held again; "abandoned" when the stream was closed
+    // with the outage still open. The downtime of an abandoned outage is how
+    // long it had lasted at that point, not a recovery time.
+    closeOutage(event) {
+      const outage = this.outage;
+      if (!outage) return;
+      this.outage = null;
+      const endMs = event === "up" && outage.pictureAt !== null ? outage.pictureAt : Date.now();
+      reportDisconnect({
+        ...this.outageFields(outage),
+        event,
+        downMs: Math.max(0, endMs - outage.downAtMs),
+        attempts: this.attempt,
+        lastDelayMs: this.lastDelayMs,
+        failures: outage.failures,
+      }, this.signal);
+    }
+
+    outageFields(outage = this.outage) {
+      return {
+        disconnectId: outage.disconnectId,
+        room: this.roomId,
+        cameraId: this.cameraId,
+        label: this.label,
+        source: this.streamKind === "webrtc" ? "homeassistant-webrtc" : this.streamKind,
+        reason: outage.reason,
+        downAt: outage.downAt,
+      };
     }
 
     scheduleReconnect() {

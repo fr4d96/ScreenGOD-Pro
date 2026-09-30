@@ -1063,6 +1063,7 @@ function buildInvokeHandlers({
       cameraHandlers.startWebrtc(cameraService(), room, id, offerSdp, haWebrtcSessions(), undefined),
     "camera-webrtc-close": async (room, sessionId) =>
       cameraHandlers.closeWebrtc(haWebrtcSessions(), sessionId),
+    "log-camera-disconnect": async (room, record) => cameraHandlers.logCameraDisconnect(room, record),
     "save-camera": async (room, camera) => cameraHandlers.saveCamera(cameraService(), room, camera),
     "delete-camera": async (room, id) => cameraHandlers.deleteCamera(cameraService(), room, id),
     "test-camera": async (room, camera) => cameraHandlers.testCamera(cameraService(), room, camera),

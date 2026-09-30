@@ -876,6 +876,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // sighting. `kind` is "person" or "motion". See camera/cameraPresence.js.
     presenceState: () => invoke("camera-presence-state"),
     onPresence: (callback) => on("camera-presence", callback),
+    // One line into data/camera-disconnects.log per disconnect event; see
+    // camera/cameraDisconnectLog.js. Diagnostic only - the caller
+    // (CameraStream) never awaits it and never depends on the answer.
+    logCameraDisconnect: (record) => invoke("log-camera-disconnect", record),
     // The wall order, as camera ids. Array order is the order they are shown in.
     reorderCameras: (ids) => invoke("reorder-cameras", ids),
   };

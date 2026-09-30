@@ -272,6 +272,9 @@
     const webrtcSignal = {
       offer: (cameraId, offerSdp) => invoke("camera-webrtc-offer", roomId, cameraId, offerSdp),
       close: (sessionId) => invoke("camera-webrtc-close", roomId, sessionId),
+      // Same reason: the disconnect log would otherwise fall back to
+      // window.cameraAPI, which is not here, and only reach console.warn.
+      logDisconnect: (record) => invoke("log-camera-disconnect", roomId, record),
     };
 
     function openStream() {
@@ -284,6 +287,7 @@
         id: camera.id,
         streamKind: streamInfo && streamInfo.streamKind,
         signal: webrtcSignal,
+        roomId,
       });
       stream.start();
     }

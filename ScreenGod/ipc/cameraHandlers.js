@@ -7,6 +7,7 @@ const cameraConfigStore = require("../camera/cameraConfigStore.js");
 const homeAssistantCamera = require("../camera/homeAssistantCamera.js");
 const homeAssistantPtz = require("../camera/homeAssistantPtz.js");
 const homeAssistantCameraControls = require("../camera/homeAssistantCameraControls.js");
+const cameraDisconnectLog = require("../camera/cameraDisconnectLog.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
 
@@ -1099,6 +1100,14 @@ async function cameraControlState(cameraService, room, id) {
   }
 }
 
+// Appends one line to data/camera-disconnects.log (see
+// camera/cameraDisconnectLog.js). Fire-and-forget by design: the renderer
+// never waits on it and a failure to write is swallowed there, so this can
+// never hold up or break a reconnect. Returns { ok } only so a test can tell.
+async function logCameraDisconnect(room, record) {
+  return { ok: cameraDisconnectLog.logDisconnect(room, record) };
+}
+
 function asStringId(value) {
   return typeof value === "string" ? value : String(value == null ? "" : value);
 }
@@ -1116,6 +1125,7 @@ module.exports = {
   listHomeAssistantCameras,
   startWebrtc,
   closeWebrtc,
+  logCameraDisconnect,
   saveCamera,
   deleteCamera,
   testCamera,

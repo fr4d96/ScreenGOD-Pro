@@ -1835,6 +1835,7 @@
           offer: (cameraId, offerSdp) =>
             invokeForRoom("camera-webrtc-offer", roomId, cameraId, offerSdp),
           close: (sessionId) => invokeForRoom("camera-webrtc-close", roomId, sessionId),
+          logDisconnect: (record) => invokeForRoom("log-camera-disconnect", roomId, record),
         };
 
         const stream = new CameraStream({
@@ -1846,6 +1847,7 @@
           id: camera.id,
           streamKind: streamInfo && streamInfo.streamKind,
           signal: webrtcSignal,
+          roomId,
         });
 
         if (isStale()) {
