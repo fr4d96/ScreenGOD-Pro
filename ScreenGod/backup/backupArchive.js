@@ -112,20 +112,36 @@ async function walkDataDir(dataDir, skipDirs) {
 }
 
 // Pipes yazl's output into `partPath` and resolves once the file is fully
-// written. Rejects on either stream's "error" - a zip whose source file
-// vanished between our stat check and yazl actually reading it is the one
-// failure mode this cannot mask, so it is treated as fatal rather than
-// silently producing a truncated archive.
-function writeZipToFile(zip, partPath) {
+// written. Rejects on any "error" - a zip whose source file vanished or
+// changed size between our stat check and yazl actually reading it is a
+// failure this cannot mask, so it fails the backup rather than silently
+// producing a truncated archive.
+//
+// `earlyError` is a problem yazl already reported before this was called -
+// see createBackupZip for why that can happen at all.
+function writeZipToFile(zip, partPath, earlyError) {
   return new Promise((resolve, reject) => {
+    if (earlyError) {
+      reject(earlyError);
+      return;
+    }
     let settled = false;
+    const out = fs.createWriteStream(partPath);
     const fail = (error) => {
       if (settled) return;
       settled = true;
-      reject(error);
+      // Close our handle before rejecting: the caller deletes the .part file
+      // next, and Windows will not delete a file that is still open.
+      zip.outputStream.unpipe(out);
+      if (out.closed) {
+        reject(error);
+      } else {
+        out.once("close", () => reject(error));
+        out.destroy();
+      }
     };
 
-    const out = fs.createWriteStream(partPath);
+    zip.on("error", fail);
     zip.outputStream.on("error", fail);
     out.on("error", fail);
     out.on("close", () => {
@@ -155,6 +171,16 @@ async function createBackupZip({
   const partPath = `${outPath}.part`;
 
   const zip = new yazl.ZipFile();
+  // yazl reports a source file problem on the ZipFile itself, not on its
+  // outputStream, and it starts reading files as soon as they are added -
+  // while this loop is still awaiting the next stat - so the listener has to
+  // be on from the start. With none, Node throws the error as an uncaught
+  // exception and lifecycleLogger exits the app: that is how the 03:00 daily
+  // backup was closing ScreenGod overnight.
+  let earlyError = null;
+  zip.on("error", (error) => {
+    if (!earlyError) earlyError = error;
+  });
   let fileCount = 0;
   let mediaSkipped = 0;
 
@@ -181,13 +207,31 @@ async function createBackupZip({
     const relParts = path.relative(dataDir, absPath).split(path.sep);
     const archivePath = `data/${relParts.join("/")}`;
 
-    // Media is already compressed (jpg/mp4/...); asking zip to compress it
-    // again only burns CPU for a file that will not get smaller.
-    zip.addFile(absPath, archivePath, {
-      compress: !media,
-      mtime: stat.mtime,
-      mode: stat.mode,
-    });
+    if (media) {
+      // Media is already compressed (jpg/mp4/...); asking zip to compress it
+      // again only burns CPU for a file that will not get smaller. It is also
+      // the bulk of a weekly backup, so it streams from disk rather than
+      // being held in memory.
+      zip.addFile(absPath, archivePath, {
+        compress: false,
+        mtime: stat.mtime,
+        mode: stat.mode,
+      });
+    } else {
+      // Everything else is small (the whole non-media data folder is well
+      // under a few MB) and some of it - the logs, the session store - is
+      // written to while the app runs. Read it now, in one go, so the zip
+      // holds a snapshot: streamed lazily, a file that grows before yazl
+      // gets to it fails yazl's size check and the whole backup with it.
+      let contents;
+      try {
+        contents = await fs.promises.readFile(absPath);
+      } catch (error) {
+        if (error.code === "ENOENT") continue;
+        throw error;
+      }
+      zip.addBuffer(contents, archivePath, { mtime: stat.mtime, mode: stat.mode });
+    }
     fileCount += 1;
   }
 
@@ -199,7 +243,8 @@ async function createBackupZip({
       if (error.code !== "ENOENT") throw error;
     }
     if (envStat) {
-      zip.addFile(envPath, ".env", { mtime: envStat.mtime, mode: envStat.mode });
+      const envContents = await fs.promises.readFile(envPath);
+      zip.addBuffer(envContents, ".env", { mtime: envStat.mtime, mode: envStat.mode });
       fileCount += 1;
     }
   }
@@ -217,7 +262,7 @@ async function createBackupZip({
 
   zip.end();
   try {
-    await writeZipToFile(zip, partPath);
+    await writeZipToFile(zip, partPath, earlyError);
   } catch (error) {
     await fs.promises.rm(partPath, { force: true });
     throw error;

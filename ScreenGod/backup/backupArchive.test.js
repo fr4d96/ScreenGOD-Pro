@@ -115,6 +115,71 @@ test("a daily backup carries state but no media, and nothing from data/backups",
   assert.ok(!entries.some((name) => name.includes("backups/")), "a backup must never contain earlier backups");
 });
 
+// Makes `filePath` grow by `extra` bytes at the moment yazl opens it for
+// reading - after yazl has already recorded its size. That is the race the
+// 03:00 backup lost on the venue PC: the app appends to a log while the zip
+// is being written, yazl reads more bytes than it stat'ed, and raises "file
+// data stream has unexpected number of bytes". Returns a restore function.
+function growFileWhenZipOpensIt(filePath, extra = "grew mid-backup\n") {
+  const original = fs.createReadStream;
+  fs.createReadStream = function (target, ...rest) {
+    if (path.resolve(String(target)) === path.resolve(filePath)) {
+      fs.appendFileSync(filePath, extra);
+    }
+    return original.call(this, target, ...rest);
+  };
+  return () => {
+    fs.createReadStream = original;
+  };
+}
+
+test("a log written to during the backup is captured as it was, not a crash", async () => {
+  const { dataDir, envPath } = makeFixture();
+  const logPath = path.join(dataDir, "lifecycle.log");
+  fs.writeFileSync(logPath, "line one\n");
+  const outPath = path.join(dataDir, "..", "out", "daily.zip");
+
+  const restore = growFileWhenZipOpensIt(logPath);
+  let result;
+  try {
+    result = await backupArchive.createBackupZip({ dataDir, envPath, outPath, includeMedia: false });
+  } finally {
+    restore();
+  }
+
+  assert.equal(result.path, outPath);
+  const { entries } = await readZip(outPath);
+  assert.ok(entries.includes("data/lifecycle.log"));
+});
+
+test("a media file that changes size mid-backup fails the backup instead of the app", async () => {
+  const { dataDir, envPath } = makeFixture();
+  const mediaPath = path.join(dataDir, "rooms", "jackpot", "intro.mp4");
+  const outPath = path.join(dataDir, "..", "out", "weekly.zip");
+
+  // Before the fix this error was thrown with no listener, so it reached
+  // process "uncaughtException" - which lifecycleLogger turns into an exit.
+  let uncaught = null;
+  const onUncaught = (error) => {
+    uncaught = error;
+  };
+  process.prependListener("uncaughtException", onUncaught);
+  const restore = growFileWhenZipOpensIt(mediaPath);
+  try {
+    await assert.rejects(
+      backupArchive.createBackupZip({ dataDir, envPath, outPath, includeMedia: true }),
+      /unexpected number of bytes/
+    );
+  } finally {
+    restore();
+    process.removeListener("uncaughtException", onUncaught);
+  }
+
+  assert.equal(uncaught, null, "the failure must come back as a rejection, not an uncaught exception");
+  assert.equal(fs.existsSync(`${outPath}.part`), false, "a failed backup leaves no .part behind");
+  assert.equal(fs.existsSync(outPath), false);
+});
+
 test("a weekly backup carries media too, and says so in its manifest", async () => {
   const { dataDir, envPath } = makeFixture();
   const outPath = path.join(dataDir, "..", "out", "weekly.zip");
