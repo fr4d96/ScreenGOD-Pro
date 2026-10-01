@@ -2979,9 +2979,16 @@
           // the click does. Kept an <a> with a real href, not a button, so
           // middle-click and "open in new tab" still work - and so Electron's
           // window-open handler (main.js) can route it to this window.
+          //
+          // The _blank is for Electron only. Both Electron hosts (main.js and
+          // kiosk/main.js) catch it and load the console in the SAME window,
+          // and the server's handler is also where `local=1` gets added, so a
+          // plain link there would lose room audio and the Save menu. A real
+          // browser - Chrome over Tailscale - has no such handler and would
+          // honour the _blank literally, opening a new tab per room click.
           const enter = el("a", "enter-btn");
           enter.href = `/index.html?room=${encodeURIComponent(room.id)}`;
-          enter.target = "_blank";
+          if (/\bElectron\//.test(navigator.userAgent)) enter.target = "_blank";
           enter.title = `Open the ${room.name} console`;
           enter.setAttribute("aria-label", `Open the ${room.name} console`);
           enter.innerHTML =
