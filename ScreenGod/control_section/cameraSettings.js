@@ -49,11 +49,44 @@
   // camera - reachable or not - is only rechecked this often instead.
   const HA_STATUS_RECHECK_MS = 15000;
 
+  // The Rotation select is built here rather than in index.html so the field
+  // exists wherever this module runs. It goes just above "Enabled", outside the
+  // MediaMTX-only rows, because rotation applies to every camera source.
+  function ensureRotationField() {
+    let select = document.getElementById("camera-field-rotation");
+    if (select) return select;
+    const enabled = document.getElementById("camera-field-enabled");
+    const anchor = enabled && enabled.closest(".camera-settings-checkbox");
+    const label = document.createElement("label");
+    label.setAttribute("for", "camera-field-rotation");
+    label.textContent = "Rotation";
+    select = document.createElement("select");
+    select.id = "camera-field-rotation";
+    [0, 90, 180, 270].forEach((deg) => {
+      const option = document.createElement("option");
+      option.value = String(deg);
+      option.textContent = `${deg}\u00b0`;
+      select.appendChild(option);
+    });
+    const hint = document.createElement("p");
+    hint.className = "camera-settings-hint";
+    hint.textContent = "Turns the picture on the room card. Use it for a camera mounted sideways or upside down.";
+    if (anchor && anchor.previousElementSibling && anchor.parentNode) {
+      const parent = anchor.parentNode;
+      const enabledLabel = anchor.previousElementSibling;
+      parent.insertBefore(label, enabledLabel);
+      parent.insertBefore(select, enabledLabel);
+      parent.insertBefore(hint, enabledLabel);
+    }
+    return select;
+  }
+
   const DEFAULTS = {
     rtspPort: 88,
     subStreamPath: "videoSub",
     mainStreamPath: "videoMain",
     transport: "tcp",
+    rotation: 0,
   };
 
   // The five states ipc/cameraHandlers.js may report, plus the CSS class each
@@ -374,6 +407,7 @@
     els.subStreamPath.value = record.subStreamPath || DEFAULTS.subStreamPath;
     els.mainStreamPath.value = record.mainStreamPath == null ? (camera ? "" : DEFAULTS.mainStreamPath) : record.mainStreamPath;
     els.transport.value = record.transport || DEFAULTS.transport;
+    els.rotation.value = String([0, 90, 180, 270].includes(Number(record.rotation)) ? Number(record.rotation) : DEFAULTS.rotation);
     els.enabled.checked = camera ? !!record.enabled : true;
 
     show(els.passwordHint, !!(camera && camera.hasPassword));
@@ -507,6 +541,9 @@
       name: els.name.value.trim(),
       source,
       enabled: els.enabled.checked,
+      // Up here, not with the MediaMTX fields: rotation applies to every
+      // source, and the Home Assistant branch below returns early.
+      rotation: Number(els.rotation.value) || 0,
     };
     if (state.editing) record.id = state.editing.id;
 
@@ -782,6 +819,7 @@
       subStreamPath: document.getElementById("camera-field-sub"),
       mainStreamPath: document.getElementById("camera-field-main"),
       transport: document.getElementById("camera-field-transport"),
+      rotation: ensureRotationField(),
       enabled: document.getElementById("camera-field-enabled"),
       openBtn: document.getElementById("camera-settings-open"),
     };

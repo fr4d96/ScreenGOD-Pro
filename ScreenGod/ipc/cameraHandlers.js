@@ -192,6 +192,8 @@ function getCameraStatus(cameraService, room) {
       // playing until the page was reloaded. An entity id is not a credential.
       source: camera.source || "mediamtx",
       haEntityId: camera.haEntityId || null,
+      // Display-only; the wall applies it in place rather than rebuilding.
+      rotation: camera.rotation || 0,
       state,
       lastError: lastError || null,
     };

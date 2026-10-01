@@ -238,6 +238,36 @@ body {
   object-fit: contain;
   background: #000;
 }
+/* Per-camera rotation - mirrors the room tiles in cameras.css. For 90/270 the
+   picture is sized to the tile's swapped dimensions, centred, then turned, so
+   its rotated footprint is exactly the tile. Labels are siblings and stay put. */
+.cc-cam[data-rotation="180"] > video,
+.cc-cam[data-rotation="180"] > canvas {
+  rotate: 180deg;
+}
+.cc-cam[data-rotation="90"],
+.cc-cam[data-rotation="270"] {
+  container-type: size;
+}
+.cc-cam[data-rotation="90"] > video,
+.cc-cam[data-rotation="90"] > canvas,
+.cc-cam[data-rotation="270"] > video,
+.cc-cam[data-rotation="270"] > canvas {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: 100cqh;
+  height: 100cqw;
+  translate: -50% -50%;
+}
+.cc-cam[data-rotation="90"] > video,
+.cc-cam[data-rotation="90"] > canvas {
+  rotate: 90deg;
+}
+.cc-cam[data-rotation="270"] > video,
+.cc-cam[data-rotation="270"] > canvas {
+  rotate: 270deg;
+}
 .cc-cam .cc-cam-label {
   position: absolute;
   left: 4px;

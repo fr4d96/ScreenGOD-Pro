@@ -47,3 +47,18 @@ test("switching a tile's Home Assistant camera changes what the status reports",
   // the tile, and that is exactly the change the wall has to be able to see.
   assert.notDeepEqual(report("camera.jackpot_jp_4"), report("camera.jackpot_jp_2"));
 });
+
+// The wall builds its tiles from this status, not from get-cameras - so a
+// rotation the store saved but the status dropped showed every camera upright.
+test("camera status carries each camera's rotation, defaulting to 0", () => {
+  const status = getCameraStatus(
+    serviceReporting([
+      { id: "jp-1", name: "JP 1", enabled: true, state: "online", source: "homeassistant", rotation: 90 },
+      { id: "gh-1", name: "GH 1", enabled: true, state: "online" },
+    ]),
+    null
+  );
+  const byId = Object.fromEntries(status.cameras.map((camera) => [camera.id, camera]));
+  assert.equal(byId["jp-1"].rotation, 90);
+  assert.equal(byId["gh-1"].rotation, 0);
+});

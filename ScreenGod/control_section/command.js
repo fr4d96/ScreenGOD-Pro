@@ -227,6 +227,9 @@
   // that also handled clicks would call openRoom twice for one click.
   function makeCameraTile(roomId, camera, streamInfo, { showQuality = false } = {}) {
     const root = el("div", "cc-cam");
+    // Same per-camera rotation as the room's camera tiles (cameras.js): CSS
+    // turns the video and frozen canvas off this one attribute.
+    root.dataset.rotation = String([90, 180, 270].includes(Number(camera.rotation)) ? Number(camera.rotation) : 0);
     const video = document.createElement("video");
     video.autoplay = true;
     video.muted = true;          // a wall of rooms must not all talk at once

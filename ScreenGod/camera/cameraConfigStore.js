@@ -67,6 +67,20 @@ const DEFAULT_TRANSPORT = "tcp";
 // The rtspTransport values MediaMTX v1.20.1 accepts on a path.
 const SUPPORTED_TRANSPORTS = ["tcp", "udp", "multicast", "automatic"];
 
+// Client-side display rotation, in degrees clockwise. Purely cosmetic (a CSS
+// transform on the room card), so a bad value silently becomes 0 instead of
+// producing a validation error that would stop a camera loading.
+const SUPPORTED_ROTATIONS = [0, 90, 180, 270];
+const DEFAULT_ROTATION = 0;
+
+function normalizeRotation(value) {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+    return DEFAULT_ROTATION;
+  }
+  const n = Number(value);
+  return SUPPORTED_ROTATIONS.includes(n) ? n : DEFAULT_ROTATION;
+}
+
 const MAX_NAME_LENGTH = 64;
 const MAX_ID_LENGTH = 48;
 
@@ -325,6 +339,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
       subStreamPath,
       mainStreamPath: mainStreamPath || null,
       transport,
+      rotation: normalizeRotation(record.rotation),
       haEntityId,
       // No encryptedPassword and no roomId: the ciphertext lives in this
       // machine's credential file, and the room is the folder this record is
@@ -1139,6 +1154,7 @@ function normalizeStoredConfig(parsed) {
       transport: SUPPORTED_TRANSPORTS.includes(asString(raw.transport).toLowerCase())
         ? asString(raw.transport).toLowerCase()
         : DEFAULT_TRANSPORT,
+      rotation: normalizeRotation(raw.rotation),
       // No roomId: the file lives in the room's folder, so the room is implied.
       // A stale roomId from the pre-split store is dropped here deliberately -
       // one fact, one place.
@@ -1227,6 +1243,7 @@ module.exports = {
   KEEP_EXISTING_PASSWORD,
   SCHEMA_VERSION,
   SUPPORTED_TRANSPORTS,
+  SUPPORTED_ROTATIONS,
   DEFAULT_SUB_STREAM_PATH,
   DEFAULT_MAIN_STREAM_PATH,
   DEFAULT_TRANSPORT,

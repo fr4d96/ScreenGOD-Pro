@@ -135,6 +135,10 @@
       // The camera panel never scrolls, so the wheel is ours to take.
       event.preventDefault();
 
+      // The zoom maths below assumes an unrotated picture; on a rotated one it
+      // would anchor and clamp against the wrong box, so it stays at 1x.
+      if (container.dataset.rotation && container.dataset.rotation !== "0") return;
+
       // Measure the PICTURE, not the frame around it: the video sits inside the
       // tile's 1px border, so the two boxes are NOT the same rectangle. Working
       // off the container would put every anchor out by the border width and
@@ -247,6 +251,49 @@ controlsOpen: false,
   // switch to, so it arrives visibly disabled with the reason on it rather
   // than as a button that silently does nothing - the same rule the Phase C11
   // camera controls follow.
+  function renderTileRotation(tile) {
+    const btn = tile.rotateBtn;
+    if (!btn) return;
+    btn.textContent = `\u21bb ${rotationOf(tile.camera)}\u00b0`;
+    btn.disabled = !!tile.rotating;
+    btn.title = "Rotate the picture 90\u00b0 clockwise";
+  }
+
+  // One click = a quarter turn, saved to the camera like the Rotation field in
+  // Cameras settings. The picture turns at once; a refused save turns it back.
+  // Only `rotation` is sent - the store merges it over the saved record.
+  async function rotateTile(tile) {
+    if (tile.rotating) return;
+    const before = Number(rotationOf(tile.camera));
+    const next = (before + 90) % 360;
+
+    // Zoom stays at 1x on a rotated picture (attachZoom), so drop any zoom
+    // first rather than leave a zoomed frame the wheel can no longer undo.
+    if (tile.zoom && tile.zoom.reset) tile.zoom.reset();
+
+    tile.rotating = true;
+    tile.camera = { ...tile.camera, rotation: next };
+    tile.root.dataset.rotation = rotationOf(tile.camera);
+    renderTileRotation(tile);
+
+    let result = null;
+    try {
+      result = await window.cameraAPI.saveCamera({ id: tile.camera.id, rotation: next });
+    } catch (error) {
+      console.error("[cameras] Could not save rotation:", error);
+    }
+
+    tile.rotating = false;
+    if (!result || !result.ok) {
+      tile.camera = { ...tile.camera, rotation: before };
+      tile.root.dataset.rotation = rotationOf(tile.camera);
+      renderTileRotation(tile);
+      tile.rotateBtn.title = "The rotation could not be saved";
+      return;
+    }
+    renderTileRotation(tile);
+  }
+
   function renderTileQuality(tile) {
     const btn = tile.qualityBtn;
     if (!btn) return;
@@ -505,6 +552,9 @@ controlsOpen: false,
     const root = document.createElement("div");
     root.className = "camera-tile";
     root.dataset.cameraId = camera.id;
+    // CSS rotates the picture layers (video + frozen canvas) off this one
+    // attribute, so the two cannot drift apart; overlays are not touched.
+    root.dataset.rotation = rotationOf(camera);
 
     const video = document.createElement("video");
     video.autoplay = true;
@@ -538,6 +588,11 @@ controlsOpen: false,
     const qualityBtn = document.createElement("button");
     qualityBtn.className = "camera-quality-btn";
     qualityBtn.type = "button";
+
+    // Same look as SD/HD - it lives beside it in the gear panel.
+    const rotateBtn = document.createElement("button");
+    rotateBtn.className = "camera-quality-btn camera-rotate-btn";
+    rotateBtn.type = "button";
 
     const stateEl = document.createElement("span");
     stateEl.className = "camera-state state-connecting";
@@ -579,6 +634,7 @@ controlsOpen: false,
       stateEl,
       audioBtn,
       qualityBtn,
+      rotateBtn,
       fullscreenBtn,
       settingsBtn,
       zoomEl,
@@ -631,6 +687,12 @@ controlsOpen: false,
       event.stopPropagation();
       setTileQuality(tile, tile.quality === QUALITY_MAIN ? QUALITY_SUB : QUALITY_MAIN);
     });
+
+    rotateBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      rotateTile(tile);
+    });
+    renderTileRotation(tile);
 
     tile.zoom = attachZoom(root, video, (level) => renderTileZoom(tile, level));
 
@@ -720,6 +782,7 @@ controlsOpen: false,
     controls.className = "camera-tile-settings-controls";
     controls.appendChild(tile.audioBtn);
     controls.appendChild(tile.qualityBtn);
+    controls.appendChild(tile.rotateBtn);
     panel.appendChild(controls);
 
     // A non-HA camera has nothing behind the divider, so it never gets one -
@@ -1257,6 +1320,8 @@ controlsOpen: false,
     // most precise, since the camera fills the panel.
     const dragSteer = attachDragSteer(view.els.expandedStage, view.els.expandedVideo, id);
 
+    view.els.expandedStage.dataset.rotation = rotationOf(camera);
+
     view.expanded = { id, camera, stream, zoom, dragSteer };
     view.audibleId = null;
     setPtzTarget(id);
@@ -1269,6 +1334,7 @@ controlsOpen: false,
     view.expanded.stream.close();
     if (view.expanded.zoom) view.expanded.zoom.detach();
     if (view.expanded.dragSteer) view.expanded.dragSteer.detach();
+    view.els.expandedStage.dataset.rotation = "0";
     view.expanded = null;
     view.audibleId = null;
     view.els.expanded.classList.add("hidden");
@@ -1498,6 +1564,12 @@ controlsOpen: false,
   // when it is negotiated, so picking another camera for it changed nothing
   // on screen until the page was reloaded. Switching a camera between "This
   // computer" and "Home Assistant" had the same hole.
+  // The data-rotation value the CSS keys off; anything unexpected is upright.
+  function rotationOf(camera) {
+    const degrees = Number(camera && camera.rotation);
+    return String([90, 180, 270].includes(degrees) ? degrees : 0);
+  }
+
   function signatureOf(cameras) {
     return cameras
       .map((c) => `${c.id}:${c.name}:${c.enabled ? 1 : 0}:${c.source || "mediamtx"}:${c.haEntityId || ""}`)
@@ -1551,7 +1623,10 @@ controlsOpen: false,
     // No configuration change - just refresh what the API knows and repaint.
     if (view.expanded) {
       const camera = cameras.find((entry) => entry.id === view.expanded.id);
-      if (camera) view.expanded.camera = camera;
+      if (camera) {
+        view.expanded.camera = camera;
+        view.els.expandedStage.dataset.rotation = rotationOf(camera);
+      }
       renderExpandedState();
       return;
     }
@@ -1559,7 +1634,12 @@ controlsOpen: false,
     cameras.forEach((camera) => {
       const tile = view.tiles.get(camera.id);
       if (!tile) return;
-      tile.camera = camera;
+      // A poll that lands mid-save still carries the old angle; keep the new one.
+      tile.camera = tile.rotating ? { ...camera, rotation: tile.camera.rotation } : camera;
+      // Rotation is display-only, so it is applied in place: putting it in
+      // signatureOf() would tear the stream down for a CSS change.
+      tile.root.dataset.rotation = rotationOf(tile.camera);
+      if (!tile.rotating) renderTileRotation(tile);
       tile.apiState = !camera.enabled ? "disabled" : camera.state === "error" ? "error" : null;
       renderTileState(tile);
     });
@@ -2221,7 +2301,17 @@ controlsOpen: false,
         container.classList.add("is-steering");
       }
       event.preventDefault();
-      steerDirection(directionFor(dx, dy));
+      // The drag is in screen space; the camera moves in its own. Undo the
+      // display rotation (clockwise, y down) to get the camera-space vector.
+      const turns = ((Number(container.dataset.rotation) || 0) / 90) % 4;
+      let cx = dx;
+      let cy = dy;
+      for (let i = 0; i < turns; i += 1) {
+        const nx = cy;
+        cy = -cx;
+        cx = nx;
+      }
+      steerDirection(directionFor(cx, cy));
     };
 
     const end = () => {

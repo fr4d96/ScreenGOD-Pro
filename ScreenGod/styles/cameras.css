@@ -1236,3 +1236,62 @@
 .camera-expanded-stage.is-steering video {
   cursor: grabbing;
 }
+
+/* --- picture rotation (per-camera, display only) --------------------------- */
+
+/* A camera mounted sideways or upside down is turned upright here, in CSS,
+   with no call to the camera. One data-rotation attribute on the shared
+   wrapper (the tile, or the expanded stage) drives BOTH picture layers - the
+   live <video> and the frozen-frame <canvas> - so they cannot drift apart.
+   Only those two elements turn; the bar, badges, gear and every other overlay
+   are siblings and stay upright.
+
+   Uses the individual `rotate` / `translate` properties rather than
+   `transform`, because digital zoom owns the inline `transform` on the video.
+
+   90 and 270: the element is sized to the wrapper's SWAPPED dimensions
+   (width = wrapper height, height = wrapper width, via container units),
+   centred, then turned a quarter. Its rotated footprint is then exactly the
+   wrapper, and object-fit: contain letterboxes the picture inside it just as
+   an unrotated one is - nothing clipped, nothing overflowing. */
+.camera-tile[data-rotation="180"] > video,
+.camera-tile[data-rotation="180"] > .camera-frozen,
+.camera-expanded-stage[data-rotation="180"] > video {
+  rotate: 180deg;
+}
+
+.camera-tile[data-rotation="90"],
+.camera-tile[data-rotation="270"],
+.camera-expanded-stage[data-rotation="90"],
+.camera-expanded-stage[data-rotation="270"] {
+  container-type: size;
+  position: relative;
+}
+
+.camera-tile[data-rotation="90"] > video,
+.camera-tile[data-rotation="90"] > .camera-frozen,
+.camera-tile[data-rotation="270"] > video,
+.camera-tile[data-rotation="270"] > .camera-frozen,
+.camera-expanded-stage[data-rotation="90"] > video,
+.camera-expanded-stage[data-rotation="270"] > video {
+  position: absolute;
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: 100cqh;
+  height: 100cqw;
+  max-width: none;
+  translate: -50% -50%;
+}
+
+.camera-tile[data-rotation="90"] > video,
+.camera-tile[data-rotation="90"] > .camera-frozen,
+.camera-expanded-stage[data-rotation="90"] > video {
+  rotate: 90deg;
+}
+
+.camera-tile[data-rotation="270"] > video,
+.camera-tile[data-rotation="270"] > .camera-frozen,
+.camera-expanded-stage[data-rotation="270"] > video {
+  rotate: 270deg;
+}
