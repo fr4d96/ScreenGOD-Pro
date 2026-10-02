@@ -201,6 +201,10 @@ function absoluteToMediaUrl(absolutePath, room) {
 
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 
+// A translation travels as text over the socket (add-language), not through
+// /upload. Real ones are ~20 KB; this only stops a mis-picked video.
+const MAX_TRANSLATION_BYTES = 5 * 1024 * 1024;
+
 // Only media (plus .json for clue/translation files). This allowlist is a
 // SECURITY control, not a convenience: room folders are served from /media/ on
 // the same origin as the control page, so an uploaded .html or .js would be
@@ -300,6 +304,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
+  "add-language",
   "assign-room-media",
   // save-camera is deliberately NOT here: adding and editing a room's cameras
   // is a Game Master job, the same as deleting one (see PROPOSAL_CHANNELS).
@@ -1363,7 +1368,7 @@ function buildInvokeHandlers({
 
     "list-languages": async (room, roomId) => {
       const target = roomId ? roomRegistry.getRoom(roomId) : room;
-      if (!target) return { languages: [], activeCode: null, baseName: null };
+      if (!target) return { languages: [], activeCode: null, baseName: null, canAdd: false };
 
       const base = target.baseLanguage;
       return {
@@ -1373,7 +1378,60 @@ function buildInvokeHandlers({
         // has not said what language it is written in, and the app will not
         // guess on its behalf.
         baseName: base ? base.name : null,
+        // A translation is a translation OF the clue file, so a room without
+        // one has nothing to add a language to.
+        canAdd: Boolean(target.loadConfig().lastOpenedFile),
+        // What the "Add language" dialog offers. Sent from here so the table in
+        // server/languages.js stays the one list of languages.
+        catalogue: Object.entries(languages.LANGUAGES).map(([code, entry]) => ({
+          code,
+          name: entry.name,
+          english: entry.english,
+        })),
       };
+    },
+
+    // One translation's contents, for the hint translation editor to start
+    // from when a GM reopens a language to finish or correct it.
+    "get-language": async (room, roomId, code) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const file = target.languageFile(code);
+      if (!file) return { success: false, error: `This room has no ${code} translation` };
+
+      const data = target.loadTranslationFile(file);
+      return { success: true, code: languages.normaliseCode(code), file, data: Array.isArray(data) ? data : [] };
+    },
+
+    // The dropdown's "Add" button: a translation file picked on the GM's own
+    // machine, sent as text and saved by the room under the name the dropdown
+    // can find (room.addLanguage). Admin-only, like create-clue-file - it
+    // changes what the room can send to players.
+    "add-language": async (room, roomId, payload) => {
+      const target = roomId ? roomRegistry.getRoom(roomId) : room;
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const { code, content, overwrite } = payload || {};
+      if (typeof content === "string" && content.length > MAX_TRANSLATION_BYTES) {
+        return { success: false, error: "The file is too large to be a translation" };
+      }
+
+      let result;
+      try {
+        result = target.addLanguage(code, content, { overwrite: Boolean(overwrite) });
+      } catch (error) {
+        return safeFailure(target, "Adding the language", error);
+      }
+      if (!result.success) return result;
+
+      // Replacing the language that is RUNNING changes the clues going out, so
+      // the boards get the new text; every dropdown re-reads its list either way.
+      if (target.activeLanguageCode() === result.code) {
+        displayHub.toControl("translation-loaded", target.activeTranslation(), target);
+      }
+      displayHub.toControl("language-changed", { code: target.activeLanguageCode() }, target);
+      return result;
     },
 
     "set-language": async (room, roomId, code) => {

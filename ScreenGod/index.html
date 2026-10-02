@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="styles/lights.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
+    <link rel="stylesheet" href="styles/translation-editor.css" />
     <link rel="stylesheet" href="styles/game-setup.css" />
     <link rel="stylesheet" href="styles/game-finish.css" />
     <link rel="stylesheet" href="styles/leaderboard.css" />
@@ -760,8 +761,9 @@
            something this room currently is - and not a route out of the page.
 
            Hidden until control_section/languageBar.js finds out whether the
-           room has any translations at all; most rooms have none, and an empty
-           dropdown would be a control that does nothing. `hidden` rather than a
+           room has a clue file to translate. The dropdown itself stays hidden
+           until there is a translation to choose; the Add button shows as
+           soon as one could be added. `hidden` rather than a
            class so it cannot be half-shown by a stylesheet that loaded late. -->
       <span class="console-dock-language" id="console-dock-language-wrap" hidden>
         <label class="console-dock-language-label" for="console-dock-language">
@@ -772,6 +774,16 @@
           id="console-dock-language"
           title="The language hints are sent to the players in"
         ></select>
+        <!-- Adds a language: import a translation .json from this machine, or
+             type one in the hint translation editor
+             (control_section/languageBar.js, translationEditor.js). -->
+        <button
+          class="camera-btn is-small console-dock-language-add"
+          id="console-dock-language-add"
+          type="button"
+          title="Add a language: import a translation file, or type the translations"
+          aria-label="Add a language"
+        >+ Add</button>
       </span>
 
       <div class="console-dock-actions">
@@ -1932,6 +1944,7 @@
 
     <script src="webShim.js"></script>
     <script src="control_section/roomBar.js"></script>
+    <script src="control_section/translationEditor.js"></script>
     <script src="control_section/languageBar.js"></script>
     <script src="control_section/consoleDock.js"></script>
     <!-- Before timer.js on purpose: timer.js asks it for the official game

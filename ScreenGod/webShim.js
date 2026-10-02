@@ -614,6 +614,10 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // ever changes its own room's language.
     listLanguages: () => invoke("list-languages"),
     setLanguage: (code) => invoke("set-language", null, code),
+    // A translation file's TEXT, saved by the room as its `code` translation.
+    getLanguage: (code) => invoke("get-language", null, code),
+    addLanguage: (code, content, overwrite = false) =>
+      invoke("add-language", null, { code, content, overwrite }),
     // Fired for EVERY console on the room, including the one that made the
     // change, so two GMs on one room never disagree about the language.
     onLanguageChanged: (callback) => on("language-changed", callback),

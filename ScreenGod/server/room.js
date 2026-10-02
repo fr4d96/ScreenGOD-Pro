@@ -536,7 +536,11 @@ class Room {
    * would not deliver.
    */
   countTranslated(relativePath, clueIds) {
-    const data = this.loadTranslationFile(relativePath);
+    return this.countTranslatedIn(this.loadTranslationFile(relativePath), clueIds);
+  }
+
+  /** countTranslated() over already-parsed translation data. */
+  countTranslatedIn(data, clueIds) {
     if (!Array.isArray(data)) return 0;
 
     let hits = 0;
@@ -612,6 +616,91 @@ class Room {
     config.translationFile = null;
     this.saveConfig(config);
     return { success: true, code: normalised };
+  }
+
+  /**
+   * Save `content` (the text of a translation file the GM picked) as this
+   * room's `code` translation.
+   *
+   * The SERVER names the file - `<clue stem>.<code>.json` - never the client.
+   * That is what makes the new file show up in the dropdown at all: a file
+   * kept under the name it arrived with ("Jackpot_ZH_final.json") matches
+   * neither accepted shape and would be invisible (server/languages.js).
+   *
+   * Refuses a file that translates none of this room's text clues. Matching is
+   * by uniqueID, so such a file is a translation of some other clue set, and
+   * offering it would send the original language for every hint while the
+   * dropdown claimed otherwise.
+   *
+   * @param {string} code a language code
+   * @param {string} content the file's text
+   * @param {{overwrite?: boolean}} options replace an existing translation
+   * @returns {{success: boolean, code?: string, file?: string, error?: string, exists?: boolean}}
+   */
+  addLanguage(code, content, { overwrite = false } = {}) {
+    const clueFile = this.loadConfig().lastOpenedFile;
+    if (!clueFile) return { success: false, error: "This room has no clue file to translate" };
+
+    const normalised = languages.normaliseCode(code);
+    if (!normalised) return { success: false, error: `Invalid language code: ${code}` };
+
+    if (typeof content !== "string" || !content.trim()) {
+      return { success: false, error: "The file is empty" };
+    }
+
+    let data;
+    try {
+      data = JSON.parse(content);
+    } catch (err) {
+      return { success: false, error: "The file is not valid JSON" };
+    }
+    if (!Array.isArray(data)) {
+      return { success: false, error: "The file is not a clue file (expected a list of sections)" };
+    }
+
+    const clueIds = this.translatableClueIdSet();
+    const matched = this.countTranslatedIn(data, clueIds);
+    if (clueIds.size > 0 && matched === 0) {
+      return {
+        success: false,
+        error: `None of its clues match ${clueFile} - is it a translation of a different room?`,
+      };
+    }
+
+    const existing = this.languageFile(normalised);
+    if (existing && !overwrite) {
+      return {
+        success: false,
+        exists: true,
+        error: `This room already has a ${languages.describe(normalised).name} translation (${existing})`,
+      };
+    }
+
+    const fileName = languages.fileNameFor(clueFile, normalised);
+    const finalPath = path.join(this.folderPath, fileName);
+    // Temp file + rename, so a failed write can never leave a half-written
+    // translation that the dropdown would offer.
+    const tempPath = `${finalPath}.${Date.now()}.part`;
+    this.ensureFolder();
+    try {
+      fs.writeFileSync(tempPath, content, "utf-8");
+      fs.renameSync(tempPath, finalPath);
+    } catch (err) {
+      fs.rmSync(tempPath, { force: true });
+      throw err;
+    }
+
+    // Replacing a legacy-named file ("Jackpot Dutch.json") leaves it next to
+    // the new canonical one. That is safe - listLanguages() prefers the
+    // canonical spelling - so the old file is kept rather than deleted.
+    console.log(`[room:${this.id}] Added ${normalised} translation as ${fileName}`);
+    return {
+      success: true,
+      code: normalised,
+      file: fileName,
+      translated: matched,
+      total: clueIds.size,
+    };
   }
 
   // The parsed translation for the configured language, or null when the room

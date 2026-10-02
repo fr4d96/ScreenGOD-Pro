@@ -376,3 +376,60 @@ test("the original is only NAMED when the room says what it is written in", () =
   room.updateConfig("baseLanguage", "en");
   assert.equal(room.baseLanguage.name, "English");
 });
+
+// ---------------------------------------------------------------------------
+// 3. Adding a language from a picked file
+// ---------------------------------------------------------------------------
+
+function translationText(ids) {
+  return JSON.stringify([
+    {
+      uniqueID: "1",
+      name: "部分",
+      clues: ids.map((uniqueID) => ({ uniqueID, container: 1, value: 1, type: "text", text: `译 ${uniqueID}` })),
+    },
+  ]);
+}
+
+test("an added file is saved under the canonical name, whatever it was called", () => {
+  // "Jackpot_ZH_final.json" matches neither accepted shape; kept under that
+  // name it would never appear in the dropdown.
+  const room = makeRoom("add-canonical", ["10", "11"]);
+  const result = room.addLanguage("zh", translationText(["10", "11"]));
+  assert.equal(result.success, true);
+  assert.equal(result.file, "clues.zh.json");
+  assert.ok(fs.existsSync(path.join(room.folderPath, "clues.zh.json")));
+  assert.deepEqual(room.listLanguages().map((entry) => entry.code), ["zh"]);
+});
+
+test("adding refuses a file that is not a clue file", () => {
+  const room = makeRoom("add-junk", ["10"]);
+  assert.equal(room.addLanguage("zh", "not json").success, false);
+  assert.equal(room.addLanguage("zh", '{"a":1}').success, false);
+  assert.equal(room.addLanguage("zh", "").success, false);
+  assert.deepEqual(room.listLanguages(), []);
+});
+
+test("adding refuses a translation of a different clue set", () => {
+  const room = makeRoom("add-other-room", ["10", "11"]);
+  const result = room.addLanguage("zh", translationText(["98", "99"]));
+  assert.equal(result.success, false);
+  assert.deepEqual(room.listLanguages(), []);
+});
+
+test("adding refuses a bad code", () => {
+  const room = makeRoom("add-bad-code", ["10"]);
+  assert.equal(room.addLanguage("../x", translationText(["10"])).success, false);
+});
+
+test("an existing language is only replaced when asked to", () => {
+  const room = makeRoom("add-exists", ["10", "11"], { "clues.zh.json": ["10"] });
+  const refused = room.addLanguage("zh", translationText(["10", "11"]));
+  assert.equal(refused.success, false);
+  assert.equal(refused.exists, true);
+
+  const replaced = room.addLanguage("zh", translationText(["10", "11"]), { overwrite: true });
+  assert.equal(replaced.success, true);
+  const [chinese] = room.listLanguages();
+  assert.equal(chinese.translated, 2);
+});

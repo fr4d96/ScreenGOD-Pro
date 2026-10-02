@@ -577,11 +577,14 @@ body.dock-hidden {
 /* The language selector. Sits with the room name on the left - it says what
    this room IS right now, like the name does, rather than being a way out of
    the page. */
+/* Does not shrink: its dropdown and "+ Add" have fixed minimum widths, so a
+   shrinking wrapper only spilled them over the dock's buttons. The buttons
+   give way instead - .console-dock-actions scrolls sideways when short. */
 .console-dock-language {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .console-dock-language-label {
@@ -613,6 +616,25 @@ body.dock-hidden {
    next thing they may do is send a hint. */
 .console-dock-language-select:disabled {
   opacity: 0.6;
+}
+
+/* languageBar.js hides the dropdown (no translations yet) or the Add button (no
+   clue file) with `hidden`; .camera-btn's display: inline-flex would beat it. */
+.console-dock-language [hidden] {
+  display: none !important;
+}
+
+/* Never squeezed: on a narrow console the dropdown gives up width first, so
+   the button stays a readable "+ Add" instead of a sliver under Cameras. */
+.console-dock-language-add {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Gives way, but only down to a readable "Original" - below that it was
+   clipped to "Origir" on a narrow console. */
+.console-dock-language-select {
+  min-width: 96px;
 }
 
 .console-dock-actions {
