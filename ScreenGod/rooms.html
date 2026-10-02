@@ -1111,6 +1111,9 @@
         max-width: none;
         font-family: var(--font-ui);
       }
+      /* Wider than the alerts dialog: its room tabs sit on one line, and at
+         560px each name was cut down to "JP - Jackpot in th...". */
+      dialog#issues-dialog { width: min(760px, 94vw); }
       dialog#alerts-dialog::backdrop,
       dialog#issues-dialog::backdrop { background: rgba(8, 6, 4, 0.72); backdrop-filter: blur(4px); }
       dialog#alerts-dialog h2,
@@ -1123,19 +1126,30 @@
          than three short lists do. Built from list-rooms (see #issues-tabs's
          render function), never a fixed set, so a room added or renamed
          shows up here without a code change. */
+      /* An even grid rather than wrapping pills: three rooms are three equal
+         columns on one line, and a fourth starts a tidy second row instead of
+         a ragged one. The name gives way (ellipsis, full name on hover) and
+         the count never does - it is a separate round badge, so a room whose
+         name ends in a digit ("...Hotel 2") cannot run into its count. */
       .issues-tabs {
-        display: flex;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         gap: 6px;
-        flex-wrap: wrap;
         margin-bottom: 12px;
       }
       .issues-tab {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
         background: var(--surface-3);
         color: var(--text-2);
         border: 1px solid var(--line);
         border-radius: var(--radius-sm);
-        padding: 5px 12px;
+        padding: 6px 8px 6px 12px;
         font-size: 13px;
+        text-align: left;
         cursor: pointer;
       }
       .issues-tab:hover { background: var(--surface-4); color: var(--text); }
@@ -1145,11 +1159,37 @@
         border-color: var(--accent);
         font-weight: 600;
       }
+      .issues-tab-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       /* An amber count rather than red - an open issue is not yet an alarm,
          it is a thing to get to, the same distinction .alert-count draws
          against .alert-count.is-flagged. */
-      .issues-tab-count { color: var(--accent-soft); font-size: 12px; }
-      .issues-tab.is-active .issues-tab-count { color: var(--on-accent); }
+      .issues-tab-count {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 6px;
+        box-sizing: border-box;
+        border-radius: 999px;
+        background: rgba(214, 168, 76, 0.16);
+        color: var(--accent-soft);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      /* Nothing open: still shown, so every tab has the same shape, but quiet. */
+      .issues-tab-count.is-zero { background: transparent; color: var(--muted); }
+      .issues-tab.is-active .issues-tab-count {
+        background: rgba(0, 0, 0, 0.18);
+        color: var(--on-accent);
+      }
       /* The issue rows themselves, the empty state and the inline resolve
          form's layout all come from styles/issues.css now - the same
          .issues-list-row / .issues-list-row-main / .issues-empty /
@@ -2783,8 +2823,12 @@
           const tab = el("button", "issues-tab");
           tab.type = "button";
           if (room.id === activeIssuesRoomId) tab.classList.add("is-active");
-          tab.append(document.createTextNode(room.name + " "));
-          tab.append(el("span", "issues-tab-count", String(openCount)));
+          tab.title = room.name;
+          tab.append(el("span", "issues-tab-name", room.name));
+          const count = el("span", "issues-tab-count", String(openCount));
+          if (openCount === 0) count.classList.add("is-zero");
+          count.setAttribute("aria-label", `${openCount} open`);
+          tab.append(count);
           tab.onclick = () => {
             activeIssuesRoomId = room.id;
             renderIssuesTabs();
