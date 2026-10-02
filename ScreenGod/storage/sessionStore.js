@@ -1126,9 +1126,11 @@ async function nextInventoryEventId() {
 // UNLIKE `inventoryEvents`, this journal is NOT append-only: an issue gets
 // resolved, and can be reopened, in place — the same shallow-merge treatment
 // `updateStaff`/`updateSession` give their own records (see `updateIssue`).
-// A resolved issue is not deleted; it stays in the file with a `status` that
-// flips, because it is history a GM can look back on ("has this door done
-// this before"), not a thing to make disappear the moment it is fixed.
+// RESOLVING never deletes: a resolved issue stays in the file with a `status`
+// that flips, because it is history a GM can look back on ("has this door done
+// this before"), not a thing to make disappear the moment it is fixed. The one
+// way a record leaves is `deleteIssue`, an admin-only act (see
+// ipc/issueHandlers.js) for a report that should never have been filed.
 
 /** @returns {Promise<object[]>} every issue, in insertion order. */
 async function readIssues() {
@@ -1175,6 +1177,21 @@ function updateIssue(id, patch) {
     updated = { ...records[index], ...patch };
     records[index] = updated;
   }).then(() => updated);
+}
+
+/**
+ * Permanently remove an issue. Not how anything is "fixed" - that is
+ * `updateIssue` - but for a mis-filed or duplicate report that was never real
+ * history. Throws on an unknown id, worded exactly as `updateIssue` does.
+ * @returns {Promise<object>} the record that was removed.
+ */
+function deleteIssue(id) {
+  let removed = null;
+  return mutateJournal("issues", (records) => {
+    const index = records.findIndex((r) => r.id === id);
+    if (index === -1) throw new Error(`Unknown issue ${id}`);
+    [removed] = records.splice(index, 1);
+  }).then(() => removed);
 }
 
 /**
@@ -1242,5 +1259,6 @@ module.exports = {
   readIssuesForRoom,
   appendIssue,
   updateIssue,
+  deleteIssue,
   nextIssueId,
 };

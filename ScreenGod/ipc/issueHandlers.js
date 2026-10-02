@@ -125,6 +125,13 @@ const invokeHandlers = {
       resolvedBy: null,
       resolution: null,
     }),
+
+  // Deleting exists only for a report that should never have been filed - a
+  // duplicate, or one raised against the wrong room - where even a resolved
+  // record would be noise in the fix log. Resolving is the normal path and
+  // keeps the record; this throws it away, so it is admin-only (see
+  // ADMIN_ONLY_CHANNELS in server/localServer.js) rather than checked here.
+  "delete-issue": async (payload) => sessionStore.deleteIssue(requiredId(payload)),
 };
 
 module.exports = {

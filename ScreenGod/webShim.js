@@ -841,6 +841,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     resolveIssue: (id, resolvedBy, resolution) =>
       invoke("resolve-issue", { id, resolvedBy, resolution }),
     unresolveIssue: (id) => invoke("unresolve-issue", { id }),
+    deleteIssue: (id) => invoke("delete-issue", { id }),
   };
 
   window.cameraAPI = {

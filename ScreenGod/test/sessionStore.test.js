@@ -814,6 +814,36 @@ test("updateIssue resolves an issue in place — the record stays, only status/r
   assert.equal(issues[0].status, "resolved");
 });
 
+test("deleteIssue removes only that record, leaves the others, and rejects an unknown id", async () => {
+  freshDataFolder();
+  await sessionStore.init();
+
+  for (const id of ["ISS001", "ISS002", "ISS003"]) {
+    await sessionStore.appendIssue({
+      id,
+      roomId: "jackpot",
+      title: `Issue ${id}`,
+      description: "",
+      reportedBy: "S001",
+      reportedAt: "2026-09-27T00:00:00.000Z",
+      status: "open",
+      resolvedAt: null,
+      resolvedBy: null,
+    });
+  }
+
+  const removed = await sessionStore.deleteIssue("ISS002");
+  assert.equal(removed.id, "ISS002");
+
+  const issues = await sessionStore.readIssues();
+  assert.deepEqual(issues.map((i) => i.id), ["ISS001", "ISS003"]);
+  assert.equal(issues[0].title, "Issue ISS001"); // the survivors are untouched
+
+  await assert.rejects(() => sessionStore.deleteIssue("ISS002"), /Unknown issue ISS002/);
+  await assert.rejects(() => sessionStore.deleteIssue("ISS999"), /Unknown issue ISS999/);
+  assert.equal((await sessionStore.readIssues()).length, 2);
+});
+
 test("updateIssue carries a resolution through resolve, and unresolve clears it", async () => {
   freshDataFolder();
   await sessionStore.init();

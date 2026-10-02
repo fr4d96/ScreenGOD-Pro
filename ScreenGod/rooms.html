@@ -2827,6 +2827,39 @@
         }
         main.append(action);
 
+        // Mis-filed or duplicate reports only - Resolve keeps the record, so
+        // it stays the first button. Admin-only on the server: invoke() above
+        // turns the needsAdmin reply into a password prompt and a retry, so
+        // nothing here checks elevation.
+        const remove = el("button", null, "Delete");
+        remove.type = "button";
+        remove.onclick = guard(async () => {
+          remove.disabled = true;
+          const confirmed = await ask({
+            title: `Delete "${issue.title}"?`,
+            paragraphs: [
+              "This permanently removes the report. It cannot be undone.",
+              "To keep the record, resolve it instead.",
+            ],
+            okLabel: "Delete",
+          });
+          if (!confirmed) {
+            remove.disabled = false;
+            return;
+          }
+          const result = await invoke("delete-issue", { id: issue.id });
+          // needsAdmin here means the password prompt was cancelled or
+          // refused - not a failure, so leave the row alone.
+          if (result && result.needsAdmin) {
+            remove.disabled = false;
+            return;
+          }
+          await loadIssues();
+          renderIssuesTabs();
+          renderIssuesBody();
+        });
+        main.append(remove);
+
         row.append(main);
         return row;
       }

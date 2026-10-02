@@ -480,6 +480,15 @@
     }
     main.append(action);
 
+    // Delete is for a mis-filed or duplicate report, not the normal way to
+    // finish with one - Resolve keeps the record, so it stays the first
+    // button and this one is plain too rather than a red alarm on every row.
+    // Admin-only on the server; nothing is checked here, see deleteIssue.
+    const remove = el("button", "camera-btn", "Delete");
+    remove.type = "button";
+    remove.addEventListener("click", () => deleteIssue(issue, remove));
+    main.append(remove);
+
     row.append(main);
     return row;
   }
@@ -491,6 +500,80 @@
       await load();
     } catch (err) {
       showError((err && err.message) || "Could not update that issue.");
+      button.disabled = false;
+    }
+  }
+
+  // In-page, not window.confirm(): native dialogs are suppressed in the
+  // embedded contexts these pages run in (the Electron console and a served
+  // browser tab alike), where confirm() returns false at once and the button
+  // would silently do nothing - the same note control_section/updateButton.js's
+  // confirmInstall() and leaderboard.js's confirmDeleteGame() carry. Styled
+  // inline like updateButton's, so it needs no rule in issues.css. Names the
+  // issue by title so a row among similar ones cannot be deleted by mistake.
+  function confirmDeleteIssue(issue) {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.style.cssText =
+        "border:1px solid #4a4030;background:#221f19;color:#e8e2d4;border-radius:6px;" +
+        "padding:16px 18px;max-width:min(420px,92vw);font:14px Arial,Helvetica,sans-serif;";
+
+      const title = el("div", null, "Delete this issue?");
+      title.style.cssText = "font-weight:bold;font-size:16px;margin-bottom:6px;";
+      const name = el("div", null, issue.title);
+      name.style.cssText = "margin-bottom:8px;overflow-wrap:anywhere;";
+      const warn = el(
+        "div",
+        null,
+        "This permanently removes the report. It cannot be undone. To keep " +
+          "the record, resolve it instead."
+      );
+      warn.style.cssText = "margin-bottom:14px;opacity:0.8;";
+
+      const actions = el("div");
+      actions.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+      const cancel = el("button", "camera-btn", "Cancel");
+      cancel.type = "button";
+      const ok = el("button", "camera-btn", "Delete");
+      ok.type = "button";
+      actions.append(cancel, ok);
+
+      dlg.append(title, name, warn, actions);
+      document.body.appendChild(dlg);
+
+      const finish = (value) => {
+        dlg.close();
+        dlg.remove();
+        resolve(value);
+      };
+      ok.onclick = () => finish(true);
+      cancel.onclick = () => finish(false);
+      dlg.oncancel = () => finish(false); // Esc
+
+      dlg.showModal();
+      cancel.focus(); // Enter must not delete a report by accident
+    });
+  }
+
+  // Modelled on reopenIssue, plus the confirmation. A needsAdmin result is
+  // NOT an error: webShim's invoke() has already asked for the password, so
+  // it only reaches here if the operator cancelled or got it wrong, and the
+  // row is simply left as it was (see media.js / lights.js for the same).
+  async function deleteIssue(issue, button) {
+    button.disabled = true;
+    try {
+      if (!(await confirmDeleteIssue(issue))) {
+        button.disabled = false;
+        return;
+      }
+      const result = await window.issuesAPI.deleteIssue(issue.id);
+      if (result && result.needsAdmin) {
+        button.disabled = false;
+        return;
+      }
+      await load();
+    } catch (err) {
+      showError((err && err.message) || "Could not delete that issue.");
       button.disabled = false;
     }
   }

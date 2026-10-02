@@ -335,6 +335,12 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // re-derived from anywhere once it's gone. A Game Master runs games; an
   // admin is the one who edits the permanent record of games already run.
   "delete-session",
+  // Permanently removes a troubleshooting report, the same class of act as
+  // delete-session: a GM works the issue list, an admin edits the permanent
+  // record. resolve-issue and unresolve-issue are deliberately NOT here -
+  // resolving keeps the record, and, like every inventory channel, they are
+  // left open to the operator at the console.
+  "delete-issue",
   // No inventory channel is in this list - see the note below it.
   // Backups. Saving settings names the folder Google Drive syncs and how
   // many copies survive; running one reads the whole data folder, .env
