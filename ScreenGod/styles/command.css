@@ -270,6 +270,7 @@ body {
 }
 .cc-cam .cc-cam-label {
   position: absolute;
+  z-index: 2;
   left: 4px;
   bottom: 3px;
   padding: 1px 5px;
@@ -281,6 +282,7 @@ body {
 }
 .cc-cam .cc-cam-state {
   position: absolute;
+  z-index: 2;
   right: 4px;
   bottom: 3px;
   display: flex;
@@ -374,13 +376,29 @@ body {
   z-index: 2;
 }
 
-/* The frozen-frame canvas and badge from control_section/cameraStream.js. */
+/* The frozen-frame canvas and badge from control_section/cameraStream.js.
+   The badge is created as .camera-frozen-age - these rules used to name it
+   .camera-frozen-badge, so it was never styled here and the held frame was
+   never dimmed. Held tiles must LOOK held (see cameras.css); the first few
+   seconds of a drop are the exception (.quiet, QUIET_DROP_MS). */
+.cc-cam .camera-frozen {
+  filter: grayscale(0.55) brightness(0.62);
+  pointer-events: none;
+  /* Over the video, under the name, the state and the age badge - all three
+     come BEFORE the canvas in the tile, so without this a held frame covered
+     the "Reconnecting" label at exactly the moment it mattered. */
+  z-index: 1;
+}
+.cc-cam .camera-frozen.quiet {
+  filter: none;
+}
 .camera-frozen.hidden,
-.camera-frozen-badge.hidden {
+.camera-frozen-age.hidden {
   display: none;
 }
-.camera-frozen-badge {
+.camera-frozen-age {
   position: absolute;
+  z-index: 2;
   top: 4px;
   left: 4px;
   background: rgba(59, 51, 32, 0.9);
