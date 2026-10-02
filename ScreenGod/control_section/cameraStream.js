@@ -43,6 +43,23 @@
   // timeout only exists to stop a stalled gather from hanging the connection
   // forever.
   const ICE_GATHERING_TIMEOUT_MS = 2000;
+  // ICE "disconnected" is the browser saying it has not heard from the peer
+  // for a few seconds, and it very often comes back on its own - only
+  // "failed" means the connection is gone. Treating "disconnected" as fatal
+  // tore down and renegotiated a Home Assistant stream on every network
+  // hiccup (292 of jp-1-2's drops on 2026-10-01, and every HA camera at once
+  // when HA/go2rtc wobbled). So wait this long for it to recover first.
+  const ICE_DISCONNECT_GRACE_MS = 5000;
+
+  // What the GM sees during a drop. Most drops are back within 2-3s, and a
+  // tile that dims, relabels and badges itself for each of those is noise -
+  // so a drop from a live picture keeps the last frame up, undimmed, for
+  // QUIET_DROP_MS. After that the held frame is dimmed and aged as before
+  // (see "last-frame retention" below - a stale picture must look stale),
+  // labelled "Reconnecting" while the backoff works, and only "Offline" once
+  // it has been down for OFFLINE_AFTER_MS.
+  const QUIET_DROP_MS = 3000;
+  const OFFLINE_AFTER_MS = 30000;
 
   // -------------------------------------------------------------------------
   // Disconnect log
@@ -95,6 +112,7 @@
   const STATE_LABELS = {
     live: "Live",
     connecting: "Connecting",
+    reconnecting: "Reconnecting",
     offline: "Offline",
     error: "Error",
     disabled: "Disabled",
@@ -277,11 +295,28 @@
       // Reports connection loss the same way the WHEP reader's onError does,
       // so it lands on CameraStream.fail() and the existing reconnect
       // backoff takes over - this reader does not run its own retry loop.
+      //
+      // "failed" ends it at once; "disconnected" gets ICE_DISCONNECT_GRACE_MS
+      // to come back first, and only counts if it is still down after that.
+      this.disconnectTimer = null;
       this.pc.addEventListener("iceconnectionstatechange", () => {
         if (this.closed) return;
         const state = this.pc.iceConnectionState;
-        if (state === "failed" || state === "disconnected") {
-          this.onError(`Home Assistant stream ${state}`);
+        if (state === "failed") {
+          this.clearDisconnectTimer();
+          this.onError("Home Assistant stream failed");
+        } else if (state === "disconnected") {
+          if (this.disconnectTimer !== null) return;
+          this.disconnectTimer = window.setTimeout(() => {
+            this.disconnectTimer = null;
+            if (this.closed) return;
+            const now = this.pc.iceConnectionState;
+            if (now === "disconnected" || now === "failed") {
+              this.onError(`Home Assistant stream ${now}`);
+            }
+          }, ICE_DISCONNECT_GRACE_MS);
+        } else {
+          this.clearDisconnectTimer();
         }
       });
 
@@ -351,9 +386,16 @@
 
     // Safe to call twice - CameraStream's closeReader() and a second close
     // from a fenced callback racing it must not double-send webrtcClose.
+    clearDisconnectTimer() {
+      if (this.disconnectTimer === null) return;
+      window.clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+
     close() {
       if (this.closed) return;
       this.closed = true;
+      this.clearDisconnectTimer();
       try {
         this.pc.close();
       } catch (error) {
@@ -418,12 +460,20 @@
       this.lastError = null;
       // The open outage, or null. See "Disconnect log" above.
       this.outage = null;
+      // When the picture last went away, and whether there WAS one to keep
+      // on screen - what viewState is worked out from. Unlike the outage,
+      // this clears on the very next frame, flapping or not.
+      this.droppedAt = null;
+      this.hadPicture = false;
+      this.viewTimers = [];
       this.outageCount = 0;
 
       this.onPlaying = () => {
         if (this.destroyed || !this.reader) return;
         this.clearFirstFrameTimer();
         this.lastError = null;
+        this.droppedAt = null;
+        this.clearViewTimers();
         this.setState("live");
         // First picture since the last failure. The outage lasted until here;
         // the MIN_STABLE_LIVE_MS wait below only confirms it, so it is not
@@ -435,13 +485,29 @@
         // connection is good; a flapping camera fires this every cycle. Only
         // count it as recovered, and give the next failure the fast retry
         // again, once the picture has actually held for a while.
+        //
+        // "Held" means MOVING, not just present. A stream that delivers one
+        // frame and then freezes still fires "playing" and sat out the 4s
+        // here, so it was called recovered - the backoff went back to 1s and
+        // the stall watchdog killed it again 10s after the frame. jp-1-2 did
+        // exactly that every 12s for a whole night (2026-09-30). The clock is
+        // the same one the stall watchdog reads; if it has not moved, keep
+        // waiting, and let the watchdog decide that it is stuck.
         this.clearStabilityTimer();
-        this.stabilityTimer = window.setTimeout(() => {
-          this.stabilityTimer = null;
-          // Read BEFORE the reset: the attempts it took are the point.
-          this.closeOutage("up");
-          this.attempt = 0;
-        }, MIN_STABLE_LIVE_MS);
+        const pictureTime = this.video.currentTime;
+        const confirm = () => {
+          this.stabilityTimer = window.setTimeout(() => {
+            this.stabilityTimer = null;
+            if (!(this.video.currentTime > pictureTime)) {
+              confirm();
+              return;
+            }
+            // Read BEFORE the reset: the attempts it took are the point.
+            this.closeOutage("up");
+            this.attempt = 0;
+          }, MIN_STABLE_LIVE_MS);
+        };
+        confirm();
       };
       this.video.addEventListener("playing", this.onPlaying);
 
@@ -543,6 +609,7 @@
       this.destroyed = true;
       this.closeOutage("abandoned");
       this.generation += 1; // fences any callback already in flight
+      this.clearViewTimers();
       this.clearReconnectTimer();
       this.clearFirstFrameTimer();
       this.clearStallWatchdog();
@@ -575,6 +642,7 @@
       if (this.destroyed) return;
       const wasLive = this.state === "live";
       this.lastError = typeof error === "string" ? error : String(error);
+      this.markDropped(wasLive);
       this.openOutage(wasLive, error);
       this.clearFirstFrameTimer();
       this.clearStallWatchdog();
@@ -589,6 +657,41 @@
       this.video.srcObject = null;
       this.setState("offline");
       this.scheduleReconnect();
+    }
+
+    // What the GM should be shown, as opposed to what the connection is doing
+    // (`state`). See QUIET_DROP_MS above. "blip" is a drop from a live picture
+    // that is still young enough to keep the last frame up as if nothing
+    // happened; pages draw it as live.
+    get viewState() {
+      const state = this.state;
+      if (state !== "connecting" && state !== "offline") return state;
+      // Still on the first connect - nothing has dropped yet.
+      if (this.droppedAt === null) return state;
+      const downFor = Date.now() - this.droppedAt;
+      if (this.hadPicture && downFor < QUIET_DROP_MS) return "blip";
+      return downFor < OFFLINE_AFTER_MS ? "reconnecting" : "offline";
+    }
+
+    // The picture went away. Only the FIRST failure since the last frame
+    // counts - the retries after it are the same drop - and nothing changes
+    // `state` when viewState crosses QUIET_DROP_MS or OFFLINE_AFTER_MS, so
+    // those two moments re-run onState themselves.
+    markDropped(wasLive) {
+      if (this.droppedAt !== null) return;
+      this.droppedAt = Date.now();
+      this.hadPicture = wasLive;
+      this.clearViewTimers();
+      const repaint = () => {
+        if (!this.destroyed) this.onState(this.state, this);
+      };
+      const at = wasLive ? [QUIET_DROP_MS, OFFLINE_AFTER_MS] : [OFFLINE_AFTER_MS];
+      this.viewTimers = at.map((ms) => window.setTimeout(repaint, ms));
+    }
+
+    clearViewTimers() {
+      for (const timer of this.viewTimers) window.clearTimeout(timer);
+      this.viewTimers = [];
     }
 
     // Starts the outage record on the first failure and only counts later
@@ -789,15 +892,25 @@
 
       // Called when the stream drops. Shows the most recent captured frame,
       // if there is one - a camera that never connected stays blank.
-      hold() {
+      //
+      // `quiet` is the first few seconds of a drop (see QUIET_DROP_MS): the
+      // frame goes up undimmed and unbadged, so a blip looks like nothing
+      // happened. A later plain hold() marks the SAME frame as stale.
+      hold({ quiet = false } = {}) {
         if (grabTimer) window.clearInterval(grabTimer);
         grabTimer = null;
 
         if (!capturedAt) return false; // nothing was ever captured
-        if (frozenAt) return true;     // already holding - keep the FIRST frame
+        // Already holding: keep the FIRST frame, and only ever go from quiet
+        // to marked - never back, a stale frame must not start looking live.
+        if (!frozenAt) {
+          frozenAt = Date.now();
+          canvas.classList.remove("hidden");
+          canvas.classList.toggle("quiet", quiet);
+        }
+        if (quiet || ageTimer) return true;
 
-        frozenAt = Date.now();
-        canvas.classList.remove("hidden");
+        canvas.classList.remove("quiet");
         badge.classList.remove("hidden");
         tickAge();
         ageTimer = window.setInterval(tickAge, 1000);
@@ -825,11 +938,34 @@
     };
   }
 
+  // How a tile should look for a stream right now: the label/class to paint
+  // and what to do with the held frame. Shared so the console's wall and the
+  // command centre cannot drift apart on it. `override` is a state the page
+  // knows better than the connection does (cameras.js's apiState).
+  function tileView(stream, override) {
+    const state = override || stream.viewState;
+    if (state === "live") return { state, frozen: "live" };
+    if (state === "blip") return { state: "live", frozen: "quiet" };
+    if (["connecting", "reconnecting", "offline", "error"].includes(state)) {
+      return { state, frozen: "held" };
+    }
+    return { state, frozen: "clear" };
+  }
+
+  function applyFrozen(frozen, mode) {
+    if (mode === "live") frozen.live();
+    else if (mode === "quiet") frozen.hold({ quiet: true });
+    else if (mode === "held") frozen.hold();
+    else frozen.clear();
+  }
+
   window.ScreenGodCameraKit = {
     CameraStream,
     HomeAssistantWebrtcReader,
     resolveWhepUrl,
     attachFrozenFrame,
+    tileView,
+    applyFrozen,
     STATE_LABELS,
     activeStreams,
     QUALITY_SUB,

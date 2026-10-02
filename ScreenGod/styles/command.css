@@ -307,7 +307,8 @@ body {
 .cc-cam-state.live {
   color: var(--success-soft);
 }
-.cc-cam-state.connecting {
+.cc-cam-state.connecting,
+.cc-cam-state.reconnecting {
   color: var(--accent-soft);
 }
 .cc-cam-state.offline,

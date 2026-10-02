@@ -8,6 +8,8 @@
     CameraStream,
     resolveWhepUrl,
     attachFrozenFrame,
+    tileView,
+    applyFrozen,
     STATE_LABELS,
     QUALITY_SUB,
     QUALITY_MAIN,
@@ -251,17 +253,18 @@
     // over the variable would paint the tile from whichever stream happens to
     // be there now, not the one that reported.
     function paint(self) {
-      stateEl.className = `cc-cam-state ${self.state}`;
-      stateEl.textContent = STATE_LABELS[self.state] || self.state;
+      // The GM-facing view, so a blip of a few seconds paints as live - see
+      // QUIET_DROP_MS in cameraStream.js.
+      const view = tileView(self);
+      stateEl.className = `cc-cam-state ${view.state}`;
+      stateEl.textContent = STATE_LABELS[view.state] || view.state;
       // Hold the last picture across a drop, and only across a drop. The
       // B-frame closures these cameras produce make this the difference
       // between a usable wall and one that blinks to black every couple of
       // minutes - but a stale frame under a "disabled" label would be
       // actively misleading, so those are cleared instead. Same three-way
       // choice as the console's wall; see cameras.js.
-      if (self.state === "live") frozen.live();
-      else if (["connecting", "offline", "error"].includes(self.state)) frozen.hold();
-      else frozen.clear();
+      applyFrozen(frozen, view.frozen);
     }
 
     // A Home Assistant camera has no MediaMTX path, so no WHEP URL to open:

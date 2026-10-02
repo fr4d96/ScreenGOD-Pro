@@ -41,6 +41,8 @@
     CameraStream,
     resolveWhepUrl,
     attachFrozenFrame,
+    tileView,
+    applyFrozen,
     STATE_LABELS,
     activeStreams,
     QUALITY_SUB,
@@ -730,22 +732,16 @@ controlsOpen: false,
   function renderTileState(tile) {
     // The API's own view wins when it reports something the WHEP connection
     // cannot know about (camera disabled, MediaMTX not running).
-    const state = tile.apiState || tile.stream.state;
-    paintState(tile.stateEl, state, tile.camera.lastError || tile.stream.lastError || "");
+    // Otherwise it is the stream's GM-facing view, not its raw state: a drop
+    // of a few seconds still paints as live (see QUIET_DROP_MS in
+    // cameraStream.js).
+    const view = tileView(tile.stream, tile.apiState);
+    paintState(tile.stateEl, view.state, tile.camera.lastError || tile.stream.lastError || "");
 
     // Hold the last picture across a drop, and only across a drop: a camera
     // that is disabled or has never connected has nothing worth holding, and a
     // stale frame under a "disabled" label would be actively misleading.
-    if (tile.frozen) {
-      if (state === "live") {
-        tile.frozen.live();
-      } else if (state === "connecting" || state === "offline" || state === "error") {
-        tile.frozen.hold();
-      } else {
-        // disabled, or anything with nothing worth showing
-        tile.frozen.clear();
-      }
-    }
+    if (tile.frozen) applyFrozen(tile.frozen, view.frozen);
 
     const audible = view.audibleId === tile.id;
     tile.audioBtn.disabled = !tile.stream.hasAudio || tile.stream.state !== "live";
@@ -1345,7 +1341,7 @@ controlsOpen: false,
   function renderExpandedState() {
     if (!view.expanded) return;
     const stream = view.expanded.stream;
-    paintState(view.els.expandedState, stream.state, stream.lastError || "");
+    paintState(view.els.expandedState, tileView(stream).state, stream.lastError || "");
     const audible = view.audibleId === view.expanded.id;
     view.els.expandedMute.disabled = !stream.hasAudio || stream.state !== "live";
     view.els.expandedMute.textContent = audible ? "Mute" : "Unmute";

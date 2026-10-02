@@ -485,7 +485,8 @@
   color: var(--success-soft);
 }
 
-.camera-state.state-connecting {
+.camera-state.state-connecting,
+.camera-state.state-reconnecting {
   color: var(--accent-soft);
 }
 
@@ -912,6 +913,12 @@
      operator is most likely to be poking at (the ones that just dropped).
      The age badge below already does this; the canvas was missed. */
   pointer-events: none;
+}
+
+/* The first few seconds of a drop (QUIET_DROP_MS in cameraStream.js): the
+   held frame stands in for the live one, so it must not look held yet. */
+.camera-frozen.quiet {
+  filter: none;
 }
 
 .camera-frozen.hidden {

@@ -62,7 +62,9 @@ function harness({ bridge = true, streamKind = "whep" } = {}) {
     now = target;
   };
   const playing = () => { stream.reader = stream.reader || {}; listeners.playing(); };
-  return { stream, sent, warnings, advance, playing, window };
+  // The picture moving on - what MIN_STABLE_LIVE_MS now waits for.
+  const progress = () => { video.currentTime += 1; };
+  return { stream, sent, warnings, advance, playing, progress, window };
 }
 
 test("an outage writes down at once, then up with downMs, attempts and delay", () => {
@@ -78,6 +80,7 @@ test("an outage writes down at once, then up with downMs, attempts and delay", (
 
   h.advance(1500);        // past the 1000ms backoff; start() ran
   h.playing();            // picture back 1500ms after the failure
+  h.progress();           // ...and moving
   h.advance(4000);        // MIN_STABLE_LIVE_MS holds
   assert.equal(h.sent.length, 2);
   const up = h.sent[1];
@@ -96,7 +99,7 @@ test("a flapping camera is one outage: failures accumulate and backoff keeps cli
   h.stream.fail("b");
   assert.equal(h.sent.length, 1, "no second down while the outage is open");
   assert.equal(h.stream.lastDelayMs, 2000, "backoff is not reset by a brief playing");
-  h.advance(2000); h.playing(); h.advance(4000);
+  h.advance(2000); h.playing(); h.progress(); h.advance(4000);
   const up = h.sent[1];
   assert.equal(up.event, "up");
   assert.equal(up.failures, 2);

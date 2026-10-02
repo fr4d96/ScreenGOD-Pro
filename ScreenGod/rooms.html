@@ -1737,6 +1737,7 @@
         resolveWhepUrl,
         whepUrlFor,
         hasPlayableStream,
+        tileView,
         QUALITY_SUB,
       } = window.ScreenGodCameraKit;
 
@@ -1868,7 +1869,9 @@
           auth: streamInfo.streamAuth,
           video,
           label: `${roomId}/${camera.id}`,
-          onState: (state) => paint(state),
+          // The GM-facing view, so a blip of a few seconds stays unlabelled
+          // (see QUIET_DROP_MS in cameraStream.js).
+          onState: (state, self) => paint(tileView(self).state),
           id: camera.id,
           streamKind: streamInfo && streamInfo.streamKind,
           signal: webrtcSignal,
@@ -1931,7 +1934,10 @@
               return;
             }
             stateEl.hidden = false;
-            stateEl.textContent = state === "connecting" ? "Connecting" : "No picture";
+            stateEl.textContent =
+              state === "connecting" ? "Connecting"
+                : state === "reconnecting" ? "Reconnecting"
+                  : "No picture";
           }
 
           let index = 0;
