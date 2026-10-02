@@ -20,20 +20,50 @@
   border-radius: var(--radius-md);
 }
 
+/* Wraps: title, hint badge and three buttons need ~440px, and below the 1920
+   room PCs this panel has 220-320. Unwrapped, Clear and History were cut off
+   the right edge; wrapped, they drop to a second line and the list below -
+   the row that scrolls anyway - gives up the height. */
 .game-history-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
 }
 
 .game-history-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  white-space: nowrap; /* no longer stretches, so it would wrap beside the badge */
   color: var(--muted);
   font-weight: 600;
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+
+/* Sits against the title; margin-right:auto is what keeps the buttons at the
+   row's far end now the title no longer stretches to push them there. */
+.game-history-hints {
+  flex: 0 0 auto;
+  margin-right: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  color: var(--accent-soft);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-history-hints[hidden] {
+  display: none;
+}
+
+/* With no badge the title has to do the pushing again. */
+.game-history-title:has(+ .game-history-hints[hidden]) {
+  flex: 1;
 }
 
 .game-history-clear {

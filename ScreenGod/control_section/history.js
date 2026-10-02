@@ -41,6 +41,10 @@
   // Enough to cover a long game without letting a stuck button grow the DOM
   // without limit.
   const MAX_ENTRIES = 200;
+  // Backstop for the hint badge. It is normally refreshed by history-updated,
+  // which every hint produces on every console; this catches a hint that
+  // reached the server without a log entry.
+  const HINT_POLL_MS = 3000;
   // How much of a hint's text to keep on one line.
   const MAX_TEXT = 70;
 
@@ -111,6 +115,31 @@
     state.entries = list.length;
   }
 
+  // The hints-this-game badge. Read from the live session rather than counted
+  // from the log: the session's hintCount is what the finished record and the
+  // leaderboard carry, and a cleared log would otherwise reset the badge
+  // mid-game. No game, no badge.
+  let hintsReading = false;
+  async function refreshHints() {
+    const badge = document.getElementById("game-history-hints");
+    if (!badge || !window.gameSession || hintsReading) return;
+    hintsReading = true;
+    let active = null;
+    try {
+      active = await window.gameSession.getActiveSession();
+    } catch (error) {
+      active = null;
+    }
+    hintsReading = false;
+    if (!active) {
+      badge.hidden = true;
+      return;
+    }
+    const count = Number(active.hintCount) || 0;
+    badge.textContent = `${count} ${count === 1 ? "hint" : "hints"}`;
+    badge.hidden = false;
+  }
+
   function init() {
     state.list = document.getElementById("game-history-list");
     if (!state.list) return; // a page without the history panel
@@ -119,7 +148,16 @@
     if (clearBtn) clearBtn.addEventListener("click", clear);
 
     // The server sends the current log on connect and after every change.
-    if (window.historyAPI) window.historyAPI.onUpdated(render);
+    // Every hint shown or sent logs an entry, so the same message is the cue
+    // to re-read the hint count - on this console and every other one.
+    if (window.historyAPI) {
+      window.historyAPI.onUpdated((entries) => {
+        render(entries);
+        refreshHints();
+      });
+    }
+    refreshHints();
+    setInterval(refreshHints, HINT_POLL_MS);
 
     // --- timer -------------------------------------------------------------
     // timer.js delegates from #timer-section; this listens on the same element

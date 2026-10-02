@@ -308,6 +308,16 @@
           <div class="game-history" id="game-history">
             <div class="game-history-head">
               <span class="game-history-title">Game history</span>
+              <!-- Hints sent this game, live. The session's own hintCount -
+                   the number saved on the game's record and shown on the
+                   leaderboard - not a count of the entries below, so the two
+                   can never disagree. Hidden between games; history.js. -->
+              <span
+                class="game-history-hints"
+                id="game-history-hints"
+                title="Hints sent this game"
+                hidden
+              ></span>
               <!-- Stage 6 (LEADERBOARD_PLAN.md): DELIBERATELY HERE, in the left
                    panel under the camera wall, and NOT beside Start / Stop /
                    Reset or the timer buttons in the right-hand command column.
