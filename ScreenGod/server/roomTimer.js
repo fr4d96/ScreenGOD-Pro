@@ -292,6 +292,14 @@ function runEndReset(room) {
   command(room, "reset");
   room.endResetState = "done";
 
+  // The game history is the last group's log - "Game started", the hints they
+  // took, "Game stopped". Left up, the next group's GM opens the console to
+  // the previous game's entries; Start would clear them, but only once the
+  // next game is already under way. Cleared here so the room is handed over
+  // empty, and broadcast so every console showing this room empties at once.
+  room.clearHistory();
+  displayHub.toControl("history-updated", room.gameHistory, room);
+
   // The room has been handed to the next group, so the undo for the last
   // group's Stop is over. It is not over on its own: the session service
   // keeps the resume handle until the app restarts, a new game starts, or a

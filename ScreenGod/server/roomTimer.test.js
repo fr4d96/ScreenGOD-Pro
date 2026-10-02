@@ -31,6 +31,10 @@ function fakeRoom() {
     controlClients: new Set(),
     displayClients: new Set(),
     previewClients: new Set(),
+    gameHistory: [{ kind: "game", label: "Game started", clock: "60:00" }],
+    clearHistory() {
+      this.gameHistory = [];
+    },
     timerPayload() {
       return { timeString: "60:00", isRed: false, totalSeconds: this.timerState.totalSeconds, isRunning: this.timerState.isRunning };
     },
@@ -383,4 +387,39 @@ test("a failure closing the resume window still lets the room reset", (t) => {
     control.events.find((e) => e.channel === "room-reset"),
     "the console was still told"
   );
+});
+
+// The game history is the last group's log. The next group's GM should open
+// the console to an empty one, not the previous game's hints - and every
+// console on the room has to see it go, not just the one that pressed.
+test("the five-minute clear empties the game history and tells the consoles", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const room = fakeRoom();
+  const control = fakeSocket();
+  room.controlClients.add(control);
+  roomTimer.scheduleEndReset(room);
+
+  t.mock.timers.tick(5 * 60 * 1000);
+
+  assert.deepStrictEqual(room.gameHistory, []);
+  const update = control.events.find((e) => e.channel === "history-updated");
+  assert.ok(update, "the consoles are sent the emptied log");
+  assert.deepStrictEqual(update.data, []);
+});
+
+test('"clear the room now" empties the game history too', () => {
+  const room = fakeRoom();
+  roomTimer.scheduleEndReset(room);
+
+  assert.strictEqual(roomTimer.endResetNow(room), true);
+  assert.deepStrictEqual(room.gameHistory, []);
+});
+
+test('"clear the room now" mid-game leaves the history alone', () => {
+  // No end reset pending means a game is in play (or the room already
+  // cleared): the press is refused, and the live game's log must survive it.
+  const room = fakeRoom();
+
+  assert.strictEqual(roomTimer.endResetNow(room), false);
+  assert.strictEqual(room.gameHistory.length, 1);
 });

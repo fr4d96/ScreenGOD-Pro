@@ -58,6 +58,10 @@ function fakeRoom() {
     id: "gold-heist",
     timerInterval: null,
     timerState: { totalSeconds: 3600, isRunning: false, updatedAt: 0 },
+    gameHistory: [],
+    clearHistory() {
+      this.gameHistory = [];
+    },
     timerPayload() {
       return { timeString: "60:00", isRed: false, ...this.timerState };
     },
@@ -161,13 +165,14 @@ test("clearing the room now runs the pending end reset at once", () => {
   assert.equal(roomTimer.endResetNow(room), true);
 
   // The timer is gone, the reset is done, and it did everything the timed
-  // one does: cleared the board, closed the Resume window, told the consoles.
+  // one does: cleared the board and the game history, closed the Resume
+  // window, told the consoles.
   assert.equal(room.endResetTimer, null);
   assert.equal(room.endResetState, "done");
   assert.deepEqual(calls, [["resume-closed", "gold-heist"]]);
   assert.deepEqual(
     broadcasts.map(([channel]) => channel),
-    ["clue-state", "room-reset"]
+    ["clue-state", "history-updated", "room-reset"]
   );
   assert.deepEqual(room.gameState, {
     clue: null,
