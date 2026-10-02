@@ -1965,6 +1965,9 @@
     <!-- The stream core, shared with the command centre. Must load before
          cameras.js, which destructures window.ScreenGodCameraKit. -->
     <script src="control_section/cameraStream.js"></script>
+    <!-- Turns the arrow pad's screen directions to match a rotated picture.
+         Before cameras.js, whose sendPtz() reads window.ptzRotation. -->
+    <script src="control_section/ptzRotation.js"></script>
     <script src="control_section/cameras.js"></script>
     <!-- Phase C6: the camera settings screen. Uses window.cameraAPI only, so
          it works over Electron IPC and the WS transport alike. -->

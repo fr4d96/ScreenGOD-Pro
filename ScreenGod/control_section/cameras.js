@@ -1377,9 +1377,19 @@ controlsOpen: false,
       ptzMessage("No camera selected.", true);
       return false;
     }
+    // Every arrow here - the pad and a drag on the picture alike - is a SCREEN
+    // direction. On a rotated picture that is not the way the camera has to
+    // move, so it is turned back first (control_section/ptzRotation.js).
+    // Done here rather than in each caller so neither route can miss it; the
+    // centre button and stops are not arrows and pass through unchanged.
+    const tile = view.tiles.get(id);
+    const command =
+      tile && window.ptzRotation
+        ? window.ptzRotation.cameraDirection(action, rotationOf(tile.camera))
+        : action;
     let result;
     try {
-      result = await window.cameraAPI.ptz(id, action);
+      result = await window.cameraAPI.ptz(id, command);
     } catch (error) {
       ptzMessage(`Camera control failed: ${error.message}`, true);
       return false;
