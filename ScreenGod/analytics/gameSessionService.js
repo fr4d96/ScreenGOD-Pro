@@ -323,6 +323,9 @@ function getOfficialDurationSeconds(explicitRoomId) {
  * @property {Array<{pausedAt: number, resumedAt: (number|null)}>} pauseSegments
  * @property {number} displayAdjustmentSeconds
  * @property {number} officialDurationSeconds
+ * @property {boolean} noHints team asked not to receive hints.
+ * @property {boolean} onFire team is doing great; never true with `struggling`.
+ * @property {boolean} struggling team is doing badly; never true with `onFire`.
  * @property {boolean} persisted the IN_PROGRESS record reached the journal.
  */
 
@@ -456,6 +459,12 @@ function buildRecord(
     teamSize: session.teamSize,
     staffId: session.staffId,
     staffName: session.staffName,
+
+    // Set by the GM during the game and kept as they stood at the end, so
+    // history can show which teams asked for no hints or were flying.
+    noHints: session.noHints === true,
+    onFire: session.onFire === true,
+    struggling: session.struggling === true,
 
     gameDate: formatGameDate(session.sessionCreatedAt),
     sessionCreatedAt: isoOrNull(session.sessionCreatedAt),
@@ -594,6 +603,11 @@ async function startGame(details, explicitRoomId) {
     teamSize: normalized.teamSize,
     staffId: normalized.staffId,
     staffName: normalized.staffName,
+    // Every new game starts with the flags clear; they belong to this session
+    // and not to the room, so nothing carries over from the last team.
+    noHints: false,
+    onFire: false,
+    struggling: false,
     timerStartedAt: null,
     pauseSegments: [],
     displayAdjustmentSeconds: 0,
@@ -690,7 +704,8 @@ async function startGame(details, explicitRoomId) {
  *
  * @param {object} [raw]
  * @returns {{teamName?: string, teamSize?: (number|null),
- *            staffId?: string, staffName?: string}}
+ *            staffId?: string, staffName?: string, noHints?: boolean,
+ *            onFire?: boolean, struggling?: boolean}}
  */
 function buildDetailsPatch(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
@@ -708,6 +723,19 @@ function buildDetailsPatch(raw) {
     patch.staffId = staffId;
     patch.staffName = asTrimmed(source.staffName) || PLACEHOLDER_STAFF_NAME;
   }
+
+  // Flags are included only when the key was sent, like teamSize, so the
+  // Start dialog's save cannot clear a flag the GM set from the console.
+  if ("noHints" in source) patch.noHints = source.noHints === true;
+  if ("onFire" in source) patch.onFire = source.onFire === true;
+  if ("struggling" in source) patch.struggling = source.struggling === true;
+
+  // On fire and struggling cannot both be true. Whichever is being switched on
+  // clears the other here rather than in the UI, so a second console or a
+  // stale tab cannot leave a team recorded as both. If a caller sends both as
+  // true, on fire wins.
+  if (patch.onFire === true) patch.struggling = false;
+  else if (patch.struggling === true) patch.onFire = false;
 
   return patch;
 }
@@ -1720,6 +1748,9 @@ function getActiveSession(explicitRoomId) {
     teamSize: getLive(roomId).teamSize,
     staffId: getLive(roomId).staffId,
     staffName: getLive(roomId).staffName,
+    noHints: getLive(roomId).noHints === true,
+    onFire: getLive(roomId).onFire === true,
+    struggling: getLive(roomId).struggling === true,
     sessionCreatedAt: isoOrNull(getLive(roomId).sessionCreatedAt),
     timerStartedAt: isoOrNull(getLive(roomId).timerStartedAt),
     running: getLive(roomId).timerStartedAt !== null && !openPause(getLive(roomId)),
@@ -1730,6 +1761,22 @@ function getActiveSession(explicitRoomId) {
     displayAdjustmentSeconds: getLive(roomId).displayAdjustmentSeconds,
     hintCount: getLive(roomId).hintCount,
     persisted: getLive(roomId).persisted,
+  };
+}
+
+/**
+ * Just the three team flags, for Room.toJSON(). getActiveSession() computes a
+ * clock, which is wasted work on a call made for every room on every
+ * list-rooms; this reads three booleans and never throws. No live session
+ * (idle room, or game stopped) reads as all clear.
+ * @returns {{noHints: boolean, onFire: boolean, struggling: boolean}}
+ */
+function getTeamFlags(explicitRoomId) {
+  const live = getLive(resolveRoomId(explicitRoomId));
+  return {
+    noHints: !!live && live.noHints === true,
+    onFire: !!live && live.onFire === true,
+    struggling: !!live && live.struggling === true,
   };
 }
 
@@ -1803,5 +1850,6 @@ module.exports = {
   notifyTimerAdjusted,
   recordHintSent,
   getActiveSession,
+  getTeamFlags,
   resetForTests,
 };

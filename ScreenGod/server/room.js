@@ -81,6 +81,22 @@ function documentTitle(fileName) {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : fileName;
 }
 
+// Required lazily: the session service reaches back into the room registry,
+// and a top-level require here would make that a load-order cycle. A failure
+// reads as all clear rather than breaking list-rooms for every room.
+function teamFlagsFor(roomId) {
+  try {
+    const flags = require("../analytics/gameSessionService.js").getTeamFlags(roomId);
+    return {
+      teamNoHints: flags.noHints,
+      teamOnFire: flags.onFire,
+      teamStruggling: flags.struggling,
+    };
+  } catch (error) {
+    return { teamNoHints: false, teamOnFire: false, teamStruggling: false };
+  }
+}
+
 class Room {
   constructor({ id, name, folderPath }) {
     this.id = id;
@@ -782,6 +798,10 @@ class Room {
       // The intro is on the guest screen, which is not quite the same thing:
       // an operator can play the video outside a game to check it.
       videoPlaying: this.videoPlaying === true,
+      // Team flags the GM set in the console. They live on the active session,
+      // not on the room, so an idle room reads all clear. This is the only
+      // way the overview learns them: it sees nothing but toJSON().
+      ...teamFlagsFor(this.id),
     };
   }
 }

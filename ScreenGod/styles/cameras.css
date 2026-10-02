@@ -980,6 +980,84 @@
   border-color: var(--success);
 }
 
+/* --- Team flags -------------------------------------------------------------
+   Fire / Slow / No hints (control_section/gameSetup.js), in the header row
+   before the gear. That row was empty but for the gear and is on screen all
+   game; the command column has no spare height, since every row added there
+   comes out of the custom-clue box. Always shown; disabled between games,
+   because the flags belong to a session. Kept to the gear's height so the pad
+   below loses nothing. */
+.team-flag-strip {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  margin-right: 6px;
+}
+
+.team-flag-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.team-flag-btn svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.team-flag-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-4);
+}
+
+.team-flag-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* An expanded camera puts its Back / name / Unmute bar in this same row, and
+   there is no width left for the words. The flags shrink to their icons
+   (aria-label and tooltip still name them), and in the narrowest console the
+   row wraps rather than clipping - a few pixels off the pad while a camera is
+   blown up, which is when the pad matters least. */
+.camera-steer-head:has(.camera-expanded-bar:not(.hidden)) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.camera-steer-head:has(.camera-expanded-bar:not(.hidden)) .team-flag-strip {
+  flex: 0 0 auto;
+}
+
+.camera-steer-head:has(.camera-expanded-bar:not(.hidden)) .team-flag-btn {
+  flex: 0 0 auto;
+  width: 24px;
+  padding: 0;
+}
+
+.camera-steer-head:has(.camera-expanded-bar:not(.hidden)) .team-flag-text {
+  display: none;
+}
+
+.team-flag-btn.is-on { background: var(--surface-4); }
+.team-flag-btn.fire.is-on { border-color: var(--success); color: var(--success-soft); }
+.team-flag-btn.struggling.is-on { border-color: var(--danger); color: var(--danger-soft); }
+.team-flag-btn.nohints.is-on { border-color: var(--warning); color: var(--warning-soft); }
+
 /* The panel opens UPWARD out of the box: this strip sits at the bottom of the
    left panel, so a panel hanging below it would be off-screen. .camera-steer is
    already position:relative (see the note above it), so this anchors to the box

@@ -590,6 +590,125 @@
   }
 
   // -------------------------------------------------------------------------
+  // Team flags: No hints / On fire / Struggling
+  // -------------------------------------------------------------------------
+  //
+  // Icon buttons over the timer box rather than fields in the dialog above: the
+  // dialog is closed for most of a game, and a GM sets these mid-game with a
+  // hand already on the console. It is built here because this is the file
+  // that already sends team details to `update-session-details`, and the flags
+  // ride the same channel - the main process owns the on-fire / struggling
+  // exclusion, so this only reports which button was pressed. They float in
+  // the timer box's corner, out of flow: .custom-hint is the column's only
+  // flexible row, and the Start/Stop row has no width to spare, so a row of
+  // their own (or a place in that one) costs space the console does not have.
+  //
+  // Re-read from the session on a timer, not held locally, for the same reason
+  // as the staff list: a second console can change them, and a page reloaded
+  // mid-game has no memory of what was set.
+
+  // Stroke is currentColor so an icon takes its button's on/off colour. The
+  // same drawings are in rooms.html's badges; keep the two in step.
+  const FLAG_SVG_OPEN =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  const FLAGS = [
+    { key: "onFire", label: "Fire", title: "On fire - the team is flying", css: "fire", icon: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.2 1 1.8 1.8 2C10.5 8.5 11 5.5 12 3z"/>' },
+    { key: "struggling", label: "Slow", title: "Struggling - the team is stuck", css: "struggling", icon: '<circle cx="10" cy="11" r="5.5"/><path d="M10 11.5a1 1 0 1 1 1-1 2.5 2.5 0 1 1-2.5-2.5"/><path d="M3 19h16a2 2 0 0 0 2-2v-4"/><path d="M21 13l1-3M19 13l-.5-3"/>' },
+    { key: "noHints", label: "No hints", title: "No hints - the team asked not to get any", css: "nohints", icon: '<path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/><path d="M10 19h4M4 4l16 16"/>' },
+  ];
+  const FLAG_POLL_MS = 2000;
+
+  const flagState = { strip: null, buttons: {}, busy: false };
+
+  function paintFlags(active) {
+    const strip = flagState.strip;
+    if (!strip) return;
+    // Always on screen, so a GM knows where they are before the game starts.
+    // Between games there is no team to flag - the flags belong to a session -
+    // so they show but cannot be pressed, and the tooltip says why.
+    for (const flag of FLAGS) {
+      const on = !!(active && active[flag.key]);
+      const button = flagState.buttons[flag.key];
+      button.classList.toggle("is-on", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+      button.disabled = !active;
+      button.title = active ? flag.title : `${flag.title} (start a game first)`;
+    }
+  }
+
+  async function refreshFlags() {
+    // Mid-click the answer is about to change; painting the old one back would
+    // make the button flicker.
+    if (flagState.busy) return;
+    let active = null;
+    try {
+      active = await window.gameSession.getActiveSession();
+    } catch (error) {
+      active = null;
+    }
+    if (!flagState.busy) paintFlags(active);
+  }
+
+  async function toggleFlag(flag) {
+    if (flagState.busy) return;
+    flagState.busy = true;
+    const button = flagState.buttons[flag.key];
+    const turningOn = !button.classList.contains("is-on");
+    FLAGS.forEach((f) => {
+      flagState.buttons[f.key].disabled = true;
+    });
+    try {
+      // Only the pressed key is sent. The main process clears the other
+      // performance flag when this one goes on.
+      const outcome = await window.gameSession.updateSessionDetails({
+        [flag.key]: turningOn,
+      });
+      if (outcome && outcome.ok === false) console.warn("[gameSetup]", outcome.error);
+    } catch (error) {
+      console.error("[gameSetup] Could not set a team flag:", error);
+    }
+    flagState.busy = false;
+    FLAGS.forEach((f) => {
+      flagState.buttons[f.key].disabled = false;
+    });
+    await refreshFlags();
+  }
+
+  function initFlags() {
+    // In the camera pad's header row, just before the gear: that row is on
+    // screen all game and was empty but for the gear. The command column has
+    // no room - every row added there comes out of the custom-clue box.
+    const anchor = document.getElementById("camera-ctl-toggle");
+    if (!anchor || !window.gameSession) return; // a page without the console
+
+    const strip = document.createElement("div");
+    strip.className = "team-flag-strip";
+    strip.id = "team-flag-strip";
+    for (const flag of FLAGS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `team-flag-btn ${flag.css}`;
+      button.innerHTML =
+        FLAG_SVG_OPEN + flag.icon + "</svg>" +
+        `<span class="team-flag-text">${flag.label}</span>`;
+      // The word is hidden in a narrow window (console-layout.css), so the
+      // name is on the button as well; the tooltip says what the word means.
+      button.title = flag.title;
+      button.setAttribute("aria-label", flag.label);
+      button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => toggleFlag(flag));
+      flagState.buttons[flag.key] = button;
+      strip.append(button);
+    }
+    anchor.before(strip);
+    flagState.strip = strip;
+
+    refreshFlags();
+    setInterval(refreshFlags, FLAG_POLL_MS);
+  }
+
+  // -------------------------------------------------------------------------
   // Boot
   // -------------------------------------------------------------------------
 
@@ -679,6 +798,8 @@
       if (state.staffOpen) closeStaffManager();
       else if (state.dialogOpen) closeDialog();
     });
+
+    initFlags();
 
     window.startGameDialog = {
       open: openDialog,

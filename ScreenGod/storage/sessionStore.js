@@ -352,7 +352,11 @@ function init() {
 //     staffName, gameDate, sessionCreatedAt, timerStartedAt, gameEndedAt,
 //     result, completionSeconds, overtimeSeconds, officialDurationSeconds,
 //     pauseSeconds, displayAdjustmentSeconds, hintCount, aborted, abortReason,
-//     leaderboardEligible, notes }
+//     leaderboardEligible, notes, noHints, onFire, struggling }
+//
+//   noHints / onFire / struggling are booleans the GM sets during the game.
+//   noHints is independent; onFire and struggling are never both true. Records
+//   written before they existed simply lack the keys, which reads as false.
 
 /** @returns {Promise<object[]>} every session record, in insertion order. */
 async function readSessions() {
