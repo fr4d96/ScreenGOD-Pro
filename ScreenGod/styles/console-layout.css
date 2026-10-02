@@ -162,7 +162,7 @@
  *
  * Collapsed by default. The toggle is the last item in the tab row: open, it
  * is a small arrow beside Music/Sound/Video and costs no row of its own;
- * collapsed, the tabs and rows go and it stretches into a one-line "Media"
+ * collapsed, the tabs and rows go and it is an icon at the end of a one-line
  * bar. The ping button sits in the same row and stays in both states. The
  * player display is the flexible row above, so it takes the height.
  * media.js toggles .hidden on the rows for tab switching; .is-collapsed wins
@@ -185,7 +185,7 @@
   background: var(--surface-5);
 }
 
-.media-collapse-label {
+.media-collapse-icon {
   display: none;
 }
 
@@ -210,22 +210,23 @@
   display: none;
 }
 
-/* Collapsed, the ping is the bigger target: it is the control a GM actually
-   presses mid-game, and the Media bar is only the way to the rest. Two parts
-   to one, with a larger icon, rather than a fixed width - the bar is as wide
-   as the player display, which changes with the window. */
+/* Collapsed, the ping is the bigger target - it is what a GM presses
+   mid-game - so it takes the whole bar bar the Media icon. */
 .media-section.is-collapsed .ping-btn {
-  flex: 2 1 0;
+  flex: 1 1 auto;
   font-size: 1.4rem;
-  padding: 2px 14px;
+  padding: 2px 8px;
 }
 
+/* Collapsed, the toggle is just its icon and arrow, at the far end of the
+   bar; the width it used to stretch over now goes to the ping. */
 .media-section.is-collapsed .media-collapse-toggle {
-  flex: 1 1 0;
+  gap: 4px;
+  padding: 6px 8px;
 }
 
-.media-section.is-collapsed .media-collapse-label {
-  display: inline;
+.media-section.is-collapsed .media-collapse-icon {
+  display: block;
 }
 
 /* The arrow points the way the strip will go. */

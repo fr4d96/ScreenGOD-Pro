@@ -393,10 +393,18 @@
                   id="media-collapse-toggle"
                   type="button"
                   title="Show music, sound and video controls"
+                  aria-label="Media"
                   aria-controls="media-section"
                   aria-expanded="false"
                 >
-                  <span class="media-collapse-label">Media</span>
+                  <!-- An icon rather than the word: this row also carries the
+                       team flags, and "Media" took the width they need. -->
+                  <svg class="media-collapse-icon" viewBox="0 0 24 24" width="18" height="18"
+                    fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"></path>
+                    <path d="M1 14h6M9 8h6M17 16h6"></path>
+                  </svg>
                   <span class="media-collapse-arrow" aria-hidden="true">&#9660;</span>
                 </button>
               </div>
