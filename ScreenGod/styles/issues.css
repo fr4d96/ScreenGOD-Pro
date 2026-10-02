@@ -234,6 +234,32 @@
   height: 30px;
 }
 
+/* The two name pickers drop the platform's own select skin. Left native, the
+   OS draws the closed control itself and honours only some of the rules above
+   - the padding and font size went missing in the Electron window, so
+   "Optional" came out larger than the Title field beside it and sat low in
+   its box. Unskinned, the select obeys the same height, padding and font as
+   the text inputs everywhere. The chevron is two gradients rather than an
+   image so it takes its colour from the theme tokens. The list that opens is
+   still the platform's own. */
+.issues-form select,
+.issues-resolve-form select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 28px 0 8px;
+  line-height: 28px;
+  cursor: pointer;
+  background-color: var(--surface-1);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
 .issues-resolve-form textarea:focus,
 .issues-resolve-form input[type="text"]:focus,
 .issues-resolve-form select:focus {
