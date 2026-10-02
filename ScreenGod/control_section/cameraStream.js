@@ -62,6 +62,45 @@
   const OFFLINE_AFTER_MS = 30000;
 
   // -------------------------------------------------------------------------
+  // Is the picture moving?
+  // -------------------------------------------------------------------------
+  //
+  // The stall watchdog and the recovery check both used to ask one question:
+  // has video.currentTime moved on? That is the PLAYBACK clock, not the
+  // picture, and the two can disagree. jp-1-2 (2026-09-30), pow-1 (2026-10-02)
+  // and pow-2 (2026-10-03) all cycled on the exact 10s-stall + retry rhythm
+  // while their cameras were up - the shape of a clock that stops while frames
+  // keep coming. So the decoded frame count is read as well, and the picture
+  // counts as moving when EITHER has gone up. Only both standing still is a
+  // stall: where the browser has no frame count, this is exactly the old
+  // clock-only check, so it can never call a stall the old one would not.
+  function progressOf(video) {
+    let frames = null;
+    try {
+      if (typeof video.getVideoPlaybackQuality === "function") {
+        const total = video.getVideoPlaybackQuality().totalVideoFrames;
+        if (Number.isFinite(total)) frames = total;
+      }
+    } catch {
+      /* no frame count here - the clock alone decides, as it always did */
+    }
+    return { time: video.currentTime, frames };
+  }
+
+  // Which signal moved between two readings: "frames", "clock", "both", or
+  // null for neither. Named rather than boolean so the disconnect log can
+  // record it - an "up" that only the frame count saw is the clock being
+  // wrong, which is the thing this exists to find out.
+  function movedBy(before, after) {
+    const clock = after.time > before.time;
+    const frames = before.frames !== null && after.frames !== null && after.frames > before.frames;
+    if (clock && frames) return "both";
+    if (frames) return "frames";
+    if (clock) return "clock";
+    return null;
+  }
+
+  // -------------------------------------------------------------------------
   // Disconnect log
   // -------------------------------------------------------------------------
   //
@@ -452,7 +491,7 @@
       this.firstFrameTimer = null;
       this.stallTimer = null;
       this.stabilityTimer = null;
-      this.lastTime = -1;
+      this.lastProgress = null;
       this.stallStrikes = 0;
       this.lastDelayMs = null;
       this.hasAudio = false;
@@ -490,20 +529,22 @@
         // frame and then freezes still fires "playing" and sat out the 4s
         // here, so it was called recovered - the backoff went back to 1s and
         // the stall watchdog killed it again 10s after the frame. jp-1-2 did
-        // exactly that every 12s for a whole night (2026-09-30). The clock is
-        // the same one the stall watchdog reads; if it has not moved, keep
-        // waiting, and let the watchdog decide that it is stuck.
+        // exactly that every 12s for a whole night (2026-09-30). "Moving" is
+        // the same test the stall watchdog uses (progressOf/movedBy above); if
+        // nothing has moved, keep waiting, and let the watchdog decide that
+        // it is stuck.
         this.clearStabilityTimer();
-        const pictureTime = this.video.currentTime;
+        const atPicture = progressOf(this.video);
         const confirm = () => {
           this.stabilityTimer = window.setTimeout(() => {
             this.stabilityTimer = null;
-            if (!(this.video.currentTime > pictureTime)) {
+            const moved = movedBy(atPicture, progressOf(this.video));
+            if (!moved) {
               confirm();
               return;
             }
             // Read BEFORE the reset: the attempts it took are the point.
-            this.closeOutage("up");
+            this.closeOutage("up", { movedBy: moved });
             this.attempt = 0;
           }, MIN_STABLE_LIVE_MS);
         };
@@ -720,7 +761,7 @@
     // "up" when the picture held again; "abandoned" when the stream was closed
     // with the outage still open. The downtime of an abandoned outage is how
     // long it had lasted at that point, not a recovery time.
-    closeOutage(event) {
+    closeOutage(event, extra = {}) {
       const outage = this.outage;
       if (!outage) return;
       this.outage = null;
@@ -732,6 +773,7 @@
         attempts: this.attempt,
         lastDelayMs: this.lastDelayMs,
         failures: outage.failures,
+        ...extra,
       }, this.signal);
     }
 
@@ -762,13 +804,14 @@
 
     startStallWatchdog() {
       this.clearStallWatchdog();
-      this.lastTime = this.video.currentTime;
+      this.lastProgress = progressOf(this.video);
       this.stallStrikes = 0;
       this.stallTimer = window.setInterval(() => {
         if (this.destroyed) return;
         if (this.state !== "live") return;
-        if (this.video.currentTime > this.lastTime) {
-          this.lastTime = this.video.currentTime;
+        const now = progressOf(this.video);
+        if (movedBy(this.lastProgress, now)) {
+          this.lastProgress = now;
           this.stallStrikes = 0;
           return;
         }

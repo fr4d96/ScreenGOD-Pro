@@ -30,6 +30,7 @@ const path = require("path");
 const LOG_FILE_NAME = "camera-disconnects.log";
 const EVENTS = new Set(["down", "up", "abandoned"]);
 const MAX_STRING_LENGTH = 300;
+const MOVED_BY = new Set(["frames", "clock", "both"]);
 
 let resolveFolder = null;
 
@@ -83,6 +84,9 @@ function buildLine(room, record, now = new Date()) {
     line.attempts = count(record.attempts);
     line.lastDelayMs = count(record.lastDelayMs);
     line.failures = count(record.failures);
+    // Which signal showed the picture moving again (see progressOf in
+    // control_section/cameraStream.js). Only on "up", only known values.
+    if (MOVED_BY.has(record.movedBy)) line.movedBy = record.movedBy;
   }
   return line;
 }
