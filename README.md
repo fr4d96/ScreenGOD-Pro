@@ -19,7 +19,7 @@ same protocol.
 
 | | |
 |---|---|
-| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.7.2) |
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.7.5) |
 | **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
 | **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
 | **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
