@@ -25,6 +25,11 @@ same protocol.
 | **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
 | **Ships as** | Unsigned Windows portable `.exe`, published by GitHub Actions |
 
+> **Running a room?** The Game Master manual is
+> [`manual/ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf): running a game, hints,
+> cameras, locks and doors, lights, inventory and backups, with screenshots. This README is for the
+> people who build and maintain ScreenGOD.
+
 ---
 
 ## Contents
@@ -391,7 +396,8 @@ decision was taken and what was measured. Read the relevant one before changing 
 | [`LEADERBOARD_INTEGRATION.md`](ScreenGod/LEADERBOARD_INTEGRATION.md) | How it landed in the console |
 | [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
 | [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
-| [`manual/`](manual/README.md) | The Game Master manual (PDF) and how to rebuild it |
+| [`ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf) | **The Game Master manual** — how to run a room, for staff |
+| [`manual/README.md`](manual/README.md) | How the manual is built and how to rebuild the PDF |
 | [`kiosk/README.md`](ScreenGod/kiosk/README.md) | Room-PC app: install, setup, shortcuts, logs |
 | [`ScreenGod/README.md`](ScreenGod/README.md) | Dev setup and the Windows firewall / portable-path story |
 
