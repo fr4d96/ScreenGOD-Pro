@@ -463,7 +463,7 @@ figure.half { width: 70%; }
   <h2>The Rooms page</h2>
   <figure>
     <div class="shot"><img src="img/rooms.jpg" alt="Rooms page"></div>
-    <figcaption>The Rooms page: one card per room, links to Inventory, Leaderboard and Command centre along the top, and the admin gear. A room's camera starts only when you press the grey ScreenGOD tile on its card, and stops by itself after 5 minutes.</figcaption>
+    <figcaption>The Rooms page: one card per room, with Inventory, Leaderboard, Issues and Command centre along the top, and the admin gear. A room's camera starts only when you press the grey ScreenGOD tile on its card, and stops by itself after 5 minutes.</figcaption>
   </figure>
 </section>
 
@@ -478,7 +478,7 @@ figure.half { width: 70%; }
       <span class="pin" style="left:42.2%;top:5.2%">1</span>
       <span class="pin" style="left:61.2%;top:5.2%">2</span>
       <span class="pin" style="left:27%;top:38%">3</span>
-      <span class="pin" style="left:14%;top:76%">4</span>
+      <span class="pin" style="left:14%;top:84%">4</span>
       <span class="pin" style="left:46%;top:86%">5</span>
       <span class="pin" style="left:56.2%;top:8%">6</span>
       <span class="pin" style="left:55.7%;top:43.8%">7</span>
@@ -488,6 +488,8 @@ figure.half { width: 70%; }
       <span class="pin" style="left:84.2%;top:43.4%">11</span>
       <span class="pin" style="left:55.5%;top:51%">12</span>
       <span class="pin" style="left:1.6%;top:96%">13</span>
+      <span class="pin" style="left:1.6%;top:80%">14</span>
+      <span class="pin" style="left:88%;top:96%">15</span>
     </div>
     <figcaption>The Jackpot console. The camera wall (3) is dark here only because this screenshot was taken away from the venue.</figcaption>
   </figure>
@@ -505,7 +507,9 @@ figure.half { width: 70%; }
         <td><span class="pinlabel">12</span><strong>Clue board:</strong> ready-made hints grouped by puzzle. Click one to show it to the players. <a href="#hints">→</a></td></tr>
     <tr><td><span class="pinlabel">6</span><strong>Players' screen preview:</strong> a live copy of what the team sees right now.</td>
         <td><span class="pinlabel">13</span><strong>Relay strip:</strong> one button per lock or door, for quick use. <a href="#relays">→</a></td></tr>
-    <tr><td><span class="pinlabel">7</span><strong>Ping</strong> <span class="ui">📢</span> plays the room's sound effect. <span class="ui">Media ▼</span> opens music, sound and video. <a href="#media">→</a></td><td></td></tr>
+    <tr><td><span class="pinlabel">7</span><strong>Ping</strong> <span class="ui">📢</span> plays the room's sound effect. The sliders button with <span class="ui">▼</span> beside it opens music, sound and video. <a href="#media">→</a></td>
+        <td><span class="pinlabel">14</span><strong>Team flags:</strong> <span class="ui">Fire</span> for a team that's flying, <span class="ui">Slow</span> for one that's struggling, <span class="ui">No hints</span> when the team asked for none. Fire and Slow can't both be on. They're saved with the game and show on the Rooms page.</td></tr>
+    <tr><td><span class="pinlabel">15</span><strong>Report Issues:</strong> log a fault the moment you spot it, such as a lock that sticks or a camera that won't focus. The badge counts the room's open issues.</td><td></td></tr>
   </table>
 
   <div class="box tip">
@@ -737,7 +741,7 @@ figure.half { width: 70%; }
   <p>The <span class="ui">Cameras</span> button in the top bar lists the room's cameras. Adding or changing one needs the admin password. <span class="ui">Test Connection</span> checks whether ScreenGOD can reach a camera and tells you in plain words why not. <a href="#msg-camera">What its answers mean →</a></p>
   <figure>
     <div class="shot"><img src="img/camera-settings.jpg" alt="Camera settings"></div>
-    <figcaption>Camera settings for a room, showing each camera and whether it's connected.</figcaption>
+    <figcaption>The Cameras window: each camera, where its picture comes from (a camera's address, or a Home Assistant camera like this one), and whether it's live. <span class="ui">Edit</span>, <span class="ui">Delete</span> and <span class="ui">Add Camera</span> are here.</figcaption>
   </figure>
 </section>
 
@@ -765,7 +769,7 @@ figure.half { width: 70%; }
   <p>Press <span class="ui">Relays</span> in the top bar. Channels are grouped <strong>Doors</strong> first, then <strong>Locks</strong>. Each has a two-part switch: <span class="ui">Lock</span> | <span class="ui">Release</span>. There's no "are you sure?" step, so press carefully.</p>
   <figure>
     <div class="shot"><img src="img/relays.jpg" alt="Relays panel"></div>
-    <figcaption>The Relays panel: doors, then locks, each with its last state and when it was sent.</figcaption>
+    <figcaption>The Relays panel: doors, then locks, each with its last state and when it was sent, plus <span class="ui">Test connection</span> and a log of recent commands. The red line shows only because this computer doesn't hold the board's password.</figcaption>
   </figure>
   <p>Each line tells you honestly what it knows, for example <span class="msg">Locked, sent 19:42</span>, <span class="msg">Released, sent 19:42</span> or <span class="msg">Unknown - nothing sent since ScreenGod started</span>.</p>
 
@@ -787,7 +791,7 @@ figure.half { width: 70%; }
   <p>Choosing <strong>which</strong> lights belong to a room (<span class="ui">Configure</span>) needs the admin password.</p>
   <figure class="half">
     <div class="shot"><img src="img/lights.jpg" alt="Lights panel"></div>
-    <figcaption>The Lights panel. If Home Assistant can't be reached, the panel says so.</figcaption>
+    <figcaption>The Lights panel: switch each light on or off and dim it with the slider. If Home Assistant can't be reached, the panel says so.</figcaption>
   </figure>
 
   <h2 id="halinker">The Home Assistant Linker</h2>
@@ -807,6 +811,10 @@ figure.half { width: 70%; }
 <section class="chapter" id="command">
   <h1><span class="num">Chapter 11</span>Watching several rooms: the Command centre</h1>
   <p class="lede">When one person is watching more than one game, the <strong>Command centre</strong> shows every room's cameras on one screen. Open it from the Rooms page.</p>
+  <figure>
+    <div class="shot"><img src="img/command.jpg" alt="Command centre"></div>
+    <figcaption>The Command centre: every room's cameras, clock and players' screen side by side. Most camera tiles are dark here only because this screenshot was taken away from the venue.</figcaption>
+  </figure>
 
   <ul>
     <li><span class="ui">Rooms shown ▾</span> chooses which rooms appear.</li>
@@ -838,7 +846,7 @@ figure.half { width: 70%; }
     </div>
     <figure style="margin-top:0">
       <div class="shot"><img src="img/ai-assist.jpg" alt="AI Assist"></div>
-      <figcaption>The AI Assist drawer with its quick-question buttons.</figcaption>
+      <figcaption>The AI Assist drawer: tap a quick question, or type your own at the bottom.</figcaption>
     </figure>
   </div>
 
@@ -867,7 +875,7 @@ figure.half { width: 70%; }
 
   <figure>
     <div class="shot"><img src="img/leaderboard.jpg" alt="Leaderboard"></div>
-    <figcaption>The venue-wide Leaderboard. The window you open from a console looks the same, filtered to that room.</figcaption>
+    <figcaption>The venue-wide Leaderboard, filtered by room, period and staff, with <span class="ui">Export</span>. The <span class="ui">Analytics</span> and <span class="ui">History</span> tabs sit beside it. The window you open from a console looks the same, filtered to that room.</figcaption>
   </figure>
 
   <h2>Fixing a result</h2>
@@ -901,14 +909,14 @@ figure.half { width: 70%; }
 
   <figure>
     <div class="shot"><img src="img/inventory.jpg" alt="Inventory"></div>
-    <figcaption>The Inventory page with a tab per room.</figcaption>
+    <figcaption>The Inventory page: a tab per room plus Venue, with search, a status filter, <span class="ui">Low stock only</span> and <span class="ui">Analytics</span>. Each item shows its spares, the minimum to keep and its status.</figcaption>
   </figure>
 
   <h2>Documents</h2>
   <p><span class="ui">Documents</span> on a console opens the room's own paperwork: <strong>reset sheets</strong>, training notes and puzzle walkthroughs (PDFs and images). This is the first place to look when you're unsure how a puzzle resets.</p>
   <figure class="half">
     <div class="shot"><img src="img/documents.jpg" alt="Documents"></div>
-    <figcaption>A room's Documents.</figcaption>
+    <figcaption>A room's Documents, sorted into tabs such as Training and Room reset. <span class="ui">Add document</span> puts a new PDF here.</figcaption>
   </figure>
 </section>
 
