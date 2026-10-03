@@ -19,7 +19,7 @@ same protocol.
 
 | | |
 |---|---|
-| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.0.0) |
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.7.2) |
 | **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
 | **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
 | **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
@@ -60,6 +60,8 @@ or on an iPad — and from that one page can:
   reached the players — as a durable session record, a leaderboard, and an `.xlsx` workbook.
 - **Watch every room at once** from the command centre: a camera grid plus a live guest-display
   preview per room, click any room to drop into its real console.
+- **Keep the venue running**: report and resolve room faults, count each room's spare parts,
+  switch a room's Home Assistant lights, and back everything up nightly.
 
 ## Design constraints
 
@@ -166,6 +168,13 @@ generated; the assembled RTSP URL is never stored. Streams are **loopback-only b
 this carries live video and microphone audio of people locked in a room, so exposing it to
 the LAN requires a password, and the app refuses to write a network-bound config without one.
 
+A camera can instead **stream from Home Assistant** — how Tapo cameras join, with pan/tilt
+and a presence badge discovered from HA — so not every picture goes through this machine's
+MediaMTX. Any tile can be rotated 90/180/270° (the pan/tilt pad follows the rotation), and
+every disconnect is written to `data/camera-disconnects.log` with when, why and for how long.
+A picture only counts as frozen when no new frames arrive, not merely when the playback clock
+stops.
+
 ### Relays
 LonHand boards, one per room, driven directly so nobody alt-tabs to a vendor utility
 mid-game. Every channel is typed `lock` or `door`, and that type is enforced, not decorative:
@@ -183,7 +192,24 @@ workbook.
 ### Languages
 A room's translation is a **code** (`nl`), not a file path — so the console can show
 "Nederlands", list what a room actually has, and let a remote operator switch language
-mid-shift without browsing a folder of photos and MP3s.
+mid-shift without browsing a folder of photos and MP3s. **+ Add** beside the language dropdown
+adds one, either from a translation file or typed hint by hint in an editor that keeps a draft.
+
+### Issues and inventory
+Game masters **report room faults** from the console and resolve them with a note of what was
+fixed; the Rooms page shows each room's open count. **Inventory** (`inventory.html`) tracks
+props, spares and equipment per room, with low-stock alerts and a venue-wide "last reviewed"
+date that reminds when the next review is due.
+
+### Lights and AI Assist
+A room's Home Assistant bulbs can be switched and dimmed from its console. The **AI Assist**
+drawer asks the Base44 support agent about operations and equipment; with no
+`BASE44_AGENT_API_KEY` the button is simply greyed out.
+
+### Backups
+A **daily** local backup of room state at 03:00 and a **weekly** full backup to Google Drive,
+with restore from the Rooms admin area (`backup/`). A restore relaunches the app so it comes up
+on the restored data.
 
 ### Bookings
 Optional: ScreenGOD reads the day's bookings from a Google Sheet via a service account, so
@@ -270,6 +296,15 @@ npm run build:kiosk -- --win --x64   # ScreenGOD-room.exe
    deliberately unpacks to a fixed `%TEMP%\ScreenGOD` so that one *Allow* keeps working
    across launches and versions — see [`ScreenGod/README.md`](ScreenGod/README.md) for why,
    and for the one-copy-per-PC rule that follows from it.
+6. Set `START_IN_TRAY=true` in the **server PC's** `.env` only, and put a shortcut to the exe
+   in its Startup folder (Win+R → `shell:startup`). ScreenGOD then boots with no window, just
+   its icon in the tray by the clock.
+
+**The server lives in the tray.** Closing the console with X hides it; the server keeps
+running. Click the tray icon — or open ScreenGOD again, which hands over to the running copy
+— to bring the console back. **Quit ScreenGOD** on the tray icon is the only way to stop it.
+Leave `START_IN_TRAY` off on the office PC and laptops, where someone opening the app expects
+to see it.
 
 Remote operators join the venue's tailnet; on-site clients always use the LAN address
 directly and never touch the internet.
@@ -279,13 +314,17 @@ directly and never touch the internet.
 ```
 ScreenGod/
 ├── main.js                  Electron host: windows, env bootstrap, hardware services
+├── tray.js                  Tray icon: Open Console / Quit ScreenGOD
 ├── webShim.js               Client-side API over the WebSocket (the only transport)
 ├── index.html               Game master console
-├── rooms.html               Rooms admin: create, activate, approve, update
+├── rooms.html               Rooms admin: create, activate, approve, update, issues
 ├── command.html             Command centre: every room at once
 ├── secondWindow.html        Guest-facing display
+├── inventory.html           Per-room props, spares and equipment
+├── leaderboard.html         Every room's leaderboard at once
 │
 ├── server/                  HTTP+WS server, rooms, auth, timers, updater, TLS
+├── backup/                  Daily local and weekly Drive backups, restore
 ├── control_section/         Console UI modules (timer, cameras, relay, leaderboard, …)
 ├── clues_section/           Clue board model and rendering
 ├── camera/                  Foscam PTZ, MediaMTX config and process supervision
@@ -298,6 +337,8 @@ ScreenGod/
 ├── scripts/                 Soak tests, benchmarks, vendor checks
 ├── test/                    Cross-cutting tests (unit tests sit beside their modules)
 └── data/rooms/<id>/         Per-room state: clues, config, cameras, relay, history
+
+manual/                      Game Master manual: manual.html → ScreenGOD-Manual.pdf
 ```
 
 ## Testing
@@ -306,7 +347,7 @@ ScreenGod/
 cd ScreenGod && npm test
 ```
 
-44 test files run under `node --test`, most sitting directly beside the module they cover.
+67 test files run under `node --test`, most sitting directly beside the module they cover.
 
 > **Test on Windows.** CI runs the suite on `windows-latest`, and the venue is a Windows
 > venue. A green run on macOS is encouraging, not proof — path handling, `safeStorage` and
@@ -347,6 +388,7 @@ decision was taken and what was measured. Read the relevant one before changing 
 | [`LEADERBOARD_INTEGRATION.md`](ScreenGod/LEADERBOARD_INTEGRATION.md) | How it landed in the console |
 | [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
 | [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
+| [`manual/`](manual/README.md) | The Game Master manual (PDF) and how to rebuild it |
 | [`kiosk/README.md`](ScreenGod/kiosk/README.md) | Room-PC app: install, setup, shortcuts, logs |
 | [`ScreenGod/README.md`](ScreenGod/README.md) | Dev setup and the Windows firewall / portable-path story |
 
