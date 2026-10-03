@@ -1,5 +1,11 @@
-// Runs the two backup jobs (daily state-only, weekly everything) on a timer
+// Runs the daily backup (state only - rooms, clues, history, .env) on a timer
 // and remembers what happened, so a restart does not repeat or lose a slot.
+//
+// There used to be a second, weekly job: everything including the media,
+// zipped into a Google Drive folder. It was removed (2026-10-03) because the
+// venue syncs the whole ScreenGOD folder to Drive instead. Settings and status
+// files written by older versions still load - their weekly fields are
+// dropped on read (see loadSettings / normalizeStatus).
 //
 // Pure Node - no Electron import here - so it can be unit tested the same way
 // server/updater.js is: an injectable clock, injectable archive functions,
@@ -15,12 +21,8 @@ const path = require("path");
 const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   dailyTime: "03:00", // HH:MM local, 24h
-  weeklyDay: 1, // 0=Sun … 6=Sat
-  weeklyTime: "03:30",
   localDir: "", // "" → <dataDir>/backups/daily
-  driveDir: "", // "" → weekly cannot run; status explains why
   keepDaily: 14,
-  keepWeekly: 8,
 });
 
 let config = null;
@@ -29,8 +31,7 @@ let initialTimer = null;
 let tickTimer = null;
 
 // Chains every runNow() call onto the one before it, so a tick that lands
-// while a run is still zipping ~1.3 GB of media waits its turn instead of
-// racing it. The catch handler is defensive only: performRun() never
+// while a run is still zipping waits its turn instead of racing it. The catch handler is defensive only: performRun() never
 // actually rejects, everything inside it is try/caught.
 let chain = Promise.resolve();
 
@@ -50,7 +51,6 @@ function defaultState() {
     settings: { ...DEFAULT_SETTINGS },
     status: {
       daily: defaultStatusForKind(),
-      weekly: defaultStatusForKind(),
       restore: defaultStatusForKind(),
     },
     // Which kind is mid-run, or null. Deliberately NOT persisted: a process
@@ -127,7 +127,13 @@ function loadSettings() {
   }
 
   const patch = onDisk && typeof onDisk === "object" && !Array.isArray(onDisk) ? onDisk : {};
-  return { ...DEFAULT_SETTINGS, ...patch };
+  // Only the keys this version knows. An older file still carries the
+  // weekly job's weeklyDay/weeklyTime/driveDir/keepWeekly; those are dropped
+  // here and disappear from disk on the next save.
+  const known = Object.fromEntries(
+    Object.keys(DEFAULT_SETTINGS).filter((key) => key in patch).map((key) => [key, patch[key]])
+  );
+  return { ...DEFAULT_SETTINGS, ...known };
 }
 
 function normalizeStatus(parsed) {
@@ -135,7 +141,6 @@ function normalizeStatus(parsed) {
   if (!parsed || typeof parsed !== "object") return base;
   return {
     daily: { ...base.daily, ...(parsed.daily && typeof parsed.daily === "object" ? parsed.daily : {}) },
-    weekly: { ...base.weekly, ...(parsed.weekly && typeof parsed.weekly === "object" ? parsed.weekly : {}) },
     restore: { ...base.restore, ...(parsed.restore && typeof parsed.restore === "object" ? parsed.restore : {}) },
   };
 }
@@ -199,37 +204,15 @@ function saveSettings(patch) {
     }
     next.dailyTime = patch.dailyTime;
   }
-  if ("weeklyTime" in patch) {
-    if (!isValidTime(patch.weeklyTime)) {
-      return { success: false, error: `Invalid weeklyTime: ${patch.weeklyTime}` };
-    }
-    next.weeklyTime = patch.weeklyTime;
-  }
-  if ("weeklyDay" in patch) {
-    if (!Number.isInteger(patch.weeklyDay) || patch.weeklyDay < 0 || patch.weeklyDay > 6) {
-      return { success: false, error: `Invalid weeklyDay: ${patch.weeklyDay}` };
-    }
-    next.weeklyDay = patch.weeklyDay;
-  }
   if ("keepDaily" in patch) {
     if (!Number.isInteger(patch.keepDaily) || patch.keepDaily < 1 || patch.keepDaily > 365) {
       return { success: false, error: `Invalid keepDaily: ${patch.keepDaily}` };
     }
     next.keepDaily = patch.keepDaily;
   }
-  if ("keepWeekly" in patch) {
-    if (!Number.isInteger(patch.keepWeekly) || patch.keepWeekly < 1 || patch.keepWeekly > 365) {
-      return { success: false, error: `Invalid keepWeekly: ${patch.keepWeekly}` };
-    }
-    next.keepWeekly = patch.keepWeekly;
-  }
   if ("localDir" in patch) {
     if (typeof patch.localDir !== "string") return { success: false, error: "localDir must be a string." };
     next.localDir = patch.localDir.trim();
-  }
-  if ("driveDir" in patch) {
-    if (typeof patch.driveDir !== "string") return { success: false, error: "driveDir must be a string." };
-    next.driveDir = patch.driveDir.trim();
   }
   if ("enabled" in patch) {
     if (typeof patch.enabled !== "boolean") return { success: false, error: "enabled must be a boolean." };
@@ -250,57 +233,31 @@ function resolveDailyDir() {
   return state.settings.localDir || path.join(config.dataDir, "backups", "daily");
 }
 
-function resolveWeeklyDir() {
-  return state.settings.driveDir || null;
-}
-
 // ---------------------------------------------------------------------------
 // Scheduling math - pure, exported so the calendar logic can be tested
 // without a clock, a filesystem, or a zip.
 // ---------------------------------------------------------------------------
 
-// The most recent scheduled moment <= now.
+// The most recent scheduled daily moment <= now. `kind` is kept so the
+// status and tests keep naming the job; "daily" is the only one.
 function dueSlot(kind, now, settings) {
-  const time = kind === "daily" ? settings.dailyTime : settings.weeklyTime;
-  const [hours, minutes] = time.split(":").map(Number);
+  const [hours, minutes] = settings.dailyTime.split(":").map(Number);
 
   const slot = new Date(now);
   slot.setHours(hours, minutes, 0, 0);
-
-  if (kind === "weekly") {
-    // Walk back to the most recent occurrence of weeklyDay within this week
-    // (0 days back if today already is it).
-    const daysSinceTarget = (slot.getDay() - settings.weeklyDay + 7) % 7;
-    slot.setDate(slot.getDate() - daysSinceTarget);
-  }
-
-  if (slot.getTime() > now.getTime()) {
-    slot.setDate(slot.getDate() - (kind === "daily" ? 1 : 7));
-  }
-
+  if (slot.getTime() > now.getTime()) slot.setDate(slot.getDate() - 1);
   return slot;
 }
 
 function nextRunAfter(kind, now, settings) {
-  const last = dueSlot(kind, now, settings);
-  const next = new Date(last);
-  next.setDate(next.getDate() + (kind === "daily" ? 1 : 7));
+  const next = new Date(dueSlot(kind, now, settings));
+  next.setDate(next.getDate() + 1);
   return next.getTime();
-}
-
-// Whether the weekly has anywhere to go. With no Drive folder set it is
-// simply off - a venue that syncs its whole ScreenGod folder to Drive has
-// no use for it - and "off" must never read as "failed" on the card, or the
-// one red line that matters would be lost among Mondays of noise. Pressing
-// the button by hand still explains why nothing happened; see runWeekly().
-function weeklyConfigured() {
-  return Boolean(resolveWeeklyDir());
 }
 
 // Attempted at most once per slot, success or failure - a slot missed
 // because the venue PC was off gets caught up on the next tick, not skipped.
 function isDue(kind) {
-  if (kind === "weekly" && !weeklyConfigured()) return false;
   const slot = dueSlot(kind, config.now(), state.settings);
   const lastAttemptAt = state.status[kind].lastAttemptAt;
   return slot.getTime() > (lastAttemptAt || 0);
@@ -320,7 +277,6 @@ function formatBytes(bytes) {
 
 async function runDaily(startedAt) {
   const dailyDir = resolveDailyDir();
-  const weeklyDir = resolveWeeklyDir();
   const outPath = path.join(dailyDir, config.backupFileName("daily", startedAt));
 
   const zipResult = await config.createBackupZip({
@@ -328,45 +284,11 @@ async function runDaily(startedAt) {
     envPath: config.envPath,
     outPath,
     includeMedia: false,
-    exclude: [dailyDir, weeklyDir].filter(Boolean),
+    exclude: [dailyDir],
     meta: { kind: "daily", appVersion: config.appVersion },
   });
 
   await config.pruneBackups(dailyDir, "daily", state.settings.keepDaily);
-
-  return {
-    success: true,
-    file: zipResult.path,
-    bytes: zipResult.bytes,
-    fileCount: zipResult.fileCount,
-  };
-}
-
-async function runWeekly(startedAt) {
-  const weeklyDir = resolveWeeklyDir();
-  if (!weeklyDir) {
-    return { success: false, error: "Google Drive folder is not set." };
-  }
-  if (!fs.existsSync(weeklyDir)) {
-    // Not created here on purpose - see backup-contract.md: a missing Drive
-    // folder means Drive is not running or not mounted, and conjuring a
-    // local folder in its place would make a "backup" Drive never syncs.
-    return { success: false, error: `Google Drive folder not found: ${weeklyDir}` };
-  }
-
-  const dailyDir = resolveDailyDir();
-  const outPath = path.join(weeklyDir, config.backupFileName("weekly", startedAt));
-
-  const zipResult = await config.createBackupZip({
-    dataDir: config.dataDir,
-    envPath: config.envPath,
-    outPath,
-    includeMedia: true,
-    exclude: [dailyDir, weeklyDir].filter(Boolean),
-    meta: { kind: "weekly", appVersion: config.appVersion },
-  });
-
-  await config.pruneBackups(weeklyDir, "weekly", state.settings.keepWeekly);
 
   return {
     success: true,
@@ -384,20 +306,13 @@ async function performRun(kind) {
   const startedMs = startedAt.getTime();
   const statusForKind = state.status[kind];
 
-  // Not an attempt, and not recorded as one: an admin who presses the button,
-  // reads "not set", and fills the folder in a minute later must get this
-  // week's run, not next week's.
-  if (kind === "weekly" && !weeklyConfigured()) {
-    return { success: false, error: "Google Drive folder is not set." };
-  }
-
   statusForKind.lastAttemptAt = startedMs;
   state.running = kind;
   saveStatus();
   config.log.log(`[backup] ${kind} starting…`);
 
   try {
-    const result = kind === "daily" ? await runDaily(startedAt) : await runWeekly(startedAt);
+    const result = await runDaily(startedAt);
 
     if (result.success) {
       const durationMs = config.now().getTime() - startedMs;
@@ -431,7 +346,7 @@ async function performRun(kind) {
 
 // Restoring is the one destructive thing this module does, so it is fenced
 // three ways. The zip is named, not pathed: the page can only ask for a file
-// that listBackups() would have shown it, inside the daily or weekly folder,
+// that listBackups() would have shown it, inside the daily folder,
 // never an arbitrary path off the wire. A fresh state-only backup is taken
 // FIRST, into the daily folder, so that a restore picked in error is itself
 // undone by restoring the newest daily - and if that snapshot cannot be
@@ -442,17 +357,14 @@ async function performRun(kind) {
 // nothing about rooms. The channel in server/localServer.js refuses before
 // calling in, with the same guard update-install uses.
 function resolveRestoreSource(kind, name) {
-  if (kind !== "daily" && kind !== "weekly") {
+  if (kind !== "daily") {
     return { error: `Unknown backup kind: ${kind}` };
   }
   const parsed = typeof name === "string" ? config.parseBackupFileName(name) : null;
   if (!parsed || parsed.kind !== kind) {
     return { error: `Not a ${kind} backup file name: ${name}` };
   }
-  const dir = kind === "daily" ? resolveDailyDir() : resolveWeeklyDir();
-  if (!dir) return { error: "Google Drive folder is not set." };
-
-  const zipPath = path.join(dir, name);
+  const zipPath = path.join(resolveDailyDir(), name);
   if (!fs.existsSync(zipPath)) return { error: `Backup not found: ${zipPath}` };
   return { zipPath };
 }
@@ -483,7 +395,7 @@ async function performRestore(kind, name) {
 
     // Step 2. The temp folder sits beside the daily zips: same volume as the
     // data folder, so moving the extracted files into place is a rename, not
-    // a second copy of a weekly's media.
+    // a second copy.
     const restored = await config.restoreFromZip({
       zipPath: source.zipPath,
       dataDir: config.dataDir,
@@ -530,7 +442,7 @@ function runNow(kind) {
   // The kind arrives off the wire from the Rooms page, so it is checked here
   // rather than trusted: an unknown one must come back as a reply, not as a
   // rejection thrown from inside the chain.
-  if (kind !== "daily" && kind !== "weekly") {
+  if (kind !== "daily") {
     return Promise.resolve({ success: false, error: `Unknown backup kind: ${kind}` });
   }
   const run = () => performRun(kind);
@@ -544,9 +456,8 @@ function runNow(kind) {
 
 function statusView(kind, now) {
   const s = state.status[kind];
-  const configured = kind !== "weekly" || weeklyConfigured();
   return {
-    configured,
+    configured: true,
     lastAttemptAt: s.lastAttemptAt,
     lastRunAt: s.lastRunAt,
     lastResult: s.lastResult,
@@ -554,32 +465,24 @@ function statusView(kind, now) {
     lastFile: s.lastFile,
     lastBytes: s.lastBytes,
     nextRunAt:
-      state.settings.enabled && configured ? nextRunAfter(kind, now, state.settings) : null,
+      state.settings.enabled ? nextRunAfter(kind, now, state.settings) : null,
   };
 }
 
 function getStatus() {
   const now = config.now();
-  const dailyDir = resolveDailyDir();
-  const weeklyDir = resolveWeeklyDir();
-
   return {
     running: state.running,
     daily: statusView("daily", now),
-    weekly: statusView("weekly", now),
     restore: { ...state.status.restore },
-    dailyDir,
-    weeklyDir,
-    weeklyDirExists: Boolean(weeklyDir) && fs.existsSync(weeklyDir),
+    dailyDir: resolveDailyDir(),
   };
 }
 
 async function tick() {
   try {
     if (!state.settings.enabled) return;
-    for (const kind of ["daily", "weekly"]) {
-      if (isDue(kind)) await runNow(kind);
-    }
+    if (isDue("daily")) await runNow("daily");
   } catch (error) {
     // isDue()/runNow() do not throw, but a tick must never take the interval
     // down with it if something upstream of them someday does.
@@ -613,7 +516,6 @@ module.exports = {
   getSettings,
   saveSettings,
   resolveDailyDir,
-  resolveWeeklyDir,
   dueSlot,
   isDue,
   runNow,

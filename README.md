@@ -207,8 +207,9 @@ drawer asks the Base44 support agent about operations and equipment; with no
 `BASE44_AGENT_API_KEY` the button is simply greyed out.
 
 ### Backups
-A **daily** local backup of room state at 03:00 and a **weekly** full backup to Google Drive,
-with restore from the Rooms admin area (`backup/`). A restore relaunches the app so it comes up
+A **daily** local backup of room state at 03:00, with restore from the Rooms admin area
+(`backup/`). Media is not backed up by ScreenGOD - the venue syncs the whole ScreenGOD folder to
+Google Drive. A restore relaunches the app so it comes up
 on the restored data.
 
 ### Bookings

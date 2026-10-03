@@ -4,11 +4,13 @@
 // WHEN to call this is a separate module so both stay unit-testable without a
 // running app.
 //
-// Product shape (decided by the venue owner, not re-litigated here): a daily
-// backup skips media because it runs often and is meant to be small and fast
-// to restore from; a weekly backup is everything, including the ~1.3GB of
-// room video, because it lands in a Drive-synced folder where size is cheap.
-// `.env` rides along in both - a rebuilt PC with no `.env` is a PC that can't
+// Product shape (decided by the venue owner, not re-litigated here): the
+// daily backup skips media because it runs often and is meant to be small and
+// fast to restore from. A weekly full backup (media included) to a Google
+// Drive folder existed too and was removed on 2026-10-03 - the venue syncs the
+// whole ScreenGOD folder to Drive instead. includeMedia stays supported here
+// so an old full zip can still be read and restored by hand.
+// `.env` rides along - a rebuilt PC with no `.env` is a PC that can't
 // talk to Home Assistant or the cameras, and that is worse than the secrets
 // living in one more place the venue owner already controls.
 

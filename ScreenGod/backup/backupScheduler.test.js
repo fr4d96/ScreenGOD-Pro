@@ -71,22 +71,6 @@ test("dueSlot daily: steps back a day only when today's time is still ahead", ()
   assert.equal(atTwoAm.getTime(), new Date(2026, 8, 21, 3, 0, 0, 0).getTime());
 });
 
-test("dueSlot weekly: most recent weeklyDay at weeklyTime, stepping back a full week if needed", () => {
-  const settings = { ...scheduler.DEFAULT_SETTINGS, weeklyDay: 1, weeklyTime: "03:30" };
-
-  // Wed 2026-09-23 10:00 -> Mon 2026-09-21 03:30 (this week's Monday, already past)
-  const wed = scheduler.dueSlot("weekly", new Date(2026, 8, 23, 10, 0), settings);
-  assert.equal(wed.getTime(), new Date(2026, 8, 21, 3, 30, 0, 0).getTime());
-
-  // Mon 2026-09-21 03:00 -> this week's slot (03:30) is still ahead -> last week's Monday
-  const monBeforeSlot = scheduler.dueSlot("weekly", new Date(2026, 8, 21, 3, 0), settings);
-  assert.equal(monBeforeSlot.getTime(), new Date(2026, 8, 14, 3, 30, 0, 0).getTime());
-
-  // Mon 2026-09-21 03:30 exactly -> that same Monday, not stepped back
-  const monAtSlot = scheduler.dueSlot("weekly", new Date(2026, 8, 21, 3, 30), settings);
-  assert.equal(monAtSlot.getTime(), new Date(2026, 8, 21, 3, 30, 0, 0).getTime());
-});
-
 // ---- isDue / tick -----------------------------------------------------------
 
 test("tick runs a fresh daily slot once, not twice, then again after the next slot", async () => {
@@ -117,71 +101,41 @@ test("tick runs a fresh daily slot once, not twice, then again after the next sl
   assert.equal(status.daily.lastBytes, 123);
 });
 
-// ---- weekly edge cases -------------------------------------------------------
+// ---- the removed Google Drive weekly --------------------------------------
 
-test("weekly with no Drive folder set is off: never due, no next run, and only a manual press explains why", async () => {
+test("there is no weekly job any more: runNow refuses it and status has no weekly", async () => {
   const dataDir = tmpDataDir();
-  const { calls, now } = configureWith(dataDir, { now: new Date(2026, 8, 21, 3, 30) });
-
-  // Its slot is now, and it still is not due: off is not "failed".
-  assert.equal(scheduler.isDue("weekly"), false);
-  const before = scheduler.getStatus().weekly;
-  assert.equal(before.configured, false);
-  assert.equal(before.nextRunAt, null);
-
-  await scheduler.tick();
-  const after = scheduler.getStatus().weekly;
-  assert.equal(after.lastAttemptAt, null, "tick left the weekly alone");
-  assert.equal(after.lastResult, null);
-  assert.equal(calls.zip.filter((c) => c.includeMedia).length, 0);
-
-  // A week later, still off, still not due.
-  now.value = new Date(2026, 8, 28, 3, 30);
-  assert.equal(scheduler.isDue("weekly"), false);
-
-  // Pressing the button by hand is the one place the reason is spelled out.
-  const result = await scheduler.runNow("weekly");
-  assert.equal(result.success, false);
-  assert.match(result.error, /not set/i);
-
-  // Setting a folder turns it on: due immediately for the current slot.
-  const driveDir = path.join(dataDir, "drive");
-  fs.mkdirSync(driveDir);
-  scheduler.saveSettings({ driveDir });
-  assert.equal(scheduler.getStatus().weekly.configured, true);
-  assert.ok(scheduler.getStatus().weekly.nextRunAt);
-  assert.equal(scheduler.isDue("weekly"), true);
-});
-
-test("weekly with a missing Drive folder fails and does not create it", async () => {
-  const dataDir = tmpDataDir();
-  const missing = path.join(dataDir, "drive-not-mounted");
   const { calls } = configureWith(dataDir);
-  scheduler.saveSettings({ driveDir: missing });
-
   const result = await scheduler.runNow("weekly");
   assert.equal(result.success, false);
-  assert.match(result.error, /not found/i);
+  assert.match(result.error, /Unknown backup kind/);
   assert.equal(calls.zip.length, 0);
-  assert.equal(fs.existsSync(missing), false, "a missing Drive folder is never created");
+  const status = scheduler.getStatus();
+  assert.equal("weekly" in status, false);
+  assert.equal("weeklyDir" in status, false);
 });
 
-test("weekly with an existing folder zips with media and prunes keepWeekly", async () => {
+test("a settings file from before the removal still loads, without its weekly fields", () => {
   const dataDir = tmpDataDir();
-  const driveDir = fs.mkdtempSync(path.join(os.tmpdir(), "screengod-drive-"));
+  fs.writeFileSync(
+    path.join(dataDir, "backup-settings.json"),
+    JSON.stringify({ dailyTime: "04:00", keepDaily: 9, weeklyDay: 3, weeklyTime: "03:30", driveDir: "G:/x", keepWeekly: 8 })
+  );
+  configureWith(dataDir);
+  const settings = scheduler.getSettings();
+  assert.equal(settings.dailyTime, "04:00");
+  assert.equal(settings.keepDaily, 9);
+  for (const gone of ["weeklyDay", "weeklyTime", "driveDir", "keepWeekly"]) {
+    assert.equal(gone in settings, false, gone);
+  }
+});
+
+test("the daily zip excludes only the daily folder", async () => {
+  const dataDir = tmpDataDir();
   const { calls } = configureWith(dataDir);
-  scheduler.saveSettings({ driveDir, keepWeekly: 3 });
-
-  const result = await scheduler.runNow("weekly");
-  assert.equal(result.success, true);
-  assert.equal(calls.zip.length, 1);
-  assert.equal(calls.zip[0].includeMedia, true);
-  assert.equal(path.dirname(calls.zip[0].outPath), driveDir);
-
-  assert.equal(calls.prune.length, 1);
-  assert.equal(calls.prune[0].dir, driveDir);
-  assert.equal(calls.prune[0].kind, "weekly");
-  assert.equal(calls.prune[0].keep, 3);
+  await scheduler.runNow("daily");
+  assert.deepEqual(calls.zip[0].exclude, [scheduler.resolveDailyDir()]);
+  assert.equal(calls.zip[0].includeMedia, false);
 });
 
 // ---- a throwing archive never poisons the chain -----------------------------
@@ -217,10 +171,8 @@ test("saveSettings rejects malformed input and never persists it", () => {
   configureWith(dataDir);
 
   assert.equal(scheduler.saveSettings({ dailyTime: "25:00" }).success, false);
-  assert.equal(scheduler.saveSettings({ weeklyDay: 7 }).success, false);
-  assert.equal(scheduler.saveSettings({ weeklyDay: -1 }).success, false);
   assert.equal(scheduler.saveSettings({ keepDaily: 0 }).success, false);
-  assert.equal(scheduler.saveSettings({ keepWeekly: 366 }).success, false);
+  assert.equal(scheduler.saveSettings({ keepDaily: 366 }).success, false);
   assert.equal(scheduler.saveSettings(null).success, false);
   assert.equal(scheduler.saveSettings("nope").success, false);
   assert.equal(scheduler.saveSettings([1, 2]).success, false);
@@ -236,12 +188,11 @@ test("saveSettings accepts and persists a valid patch across a reconfigure", () 
 
   const result = scheduler.saveSettings({
     dailyTime: "04:15",
-    weeklyDay: 3,
     keepDaily: 20,
-    driveDir: "  G:/Shared/ScreenGOD-backups  ",
+    localDir: "  D:/ScreenGOD-backups  ",
   });
   assert.equal(result.success, true);
-  assert.equal(result.settings.driveDir, "G:/Shared/ScreenGOD-backups", "trimmed");
+  assert.equal(result.settings.localDir, "D:/ScreenGOD-backups", "trimmed");
 
   scheduler.resetForTests();
   scheduler.configure({
@@ -255,9 +206,8 @@ test("saveSettings accepts and persists a valid patch across a reconfigure", () 
 
   const settings = scheduler.getSettings();
   assert.equal(settings.dailyTime, "04:15");
-  assert.equal(settings.weeklyDay, 3);
   assert.equal(settings.keepDaily, 20);
-  assert.equal(settings.driveDir, "G:/Shared/ScreenGOD-backups");
+  assert.equal(settings.localDir, "D:/ScreenGOD-backups");
 });
 
 // ---- disabled ------------------------------------------------------------
@@ -272,7 +222,6 @@ test("enabled:false stops tick from running anything and reports no next run", a
 
   const status = scheduler.getStatus();
   assert.equal(status.daily.nextRunAt, null);
-  assert.equal(status.weekly.nextRunAt, null);
 });
 
 // ---- restore ---------------------------------------------------------------

@@ -901,8 +901,7 @@
       }
 
       /* --- Backups -----------------------------------------------------
-         Daily = state only, local; weekly = everything incl. media, to a
-         folder Google Drive for Desktop syncs. Reuses the update-card look. */
+         A daily state-only zip, kept locally. Reuses the update-card look. */
       .backup-form {
         display: grid;
         grid-template-columns: max-content 1fr;
@@ -1677,9 +1676,10 @@
             </details>
           </section>
 
-          <!-- Daily state-only zip locally; weekly full zip (incl. media) into
-               a folder Google Drive for Desktop syncs. One backup-status call
-               fills all three folds - see renderBackups. -->
+          <!-- A daily state-only zip, kept locally. (The weekly full copy to
+               Google Drive was removed - the venue syncs the whole ScreenGOD
+               folder to Drive instead.) One backup-status call fills all
+               three folds - see renderBackups. -->
           <section class="admin-section" data-panel="backups" hidden>
             <details class="setting-group" data-group="backup-status" data-default-open>
               <summary>
@@ -1688,11 +1688,9 @@
               </summary>
               <div class="fold-actions">
                 <p class="section-lead">
-                  Daily keeps rooms, clues and history. Weekly adds the media and
-                  goes to Google Drive.
+                  A daily copy of rooms, clues, history and settings, kept on this PC.
                 </p>
                 <button id="backup-daily-now">Back up now</button>
-                <button id="backup-weekly-now">Back up to Google Drive now</button>
               </div>
               <div id="backup-card" class="update-card"></div>
             </details>
@@ -3933,8 +3931,7 @@
       }
 
       // --- backups -----------------------------------------------------------
-      // Daily = state only, local; weekly = everything incl. media, to a
-      // folder Google Drive for Desktop syncs. See backup/backupScheduler.js
+      // One daily, state-only zip kept locally. See backup/backupScheduler.js
       // for what each status field means.
 
       let backupPollTimer = null;
@@ -3949,21 +3946,6 @@
         line.append(el("span", "update-version", label));
 
         const kindStatus = status[kind];
-        // Off is its own state, drawn before any old result: a venue that
-        // syncs its whole folder to Drive has no weekly and must not see a
-        // red "Failed" every Monday for a job it never asked for.
-        if (!kindStatus.configured) {
-          line.append(el("span", "update-tag", "Off"));
-          card.append(line);
-          card.append(
-            el(
-              "div",
-              "update-note",
-              "Weekly to Google Drive is off. Set a Google Drive folder below to turn it on - not needed if the whole ScreenGOD folder is already synced to Drive."
-            )
-          );
-          return;
-        }
 
         if (status.running === kind) {
           line.append(el("span", "update-tag", "Running"));
@@ -4000,29 +3982,6 @@
         dailyTime.value = settings.dailyTime;
         form.append(el("span", null, "Daily time"), dailyTime);
 
-        const weeklyDay = document.createElement("select");
-        ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].forEach(
-          (name, value) => {
-            const opt = document.createElement("option");
-            opt.value = String(value);
-            opt.textContent = name;
-            if (value === settings.weeklyDay) opt.selected = true;
-            weeklyDay.append(opt);
-          }
-        );
-        form.append(el("span", null, "Weekly day"), weeklyDay);
-
-        const weeklyTime = document.createElement("input");
-        weeklyTime.type = "time";
-        weeklyTime.value = settings.weeklyTime;
-        form.append(el("span", null, "Weekly time"), weeklyTime);
-
-        const driveDir = document.createElement("input");
-        driveDir.type = "text";
-        driveDir.placeholder = "G:\\My Drive\\ScreenGOD Backups";
-        driveDir.value = settings.driveDir;
-        form.append(el("span", null, "Google Drive folder"), driveDir);
-
         const localDir = document.createElement("input");
         localDir.type = "text";
         localDir.placeholder = status.dailyDir;
@@ -4036,12 +3995,6 @@
         keepDaily.value = settings.keepDaily;
         form.append(el("span", null, "Keep daily"), keepDaily);
 
-        const keepWeekly = document.createElement("input");
-        keepWeekly.type = "number";
-        keepWeekly.min = "1";
-        keepWeekly.max = "365";
-        keepWeekly.value = settings.keepWeekly;
-        form.append(el("span", null, "Keep weekly"), keepWeekly);
 
         const saveBtn = el("button", null, "Save");
         form.append(el("span"), saveBtn);
@@ -4052,12 +4005,8 @@
             const patch = {
               enabled: enabled.checked,
               dailyTime: dailyTime.value,
-              weeklyDay: Number(weeklyDay.value),
-              weeklyTime: weeklyTime.value,
-              driveDir: driveDir.value,
               localDir: localDir.value,
               keepDaily: Number(keepDaily.value),
-              keepWeekly: Number(keepWeekly.value),
             };
             const result = await invoke("backup-save-settings", patch);
             if (!result.success) {
@@ -4076,11 +4025,8 @@
         card.append(form);
       }
 
-      function renderBackupList(card, daily, weekly) {
-        const entries = [
-          ...daily.slice(0, 5).map((entry) => ({ entry, kind: "daily" })),
-          ...weekly.slice(0, 5).map((entry) => ({ entry, kind: "weekly" })),
-        ];
+      function renderBackupList(card, daily) {
+        const entries = daily.slice(0, 5).map((entry) => ({ entry, kind: "daily" }));
         if (!entries.length) {
           card.append(el("div", "update-note", "None yet"));
           return;
@@ -4094,9 +4040,7 @@
             const confirmed = await ask({
               title: "Restore this backup?",
               paragraphs: [
-                `Everything in the app's data folder that is in ${entry.name} is replaced with the copy from that backup - sessions, inventory, room settings, clues, history and .env${
-                  kind === "weekly" ? ", plus every photo, video and music file" : ""
-                }. Files that are not in the backup are left alone.`,
+                `Everything in the app's data folder that is in ${entry.name} is replaced with the copy from that backup - sessions, inventory, room settings, clues, history and .env. Files that are not in the backup are left alone.`,
                 "A fresh daily backup is taken first, so this can be undone by restoring that one.",
                 "ScreenGOD restarts when it is done. Every console will drop and reconnect - do not do this while a game is running.",
               ],
@@ -4873,7 +4817,7 @@
         if (!card || !settingsCard || !listCard || backupRestored) return;
 
         try {
-          const { settings, status, daily, weekly } = await invoke("backup-status");
+          const { settings, status, daily } = await invoke("backup-status");
           if (backupRestored) return;
 
           // A poll landing while an admin is typing a folder path would wipe
@@ -4896,7 +4840,6 @@
           }
 
           renderBackupLine(card, "daily", "Daily backup", status);
-          renderBackupLine(card, "weekly", "Weekly backup to Google Drive", status);
 
           if (status.restore && status.restore.lastAttemptAt) {
             card.append(
@@ -4910,30 +4853,18 @@
             );
           }
 
-          if (status.weeklyDir && !status.weeklyDirExists) {
-            card.append(
-              el(
-                "div",
-                "update-error",
-                `Google Drive folder not found: ${status.weeklyDir}. Is Google Drive for Desktop running?`
-              )
-            );
-          }
-
           renderBackupForm(settingsCard, settings, status);
-          renderBackupList(listCard, daily, weekly);
+          renderBackupList(listCard, daily);
 
           // The fold titles. Failed beats Running beats OK: a failure is the
           // one thing that must be seen with the fold closed.
-          const kinds = ["daily", "weekly"].map((k) => status[k]).filter((k) => k && k.configured);
-          const failed = kinds.some((k) => k.lastResult === "error");
-          setGroupStatus(
-            "fold-backup-status",
-            failed ? "Failed" : status.running ? "Running" : kinds.some((k) => k.lastResult === "ok") ? "OK" : "Not run yet",
-            failed ? "warn" : !status.running && kinds.some((k) => k.lastResult === "ok") ? "ok" : null
-          );
+          const lastResult = status.daily && status.daily.lastResult;
+          if (lastResult === "error") setGroupStatus("fold-backup-status", "Failed", "warn");
+          else if (status.running) setGroupStatus("fold-backup-status", "Running");
+          else if (lastResult === "ok") setGroupStatus("fold-backup-status", "OK", "ok");
+          else setGroupStatus("fold-backup-status", "Not run yet");
           setGroupStatus("fold-backup-settings-status", settings.enabled ? `Daily at ${settings.dailyTime}` : "Off", settings.enabled ? null : "warn");
-          const listed = Math.min(daily.length, 5) + Math.min(weekly.length, 5);
+          const listed = Math.min(daily.length, 5);
           setGroupStatus("fold-backup-list-status", listed ? `${listed} file${listed === 1 ? "" : "s"}` : "None yet");
 
           if (backupPollTimer) clearTimeout(backupPollTimer);
@@ -5211,8 +5142,8 @@
         }
       });
 
-      // The run-now reply only comes back when the zip is finished, and a
-      // weekly image of the media can take minutes. So the card is redrawn
+      // The run-now reply only comes back when the zip is finished, which can
+      // take a while on a big data folder. So the card is redrawn
       // shortly after pressing - by then the server reports "running" and
       // renderBackups() keeps polling until it stops - rather than only once
       // the reply lands.
@@ -5235,7 +5166,6 @@
       }
 
       document.getElementById("backup-daily-now").onclick = runBackupNow("daily");
-      document.getElementById("backup-weekly-now").onclick = runBackupNow("weekly");
 
       document.getElementById("refresh").onclick = guard(async () => {
         await render();

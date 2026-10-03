@@ -348,7 +348,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // left open to the operator at the console.
   "delete-issue",
   // No inventory channel is in this list - see the note below it.
-  // Backups. Saving settings names the folder Google Drive syncs and how
+  // Backups. Saving settings names the folder the zips go to and how
   // many copies survive; running one reads the whole data folder, .env
   // included, and drops a zip somewhere. Both are venue-wide statements, not
   // running-a-room actions. Reading the status is deliberately open: the
