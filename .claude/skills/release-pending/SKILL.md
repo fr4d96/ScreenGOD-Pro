@@ -37,10 +37,9 @@ commit can be missing from release's ancestry while its content is already
 there, because it reached release by another route: a cherry-pick, a squash,
 a PR merged into release directly, or a branch rebuilt from the same work.
 
-This is not hypothetical in this repo. On 2026-09-17, `git log` showed four
-commits pending, two of them a large console/CSS rework — and `git diff`
-showed those files were byte-identical between the branches. The console work
-was already live at the venue. Reporting it as pending would have been wrong.
+This happens in this repo: `git log` can list a large rework as pending while
+`git diff` shows its files byte-identical between the branches, because the
+work is already live at the venue.
 
 The reverse trap is `git branch --no-merged`, which also answers the ancestry
 question: a branch whose content reached release by another route shows as
