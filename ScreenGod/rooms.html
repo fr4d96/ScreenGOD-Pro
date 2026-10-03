@@ -941,6 +941,37 @@
       .setting-source.saved { color: var(--success-soft); }
       .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .settings-subhead { margin: 16px 0 4px; font-size: 13px; }
+
+      /* Settings tab folds. "> summary" so the AI Assist card's own
+         Advanced fold inside keeps its small look. */
+      .setting-group {
+        border: 1px solid var(--line);
+        border-radius: var(--radius-xs);
+        margin: 0 0 8px;
+      }
+      .setting-group > summary {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        cursor: pointer;
+        list-style: none;
+      }
+      .setting-group > summary::-webkit-details-marker { display: none; }
+      .setting-group > summary::before {
+        content: "\25B8";
+        color: var(--muted);
+        transition: transform 0.15s ease;
+      }
+      .setting-group[open] > summary::before { transform: rotate(90deg); }
+      .setting-group > summary:hover { background: var(--surface-1); }
+      .setting-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+      .setting-group-title { font-size: 14px; font-weight: 600; flex: 1 1 auto; }
+      .setting-group-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      .setting-group-status.ok { color: var(--success-soft); }
+      .setting-group-status.warn { color: var(--danger-soft); }
+      .setting-group > :not(summary) { margin-left: 12px; margin-right: 12px; }
+      .setting-group > .update-card { margin-bottom: 12px; }
       .settings-advanced { grid-column: 1 / -1; }
       .settings-advanced summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 4px 0; }
       .settings-advanced .backup-form { margin-top: 6px; }
@@ -1641,36 +1672,60 @@
                after each action, never by the 5 s admin poll, so a poll can
                never wipe what someone is typing. -->
           <section class="admin-section" data-panel="settings" hidden>
-            <div class="section-head"><h3>Home Assistant</h3></div>
-            <p class="section-lead">
-              Where ScreenGod finds Home Assistant for lights, automations and
-              Home Assistant cameras. Anything not saved here comes from the
-              <code>HA_</code> lines in <code>.env</code>.
-            </p>
-            <div id="settings-ha-card" class="update-card"></div>
+            <!-- One fold per group, closed until opened. The summary carries a
+                 one-word status filled in by each render function, so the
+                 state of everything reads at a glance with all four folded.
+                 Which folds are open is remembered per browser (localStorage). -->
+            <details class="setting-group" data-group="ha">
+              <summary>
+                <span class="setting-group-title">Home Assistant</span>
+                <span class="setting-group-status" id="settings-ha-status"></span>
+              </summary>
+              <p class="section-lead">
+                Where ScreenGod finds Home Assistant for lights, automations and
+                Home Assistant cameras. Anything not saved here comes from the
+                <code>HA_</code> lines in <code>.env</code>.
+              </p>
+              <div id="settings-ha-card" class="update-card"></div>
+            </details>
 
-            <h4 class="settings-subhead">AI Assist</h4>
-            <p class="section-lead">
-              The Base44 key behind the AI Assist button on the room consoles.
-              Anything not saved here comes from the <code>BASE44_AGENT_</code>
-              lines in <code>.env</code>.
-            </p>
-            <div id="settings-agent-card" class="update-card"></div>
+            <details class="setting-group" data-group="agent">
+              <summary>
+                <span class="setting-group-title">AI Assist</span>
+                <span class="setting-group-status" id="settings-agent-status"></span>
+              </summary>
+              <p class="section-lead">
+                The Base44 key behind the AI Assist button on the room consoles.
+                Anything not saved here comes from the <code>BASE44_AGENT_</code>
+                lines in <code>.env</code>.
+              </p>
+              <div id="settings-agent-card" class="update-card"></div>
+            </details>
 
-            <h4 class="settings-subhead">Camera streaming</h4>
-            <p class="section-lead">
-              Whether other PCs on the network can watch the room cameras, and
-              the login they use. Anything not saved here comes from the
-              <code>CAMERA_STREAM_</code> lines in <code>.env</code>.
-            </p>
-            <div id="settings-camera-card" class="update-card"></div>
+            <details class="setting-group" data-group="camera">
+              <summary>
+                <span class="setting-group-title">Camera streaming</span>
+                <span class="setting-group-status" id="settings-camera-status"></span>
+              </summary>
+              <p class="section-lead">
+                Whether other PCs on the network can watch the room cameras, and
+                the login they use. Anything not saved here comes from the
+                <code>CAMERA_STREAM_</code> lines in <code>.env</code>.
+              </p>
+              <div id="settings-camera-card" class="update-card"></div>
+            </details>
 
-            <h4 class="settings-subhead">Startup</h4>
-            <p class="section-lead">
-              How ScreenGod starts on this PC. Changes apply the next time it
-              starts. Anything not saved here comes from <code>.env</code>.
-            </p>
-            <div id="settings-startup-card" class="update-card"></div>
+            <details class="setting-group" data-group="startup">
+              <summary>
+                <span class="setting-group-title">Startup</span>
+                <span class="setting-group-status" id="settings-startup-status"></span>
+              </summary>
+              <p class="section-lead">
+                How ScreenGod starts on this PC. Changes apply the next time it
+                starts. Anything not saved here comes from <code>.env</code>.
+              </p>
+              <div id="settings-startup-card" class="update-card"></div>
+            </details>
           </section>
         </div>
       </div>
@@ -4047,6 +4102,40 @@
         return wrap;
       }
 
+      // The one-word status beside a Settings fold's title. tone: "ok",
+      // "warn" or nothing.
+      function setGroupStatus(id, text, tone) {
+        const node = document.getElementById(id);
+        if (!node) return;
+        node.textContent = text;
+        node.className = `setting-group-status${tone ? ` ${tone}` : ""}`;
+      }
+
+      // Which folds are open survives a reload, per browser. A convenience
+      // only: storage can be blocked, and then every fold just starts closed.
+      (function rememberSettingFolds() {
+        const KEY = "screengod.settingsOpen";
+        let open = [];
+        try {
+          open = JSON.parse(localStorage.getItem(KEY) || "[]");
+        } catch {
+          open = [];
+        }
+        for (const group of document.querySelectorAll(".setting-group")) {
+          group.open = open.includes(group.dataset.group);
+          group.addEventListener("toggle", () => {
+            const now = [...document.querySelectorAll(".setting-group")]
+              .filter((g) => g.open)
+              .map((g) => g.dataset.group);
+            try {
+              localStorage.setItem(KEY, JSON.stringify(now));
+            } catch {
+              /* nothing to do - it simply is not remembered */
+            }
+          });
+        }
+      })();
+
       // Disables every button of a form while one of them works, and shows
       // what it is doing on the one that was pressed ("Saving").
       function busyButtons(buttons) {
@@ -4085,6 +4174,11 @@
           return;
         }
         const ha = reply.homeAssistant;
+        setGroupStatus(
+          "settings-ha-status",
+          ha.status.connected ? "Connected" : "Not connected",
+          ha.status.connected ? "ok" : "warn"
+        );
 
         card.append(
           el(
@@ -4221,6 +4315,7 @@
           return;
         }
         const ag = reply.agent;
+        setGroupStatus("settings-agent-status", ag.keySet ? "On" : "Off", ag.keySet ? "ok" : null);
 
         card.append(
           el(
@@ -4371,6 +4466,7 @@
           return;
         }
         const cs = reply.cameraStream;
+        setGroupStatus("settings-camera-status", cs.lanExposed ? "Shared on the network" : "This PC only");
 
         card.append(
           el(
@@ -4513,6 +4609,7 @@
         // Saved but not in effect yet: say so, or the box looks ticked for
         // a behaviour the running app is not showing.
         const pending = STARTUP_SWITCHES.filter((sw) => st.running && st[sw.field] !== st.running[sw.field]);
+        setGroupStatus("settings-startup-status", pending.length ? "Restart to apply" : "", pending.length ? "warn" : null);
         if (pending.length) {
           card.append(
             el("div", "update-note", `Restart ScreenGod to apply: ${pending.map((sw) => sw.label).join(", ")}.`)
