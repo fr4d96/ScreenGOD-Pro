@@ -267,6 +267,48 @@
         background: var(--surface-3);
       }
       .room-cam-note { font-size: 12px; color: var(--muted); padding: 0 8px; text-align: center; }
+      /* The whole idle tile is the start button: the ScreenGOD head, drained
+         of colour and dimmed so it reads as a watermark on the dark card, not
+         as a second logo competing with the room poster. Brightens on hover
+         and keyboard focus so it still says "press me". */
+      .room-cam-start {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        width: 100%;
+        padding: 0;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        cursor: pointer;
+      }
+      .room-cam-mark {
+        width: 34%;
+        max-width: 140px;
+        aspect-ratio: 1;
+        border-radius: 22%;
+        filter: grayscale(1) brightness(0.55) contrast(1.15);
+        opacity: 0.35;
+        transition: opacity 0.2s ease, filter 0.2s ease;
+        pointer-events: none;
+      }
+      .room-cam-start:hover .room-cam-mark,
+      .room-cam-start:focus-visible .room-cam-mark {
+        opacity: 0.6;
+        filter: grayscale(1) brightness(0.75) contrast(1.15);
+      }
+      .room-cam-start:hover,
+      .room-cam-start:focus-visible { color: var(--text); background: rgba(255, 255, 255, 0.03); }
+      .room-cam-start:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+      /* Why the last run ended sits over the watermark, above the caption. */
+      .room-cam.is-idle .room-cam-note { position: relative; z-index: 1; }
       .room-cam-arrow {
         position: absolute;
         top: 50%;
@@ -2025,9 +2067,16 @@
         function showIdle(message) {
           slot.className = "room-cam is-idle";
           slot.textContent = "";
-          if (message) slot.append(el("span", "room-cam-note", message));
-          const start = el("button", "room-cam-start", "Show cameras");
+          const start = el("button", "room-cam-start");
           start.type = "button";
+          start.setAttribute("aria-label", message ? `${message}. Show cameras` : "Show cameras");
+          const mark = document.createElement("img");
+          mark.className = "room-cam-mark";
+          mark.src = "assets/icons/icon-512.png";
+          mark.alt = "";
+          start.append(mark);
+          if (message) start.append(el("span", "room-cam-note", message));
+          start.append(el("span", "room-cam-caption", "Show cameras"));
           start.onclick = guard(() => startRun());
           slot.append(start);
         }
