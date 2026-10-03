@@ -12,7 +12,12 @@ const HomeAssistantClient = require("../automation/homeAssistantClient.js");
 const updater = require("../server/updater.js");
 const agentHandlers = require("./agentHandlers.js");
 
-function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaClient }) {
+function buildSettingsHandlers({
+  appSettings,
+  applyHomeAssistantSettings,
+  applyCameraStreamSettings,
+  getHaClient,
+}) {
   const unavailable = { success: false, error: "Settings are not available on this server." };
 
   const haStatus = () => {
@@ -28,6 +33,7 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
         homeAssistant: { ...appSettings.describeHomeAssistant(), status: haStatus() },
         update: appSettings.describeUpdate(),
         agent: appSettings.describeAgent(),
+        cameraStream: appSettings.describeCameraStream(),
       };
     },
 
@@ -101,6 +107,24 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
       appSettings.resetAgent();
       agentHandlers.resetConversations();
       return { success: true };
+    },
+
+    // Camera streaming (camera/mediamtxConfig.js). No Test button: the only
+    // way to check it is to restart MediaMTX, which is what Save does.
+    "settings-save-camera-stream": async (input) => {
+      if (!appSettings) return unavailable;
+      const saved = appSettings.saveCameraStream(input);
+      if (!saved.success) return saved;
+      const applied = applyCameraStreamSettings ? await applyCameraStreamSettings() : null;
+      return { success: true, applied };
+    },
+
+    "settings-reset-camera-stream": async () => {
+      if (!appSettings) return unavailable;
+      const reset = appSettings.resetCameraStream();
+      if (!reset.success) return reset;
+      const applied = applyCameraStreamSettings ? await applyCameraStreamSettings() : null;
+      return { success: true, applied };
     },
   };
 }

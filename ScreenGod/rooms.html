@@ -1656,6 +1656,14 @@
               lines in <code>.env</code>.
             </p>
             <div id="settings-agent-card" class="update-card"></div>
+
+            <h4 class="settings-subhead">Camera streaming</h4>
+            <p class="section-lead">
+              Whether other PCs on the network can watch the room cameras, and
+              the login they use. Anything not saved here comes from the
+              <code>CAMERA_STREAM_</code> lines in <code>.env</code>.
+            </p>
+            <div id="settings-camera-card" class="update-card"></div>
           </section>
         </div>
       </div>
@@ -3467,6 +3475,7 @@
         if (name === "settings") {
           guard(renderSettings)();
           guard(renderAgentSettings)();
+          guard(renderCameraStreamSettings)();
         }
         if (name === "update") guard(renderUpdateSettings)();
       }
@@ -3690,6 +3699,7 @@
         if (adminTab === "settings" && !document.getElementById("settings-ha-card").hasChildNodes()) {
           await renderSettings();
           await renderAgentSettings();
+          await renderCameraStreamSettings();
         }
         if (adminTab === "update" && !document.getElementById("update-settings-card").hasChildNodes()) {
           await renderUpdateSettings();
@@ -4331,6 +4341,125 @@
           await busy(resetBtn, "Resetting", async () => {
             await invoke("settings-reset-agent");
             await renderAgentSettings({ ok: true, text: "Back on .env." });
+          });
+        });
+
+        const actions = el("div", "settings-actions");
+        actions.append(...buttons);
+        form.append(el("span"), actions);
+        card.append(form, result);
+      }
+
+      async function renderCameraStreamSettings(message) {
+        const card = document.getElementById("settings-camera-card");
+        if (!card) return;
+        // rawInvoke for the same reason as renderSettings.
+        const reply = await rawInvoke("settings-get");
+        if (reply && reply.needsAdmin) return;
+        card.textContent = "";
+        if (!reply.success) {
+          card.append(el("div", "update-error", reply.error));
+          return;
+        }
+        const cs = reply.cameraStream;
+
+        card.append(
+          el(
+            "div",
+            "update-note",
+            cs.lanExposed
+              ? "Shared on the network - other PCs watch with the login below."
+              : "This PC only - other PCs on the network cannot watch the cameras."
+          )
+        );
+        if (cs.passUnreadable) {
+          card.append(
+            el(
+              "div",
+              "update-error",
+              "The saved password was encrypted on another PC and cannot be read here. Type it again."
+            )
+          );
+        }
+
+        const form = el("div", "backup-form");
+
+        const lan = document.createElement("input");
+        lan.type = "checkbox";
+        lan.checked = cs.lanExposed;
+        form.append(el("span", null, "Share on the network"), settingField(lan, cs.sources.lanExposed));
+
+        const user = document.createElement("input");
+        user.type = "text";
+        user.value = cs.user;
+        user.placeholder = "e.g. viewer";
+        user.autocomplete = "off";
+        form.append(el("span", null, "User"), settingField(user, cs.user ? cs.sources.user : null));
+
+        const pass = document.createElement("input");
+        pass.type = "password";
+        pass.autocomplete = "new-password";
+        pass.placeholder = cs.passSet ? "Set - leave blank to keep it" : "At least 8 characters";
+        form.append(
+          el("span", null, "Password"),
+          settingField(pass, cs.sources.pass === "none" ? null : cs.sources.pass)
+        );
+
+        const result = el("div", message && !message.ok ? "update-error" : "update-note", message ? message.text : "");
+        const saveBtn = el("button", null, "Save");
+        const resetBtn = el("button", null, "Use .env");
+        resetBtn.hidden = !cs.hasSaved;
+        resetBtn.title = "Forget the values saved here and go back to the CAMERA_STREAM_ lines in .env";
+        const buttons = [saveBtn, resetBtn];
+        const busy = busyButtons(buttons);
+        const showResult = resultLine(result);
+
+        const appliedText = (applied) => {
+          if (!applied) return "Saved.";
+          if (applied.state === "online") return "Saved. The camera service restarted.";
+          return `Saved, but the camera service is ${applied.state}${applied.error ? `: ${applied.error}` : "."}`;
+        };
+        const appliedOk = (applied) => !applied || applied.state === "online";
+
+        // Restarting MediaMTX blanks every camera tile in every room for a
+        // few seconds - worth a confirm, since a game may be on.
+        const confirmRestart = (title) =>
+          ask({
+            title,
+            paragraphs: [
+              "The camera service restarts. Every camera tile in every room goes dark for a few seconds and then reconnects.",
+            ],
+            okLabel: "Restart cameras",
+          });
+
+        saveBtn.onclick = guard(async () => {
+          if (!(await confirmRestart("Save and restart the cameras?"))) return;
+          await busy(saveBtn, "Restarting", async () => {
+            const reply = await invoke("settings-save-camera-stream", {
+              lanExposed: lan.checked,
+              user: user.value,
+              pass: pass.value,
+            });
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await renderCameraStreamSettings({ ok: appliedOk(reply.applied), text: appliedText(reply.applied) });
+          });
+        });
+
+        resetBtn.onclick = guard(async () => {
+          if (!(await confirmRestart("Use .env and restart the cameras?"))) return;
+          await busy(resetBtn, "Restarting", async () => {
+            const reply = await invoke("settings-reset-camera-stream");
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await renderCameraStreamSettings({
+              ok: appliedOk(reply.applied),
+              text: appliedOk(reply.applied) ? "Back on .env. The camera service restarted." : appliedText(reply.applied),
+            });
           });
         });
 

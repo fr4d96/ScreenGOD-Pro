@@ -106,6 +106,17 @@ function readUpdateEnv(env) {
   };
 }
 
+// The CAMERA_STREAM_* lines exactly as main.js used to read them.
+function readCameraStreamEnv(env) {
+  const user = (env.CAMERA_STREAM_USER || "").trim();
+  const pass = env.CAMERA_STREAM_PASSWORD || "";
+  return {
+    lanExposed: env.CAMERA_STREAM_LAN === undefined ? null : env.CAMERA_STREAM_LAN === "true",
+    user: user || null,
+    pass: pass || null,
+  };
+}
+
 // The BASE44_AGENT_* lines exactly as ipc/agentHandlers.js used to read them.
 function readAgentEnv(env) {
   const pick = (name) => {
@@ -138,13 +149,13 @@ class AppSettingsStore {
   load() {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, ...parsed };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {}, ...parsed };
     } catch (error) {
       if (error.code !== "ENOENT") {
         // A corrupt file must not stop the app booting: .env still works.
         console.error(`${LOG_PREFIX} Could not read ${this.filePath}, using .env only:`, error.message);
       }
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {} };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {} };
     }
   }
 
@@ -520,6 +531,111 @@ class AppSettingsStore {
     this.data.agent = {};
     this.persist();
     console.log(`${LOG_PREFIX} AI Assist settings cleared - using .env`);
+    return { success: true };
+  }
+
+  // --- Camera streaming -----------------------------------------------------
+  //
+  // Whether room PCs on the network may watch the camera streams, and the
+  // login they watch with. camera/mediamtxConfig.js refuses to expose the
+  // streams without both a user and a password; validation here refuses the
+  // same thing up front, so the form says so instead of MediaMTX failing to
+  // start. Live video and microphone audio of players: the password is stored
+  // encrypted like every other secret.
+
+  getCameraStream() {
+    const saved = this.data.cameraStream || {};
+    const env = readCameraStreamEnv(this.env);
+    return {
+      lanExposed: saved.lanExposed ?? env.lanExposed ?? false,
+      user: saved.user ?? env.user ?? null,
+      pass: this.decrypt(saved.passEncrypted) ?? env.pass ?? null,
+    };
+  }
+
+  describeCameraStream() {
+    const saved = this.data.cameraStream || {};
+    const env = readCameraStreamEnv(this.env);
+    const effective = this.getCameraStream();
+    const sourceOf = (field) =>
+      saved[field] !== undefined ? "saved" : env[field] !== null ? "env" : "default";
+    const passUnreadable = !!saved.passEncrypted && this.decrypt(saved.passEncrypted) === null;
+    let passSource = "none";
+    if (saved.passEncrypted && !passUnreadable) passSource = "saved";
+    else if (env.pass) passSource = "env";
+
+    return {
+      lanExposed: effective.lanExposed,
+      user: effective.user || "",
+      passSet: !!effective.pass,
+      passUnreadable,
+      sources: { lanExposed: sourceOf("lanExposed"), user: sourceOf("user"), pass: passSource },
+      hasSaved: Object.keys(saved).length > 0,
+      canEncrypt: this.canEncrypt(),
+    };
+  }
+
+  // `pass`: omitted or "" keeps the one in effect; a string replaces it.
+  validateCameraStream(input = {}) {
+    const lanExposed = input.lanExposed === true;
+    const user = String(input.user ?? "").trim();
+    if (user !== "" && !/^[A-Za-z0-9._-]{1,64}$/.test(user)) {
+      return { ok: false, error: "User name is letters, digits, dots, dashes and underscores only." };
+    }
+    let pass = null;
+    if (typeof input.pass === "string" && input.pass !== "") {
+      pass = input.pass;
+      if (pass.length < 8 || pass.length > 128 || /[\s\u0000-\u001f]/.test(pass)) {
+        return { ok: false, error: "Password must be 8 to 128 characters with no spaces." };
+      }
+    }
+    if (lanExposed) {
+      const passInEffect = pass ?? this.getCameraStream().pass;
+      if (!user || !passInEffect) {
+        return {
+          ok: false,
+          error: "Streams can only be shared on the network with a user name and a password.",
+        };
+      }
+    }
+    return { ok: true, value: { lanExposed, user, pass } };
+  }
+
+  saveCameraStream(input) {
+    const checked = this.validateCameraStream(input);
+    if (!checked.ok) return { success: false, error: checked.error };
+    const { lanExposed, user, pass } = checked.value;
+
+    const next = { ...(this.data.cameraStream || {}), lanExposed, user };
+    if (pass !== null) {
+      if (!this.canEncrypt()) {
+        return {
+          success: false,
+          error: "This PC cannot encrypt secrets, so the password was not saved. Keep it in .env instead.",
+        };
+      }
+      next.passEncrypted = this.encrypt(pass);
+    }
+
+    this.data.cameraStream = next;
+    this.persist();
+    console.log(`${LOG_PREFIX} Camera streaming saved (${lanExposed ? "shared on the network" : "this PC only"})`);
+    return { success: true };
+  }
+
+  // Refused like a save would be when .env shares the streams on the network
+  // without a login: MediaMTX would then not start at all.
+  resetCameraStream() {
+    const env = readCameraStreamEnv(this.env);
+    if (env.lanExposed && (!env.user || !env.pass)) {
+      return {
+        success: false,
+        error: ".env shares the streams on the network without a user and password, so it was not used.",
+      };
+    }
+    this.data.cameraStream = {};
+    this.persist();
+    console.log(`${LOG_PREFIX} Camera streaming settings cleared - using .env`);
     return { success: true };
   }
 }

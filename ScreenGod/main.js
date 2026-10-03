@@ -395,11 +395,18 @@ const cameraService = new CameraService({
 // without one. This carries live video and microphone audio of players in a
 // locked room, so it is the same "make the bad state impossible" treatment
 // server/auth.js gives the app's own LAN bind.
-mediamtxConfig.configureStreamAccess({
-  lanExposed: process.env.CAMERA_STREAM_LAN === "true",
-  user: process.env.CAMERA_STREAM_USER,
-  pass: process.env.CAMERA_STREAM_PASSWORD,
-});
+//
+// Saved in the Settings tab, else the CAMERA_STREAM_* lines in .env.
+mediamtxConfig.configureStreamAccess(appSettings.getCameraStream());
+
+// The Settings tab saved new streaming settings: rewrite MediaMTX's config
+// and restart it. Every camera tile reconnects, which is why the tab asks
+// first; tiles fetch the login afresh on reconnect (get-camera-stream-info).
+async function applyCameraStreamSettings() {
+  mediamtxConfig.configureStreamAccess(appSettings.getCameraStream());
+  const status = await cameraService.restart();
+  return { state: status && status.state, error: (status && status.lastError) || null };
+}
 
 // HTTPS (server/tlsConfig.js). Loaded here, before anything is written or
 // started, but a bad configuration is only REPORTED once the app is ready -
@@ -852,6 +859,7 @@ app.whenReady().then(async () => {
     getHaWebrtcSessions: () => haWebrtcSessions,
     appSettings,
     applyHomeAssistantSettings,
+    applyCameraStreamSettings,
     installUpdate,
     restartApp,
     tls: serverTls,

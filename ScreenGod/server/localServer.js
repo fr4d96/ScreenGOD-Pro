@@ -377,6 +377,10 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "settings-test-agent",
   "settings-save-agent",
   "settings-reset-agent",
+  // Opens the camera streams - live video and microphone audio of players -
+  // to the network or closes them, and restarts every room's camera wall.
+  "settings-save-camera-stream",
+  "settings-reset-camera-stream",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",
@@ -912,6 +916,7 @@ function buildInvokeHandlers({
   cameraPresence,
   appSettings,
   applyHomeAssistantSettings,
+  applyCameraStreamSettings,
   installUpdate,
   restartApp,
 }) {
@@ -1289,7 +1294,12 @@ function buildInvokeHandlers({
     // Venue-wide like backups, so the connected room is dropped.
     ...Object.fromEntries(
       Object.entries(
-        buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaClient })
+        buildSettingsHandlers({
+          appSettings,
+          applyHomeAssistantSettings,
+          applyCameraStreamSettings,
+          getHaClient,
+        })
       ).map(([channel, fn]) => [channel, (_room, ...args) => fn(...args)])
     ),
 
@@ -2018,6 +2028,7 @@ function startLocalServer({
   // answer "not available" (tests).
   appSettings = null,
   applyHomeAssistantSettings = null,
+  applyCameraStreamSettings = null,
   installUpdate,
   // Relaunches the app; only backup-restore uses it. Optional, so a server
   // started without one (tests) simply restores without restarting.
@@ -2091,6 +2102,7 @@ function startLocalServer({
     cameraPresence,
     appSettings,
     applyHomeAssistantSettings,
+    applyCameraStreamSettings,
     installUpdate,
     restartApp,
   });

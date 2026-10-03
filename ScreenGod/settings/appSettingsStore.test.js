@@ -253,3 +253,53 @@ test("agent: a trailing slash on the base URL is dropped", () => {
   store.saveAgent({ baseUrl: "https://staging.base44.com///" });
   assert.equal(store.getAgent().baseUrl, "https://staging.base44.com");
 });
+
+// --- Camera streaming -------------------------------------------------------
+
+test("camera: with nothing in .env or saved, streams stay on this PC", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  assert.deepEqual(store.getCameraStream(), { lanExposed: false, user: null, pass: null });
+});
+
+test("camera: .env values are used, and describe never carries the password", () => {
+  const env = { CAMERA_STREAM_LAN: "true", CAMERA_STREAM_USER: "viewer", CAMERA_STREAM_PASSWORD: "env-secret" };
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env });
+  assert.deepEqual(store.getCameraStream(), { lanExposed: true, user: "viewer", pass: "env-secret" });
+  assert.equal(JSON.stringify(store.describeCameraStream()).includes("env-secret"), false);
+});
+
+test("camera: sharing on the network needs a user and a password", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  assert.equal(store.saveCameraStream({ lanExposed: true, user: "", pass: "longenough" }).success, false);
+  assert.equal(store.saveCameraStream({ lanExposed: true, user: "viewer", pass: "" }).success, false);
+  assert.equal(store.saveCameraStream({ lanExposed: true, user: "viewer", pass: "longenough" }).success, true);
+  // Kept password satisfies the rule on the next save.
+  assert.equal(store.saveCameraStream({ lanExposed: true, user: "viewer", pass: "" }).success, true);
+});
+
+test("camera: the saved password is encrypted on disk", () => {
+  const dir = tempDir();
+  const store = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env: {} });
+  store.saveCameraStream({ lanExposed: true, user: "viewer", pass: "sup3r-secret" });
+  assert.equal(fs.readFileSync(getSettingsPath(dir), "utf8").includes("sup3r-secret"), false);
+  assert.equal(store.getCameraStream().pass, "sup3r-secret");
+});
+
+test("camera: short passwords, spaces and odd user names are refused", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  for (const input of [
+    { lanExposed: false, user: "viewer", pass: "short" },
+    { lanExposed: false, user: "viewer", pass: "has a space" },
+    { lanExposed: false, user: "bad user", pass: "" },
+    { lanExposed: false, user: "a:b", pass: "" },
+  ]) {
+    assert.equal(store.saveCameraStream(input).success, false, JSON.stringify(input));
+  }
+});
+
+test("camera: going back to .env is refused when .env would share without a login", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: { CAMERA_STREAM_LAN: "true" } });
+  store.saveCameraStream({ lanExposed: false, user: "", pass: "" });
+  assert.equal(store.resetCameraStream().success, false);
+  assert.equal(store.getCameraStream().lanExposed, false, "the saved setting is kept");
+});

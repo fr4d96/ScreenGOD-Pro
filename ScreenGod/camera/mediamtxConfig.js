@@ -119,8 +119,11 @@ function authBlock() {
     "      - action: metrics",
     "      - action: pprof",
     "  # Everyone else must authenticate, and may only watch.",
-    `  - user: ${streamAccess.user}`,
-    `    pass: ${streamAccess.pass}`,
+    // Quoted as JSON (a valid YAML double-quoted scalar), like the TLS paths
+    // above: typed into the Settings tab, a password with "#" or ": " in it
+    // would otherwise cut the line short or break the whole file.
+    `  - user: ${JSON.stringify(String(streamAccess.user))}`,
+    `    pass: ${JSON.stringify(String(streamAccess.pass))}`,
     "    ips: []",
     "    permissions:",
     "      - action: read",
@@ -147,8 +150,9 @@ function requireStreamAuth() {
   throw new Error(
     "Refusing to expose camera streams on the network without a password.\n" +
       "  This serves live video and microphone audio from your rooms.\n" +
-      "  Set CAMERA_STREAM_USER and CAMERA_STREAM_PASSWORD in .env, or leave\n" +
-      "  CAMERA_STREAM_LAN unset to keep streams on this machine only."
+      "  Set a user and password under Admin > Settings > Camera streaming (or\n" +
+      "  CAMERA_STREAM_USER and CAMERA_STREAM_PASSWORD in .env), or keep streams\n" +
+      "  on this machine only."
   );
 }
 
