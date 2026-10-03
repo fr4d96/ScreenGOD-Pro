@@ -252,10 +252,6 @@ figure.half { width: 70%; }
 .fix .row > div > :last-child { margin-bottom: 0; }
 
 /* Quiz */
-.quiz { border: 1.5px dashed var(--gold); border-radius: 4px; padding: 3mm 4mm; margin-top: 5mm; background: #fffdf6; break-inside: avoid; }
-.quiz .tag { color: var(--brown); }
-.quiz ol { margin-bottom: 1.6mm; }
-.quiz .ans { font-size: 8.4pt; color: var(--muted); }
 
 .small { font-size: 8.6pt; color: var(--muted); }
 .nobreak { break-inside: avoid; }
@@ -294,7 +290,6 @@ figure.half { width: 70%; }
   <h1><span class="num">Inside</span>Contents</h1>
   <div class="toc">
     <div class="grp">Before you start</div>
-    <a href="#start"><span class="n">0</span>How to learn ScreenGOD in 3 days</a>
     <a href="#bigpicture"><span class="n">1</span>The big picture</a>
     <a href="#opening"><span class="n">2</span>Opening the venue</a>
 
@@ -326,8 +321,7 @@ figure.half { width: 70%; }
     <div class="grp">Keep handy</div>
     <a href="#closing"><span class="n">20</span>Closing checklist</a>
     <a href="#quickref"><span class="n">21</span>Quick reference card</a>
-    <a href="#answers"><span class="n">22</span>Quiz answers</a>
-    <a href="#glossary"><span class="n">23</span>Glossary</a>
+    <a href="#glossary"><span class="n">22</span>Glossary</a>
   </div>
 
   <div class="box gold" style="margin-top:8mm">
@@ -340,57 +334,12 @@ figure.half { width: 70%; }
   </div>
 </section>
 
-<!-- ================================================================ 0 START -->
-<section class="chapter" id="start">
-  <h1><span class="num">Chapter 0</span>How to learn ScreenGOD in 3 days</h1>
-  <p class="lede">You don't need to read this manual cover to cover. Follow the plan below, one short session a day, and by the end of day 3 you can run a room on your own.</p>
-
-  <div class="day">
-    <div class="d"><b>Day 1</b><small>Run one game</small></div>
-    <div class="b">
-      <p><strong>Goal:</strong> start a game, give hints, end it, and know how to undo a mistake.</p>
-      <ul>
-        <li>Read <a href="#bigpicture">1 The big picture</a> (5 min) and <a href="#console">3 The console tour</a> (10 min).</li>
-        <li>Read <a href="#game">4 Running a game</a> and <a href="#hints">5 Hints and clues</a>.</li>
-        <li>Shadow an experienced game master for one game. Then run one yourself while they watch.</li>
-        <li>Do the <a href="#quiz1">Day 1 quiz</a>.</li>
-      </ul>
-    </div>
-  </div>
-  <div class="day">
-    <div class="d"><b>Day 2</b><small>The room around you</small></div>
-    <div class="b">
-      <p><strong>Goal:</strong> use the cameras, locks, lights, music and clock with confidence.</p>
-      <ul>
-        <li>Read chapters <a href="#timer">6</a> to <a href="#ai">12</a>. Skim the parts for kit your room doesn't have.</li>
-        <li>Between games, with the room empty: lock and release every channel once and watch it happen on camera.</li>
-        <li>Do the <a href="#quiz2">Day 2 quiz</a>.</li>
-      </ul>
-    </div>
-  </div>
-  <div class="day">
-    <div class="d"><b>Day 3</b><small>Open, close, recover</small></div>
-    <div class="b">
-      <p><strong>Goal:</strong> open and close the venue, fix wrong results, and handle the common faults without calling anyone.</p>
-      <ul>
-        <li>Read <a href="#opening">2 Opening</a>, <a href="#records">13 Records</a>, <a href="#closing">20 Closing</a>.</li>
-        <li>Read <a href="#trouble">17 Troubleshooting</a> once. You won't memorise it; just know it's there.</li>
-        <li>Open and close the venue yourself with a colleague watching.</li>
-        <li>Do the <a href="#quiz3">Day 3 quiz</a>.</li>
-      </ul>
-    </div>
-  </div>
-
+<section class="chapter" id="bigpicture">
+  <h1><span class="num">Chapter 1</span>The big picture</h1>
   <div class="box info">
     <span class="tag">How this PDF works</span>
     <p>Anything <a href="#start">underlined like this</a> is a link: click or tap it to jump. Your PDF viewer's <strong>bookmarks</strong> panel lists every chapter. Words in a dark chip, like <span class="ui">Start</span>, are button labels, written exactly as they appear on screen. Text in <span class="msg">this style</span> is a message ScreenGOD shows you, word for word, so you can search the PDF for it.</p>
   </div>
-  <p class="small">Chapters <a href="#admin">15</a> and <a href="#kiosk">16</a> are for whoever looks after the system. A game master needs to know they exist but can skip the detail at first.</p>
-</section>
-
-<!-- ================================================================ 1 BIG PICTURE -->
-<section class="chapter" id="bigpicture">
-  <h1><span class="num">Chapter 1</span>The big picture</h1>
   <p class="lede">ScreenGOD runs on one computer, the <strong>server</strong>. Every other screen in the venue is a window onto it. Once you understand that, most of the troubleshooting will make sense.</p>
 
   <div class="diagram">
@@ -514,7 +463,7 @@ figure.half { width: 70%; }
   <h2>The Rooms page</h2>
   <figure>
     <div class="shot"><img src="img/rooms.jpg" alt="Rooms page"></div>
-    <figcaption>The Rooms page: one card per room, links to Inventory, Leaderboard and Command centre along the top, and the admin gear.</figcaption>
+    <figcaption>The Rooms page: one card per room, links to Inventory, Leaderboard and Command centre along the top, and the admin gear. A room's camera starts only when you press the grey ScreenGOD tile on its card, and stops by itself after 5 minutes.</figcaption>
   </figure>
 </section>
 
@@ -633,17 +582,6 @@ figure.half { width: 70%; }
     <p style="margin-bottom:0">When ScreenGOD starts again it finds the unfinished game and opens a <strong>Finish Game</strong> window asking what really happened: <span class="ui">Escaped</span>, <span class="ui">Failed</span> or <span class="ui">Aborted</span>. Choose one and press <span class="ui">Save Result</span>. If the game can still carry on, <span class="ui">Resume Session</span> is offered. <span class="ui">Decide Later</span> leaves it for now. This is the only time you'll see that window.</p>
   </div>
 
-  <div class="quiz" id="quiz1">
-    <span class="tag kicker-sm">Day 1 quiz</span>
-    <ol>
-      <li>You press Start. Why hasn't the clock started counting down yet?</li>
-      <li>A team ran out of time and you pressed Stop. What does the record say, and how do you fix it?</li>
-      <li>You pressed Stop 30 seconds too early. What do you do?</li>
-      <li>You closed the console by accident mid-game. Is the game still running?</li>
-      <li>You sent a hint, then pressed Clear under the hint box. Is the hint gone from the players' screen?</li>
-    </ol>
-    <p class="ans"><a href="#answers">Answers →</a></p>
-  </div>
 </section>
 
 <!-- ================================================================ 5 HINTS -->
@@ -837,17 +775,6 @@ figure.half { width: 70%; }
     <li><span class="msg">This door has not been signed off…</span>: a door must go through the venue's <strong>door register</strong> and a <strong>power-cut drill</strong> before ScreenGOD may drive it. Speak to your manager.</li>
   </ul>
 
-  <div class="quiz" id="quiz2">
-    <span class="tag kicker-sm">Day 2 quiz</span>
-    <ol>
-      <li>The strip says a door is Locked, but the camera shows it swinging open. Which do you believe, and why?</li>
-      <li>A relay button is amber. What happens if you press it?</li>
-      <li>You sent an image hint and now the players can't see the clock. Why, and what do you do?</li>
-      <li>The room's AirPlay speaker sound is behind the intro video. Which setting fixes it, and to roughly what?</li>
-      <li>A camera tile says <em>● Offline</em>. Where in this manual do you look?</li>
-    </ol>
-    <p class="ans"><a href="#answers">Answers →</a></p>
-  </div>
 </section>
 
 <!-- ================================================================ 10 LIGHTS -->
@@ -955,17 +882,6 @@ figure.half { width: 70%; }
     <p style="margin-bottom:0">Failed and aborted games never show on the <strong>Leaderboard</strong> tab, only escapes do. Look in <strong>History</strong>.</p>
   </div>
 
-  <div class="quiz" id="quiz3">
-    <span class="tag kicker-sm">Day 3 quiz</span>
-    <ol>
-      <li>Which tab do you use to change a game from Escaped to Failed, and why not the Leaderboard tab?</li>
-      <li>You try to delete a duplicate game and ScreenGOD asks for a password. Is something wrong?</li>
-      <li>In the morning a room PC shows "ScreenGOD is not answering". What should you do first?</li>
-      <li>The screen flashed amber when you saved the clue board. Can players see your change?</li>
-      <li>What must you never do while a game is running, according to the backup restore warning?</li>
-    </ol>
-    <p class="ans"><a href="#answers">Answers →</a></p>
-  </div>
 </section>
 
 <!-- ================================================================ 14 INVENTORY -->
@@ -1014,6 +930,7 @@ figure.half { width: 70%; }
         <li>Deleting a game from the records</li>
         <li>Backups: running, settings, restoring</li>
         <li>Checking for updates</li>
+        <li>Anything on the Settings tab</li>
       </ul>
     </div>
     <div>
@@ -1031,13 +948,14 @@ figure.half { width: 70%; }
   <p>If you try something that needs it, ScreenGOD asks for the password there and then. Once you've entered it, it stays unlocked for <strong>15 minutes of no admin activity</strong>, or until the page reloads. <span class="ui">Lock</span> locks it again straight away.</p>
 
   <h2>The Admin window</h2>
-  <p>On the Rooms page, press <span class="ui">⚙</span>, then <span class="ui">Unlock</span>. It has four tabs:</p>
+  <p>On the Rooms page, press <span class="ui">⚙</span>, then <span class="ui">Unlock</span>. It has five tabs. Each tab is split into sections that fold open and closed, and each section's title shows its state, such as <span class="msg">Up to date</span> or <span class="msg">Nothing waiting</span>.</p>
   <table>
     <tr><th>Tab</th><th>What you do there</th></tr>
     <tr><td>Changes</td><td>Clue-board saves waiting for approval. <span class="ui">Review</span> to see the change, <span class="ui go">Approve</span> to make it live, <span class="ui">Reject</span> to throw it away.</td></tr>
     <tr><td>Rooms</td><td>Every room's live status, and the one place to <strong>end a game in another room</strong>.</td></tr>
-    <tr><td>Update</td><td><span class="ui">Check now</span> shows which version you're running and whether a newer one exists. It only reports; it installs nothing.</td></tr>
+    <tr><td>Update</td><td><span class="ui">Check now</span> shows which version you're running and whether a newer one exists. <span class="ui">Update settings</span> is where the release repo, its token and how often to check are set.</td></tr>
     <tr><td>Backups</td><td>See below.</td></tr>
+    <tr><td>Settings</td><td>Connection details that used to mean editing <code>.env</code> by hand: <strong>Home Assistant</strong>, the <strong>AI Assist</strong> key, <strong>camera streaming</strong> to other PCs, and how ScreenGOD <strong>starts</strong> on this PC. <span class="ui">Test</span> checks details before saving; anything not saved there still comes from <code>.env</code>.</td></tr>
   </table>
 
   <h2 id="backups">Backups</h2>
@@ -1394,38 +1312,9 @@ figure.half { width: 70%; }
   </div>
 </section>
 
-<!-- ================================================================ 22 ANSWERS -->
-<section class="chapter" id="answers">
-  <h1><span class="num">Chapter 22</span>Quiz answers</h1>
-  <h2>Day 1 <a class="small" href="#quiz1">(back to quiz)</a></h2>
-  <ol>
-    <li>The intro video is still playing. The clock waits for it to finish.</li>
-    <li>It says <strong>Escaped</strong>: Stop always records that. Fix it in <strong>History → Edit</strong>, set to Failed.</li>
-    <li>Press <span class="ui">Resume session</span> in the bar that appeared. It works for 5 minutes.</li>
-    <li>Yes. The game and clock live on the server. Just reopen the console.</li>
-    <li>No. Clear only empties your typing box. Use <span class="ui hint">Remove Hint</span>.</li>
-  </ol>
-  <h2>Day 2 <a class="small" href="#quiz2">(back to quiz)</a></h2>
-  <ol>
-    <li>The camera. The relay icon shows what was last sent to or read from the board, not whether the door is shut.</li>
-    <li>It <strong>locks</strong>: amber means unknown, and locking is the safe default.</li>
-    <li>Image hints fill the whole screen and hide the clock. Take it down (click the tile again, or Remove Hint) once they've seen it.</li>
-    <li><strong>Speaker delay (ms)</strong> on the Video tab, about <strong>2000</strong>.</li>
-    <li><a href="#fx-camera">Fix 3</a> in chapter 18.</li>
-  </ol>
-  <h2>Day 3 <a class="small" href="#quiz3">(back to quiz)</a></h2>
-  <ol>
-    <li><strong>History</strong>. Failed games aren't on the Leaderboard tab, only escapes are, and the game is currently "Escaped" only because Stop saved it that way.</li>
-    <li>No. Deleting a game is admin-only. Use Edit if you can; otherwise ask an admin.</li>
-    <li>Nothing on the room PC. Go and check ScreenGOD is running on the server PC.</li>
-    <li>Not yet. Amber means it's waiting for an admin to approve it.</li>
-    <li>Restore a backup. It restarts ScreenGOD and disconnects every console.</li>
-  </ol>
-</section>
-
 <!-- ================================================================ 23 GLOSSARY -->
 <section class="chapter" id="glossary">
-  <h1><span class="num">Chapter 23</span>Glossary</h1>
+  <h1><span class="num">Chapter 22</span>Glossary</h1>
   <table class="plain">
     <tr><td style="width:30%"><strong>Admin password</strong></td><td>The second password, needed to change how rooms are set up. <a href="#admin">Ch. 15</a></td></tr>
     <tr><td><strong>Clue board</strong></td><td>The grid of ready-made hints on a console. <a href="#hints">Ch. 5</a></td></tr>
