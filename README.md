@@ -301,8 +301,10 @@ npm run build:kiosk -- --win --x64   # ScreenGOD-room.exe
    its icon in the tray by the clock.
 
 **The server lives in the tray.** Closing the console with X hides it; the server keeps
-running. Click the tray icon — or open ScreenGOD again, which hands over to the running copy
-— to bring the console back. **Quit ScreenGOD** on the tray icon is the only way to stop it.
+running. **Click the tray icon** to bring the console back; **Quit ScreenGOD** on the tray icon
+is the only way to stop it. Don't open the exe a second time to get the console back: the app
+hands a second launch over to the running copy, but the portable launcher has already emptied
+`%TEMP%\ScreenGOD` by then (see [`ScreenGod/README.md`](ScreenGod/README.md)).
 Leave `START_IN_TRAY` off on the office PC and laptops, where someone opening the app expects
 to see it.
 
