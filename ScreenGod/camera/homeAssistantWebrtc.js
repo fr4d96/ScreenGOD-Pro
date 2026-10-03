@@ -56,6 +56,17 @@ class HomeAssistantWebrtcSessions {
     this.sessions = new Map();
   }
 
+  // New connection details from the Settings tab. Sessions already open keep
+  // their socket; the next camera tile to start uses these.
+  setConfig(config = {}) {
+    this.config = {
+      host: config.host || DEFAULTS.host,
+      port: config.port || DEFAULTS.port,
+      token: config.token,
+      ssl: config.ssl || false,
+    };
+  }
+
   getWebSocketUrl() {
     const protocol = this.config.ssl ? "wss" : "ws";
     return `${protocol}://${this.config.host}:${this.config.port}/api/websocket`;

@@ -51,19 +51,27 @@ class HomeAssistantClient extends EventEmitter {
       const url = this.getWebSocketUrl();
       console.log(`Connecting to Home Assistant at ${url}...`);
 
-      this.ws = new WebSocket(url);
+      // Every handler below checks it is still the current socket. Without
+      // that, reconfigure() races itself: the old socket's 'close' arrives
+      // after connect() has reset intentionalDisconnect for the new one, and
+      // schedules a reconnect - two sockets, every event handled twice.
+      const ws = new WebSocket(url);
+      this.ws = ws;
 
-      this.ws.on('open', () => {
+      ws.on('open', () => {
+        if (this.ws !== ws) return;
         console.log('WebSocket connection opened');
         this.connected = true;
         this.reconnectAttempts = 0;
       });
 
-      this.ws.on('message', (data) => {
+      ws.on('message', (data) => {
+        if (this.ws !== ws) return;
         this.handleMessage(data, resolve, reject);
       });
 
-      this.ws.on('close', () => {
+      ws.on('close', () => {
+        if (this.ws !== ws) return;
         console.log('WebSocket connection closed');
         this.stopHeartbeat();
         this.connected = false;
@@ -75,7 +83,7 @@ class HomeAssistantClient extends EventEmitter {
         this.attemptReconnect();
       });
 
-      this.ws.on('error', (error) => {
+      ws.on('error', (error) => {
         console.error('WebSocket error:', error);
         reject(error);
       });
@@ -366,7 +374,9 @@ class HomeAssistantClient extends EventEmitter {
     console.log(`Attempting to reconnect in ${delay / 1000}s... (attempt ${this.reconnectAttempts})`);
     this.emit('reconnecting', { attempt: this.reconnectAttempts, delayMs: delay });
 
-    setTimeout(() => {
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       this.connect().catch(err => {
         console.error('Reconnection failed:', err);
       });
@@ -376,16 +386,94 @@ class HomeAssistantClient extends EventEmitter {
   disconnect() {
     return new Promise((resolve) => {
       this.intentionalDisconnect = true;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
       this.stopHeartbeat();
       if (this.ws) {
-        this.ws.close();
+        // Detached first, so its 'close' is ignored (see connect()); the
+        // requests waiting on it are failed here instead.
+        const ws = this.ws;
         this.ws = null;
+        ws.close();
       }
       this.connected = false;
       this.authenticated = false;
+      this.rejectPending(new Error('Disconnected from Home Assistant.'));
       resolve();
     });
   }
+
+  // New connection details from the Settings tab, applied without a restart.
+  // Resolves once connected; rejects if the new details are wrong - and keeps
+  // retrying them in the background either way, as it does after any drop.
+  async reconfigure(config) {
+    this.config = {
+      host: config.host || 'homeassistant.local',
+      port: config.port || 8123,
+      token: config.token,
+      ssl: config.ssl || false
+    };
+    await this.disconnect();
+    this.reconnectAttempts = 0;
+    return this.connect();
+  }
 }
+
+// One short-lived socket that authenticates and closes. Used by the Settings
+// tab's "Test" button, so details can be checked before they replace the ones
+// the venue is running on.
+//
+// 15 s, not less: over Tailscale the first connection to a peer can sit on a
+// relay for several seconds before the direct path comes up, and 8 s timed out
+// on a Home Assistant that answered fine on the second press.
+const CONNECT_TEST_TIMEOUT_MS = 15 * 1000;
+
+function testHomeAssistantConnection(config, { timeoutMs = CONNECT_TEST_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    const protocol = config.ssl ? 'wss' : 'ws';
+    const url = `${protocol}://${config.host}:${config.port}/api/websocket`;
+    let settled = false;
+    let ws;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { ws && ws.terminate(); } catch { /* already gone */ }
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => finish({ success: false, error: `No answer from ${url} within ${timeoutMs / 1000} s.` }),
+      timeoutMs
+    );
+
+    if (!config.token) {
+      finish({ success: false, error: 'No token - paste a long-lived access token from your Home Assistant profile.' });
+      return;
+    }
+
+    try {
+      ws = new WebSocket(url);
+    } catch (error) {
+      finish({ success: false, error: error.message });
+      return;
+    }
+    ws.on('message', (data) => {
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (message.type === 'auth_required') {
+        ws.send(JSON.stringify({ type: 'auth', access_token: config.token }));
+      } else if (message.type === 'auth_ok') {
+        finish({ success: true, version: message.ha_version || null });
+      } else if (message.type === 'auth_invalid') {
+        finish({ success: false, error: 'Home Assistant answered, but rejected the token.' });
+      }
+    });
+    ws.on('error', (error) => finish({ success: false, error: `Could not reach ${url}: ${error.message}` }));
+    ws.on('close', () => finish({ success: false, error: `${url} closed the connection before signing in.` }));
+  });
+}
+
+HomeAssistantClient.testConnection = testHomeAssistantConnection;
+HomeAssistantClient.CONNECT_TEST_TIMEOUT_MS = CONNECT_TEST_TIMEOUT_MS;
 
 module.exports = HomeAssistantClient;

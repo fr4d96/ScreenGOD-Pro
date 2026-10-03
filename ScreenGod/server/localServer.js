@@ -18,6 +18,7 @@ const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
 const issueHandlers = require("../ipc/issueHandlers.js");
 const backupHandlers = require("../ipc/backupHandlers.js");
+const { buildSettingsHandlers } = require("../ipc/settingsHandlers.js");
 const agentHandlers = require("../ipc/agentHandlers.js");
 const backupScheduler = require("../backup/backupScheduler.js");
 const displayHub = require("./displayHub.js");
@@ -358,6 +359,14 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // app. The most consequential button on the page after update-install,
   // and gated the same way.
   "backup-restore",
+  // The Settings tab (ipc/settingsHandlers.js). Reading is gated too, unlike
+  // backup-status: it names the Home Assistant host, the way into every bulb
+  // and camera in the venue. Saving repoints Home Assistant for every room
+  // at once, mid-game included.
+  "settings-get",
+  "settings-test-ha",
+  "settings-save-ha",
+  "settings-reset-ha",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",
@@ -891,6 +900,8 @@ function buildInvokeHandlers({
   haPtzController,
   cameraControlsDirectory,
   cameraPresence,
+  appSettings,
+  applyHomeAssistantSettings,
   installUpdate,
   restartApp,
 }) {
@@ -1263,6 +1274,13 @@ function buildInvokeHandlers({
         channel,
         (_room, ...args) => fn(...args),
       ])
+    ),
+
+    // Venue-wide like backups, so the connected room is dropped.
+    ...Object.fromEntries(
+      Object.entries(
+        buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaClient })
+      ).map(([channel, fn]) => [channel, (_room, ...args) => fn(...args)])
     ),
 
     // Restore lives here rather than in backupHandlers.js because it needs
@@ -1985,6 +2003,11 @@ function startLocalServer({
   getCameraService,
   getRelayService,
   getHaWebrtcSessions,
+  // settings/appSettingsStore.js and main.js's hook that repoints Home
+  // Assistant after a save. Optional: without them the Settings channels
+  // answer "not available" (tests).
+  appSettings = null,
+  applyHomeAssistantSettings = null,
   installUpdate,
   // Relaunches the app; only backup-restore uses it. Optional, so a server
   // started without one (tests) simply restores without restarting.
@@ -2056,6 +2079,8 @@ function startLocalServer({
     haPtzController,
     cameraControlsDirectory,
     cameraPresence,
+    appSettings,
+    applyHomeAssistantSettings,
     installUpdate,
     restartApp,
   });

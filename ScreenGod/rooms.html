@@ -923,6 +923,23 @@
       .backup-form input[type="checkbox"],
       .backup-form button { justify-self: start; }
       .backup-form input[type="text"] { width: 100%; box-sizing: border-box; }
+      .backup-form input[type="password"] { width: 100%; box-sizing: border-box; }
+      .backup-form input[type="text"],
+      .backup-form input[type="password"] {
+        background: var(--surface-1);
+        border: 1px solid var(--line-strong);
+        color: var(--text);
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        font-size: 14px;
+      }
+      /* Settings tab: where each value currently comes from. */
+      .setting-field { display: flex; align-items: center; gap: 8px; }
+      .setting-field input[type="text"],
+      .setting-field input[type="password"] { flex: 1; }
+      .setting-source { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      .setting-source.saved { color: var(--success-soft); }
+      .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .update-line .backup-restore { margin-left: auto; font-size: 12px; padding: 3px 8px; }
 
       /* A way into another page. Still an <a> so it opens in a new tab and
@@ -1529,6 +1546,9 @@
         <button class="admin-tab" type="button" role="tab" data-tab="backups" aria-selected="false">
           Backups
         </button>
+        <button class="admin-tab" type="button" role="tab" data-tab="settings" aria-selected="false">
+          Settings
+        </button>
       </div>
 
       <div class="admin-body">
@@ -1600,6 +1620,21 @@
               goes to Google Drive.
             </p>
             <div id="backup-card" class="update-card"></div>
+          </section>
+
+          <!-- Settings that used to mean editing .env by hand. Each field
+               falls back to its .env line until it is saved here - see
+               settings/appSettingsStore.js. Drawn on opening the tab and
+               after each action, never by the 5 s admin poll, so a poll can
+               never wipe what someone is typing. -->
+          <section class="admin-section" data-panel="settings" hidden>
+            <div class="section-head"><h3>Home Assistant</h3></div>
+            <p class="section-lead">
+              Where ScreenGod finds Home Assistant for lights, automations and
+              Home Assistant cameras. Anything not saved here comes from the
+              <code>HA_</code> lines in <code>.env</code>.
+            </p>
+            <div id="settings-ha-card" class="update-card"></div>
           </section>
         </div>
       </div>
@@ -3408,6 +3443,7 @@
         // way in rather than showing what the room list looked like up to five
         // seconds ago - the gap in which someone's game ends.
         if (name === "rooms") renderRoomsAdmin();
+        if (name === "settings") guard(renderSettings)();
       }
 
       // A count worth acting on, or nothing at all. A grey "0" on a tab is a
@@ -3944,6 +3980,166 @@
 
           card.append(row);
         }
+      }
+
+      // --- settings (settings/appSettingsStore.js) ------------------------
+
+      const SOURCE_LABELS = { saved: "saved here", env: "from .env", default: "default" };
+
+      function settingField(control, source) {
+        const wrap = el("div", "setting-field");
+        wrap.append(control);
+        if (source) wrap.append(el("span", `setting-source ${source}`, SOURCE_LABELS[source] || ""));
+        return wrap;
+      }
+
+      // `message`: { ok, text } to show under the buttons after a redraw.
+      async function renderSettings(message) {
+        const card = document.getElementById("settings-ha-card");
+        if (!card) return;
+        const reply = await invoke("settings-get");
+        card.textContent = "";
+        if (!reply.success) {
+          card.append(el("div", "update-error", reply.error));
+          return;
+        }
+        const ha = reply.homeAssistant;
+
+        card.append(
+          el(
+            "div",
+            ha.status.connected ? "update-note" : "update-error",
+            ha.status.connected
+              ? `Connected to ${ha.host}:${ha.port}.`
+              : `Not connected to ${ha.host}:${ha.port}.`
+          )
+        );
+        if (ha.tokenUnreadable) {
+          card.append(
+            el(
+              "div",
+              "update-error",
+              "The saved token was encrypted on another PC and cannot be read here. Paste it again."
+            )
+          );
+        }
+
+        const form = el("div", "backup-form");
+
+        const host = document.createElement("input");
+        host.type = "text";
+        host.value = ha.host;
+        host.placeholder = "homeassistant.local or 192.168.1.20";
+        host.autocomplete = "off";
+        form.append(el("span", null, "Host"), settingField(host, ha.sources.host));
+
+        const port = document.createElement("input");
+        port.type = "number";
+        port.min = "1";
+        port.max = "65535";
+        port.value = ha.port;
+        form.append(el("span", null, "Port"), settingField(port, ha.sources.port));
+
+        const ssl = document.createElement("input");
+        ssl.type = "checkbox";
+        ssl.checked = ha.ssl;
+        form.append(el("span", null, "Use SSL"), settingField(ssl, ha.sources.ssl));
+
+        // Never filled in: the server does not send the token, only whether
+        // one is set. Blank means "keep it".
+        const token = document.createElement("input");
+        token.type = "password";
+        token.autocomplete = "new-password";
+        token.placeholder = ha.tokenSet
+          ? "Set - leave blank to keep it"
+          : "Paste a long-lived access token";
+        form.append(
+          el("span", null, "Token"),
+          settingField(token, ha.sources.token === "none" ? null : ha.sources.token)
+        );
+
+        const result = el("div", message && !message.ok ? "update-error" : "update-note", message ? message.text : "");
+        const draft = () => ({
+          host: host.value,
+          port: Number(port.value),
+          ssl: ssl.checked,
+          token: token.value,
+        });
+
+        const testBtn = el("button", null, "Test");
+        const saveBtn = el("button", null, "Save");
+        const resetBtn = el("button", null, "Use .env");
+        resetBtn.hidden = !ha.hasSaved;
+        resetBtn.title = "Forget the values saved here and go back to the HA_ lines in .env";
+        const buttons = [testBtn, saveBtn, resetBtn];
+
+        const busy = async (button, label, fn) => {
+          const original = button.textContent;
+          buttons.forEach((b) => (b.disabled = true));
+          button.textContent = label;
+          try {
+            await fn();
+          } finally {
+            buttons.forEach((b) => (b.disabled = false));
+            button.textContent = original;
+          }
+        };
+
+        const showResult = (ok, text) => {
+          result.className = ok ? "update-note" : "update-error";
+          result.textContent = text;
+        };
+
+        const appliedText = (applied) => {
+          if (!applied) return "Saved.";
+          if (applied.connected) return "Saved and connected.";
+          if (applied.pending) return "Saved. Still connecting - check back in a moment.";
+          return `Saved, but could not connect${applied.error ? `: ${applied.error}` : "."}`;
+        };
+
+        testBtn.onclick = guard(() =>
+          busy(testBtn, "Testing", async () => {
+            const reply = await invoke("settings-test-ha", draft());
+            showResult(
+              reply.success,
+              reply.success
+                ? `Connected${reply.version ? ` - Home Assistant ${reply.version}` : ""}. Not saved yet.`
+                : reply.error
+            );
+          })
+        );
+
+        saveBtn.onclick = guard(() =>
+          busy(saveBtn, "Saving", async () => {
+            const reply = await invoke("settings-save-ha", draft());
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            const failed = !!reply.applied && !reply.applied.connected && !reply.applied.pending;
+            await renderSettings({ ok: !failed, text: appliedText(reply.applied) });
+          })
+        );
+
+        resetBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Use .env for Home Assistant?",
+            paragraphs: [
+              "The values saved here are forgotten and ScreenGod reconnects using the HA_ lines in .env.",
+            ],
+            okLabel: "Use .env",
+          });
+          if (!ok) return;
+          await busy(resetBtn, "Resetting", async () => {
+            await invoke("settings-reset-ha");
+            await renderSettings();
+          });
+        });
+
+        const actions = el("div", "settings-actions");
+        actions.append(...buttons);
+        form.append(el("span"), actions);
+        card.append(form, result);
       }
 
       async function renderBackups() {

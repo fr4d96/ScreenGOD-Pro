@@ -118,6 +118,7 @@ const { createMenu } = require("./menu.js"); // Import the createMenu function f
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
 const { HomeAssistantWebrtcSessions } = require("./camera/homeAssistantWebrtc.js");
+const { AppSettingsStore } = require("./settings/appSettingsStore.js");
 const { startLocalServer } = require("./server/localServer.js");
 const sessionStore = require("./storage/sessionStore.js");
 const { ensureConfigDefaults } = require("./fileManager.js");
@@ -314,6 +315,27 @@ if (!app.requestSingleInstanceLock()) {
 let secondWindow;
 let haClient;
 let haWebrtcSessions;
+
+// The Settings tab just saved (or cleared) the Home Assistant details: point
+// both clients at the new ones without a restart. Resolves with the outcome
+// of the first connection attempt, capped so the page is not left waiting on
+// a host that never answers - the client keeps retrying in the background.
+async function applyHomeAssistantSettings() {
+  const config = appSettings.getHomeAssistant();
+  if (haWebrtcSessions) haWebrtcSessions.setConfig(config);
+  if (!haClient) return { connected: false };
+  const attempt = haClient.reconfigure(config).then(
+    () => ({ connected: true }),
+    (error) => ({ connected: false, error: error.message })
+  );
+  const timeout = new Promise((resolve) =>
+    setTimeout(
+      () => resolve({ connected: haClient.isAuthenticated, pending: true }),
+      HomeAssistantClient.CONNECT_TEST_TIMEOUT_MS
+    )
+  );
+  return Promise.race([attempt, timeout]);
+}
 let localServer;
 
 // Phase C1/C3 (CAMERA_PLAN.md): managed MediaMTX runtime plus the persistent
@@ -332,6 +354,14 @@ let localServer;
 // no timer and sends nothing until a human asks it to. Rooms are passed per
 // call rather than injected, so it needs no registry getter.
 const relayService = new RelayService({
+  userDataPath: app.getPath("userData"),
+  safeStorage,
+});
+
+// Settings edited from the Admin window's Settings tab, each falling back to
+// its .env line - see settings/appSettingsStore.js. Built here for the same
+// reason as relayService: it needs userData and safeStorage.
+const appSettings = new AppSettingsStore({
   userDataPath: app.getPath("userData"),
   safeStorage,
 });
@@ -646,12 +676,8 @@ app.whenReady().then(async () => {
   }
 
   // Initialize Home Assistant client
-  haClient = new HomeAssistantClient({
-    host: process.env.HA_HOST,
-    port: parseInt(process.env.HA_PORT),
-    token: process.env.HA_TOKEN,
-    ssl: process.env.HA_SSL === "true",
-  });
+  // Saved in the Settings tab, else the HA_* lines in .env.
+  haClient = new HomeAssistantClient(appSettings.getHomeAssistant());
 
   // Same Home Assistant connection details, but a second, separate object:
   // haClient is the long-lived reconnecting client for state/events/services,
@@ -659,12 +685,7 @@ app.whenReady().then(async () => {
   // camera's WebRTC session (ipc/cameraHandlers.js startWebrtc/closeWebrtc).
   // One instance for the whole app, same as cameraService/relayService above,
   // so every room's sessions are tracked (and torn down) in one place.
-  haWebrtcSessions = new HomeAssistantWebrtcSessions({
-    host: process.env.HA_HOST,
-    port: parseInt(process.env.HA_PORT),
-    token: process.env.HA_TOKEN,
-    ssl: process.env.HA_SSL === "true",
-  });
+  haWebrtcSessions = new HomeAssistantWebrtcSessions(appSettings.getHomeAssistant());
 
   // Handle Home Assistant events
   haClient.on("event", async (event) => {
@@ -823,6 +844,8 @@ app.whenReady().then(async () => {
     getCameraService: () => cameraService,
     getRelayService: () => relayService,
     getHaWebrtcSessions: () => haWebrtcSessions,
+    appSettings,
+    applyHomeAssistantSettings,
     installUpdate,
     restartApp,
     tls: serverTls,
