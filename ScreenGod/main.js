@@ -368,6 +368,9 @@ const appSettings = new AppSettingsStore({
 // AI Assist reads its key at every question, so pointing it at the store is
 // all it takes for a key saved in the Settings tab to apply at once.
 require("./ipc/agentHandlers.js").setConfigSource(() => appSettings.getAgent());
+// Home Assistant camera tiles and the camera picker open their own short
+// Home Assistant sockets; they must follow the Settings tab like haClient.
+require("./ipc/cameraHandlers.js").setHaConfigSource(() => appSettings.getHomeAssistant());
 
 const cameraService = new CameraService({
   userDataPath: app.getPath("userData"),

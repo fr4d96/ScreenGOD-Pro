@@ -219,6 +219,21 @@ function haConfigFromEnv(env = process.env) {
   };
 }
 
+// Since the Settings tab, the HA_* lines are only the fallback: main.js plugs
+// in settings/appSettingsStore.js getHomeAssistant(), read at every call so a
+// saved change reaches the next camera tile too. Without it this module read
+// .env alone, and a host saved in the Settings tab moved the lights and
+// automations but left every Home Assistant camera tile on the old address.
+let haConfigSource = null;
+
+function setHaConfigSource(source) {
+  haConfigSource = typeof source === "function" ? source : null;
+}
+
+function currentHaConfig() {
+  return haConfigSource ? haConfigSource() : haConfigFromEnv();
+}
+
 // Safe playback information for one camera. For a mediamtx camera this is
 // WHEP URLs and MediaMTX path names, nothing else — the renderer talks to
 // MediaMTX directly and camera video never needs to touch localServer. For a
@@ -264,7 +279,7 @@ async function getStreamInfo(cameraService, room, id, haConfig) {
     // No WHEP url ever - a Home Assistant camera's stream does not touch
     // MediaMTX, so there is no MediaMTX path to build one from.
     try {
-      const config = haConfig || haConfigFromEnv();
+      const config = haConfig || currentHaConfig();
 
       // WebRTC beats HLS/MJPEG whenever the entity actually offers it: lower
       // latency, and go2rtc (behind Home Assistant) talks straight to the
@@ -343,9 +358,9 @@ async function getStreamInfo(cameraService, room, id, haConfig) {
 //
 // Same optional-config shape as getStreamInfo above, for the same reason: a
 // caller (tests, or a future multi-config caller) can pass a config in, and
-// production code omits it and falls back to haConfigFromEnv().
+// production code omits it and falls back to currentHaConfig().
 async function listHomeAssistantCameras(haConfig) {
-  const config = haConfig || haConfigFromEnv();
+  const config = haConfig || currentHaConfig();
 
   if (!config.token) {
     // Distinguished from a connection failure below - this is the operator
@@ -1121,6 +1136,7 @@ function asStringId(value) {
 // site would be a way to reach camera administration without that gate.
 
 module.exports = {
+  setHaConfigSource,
   getCameras,
   getCameraStatus,
   getStreamInfo,
