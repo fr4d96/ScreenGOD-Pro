@@ -199,3 +199,57 @@ test("update: reset goes back to .env and leaves Home Assistant alone", () => {
   assert.equal(store.getUpdate().repo, "venue/app");
   assert.equal(store.getHomeAssistant().host, "ha");
 });
+
+// --- AI Assist --------------------------------------------------------------
+
+const AGENT_ENV = { BASE44_AGENT_API_KEY: "env-key" };
+
+test("agent: with nothing saved the key comes from .env and the rest are defaults", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: AGENT_ENV });
+  const a = store.getAgent();
+  assert.equal(a.apiKey, "env-key");
+  assert.equal(a.baseUrl, "https://app.base44.com");
+  const d = store.describeAgent();
+  assert.equal(d.sources.apiKey, "env");
+  assert.equal(d.sources.agentId, "default");
+  assert.equal(JSON.stringify(d).includes("env-key"), false, "describe never carries the key");
+});
+
+test("agent: a saved key is encrypted on disk and wins over .env", () => {
+  const dir = tempDir();
+  const store = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env: AGENT_ENV });
+  assert.equal(store.saveAgent({ apiKey: "saved-key" }).success, true);
+  assert.equal(store.getAgent().apiKey, "saved-key");
+  assert.equal(fs.readFileSync(getSettingsPath(dir), "utf8").includes("saved-key"), false);
+});
+
+test("agent: removing the key turns AI Assist off even with a key in .env", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: AGENT_ENV });
+  store.saveAgent({ clearKey: true });
+  assert.equal(store.getAgent().apiKey, null);
+  assert.equal(store.describeAgent().keySet, false);
+  store.resetAgent();
+  assert.equal(store.getAgent().apiKey, "env-key");
+});
+
+test("agent: blank advanced fields save as the defaults; bad ones are refused", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: AGENT_ENV });
+  store.saveAgent({ baseUrl: "", agentId: "", agentName: "", apiKey: "" });
+  assert.equal(store.getAgent().agentId, "6a793c28b7a7b781fe3165a7");
+  assert.equal(store.getAgent().apiKey, "env-key", "a blank key keeps the one in effect");
+  for (const input of [
+    { baseUrl: "http://app.base44.com" },
+    { baseUrl: "not a url" },
+    { agentId: "has spaces" },
+    { agentName: "x".repeat(65) },
+    { apiKey: "two words" },
+  ]) {
+    assert.equal(store.saveAgent(input).success, false, JSON.stringify(input));
+  }
+});
+
+test("agent: a trailing slash on the base URL is dropped", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  store.saveAgent({ baseUrl: "https://staging.base44.com///" });
+  assert.equal(store.getAgent().baseUrl, "https://staging.base44.com");
+});

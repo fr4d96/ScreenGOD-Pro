@@ -42,6 +42,15 @@ const HA_DEFAULTS = { host: "homeassistant.local", port: 8123, ssl: false };
 const UPDATE_DEFAULTS = { repo: "", pollMinutes: 10 };
 const MIN_POLL_MINUTES = 1;
 const MAX_POLL_MINUTES = 24 * 60;
+// AI Assist (ipc/agentHandlers.js). Same defaults as that file, which stays
+// the authority on what they mean; repeated here only so the Settings tab can
+// show what is in effect.
+const AGENT_DEFAULTS = {
+  baseUrl: "https://app.base44.com",
+  agentId: "6a793c28b7a7b781fe3165a7",
+  agentName: "your_agent",
+};
+const MAX_AGENT_FIELD_LENGTH = 64;
 // GitHub's own rules: owner up to 39 chars of letters, digits and hyphens;
 // repo names also allow dots and underscores.
 const REPO_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
@@ -97,6 +106,20 @@ function readUpdateEnv(env) {
   };
 }
 
+// The BASE44_AGENT_* lines exactly as ipc/agentHandlers.js used to read them.
+function readAgentEnv(env) {
+  const pick = (name) => {
+    const value = (env[name] || "").trim();
+    return value || null;
+  };
+  return {
+    apiKey: pick("BASE44_AGENT_API_KEY"),
+    baseUrl: pick("BASE44_AGENT_BASE_URL"),
+    agentId: pick("BASE44_AGENT_ID"),
+    agentName: pick("BASE44_AGENT_NAME"),
+  };
+}
+
 function isValidToken(token) {
   return token.length <= MAX_TOKEN_LENGTH && !/\s/.test(token);
 }
@@ -115,13 +138,13 @@ class AppSettingsStore {
   load() {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, ...parsed };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, ...parsed };
     } catch (error) {
       if (error.code !== "ENOENT") {
         // A corrupt file must not stop the app booting: .env still works.
         console.error(`${LOG_PREFIX} Could not read ${this.filePath}, using .env only:`, error.message);
       }
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {} };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {} };
     }
   }
 
@@ -369,6 +392,136 @@ class AppSettingsStore {
     console.log(`${LOG_PREFIX} Update settings cleared - using .env`);
     return { success: true };
   }
+
+  // --- AI Assist ------------------------------------------------------------
+  //
+  // The key is a Base44 personal access token: anyone holding it spends the
+  // venue's quota, so it gets the same encrypted-only treatment as the other
+  // tokens. Like the update token it can be removed on purpose, which turns
+  // AI Assist off even when .env has a key.
+  //
+  // The other three fields are not secret and almost never change - they are
+  // only for pointing at a staging agent. A blank one means "the default".
+
+  getAgent() {
+    const saved = this.data.agent || {};
+    const env = readAgentEnv(this.env);
+    const savedKey = saved.apiKeyCleared ? null : this.decrypt(saved.apiKeyEncrypted);
+    return {
+      apiKey: saved.apiKeyCleared ? null : savedKey ?? env.apiKey ?? null,
+      baseUrl: saved.baseUrl ?? env.baseUrl ?? AGENT_DEFAULTS.baseUrl,
+      agentId: saved.agentId ?? env.agentId ?? AGENT_DEFAULTS.agentId,
+      agentName: saved.agentName ?? env.agentName ?? AGENT_DEFAULTS.agentName,
+    };
+  }
+
+  describeAgent() {
+    const saved = this.data.agent || {};
+    const env = readAgentEnv(this.env);
+    const effective = this.getAgent();
+    const sourceOf = (field) =>
+      saved[field] !== undefined ? "saved" : env[field] !== null ? "env" : "default";
+
+    const keyUnreadable =
+      !saved.apiKeyCleared && !!saved.apiKeyEncrypted && this.decrypt(saved.apiKeyEncrypted) === null;
+    let keySource = "none";
+    if (saved.apiKeyCleared) keySource = "saved";
+    else if (saved.apiKeyEncrypted && !keyUnreadable) keySource = "saved";
+    else if (env.apiKey) keySource = "env";
+
+    return {
+      keySet: !!effective.apiKey,
+      keyUnreadable,
+      baseUrl: effective.baseUrl,
+      agentId: effective.agentId,
+      agentName: effective.agentName,
+      defaults: { ...AGENT_DEFAULTS },
+      sources: {
+        apiKey: keySource,
+        baseUrl: sourceOf("baseUrl"),
+        agentId: sourceOf("agentId"),
+        agentName: sourceOf("agentName"),
+      },
+      hasSaved: Object.keys(saved).length > 0,
+      canEncrypt: this.canEncrypt(),
+    };
+  }
+
+  // `apiKey`: omitted or "" keeps what is in effect; a string replaces it.
+  // `clearKey: true` removes it. Blank baseUrl/agentId/agentName mean the
+  // default, and are stored as the default so .env cannot override them.
+  validateAgent(input = {}) {
+    const text = (value) => String(value ?? "").trim();
+
+    let baseUrl = text(input.baseUrl).replace(/\/+$/, "") || AGENT_DEFAULTS.baseUrl;
+    let parsed;
+    try {
+      parsed = new URL(baseUrl);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || parsed.protocol !== "https:" || parsed.search || parsed.hash) {
+      return { ok: false, error: "Base URL must be an https:// address, e.g. https://app.base44.com." };
+    }
+
+    const agentId = text(input.agentId) || AGENT_DEFAULTS.agentId;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(agentId)) {
+      return { ok: false, error: "Agent ID is letters and digits only, as shown in the Base44 dashboard." };
+    }
+
+    const agentName = text(input.agentName) || AGENT_DEFAULTS.agentName;
+    if (agentName.length > MAX_AGENT_FIELD_LENGTH) {
+      return { ok: false, error: `Agent name can be at most ${MAX_AGENT_FIELD_LENGTH} characters.` };
+    }
+
+    const clearKey = input.clearKey === true;
+    let apiKey = null;
+    if (!clearKey && text(input.apiKey) !== "") {
+      apiKey = text(input.apiKey);
+      if (!isValidToken(apiKey)) return { ok: false, error: "That does not look like a Base44 API key." };
+    }
+    return { ok: true, value: { baseUrl, agentId, agentName, apiKey, clearKey } };
+  }
+
+  resolveAgentDraft(input) {
+    const checked = this.validateAgent(input);
+    if (!checked.ok) return checked;
+    const { apiKey, clearKey, ...rest } = checked.value;
+    return { ok: true, value: { ...rest, apiKey: clearKey ? null : apiKey ?? this.getAgent().apiKey } };
+  }
+
+  saveAgent(input) {
+    const checked = this.validateAgent(input);
+    if (!checked.ok) return { success: false, error: checked.error };
+    const { baseUrl, agentId, agentName, apiKey, clearKey } = checked.value;
+
+    const next = { ...(this.data.agent || {}), baseUrl, agentId, agentName };
+    if (clearKey) {
+      delete next.apiKeyEncrypted;
+      next.apiKeyCleared = true;
+    } else if (apiKey !== null) {
+      if (!this.canEncrypt()) {
+        return {
+          success: false,
+          error: "This PC cannot encrypt secrets, so the key was not saved. Keep it in .env instead.",
+        };
+      }
+      next.apiKeyEncrypted = this.encrypt(apiKey);
+      delete next.apiKeyCleared;
+    }
+
+    this.data.agent = next;
+    this.persist();
+    console.log(`${LOG_PREFIX} AI Assist settings saved (${clearKey ? "key removed" : "agent " + agentId})`);
+    return { success: true };
+  }
+
+  resetAgent() {
+    this.data.agent = {};
+    this.persist();
+    console.log(`${LOG_PREFIX} AI Assist settings cleared - using .env`);
+    return { success: true };
+  }
 }
 
-module.exports = { AppSettingsStore, getSettingsPath, HA_DEFAULTS, UPDATE_DEFAULTS };
+module.exports = { AppSettingsStore, getSettingsPath, HA_DEFAULTS, UPDATE_DEFAULTS, AGENT_DEFAULTS };

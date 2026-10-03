@@ -372,6 +372,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "settings-test-update",
   "settings-save-update",
   "settings-reset-update",
+  // The Base44 key spends the venue's quota, and the agent fields decide
+  // whose SOPs answer the staff.
+  "settings-test-agent",
+  "settings-save-agent",
+  "settings-reset-agent",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",

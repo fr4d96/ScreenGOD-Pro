@@ -365,6 +365,9 @@ const appSettings = new AppSettingsStore({
   userDataPath: app.getPath("userData"),
   safeStorage,
 });
+// AI Assist reads its key at every question, so pointing it at the store is
+// all it takes for a key saved in the Settings tab to apply at once.
+require("./ipc/agentHandlers.js").setConfigSource(() => appSettings.getAgent());
 
 const cameraService = new CameraService({
   userDataPath: app.getPath("userData"),

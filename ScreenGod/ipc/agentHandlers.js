@@ -54,16 +54,46 @@ const conversations = new Map();
 // the second, quietly orphaning the first question's context.
 const creating = new Map();
 
+// Where the settings come from. main.js plugs in the Settings tab's store
+// (settings/appSettingsStore.js getAgent(), which falls back to .env itself);
+// without one - the tests, or a server started bare - the .env lines are read
+// directly, as they always were.
+let configSource = null;
+
+function setConfigSource(source) {
+  configSource = typeof source === "function" ? source : null;
+}
+
+function envConfig() {
+  return {
+    apiKey: process.env.BASE44_AGENT_API_KEY,
+    baseUrl: process.env.BASE44_AGENT_BASE_URL,
+    agentId: process.env.BASE44_AGENT_ID,
+    agentName: process.env.BASE44_AGENT_NAME,
+  };
+}
+
 // Read lazily rather than captured at require time. main.js locates and loads
 // the .env itself, from a folder it has to search for, and this module can be
 // required as part of that same startup - reading the variable at first use
-// removes any question of which happened first.
-function config() {
-  const apiKey = (process.env.BASE44_AGENT_API_KEY || "").trim();
-  const baseUrl = (process.env.BASE44_AGENT_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
-  const agentId = (process.env.BASE44_AGENT_ID || DEFAULT_AGENT_ID).trim();
-  const agentName = (process.env.BASE44_AGENT_NAME || DEFAULT_AGENT_NAME).trim();
-  return { apiKey, baseUrl, agentId, agentName };
+// removes any question of which happened first. It also means a key saved in
+// the Settings tab applies to the very next question, with no restart.
+function config(overrides = null) {
+  const raw = overrides || (configSource ? configSource() : envConfig());
+  const pick = (value, fallback) => String(value || "").trim() || fallback;
+  return {
+    apiKey: pick(raw.apiKey, ""),
+    baseUrl: pick(raw.baseUrl, DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    agentId: pick(raw.agentId, DEFAULT_AGENT_ID),
+    agentName: pick(raw.agentName, DEFAULT_AGENT_NAME),
+  };
+}
+
+// After the key or agent changes. A cached conversation belongs to the old
+// agent, and the old token may not be able to read it.
+function resetConversations() {
+  conversations.clear();
+  creating.clear();
 }
 
 // The console asks this before it offers the button. A missing key is a
@@ -79,8 +109,8 @@ function isConfigured() {
 // ONLY as a Bearer token: sent as an `api_key` header it is not rejected but
 // ignored, and the reply is the same "This app is private" 403 an anonymous
 // request gets - which reads like a wrong key when the key is fine.
-async function call(pathname, body, timeoutMs) {
-  const { apiKey, baseUrl } = config();
+async function call(pathname, body, timeoutMs, cfg = config()) {
+  const { apiKey, baseUrl } = cfg;
   const response = await fetch(`${baseUrl}${pathname}`, {
     method: "POST",
     headers: {
@@ -201,7 +231,7 @@ async function ask(room, text) {
     // 403 belongs here too: it is what Base44 sends when the token is missing
     // from the request or does not reach this app.
     if (err && (err.status === 401 || err.status === 403)) {
-      return { ok: false, error: "Base44 rejected the API key. Check BASE44_AGENT_API_KEY." };
+      return { ok: false, error: "Base44 rejected the API key. Check it in Admin > Settings." };
     }
     if (err && err.status === 429) {
       return { ok: false, error: "Too many questions at once. Wait a moment and try again." };
@@ -218,6 +248,39 @@ async function ask(room, text) {
   }
 }
 
+// The Settings tab's Test button. Creates one conversation with the draft
+// details - the cheapest call that proves the key reaches this agent, with no
+// model work behind it - tagged so it is recognisable in the Base44 dashboard.
+// Nothing is cached: the next real question still starts its own thread.
+async function testConnection(draft) {
+  const cfg = config(draft);
+  if (!cfg.apiKey) return { success: false, error: "No API key - paste one from the Base44 dashboard." };
+  try {
+    const created = await call(
+      `/api/apps/${cfg.agentId}/agents/conversations`,
+      { agent_name: cfg.agentName, metadata: { source: "screengod-settings-test" } },
+      CREATE_TIMEOUT_MS,
+      cfg
+    );
+    if (!created || !(created.id || created.conversation_id)) {
+      return { success: false, error: "Base44 answered, but did not open a conversation." };
+    }
+    return { success: true };
+  } catch (err) {
+    if (err && (err.status === 401 || err.status === 403)) {
+      return { success: false, error: "Base44 rejected the API key." };
+    }
+    if (err && err.status === 404) {
+      return { success: false, error: "Base44 does not know that agent ID or agent name." };
+    }
+    if (err && err.name === "TimeoutError") {
+      return { success: false, error: "Base44 did not answer within 15 s." };
+    }
+    if (err && typeof err.status === "number") return { success: false, error: err.message };
+    return { success: false, error: "Could not reach Base44. Check the internet connection." };
+  }
+}
+
 // The dispatcher in server/localServer.js hands every handler the resolved
 // room as its first argument. The room id is taken from THAT and not from
 // anything the client sent, so a console cannot read another room's
@@ -229,6 +292,9 @@ const invokeHandlers = {
 };
 
 module.exports = {
+  setConfigSource,
+  resetConversations,
+  testConnection,
   isConfigured,
   ensureConversation,
   sendMessage,

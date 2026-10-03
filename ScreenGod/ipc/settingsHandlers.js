@@ -10,6 +10,7 @@
 // them out, and a test result only says whether the details worked.
 const HomeAssistantClient = require("../automation/homeAssistantClient.js");
 const updater = require("../server/updater.js");
+const agentHandlers = require("./agentHandlers.js");
 
 function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaClient }) {
   const unavailable = { success: false, error: "Settings are not available on this server." };
@@ -26,6 +27,7 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
         success: true,
         homeAssistant: { ...appSettings.describeHomeAssistant(), status: haStatus() },
         update: appSettings.describeUpdate(),
+        agent: appSettings.describeAgent(),
       };
     },
 
@@ -74,6 +76,30 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
       if (!appSettings) return unavailable;
       appSettings.resetUpdate();
       await updater.reconfigure(appSettings.getUpdate());
+      return { success: true };
+    },
+
+    // AI Assist (ipc/agentHandlers.js). It reads the store at every question,
+    // so a save needs no restart - only the old conversations dropped.
+    "settings-test-agent": async (input) => {
+      if (!appSettings) return unavailable;
+      const draft = appSettings.resolveAgentDraft(input);
+      if (!draft.ok) return { success: false, error: draft.error };
+      return agentHandlers.testConnection(draft.value);
+    },
+
+    "settings-save-agent": async (input) => {
+      if (!appSettings) return unavailable;
+      const saved = appSettings.saveAgent(input);
+      if (!saved.success) return saved;
+      agentHandlers.resetConversations();
+      return { success: true };
+    },
+
+    "settings-reset-agent": async () => {
+      if (!appSettings) return unavailable;
+      appSettings.resetAgent();
+      agentHandlers.resetConversations();
       return { success: true };
     },
   };

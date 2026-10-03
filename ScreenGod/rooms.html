@@ -941,6 +941,9 @@
       .setting-source.saved { color: var(--success-soft); }
       .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
       .settings-subhead { margin: 16px 0 4px; font-size: 13px; }
+      .settings-advanced { grid-column: 1 / -1; }
+      .settings-advanced summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 4px 0; }
+      .settings-advanced .backup-form { margin-top: 6px; }
       .update-line .backup-restore { margin-left: auto; font-size: 12px; padding: 3px 8px; }
 
       /* A way into another page. Still an <a> so it opens in a new tab and
@@ -1645,6 +1648,14 @@
               <code>HA_</code> lines in <code>.env</code>.
             </p>
             <div id="settings-ha-card" class="update-card"></div>
+
+            <h4 class="settings-subhead">AI Assist</h4>
+            <p class="section-lead">
+              The Base44 key behind the AI Assist button on the room consoles.
+              Anything not saved here comes from the <code>BASE44_AGENT_</code>
+              lines in <code>.env</code>.
+            </p>
+            <div id="settings-agent-card" class="update-card"></div>
           </section>
         </div>
       </div>
@@ -3453,7 +3464,10 @@
         // way in rather than showing what the room list looked like up to five
         // seconds ago - the gap in which someone's game ends.
         if (name === "rooms") renderRoomsAdmin();
-        if (name === "settings") guard(renderSettings)();
+        if (name === "settings") {
+          guard(renderSettings)();
+          guard(renderAgentSettings)();
+        }
         if (name === "update") guard(renderUpdateSettings)();
       }
 
@@ -3675,6 +3689,7 @@
         // when the window was opened on their tab while still locked.
         if (adminTab === "settings" && !document.getElementById("settings-ha-card").hasChildNodes()) {
           await renderSettings();
+          await renderAgentSettings();
         }
         if (adminTab === "update" && !document.getElementById("update-settings-card").hasChildNodes()) {
           await renderUpdateSettings();
@@ -4166,6 +4181,156 @@
           await busy(resetBtn, "Resetting", async () => {
             await invoke("settings-reset-ha");
             await renderSettings();
+          });
+        });
+
+        const actions = el("div", "settings-actions");
+        actions.append(...buttons);
+        form.append(el("span"), actions);
+        card.append(form, result);
+      }
+
+      async function renderAgentSettings(message) {
+        const card = document.getElementById("settings-agent-card");
+        if (!card) return;
+        // rawInvoke for the same reason as renderSettings.
+        const reply = await rawInvoke("settings-get");
+        if (reply && reply.needsAdmin) return;
+        card.textContent = "";
+        if (!reply.success) {
+          card.append(el("div", "update-error", reply.error));
+          return;
+        }
+        const ag = reply.agent;
+
+        card.append(
+          el(
+            "div",
+            ag.keySet ? "update-note" : "update-error",
+            ag.keySet ? "AI Assist is on." : "AI Assist is off - there is no API key."
+          )
+        );
+        if (ag.keyUnreadable) {
+          card.append(
+            el(
+              "div",
+              "update-error",
+              "The saved key was encrypted on another PC and cannot be read here. Paste it again."
+            )
+          );
+        }
+
+        const form = el("div", "backup-form");
+
+        const apiKey = document.createElement("input");
+        apiKey.type = "password";
+        apiKey.autocomplete = "new-password";
+        apiKey.placeholder = ag.keySet
+          ? "Set - leave blank to keep it"
+          : "Paste a Base44 API key";
+        form.append(
+          el("span", null, "API key"),
+          settingField(apiKey, ag.sources.apiKey === "none" ? null : ag.sources.apiKey)
+        );
+
+        // Only for pointing at a staging agent. Folded away so nobody edits
+        // them while looking for the key.
+        const advanced = document.createElement("details");
+        advanced.className = "settings-advanced";
+        advanced.append(el("summary", null, "Advanced: which Base44 agent"));
+        const advancedForm = el("div", "backup-form");
+        const textInput = (value, placeholder) => {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.value = value;
+          input.placeholder = placeholder;
+          input.autocomplete = "off";
+          return input;
+        };
+        const baseUrl = textInput(ag.baseUrl, ag.defaults.baseUrl);
+        const agentId = textInput(ag.agentId, ag.defaults.agentId);
+        const agentName = textInput(ag.agentName, ag.defaults.agentName);
+        advancedForm.append(
+          el("span", null, "Base URL"), settingField(baseUrl, ag.sources.baseUrl),
+          el("span", null, "Agent ID"), settingField(agentId, ag.sources.agentId),
+          el("span", null, "Agent name"), settingField(agentName, ag.sources.agentName)
+        );
+        advanced.append(advancedForm);
+        // Open by itself when something there is not the default, so a
+        // staging agent left configured is never hidden.
+        advanced.open = ["baseUrl", "agentId", "agentName"].some((f) => ag[f] !== ag.defaults[f]);
+        form.append(advanced);
+
+        const result = el("div", message && !message.ok ? "update-error" : "update-note", message ? message.text : "");
+        const draft = (extra = {}) => ({
+          apiKey: apiKey.value,
+          baseUrl: baseUrl.value,
+          agentId: agentId.value,
+          agentName: agentName.value,
+          ...extra,
+        });
+
+        const testBtn = el("button", null, "Test");
+        const saveBtn = el("button", null, "Save");
+        const clearBtn = el("button", null, "Remove key");
+        clearBtn.hidden = !ag.keySet;
+        clearBtn.title = "Turn AI Assist off, even if .env has a key";
+        const resetBtn = el("button", null, "Use .env");
+        resetBtn.hidden = !ag.hasSaved;
+        resetBtn.title = "Forget the values saved here and go back to the BASE44_AGENT_ lines in .env";
+        const buttons = [testBtn, saveBtn, clearBtn, resetBtn];
+        const busy = busyButtons(buttons);
+        const showResult = resultLine(result);
+
+        testBtn.onclick = guard(() =>
+          busy(testBtn, "Testing", async () => {
+            const reply = await invoke("settings-test-agent", draft());
+            showResult(reply.success, reply.success ? "Base44 accepted the key. Not saved yet." : reply.error);
+          })
+        );
+
+        saveBtn.onclick = guard(() =>
+          busy(saveBtn, "Saving", async () => {
+            const reply = await invoke("settings-save-agent", draft());
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await renderAgentSettings({ ok: true, text: "Saved. The next question uses it." });
+          })
+        );
+
+        clearBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Turn AI Assist off?",
+            paragraphs: [
+              "The key is removed and the AI Assist button stops working on every console, even if .env has a key.",
+            ],
+            okLabel: "Remove key",
+          });
+          if (!ok) return;
+          await busy(clearBtn, "Removing", async () => {
+            const reply = await invoke("settings-save-agent", draft({ apiKey: "", clearKey: true }));
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await renderAgentSettings({ ok: true, text: "Key removed. AI Assist is off." });
+          });
+        });
+
+        resetBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Use .env for AI Assist?",
+            paragraphs: [
+              "The values saved here are forgotten and ScreenGod goes back to the BASE44_AGENT_ lines in .env.",
+            ],
+            okLabel: "Use .env",
+          });
+          if (!ok) return;
+          await busy(resetBtn, "Resetting", async () => {
+            await invoke("settings-reset-agent");
+            await renderAgentSettings({ ok: true, text: "Back on .env." });
           });
         });
 
