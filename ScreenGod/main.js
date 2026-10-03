@@ -951,7 +951,7 @@ app.whenReady().then(async () => {
     console.log(
       "[windows] No second monitor - not opening a guest display window.\n" +
         `  The guest screen is served at ${localServer.origin}/secondWindow.html?room=<id>\n` +
-        "  Tick \"Always open the guest display window\" in Admin > Settings to open a local one anyway."
+        "  Tick \"Open the guest screen even with one monitor\" in Admin > Settings to open a local one anyway."
     );
   }
 
