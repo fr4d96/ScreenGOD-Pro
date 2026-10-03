@@ -113,6 +113,7 @@ const {
 } = require("electron");
 const path = require("path");
 const net = require("net");
+const trayIcon = require("./tray.js");
 const { createMenu } = require("./menu.js"); // Import the createMenu function from menu.js
 const { getDataFolderPath } = require("./path.js");
 const HomeAssistantClient = require("./automation/homeAssistantClient.js");
@@ -230,6 +231,86 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 let mainWindow;
+
+// True only once a real quit has begun (tray "Quit ScreenGOD", or any app.quit()
+// such as a restart or update - see the before-quit listener). Until then the
+// main window's X hides it to the tray instead of closing it.
+let isQuitting = false;
+
+// Boot straight to the tray with no window shown: "--hidden" / "--tray" on the
+// command line, or START_IN_TRAY=true in this machine's .env (the server PC).
+// Per machine on purpose - the office PC and laptops open the same exe and
+// expect a window. Never on a first run: that start offers the generated admin
+// password on screen, and hiding it would lose it.
+const startHidden =
+  !firstRunEnv &&
+  (process.argv.includes("--hidden") ||
+    process.argv.includes("--tray") ||
+    process.env.START_IN_TRAY === "true");
+
+// Show, restore and focus the console. A hidden window is the normal case; a
+// destroyed one (render crash teardown) is re-pointed at the room's pages.
+function openConsole(source) {
+  lifecycleLogger.log("open console requested", { source });
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = new BrowserWindow({ width: 1280, height: 800, webPreferences: WEB_PREFERENCES });
+    lifecycleLogger.watchWindow(mainWindow, "mainWindow");
+    attachMainWindowLifecycle(mainWindow);
+    loadRoomIntoWindows();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function quitFromTray() {
+  lifecycleLogger.log("tray quit -> app.quit()");
+  isQuitting = true;
+  app.quit();
+}
+
+// The X hides to the tray; only a real quit lets the window close.
+function attachMainWindowLifecycle(win) {
+  // Windows shutdown/restart/log-off: let the window close, or the cancelled
+  // close below would hold up the OS waiting on ScreenGOD.
+  win.on("session-end", () => {
+    lifecycleLogger.log("Windows session ending -> letting the window close");
+    isQuitting = true;
+  });
+
+  win.on("close", (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    lifecycleLogger.log("mainWindow close -> hidden to tray (app keeps running)");
+    win.hide();
+  });
+
+  win.on("closed", () => {
+    // Only reached on a real quit (or a destroyed window); a plain X is
+    // intercepted above.
+    lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
+    app.quit();
+  });
+}
+
+// One copy per PC. With the console hidden in the tray, staff who can't see it
+// will launch it again - so a second launch opens the running copy's console
+// and exits, instead of dying on the port check in app.whenReady() (which
+// stays as the backstop for a copy with a different userData folder).
+// Restarts and updates are unaffected: app.relaunch() and the update swap both
+// start the new process only after this one has exited and let go of the lock.
+if (!app.requestSingleInstanceLock()) {
+  lifecycleLogger.log("second launch -> handed to the running copy, exiting");
+  app.exit(0);
+} else {
+  app.on("second-instance", (_event, argv) => {
+    // Still booting (no window yet) or already shutting down: nothing to show.
+    if (!mainWindow || isQuitting) return;
+    // A repeated --hidden startup entry must not pop the console open.
+    if (argv.includes("--hidden") || argv.includes("--tray")) return;
+    openConsole("second launch");
+  });
+}
 let secondWindow;
 let haClient;
 let haWebrtcSessions;
@@ -528,6 +609,9 @@ function applyWindowTitle() {
 }
 
 app.whenReady().then(async () => {
+  // A second copy is already exiting (see the single-instance lock); start nothing.
+  if (!app.hasSingleInstanceLock()) return;
+
   lifecycleLogger.watchPower(powerMonitor);
 
   // Fail fast, before the camera service or any window exists.
@@ -794,7 +878,8 @@ app.whenReady().then(async () => {
         webPreferences: WEB_PREFERENCES,
       };
 
-  mainWindow = new BrowserWindow(mainWindowOptions);
+  mainWindow = new BrowserWindow({ ...mainWindowOptions, show: !startHidden });
+  if (startHidden) lifecycleLogger.log("started hidden (--hidden/--tray or START_IN_TRAY) -> console not shown");
 
   // Makes sure the room and file name are in the window title
   applyWindowTitle();
@@ -915,9 +1000,13 @@ app.whenReady().then(async () => {
     loadRoomIntoWindows();
   });
 
-  mainWindow.on("closed", () => {
-    lifecycleLogger.log("mainWindow closed -> app.quit() (this is the symptom, not the cause)");
-    app.quit();
+  attachMainWindowLifecycle(mainWindow);
+
+  trayIcon.createTray({
+    version: app.getVersion(),
+    openConsole,
+    quit: quitFromTray,
+    log: lifecycleLogger.log,
   });
 
   // Started last so a slow/failing MediaMTX never delays the UI coming up.
@@ -1065,8 +1154,14 @@ async function shutdownServices() {
   }
 }
 
+// Any app.quit() (restart, update, backup restore, tray Quit) lands here first.
+// Flagging it keeps the window's close handler from hiding instead of closing.
 app.on("before-quit", (event) => {
-  if (teardownDone) return; // second pass: let the quit through
+  isQuitting = true;
+  if (teardownDone) {
+    trayIcon.destroyTray(); // no ghost icon left in the Windows tray
+    return; // second pass: let the quit through
+  }
   event.preventDefault();
   if (!teardownPromise) {
     teardownPromise = shutdownServices().finally(() => {
@@ -1074,4 +1169,10 @@ app.on("before-quit", (event) => {
       app.quit();
     });
   }
+});
+
+// The tray keeps the app alive with every window hidden, so closing the last
+// window must not quit it. (Real quits go through app.quit() directly.)
+app.on("window-all-closed", () => {
+  lifecycleLogger.log("window-all-closed -> staying alive in the tray");
 });
