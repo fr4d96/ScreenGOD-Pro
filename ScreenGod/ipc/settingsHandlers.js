@@ -19,6 +19,9 @@ function buildSettingsHandlers({
   getHaClient,
 }) {
   const unavailable = { success: false, error: "Settings are not available on this server." };
+  // Captured when the server is built, which is during startup - the values
+  // main.js read at module scope a moment earlier.
+  const runningStartup = appSettings ? appSettings.getStartup() : null;
 
   const haStatus = () => {
     const client = getHaClient ? getHaClient() : null;
@@ -34,6 +37,9 @@ function buildSettingsHandlers({
         update: appSettings.describeUpdate(),
         agent: appSettings.describeAgent(),
         cameraStream: appSettings.describeCameraStream(),
+        // What this run actually started with, so the tab can tell a saved
+        // change apart from one that is in effect.
+        startup: { ...appSettings.describeStartup(), running: runningStartup },
       };
     },
 
@@ -117,6 +123,17 @@ function buildSettingsHandlers({
       if (!saved.success) return saved;
       const applied = applyCameraStreamSettings ? await applyCameraStreamSettings() : null;
       return { success: true, applied };
+    },
+
+    // Startup switches: saved now, used from the next start.
+    "settings-save-startup": async (input) => {
+      if (!appSettings) return unavailable;
+      return appSettings.saveStartup(input);
+    },
+
+    "settings-reset-startup": async () => {
+      if (!appSettings) return unavailable;
+      return appSettings.resetStartup();
     },
 
     "settings-reset-camera-stream": async () => {

@@ -303,3 +303,43 @@ test("camera: going back to .env is refused when .env would share without a logi
   assert.equal(store.resetCameraStream().success, false);
   assert.equal(store.getCameraStream().lanExposed, false, "the saved setting is kept");
 });
+
+// --- Startup switches -------------------------------------------------------
+
+test("startup: with no .env, the defaults - window shown, relays reset, no forced guest window", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  assert.deepEqual(store.getStartup(), { startInTray: false, relayAssertOnStartup: true, displayWindowAlways: false });
+});
+
+test("startup: .env is read exactly as main.js read it", () => {
+  const read = (env) => new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env }).getStartup();
+  assert.equal(read({ START_IN_TRAY: "true" }).startInTray, true);
+  assert.equal(read({ START_IN_TRAY: "yes" }).startInTray, false, "only the word true");
+  assert.equal(read({ RELAY_ASSERT_ON_STARTUP: "false" }).relayAssertOnStartup, false);
+  assert.equal(read({ RELAY_ASSERT_ON_STARTUP: "no" }).relayAssertOnStartup, true, "on unless the word false");
+  assert.equal(read({ DISPLAY_WINDOW: "always" }).displayWindowAlways, true);
+  assert.equal(read({ DISPLAY_WINDOW: "true" }).displayWindowAlways, false, "only the word always");
+});
+
+test("startup: saved switches win over .env and survive a reopen", () => {
+  const dir = tempDir();
+  const env = { START_IN_TRAY: "true", RELAY_ASSERT_ON_STARTUP: "false" };
+  const store = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env });
+  store.saveStartup({ startInTray: false, relayAssertOnStartup: true, displayWindowAlways: true });
+  const reopened = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env });
+  assert.deepEqual(reopened.getStartup(), { startInTray: false, relayAssertOnStartup: true, displayWindowAlways: true });
+  assert.equal(reopened.describeStartup().sources.startInTray, "saved");
+});
+
+test("startup: a missing or non-boolean value is refused", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  assert.equal(store.saveStartup({ startInTray: true }).success, false);
+  assert.equal(store.saveStartup({ startInTray: "true", relayAssertOnStartup: true, displayWindowAlways: false }).success, false);
+});
+
+test("startup: reset goes back to .env", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: { START_IN_TRAY: "true" } });
+  store.saveStartup({ startInTray: false, relayAssertOnStartup: true, displayWindowAlways: false });
+  store.resetStartup();
+  assert.equal(store.getStartup().startInTray, true);
+});

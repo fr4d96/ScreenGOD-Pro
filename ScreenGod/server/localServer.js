@@ -381,6 +381,10 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // to the network or closes them, and restarts every room's camera wall.
   "settings-save-camera-stream",
   "settings-reset-camera-stream",
+  // How the server PC boots: hidden, with every relay re-asserted, and
+  // whether a guest window opens. Venue-wide consequences at the next start.
+  "settings-save-startup",
+  "settings-reset-startup",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",

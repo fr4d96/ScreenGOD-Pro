@@ -152,6 +152,17 @@ roomRegistry.configure({
 
 const isDev = !app.isPackaged; // true if running with `electron .`
 
+// Settings edited from the Admin window's Settings tab, each falling back to
+// its .env line - see settings/appSettingsStore.js. Built this early because
+// the startup switches just below are read at module scope. Safe before
+// app.whenReady(): the constructor only reads a file, and safeStorage is not
+// touched until a secret is actually decrypted, long after ready.
+const appSettings = new AppSettingsStore({
+  userDataPath: app.getPath("userData"),
+  safeStorage,
+});
+const startupSettings = appSettings.getStartup();
+
 // Phase 1 (PLAN.md): local HTTP+WS server, running alongside the existing
 // Electron IPC path. Not exposed beyond localhost yet - see PLAN.md before
 // changing that.
@@ -188,7 +199,8 @@ auth.configureAdmin(process.env.ADMIN_PASSWORD);
 // room's resting state. Channels a Game Master had deliberately released
 // mid-game go back to resting - which is the point of the feature, and a
 // reason not to update mid-game.
-const RELAY_ASSERT_ON_STARTUP = process.env.RELAY_ASSERT_ON_STARTUP !== "false";
+// Saved in the Settings tab, else RELAY_ASSERT_ON_STARTUP in .env.
+const RELAY_ASSERT_ON_STARTUP = startupSettings.relayAssertOnStartup;
 
 // A generated password is worth nothing if nobody ever reads it, so the run
 // that created one hands it to auth, which offers it to the Rooms page until
@@ -239,7 +251,8 @@ let mainWindow;
 let isQuitting = false;
 
 // Boot straight to the tray with no window shown: "--hidden" / "--tray" on the
-// command line, or START_IN_TRAY=true in this machine's .env (the server PC).
+// command line, or "Start in the tray" in the Settings tab / START_IN_TRAY=true
+// in .env (the server PC). The setting lives in userData, which is per machine.
 // Per machine on purpose - the office PC and laptops open the same exe and
 // expect a window. Never on a first run: that start offers the generated admin
 // password on screen, and hiding it would lose it.
@@ -247,7 +260,7 @@ const startHidden =
   !firstRunEnv &&
   (process.argv.includes("--hidden") ||
     process.argv.includes("--tray") ||
-    process.env.START_IN_TRAY === "true");
+    startupSettings.startInTray);
 
 // Show, restore and focus the console. A hidden window is the normal case; a
 // destroyed one (render crash teardown) is re-pointed at the room's pages.
@@ -358,13 +371,6 @@ const relayService = new RelayService({
   safeStorage,
 });
 
-// Settings edited from the Admin window's Settings tab, each falling back to
-// its .env line - see settings/appSettingsStore.js. Built here for the same
-// reason as relayService: it needs userData and safeStorage.
-const appSettings = new AppSettingsStore({
-  userDataPath: app.getPath("userData"),
-  safeStorage,
-});
 // AI Assist reads its key at every question, so pointing it at the store is
 // all it takes for a key saved in the Settings tab to apply at once.
 require("./ipc/agentHandlers.js").setConfigSource(() => appSettings.getAgent());
@@ -936,7 +942,8 @@ app.whenReady().then(async () => {
   // reachable at /secondWindow.html from any browser or display PC - which is
   // how a venue drives a TV on another machine anyway. DISPLAY_WINDOW=always
   // brings the local test window back.
-  const forceDisplayWindow = process.env.DISPLAY_WINDOW === "always";
+  // Saved in the Settings tab, else DISPLAY_WINDOW=always in .env.
+  const forceDisplayWindow = startupSettings.displayWindowAlways;
 
   if (secondDisplay || forceDisplayWindow) {
     createDisplayWindow();
@@ -944,7 +951,7 @@ app.whenReady().then(async () => {
     console.log(
       "[windows] No second monitor - not opening a guest display window.\n" +
         `  The guest screen is served at ${localServer.origin}/secondWindow.html?room=<id>\n` +
-        "  Set DISPLAY_WINDOW=always in .env to open a local one anyway."
+        "  Tick \"Always open the guest display window\" in Admin > Settings to open a local one anyway."
     );
   }
 
@@ -1066,7 +1073,7 @@ app.whenReady().then(async () => {
       .assertAllRooms(relayService, roomRegistry.listRooms())
       .catch((error) => console.warn(`[relay] Startup assertion failed: ${error.message}`));
   } else {
-    console.log("[relay] RELAY_ASSERT_ON_STARTUP is off - leaving every board latched as it was.");
+    console.log("[relay] Resetting relays at startup is off - leaving every board latched as it was.");
   }
 });
 

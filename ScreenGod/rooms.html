@@ -1664,6 +1664,13 @@
               <code>CAMERA_STREAM_</code> lines in <code>.env</code>.
             </p>
             <div id="settings-camera-card" class="update-card"></div>
+
+            <h4 class="settings-subhead">Startup</h4>
+            <p class="section-lead">
+              How ScreenGod starts on this PC. Changes apply the next time it
+              starts. Anything not saved here comes from <code>.env</code>.
+            </p>
+            <div id="settings-startup-card" class="update-card"></div>
           </section>
         </div>
       </div>
@@ -3476,6 +3483,7 @@
           guard(renderSettings)();
           guard(renderAgentSettings)();
           guard(renderCameraStreamSettings)();
+          guard(renderStartupSettings)();
         }
         if (name === "update") guard(renderUpdateSettings)();
       }
@@ -3700,6 +3708,7 @@
           await renderSettings();
           await renderAgentSettings();
           await renderCameraStreamSettings();
+          await renderStartupSettings();
         }
         if (adminTab === "update" && !document.getElementById("update-settings-card").hasChildNodes()) {
           await renderUpdateSettings();
@@ -4460,6 +4469,102 @@
               ok: appliedOk(reply.applied),
               text: appliedOk(reply.applied) ? "Back on .env. The camera service restarted." : appliedText(reply.applied),
             });
+          });
+        });
+
+        const actions = el("div", "settings-actions");
+        actions.append(...buttons);
+        form.append(el("span"), actions);
+        card.append(form, result);
+      }
+
+      // Each switch: its label, the .env line it replaces, and a hint.
+      const STARTUP_SWITCHES = [
+        {
+          field: "startInTray",
+          label: "Start in the tray",
+          hint: "No window at startup - for the server PC. Open the console from the tray icon.",
+        },
+        {
+          field: "relayAssertOnStartup",
+          label: "Reset relays at startup",
+          hint: "Every lock and door goes back to its resting state when ScreenGod starts.",
+        },
+        {
+          field: "displayWindowAlways",
+          label: "Always open the guest display window",
+          hint: "Even with one monitor. Normally it only opens when there is a second screen.",
+        },
+      ];
+
+      async function renderStartupSettings(message) {
+        const card = document.getElementById("settings-startup-card");
+        if (!card) return;
+        // rawInvoke for the same reason as renderSettings.
+        const reply = await rawInvoke("settings-get");
+        if (reply && reply.needsAdmin) return;
+        card.textContent = "";
+        if (!reply.success) {
+          card.append(el("div", "update-error", reply.error));
+          return;
+        }
+        const st = reply.startup;
+
+        // Saved but not in effect yet: say so, or the box looks ticked for
+        // a behaviour the running app is not showing.
+        const pending = STARTUP_SWITCHES.filter((sw) => st.running && st[sw.field] !== st.running[sw.field]);
+        if (pending.length) {
+          card.append(
+            el("div", "update-note", `Restart ScreenGod to apply: ${pending.map((sw) => sw.label).join(", ")}.`)
+          );
+        }
+
+        const form = el("div", "backup-form");
+        const boxes = {};
+        for (const sw of STARTUP_SWITCHES) {
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = !!st[sw.field];
+          box.title = sw.hint;
+          boxes[sw.field] = box;
+          const label = el("span", null, sw.label);
+          label.title = sw.hint;
+          form.append(label, settingField(box, st.sources[sw.field]));
+        }
+
+        const result = el("div", message && !message.ok ? "update-error" : "update-note", message ? message.text : "");
+        const saveBtn = el("button", null, "Save");
+        const resetBtn = el("button", null, "Use .env");
+        resetBtn.hidden = !st.hasSaved;
+        resetBtn.title = "Forget the values saved here and go back to .env";
+        const buttons = [saveBtn, resetBtn];
+        const busy = busyButtons(buttons);
+        const showResult = resultLine(result);
+
+        saveBtn.onclick = guard(() =>
+          busy(saveBtn, "Saving", async () => {
+            const values = Object.fromEntries(
+              STARTUP_SWITCHES.map((sw) => [sw.field, boxes[sw.field].checked])
+            );
+            const reply = await invoke("settings-save-startup", values);
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await renderStartupSettings({ ok: true, text: "Saved." });
+          })
+        );
+
+        resetBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Use .env for startup?",
+            paragraphs: ["The switches saved here are forgotten and the next start uses .env."],
+            okLabel: "Use .env",
+          });
+          if (!ok) return;
+          await busy(resetBtn, "Resetting", async () => {
+            await invoke("settings-reset-startup");
+            await renderStartupSettings({ ok: true, text: "Back on .env." });
           });
         });
 

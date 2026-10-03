@@ -117,6 +117,20 @@ function readCameraStreamEnv(env) {
   };
 }
 
+// The three startup lines exactly as main.js used to read them. Note the
+// relay one is ON unless .env says "false", and the display one is only on
+// for the exact word "always".
+const STARTUP_DEFAULTS = { startInTray: false, relayAssertOnStartup: true, displayWindowAlways: false };
+
+function readStartupEnv(env) {
+  return {
+    startInTray: env.START_IN_TRAY === undefined ? null : env.START_IN_TRAY === "true",
+    relayAssertOnStartup:
+      env.RELAY_ASSERT_ON_STARTUP === undefined ? null : env.RELAY_ASSERT_ON_STARTUP !== "false",
+    displayWindowAlways: env.DISPLAY_WINDOW === undefined ? null : env.DISPLAY_WINDOW === "always",
+  };
+}
+
 // The BASE44_AGENT_* lines exactly as ipc/agentHandlers.js used to read them.
 function readAgentEnv(env) {
   const pick = (name) => {
@@ -149,13 +163,13 @@ class AppSettingsStore {
   load() {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {}, ...parsed };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {}, startup: {}, ...parsed };
     } catch (error) {
       if (error.code !== "ENOENT") {
         // A corrupt file must not stop the app booting: .env still works.
         console.error(`${LOG_PREFIX} Could not read ${this.filePath}, using .env only:`, error.message);
       }
-      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {} };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, agent: {}, cameraStream: {}, startup: {} };
     }
   }
 
@@ -638,6 +652,68 @@ class AppSettingsStore {
     console.log(`${LOG_PREFIX} Camera streaming settings cleared - using .env`);
     return { success: true };
   }
+
+  // --- Startup switches -----------------------------------------------------
+  //
+  // Read once when ScreenGOD starts, so a change takes effect on the next
+  // start - the tab says so. Plain booleans, nothing secret. Per machine by
+  // nature: userData is, and "start in the tray" is right for the server PC
+  // and wrong for the office PC opening the same exe.
+
+  getStartup() {
+    const saved = this.data.startup || {};
+    const env = readStartupEnv(this.env);
+    const pick = (field) => saved[field] ?? env[field] ?? STARTUP_DEFAULTS[field];
+    return {
+      startInTray: pick("startInTray"),
+      relayAssertOnStartup: pick("relayAssertOnStartup"),
+      displayWindowAlways: pick("displayWindowAlways"),
+    };
+  }
+
+  describeStartup() {
+    const saved = this.data.startup || {};
+    const env = readStartupEnv(this.env);
+    const sourceOf = (field) =>
+      saved[field] !== undefined ? "saved" : env[field] !== null ? "env" : "default";
+    return {
+      ...this.getStartup(),
+      sources: {
+        startInTray: sourceOf("startInTray"),
+        relayAssertOnStartup: sourceOf("relayAssertOnStartup"),
+        displayWindowAlways: sourceOf("displayWindowAlways"),
+      },
+      hasSaved: Object.keys(saved).length > 0,
+    };
+  }
+
+  saveStartup(input = {}) {
+    const next = {};
+    for (const field of Object.keys(STARTUP_DEFAULTS)) {
+      if (typeof input[field] !== "boolean") {
+        return { success: false, error: `Missing a yes/no value for ${field}.` };
+      }
+      next[field] = input[field];
+    }
+    this.data.startup = next;
+    this.persist();
+    console.log(`${LOG_PREFIX} Startup settings saved - they apply the next time ScreenGOD starts`);
+    return { success: true };
+  }
+
+  resetStartup() {
+    this.data.startup = {};
+    this.persist();
+    console.log(`${LOG_PREFIX} Startup settings cleared - using .env`);
+    return { success: true };
+  }
 }
 
-module.exports = { AppSettingsStore, getSettingsPath, HA_DEFAULTS, UPDATE_DEFAULTS, AGENT_DEFAULTS };
+module.exports = {
+  AppSettingsStore,
+  getSettingsPath,
+  HA_DEFAULTS,
+  UPDATE_DEFAULTS,
+  AGENT_DEFAULTS,
+  STARTUP_DEFAULTS,
+};
