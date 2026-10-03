@@ -16,6 +16,51 @@
   box-sizing: border-box;
 }
 
+/* Team flags (Fire / Slow / No hints) repeated in the clock's top-right
+   corner while they are on - control_section/gameSetup.js paintBadges.
+   Floated over the corner, not given a row of their own: the console gives
+   this box only clamp(110px, 15vh, 180px) of height, and a row across the top
+   cost the clock a third of it. The digits drop a little while a badge is up
+   so the two do not touch. Solid fills in the same success / danger / warning
+   family as the flag buttons. Fire and Slow exclude each other, so at most
+   two ever share the corner. */
+.timer-section { position: relative; container-type: inline-size; }
+.timer-flag-badges {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 5px;
+  pointer-events: none;
+}
+.timer-flag-badges:empty { display: none; }
+.timer-flag-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px 3px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  box-shadow: var(--shadow-2);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
+.timer-flag-badge svg { flex: 0 0 auto; width: 16px; height: 16px; }
+.timer-flag-badge.fire { background: linear-gradient(180deg, var(--success), var(--success-strong)); }
+.timer-flag-badge.struggling { background: linear-gradient(180deg, var(--danger), var(--danger-strong)); }
+.timer-flag-badge.nohints { background: linear-gradient(180deg, var(--warning), var(--warning-strong)); }
+/* 16cqw: about 2.9rem in a laptop-width box, the full 3.6rem from ~290px. */
+.timer-section:has(.timer-flag-badge) .timer-display {
+  padding-top: 20px;
+  font-size: clamp(2.9rem, 16cqw, 3.6rem);
+}
+
 .timer-display {
   flex: 1;
   font-family: var(--font-display);

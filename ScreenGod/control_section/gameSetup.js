@@ -619,7 +619,29 @@
   ];
   const FLAG_POLL_MS = 2000;
 
-  const flagState = { strip: null, buttons: {}, busy: false };
+  const flagState = { strip: null, buttons: {}, busy: false, badges: null };
+
+  // The flags that are on, repeated as big badges in the timer box's top-right
+  // corner. The buttons are small and sit up in the camera pad; the clock is
+  // where a GM's eyes are, so that is where "this team asked for no hints"
+  // has to be impossible to miss. Display only - pressing is the buttons' job.
+  const BADGE_SVG_OPEN = FLAG_SVG_OPEN.replace(/width="16" height="16"/, 'width="22" height="22"');
+
+  function paintBadges(active) {
+    const box = flagState.badges;
+    if (!box) return;
+    box.textContent = "";
+    if (!active) return;
+    for (const flag of FLAGS) {
+      if (!active[flag.key]) continue;
+      const badge = document.createElement("span");
+      badge.className = `timer-flag-badge ${flag.css}`;
+      badge.title = flag.title;
+      // Static markup from FLAGS, no user text.
+      badge.innerHTML = BADGE_SVG_OPEN + flag.icon + "</svg>" + `<span>${flag.label}</span>`;
+      box.append(badge);
+    }
+  }
 
   function paintFlags(active) {
     const strip = flagState.strip;
@@ -635,6 +657,7 @@
       button.disabled = !active;
       button.title = active ? flag.title : `${flag.title} (start a game first)`;
     }
+    paintBadges(active);
   }
 
   async function refreshFlags() {
@@ -703,6 +726,15 @@
     }
     anchor.before(strip);
     flagState.strip = strip;
+
+    const timerBox = document.getElementById("timer-section");
+    if (timerBox) {
+      const badges = document.createElement("div");
+      badges.className = "timer-flag-badges";
+      badges.id = "timer-flag-badges";
+      timerBox.append(badges);
+      flagState.badges = badges;
+    }
 
     refreshFlags();
     setInterval(refreshFlags, FLAG_POLL_MS);

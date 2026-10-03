@@ -413,14 +413,30 @@
       .team-flag.fire { border-color: var(--success); color: var(--success-soft); }
       .team-flag.struggling { border-color: var(--danger); color: var(--danger-soft); }
       .team-flag.nohints { border-color: var(--warning); color: var(--warning-soft); }
+      /* "Not running" on an idle room card. Sized to read from across the
+         room like the progress bar it stands in for, with a grey dot as the
+         "nothing live" signal. */
       .idle {
-        display: inline-block;
-        color: var(--muted);
-        background: var(--surface-4);
-        font-size: 12px;
-        padding: 2px 9px;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text-2);
+        background: var(--surface-3);
+        border: 1px solid var(--line-strong);
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        padding: 8px 18px 8px 14px;
         border-radius: var(--radius-pill);
-        margin: 4px 0 12px;
+        margin: 6px 0 14px;
+      }
+      .idle::before {
+        content: "";
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--muted);
+        opacity: 0.7;
       }
 
       .kiosk {
@@ -1022,6 +1038,35 @@
       .setting-group-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
       .setting-group-status.ok { color: var(--success-soft); }
       .setting-group-status.warn { color: var(--danger-soft); }
+      /* The Rooms fold's "N games running" / "All rooms clear" is the venue at
+         a glance, so it is a big pill with a status dot rather than the small
+         grey note the other folds use. setGroupStatus sets .ok / .warn. */
+      #fold-rooms-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 16px;
+        font-weight: 700;
+        padding: 6px 16px 6px 12px;
+        border-radius: var(--radius-pill);
+        background: var(--surface-3);
+        border: 1px solid var(--line-strong);
+      }
+      #fold-rooms-status:empty { display: none; }
+      #fold-rooms-status::before {
+        content: "";
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      #fold-rooms-status.ok { border-color: var(--success); background: var(--success-deep); }
+      #fold-rooms-status.warn { border-color: var(--danger); background: var(--danger-deep); }
+      #fold-rooms-status.warn::before { animation: rooms-live-pulse 1.6s ease-in-out infinite; }
+      @keyframes rooms-live-pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(240, 161, 148, 0.6); }
+        50% { box-shadow: 0 0 0 5px rgba(240, 161, 148, 0); }
+      }
       .setting-group > :not(summary) { margin-left: 12px; margin-right: 12px; }
       .setting-group > .update-card,
       .setting-group > .fold-body-end { margin-bottom: 12px; }
