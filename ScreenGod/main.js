@@ -187,19 +187,16 @@ auth.configure({
 // than pretending to be locked.
 auth.configureAdmin(process.env.ADMIN_PASSWORD);
 
-// Bring every relay to its configured resting state when the app starts.
+// Read every room's relay board when the app starts, so the Relays panel shows
+// which locks and doors are really open from the first look.
 //
-// ON by default, which is what the venue asked for: after a restart the rooms
-// should be in their known state without somebody walking round pressing eight
-// buttons each. Set RELAY_ASSERT_ON_STARTUP=false to go back to the old
-// behaviour, where the boards keep whatever they were latched to.
-//
-// Worth knowing what this means with a restart that is not a cold start: the
-// update button restarts the app, so installing an update re-asserts every
-// room's resting state. Channels a Game Master had deliberately released
-// mid-game go back to resting - which is the point of the feature, and a
-// reason not to update mid-game.
-// Saved in the Settings tab, else RELAY_ASSERT_ON_STARTUP in .env.
+// READ ONLY since 2026-09-17. It used to drive every channel to its resting
+// state, which re-locked cabinets a team had earned whenever the app restarted
+// mid-game - including through the update button. relay/startupAssert.js tells
+// that story; the variable keeps its old name because room PCs already carry it.
+// ON by default; off just skips the read.
+// Saved in the Settings tab ("Read the locks and doors at startup"), else
+// RELAY_ASSERT_ON_STARTUP in .env.
 const RELAY_ASSERT_ON_STARTUP = startupSettings.relayAssertOnStartup;
 
 // A generated password is worth nothing if nobody ever reads it, so the run
@@ -1073,7 +1070,7 @@ app.whenReady().then(async () => {
       .assertAllRooms(relayService, roomRegistry.listRooms())
       .catch((error) => console.warn(`[relay] Startup assertion failed: ${error.message}`));
   } else {
-    console.log("[relay] Resetting relays at startup is off - leaving every board latched as it was.");
+    console.log("[relay] Reading the boards at startup is off - the Relays panel shows what this run sends until a board is read.");
   }
 });
 
