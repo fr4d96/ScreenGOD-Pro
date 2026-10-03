@@ -255,6 +255,18 @@
          camera (Jackpot has exactly one, so it gets neither arrow). Sit above
          the video and the "Connecting"/"No picture" state text so a switch
          can be made at any time. */
+      /* Not started: the tile keeps its size so the card does not jump when
+         the camera comes up, with the button (and why the last run ended)
+         centred in it. */
+      .room-cam.is-idle {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        background: var(--surface-3);
+      }
+      .room-cam-note { font-size: 12px; color: var(--muted); padding: 0 8px; text-align: center; }
       .room-cam-arrow {
         position: absolute;
         top: 50%;
@@ -1953,193 +1965,202 @@
         QUALITY_SUB,
       } = window.ScreenGodCameraKit;
 
-      // roomId -> the CameraStream currently playing that room's card
-      // thumbnail. render() rebuilds every card from scratch (see below), so
-      // without this a re-render would leak one WebRTC reader per room every
-      // time the room list changes or an upload/assign action runs.
-      const cameraThumbStreams = new Map();
+      // How long a room's camera runs once the operator starts it. Long enough
+      // to check on a room, short enough that a forgotten card cannot hold a
+      // WebRTC session (and, for Home Assistant cameras, a camera stream on
+      // the hub) open all night.
+      const ROOM_CAMERA_MAX_MS = 5 * 60 * 1000;
 
-      function closeCameraThumbStreams() {
-        for (const stream of cameraThumbStreams.values()) {
-          try {
-            stream.close();
-          } catch (error) {
-            /* already gone */
-          }
+      // roomId -> that room's camera controller. The controller (and its
+      // .room-cam slot) outlives render(): render() rebuilds every card, and a
+      // stream owned by the card would be torn down - and its five minutes
+      // restarted - by every Assign, upload or room-list change. render()
+      // re-parents the same slot into the new card instead.
+      const roomCams = new Map();
+
+      function getRoomCam(roomId) {
+        let cam = roomCams.get(roomId);
+        if (!cam) {
+          cam = createRoomCam(roomId);
+          roomCams.set(roomId, cam);
         }
-        cameraThumbStreams.clear();
-        // Every render() rebuilds the room list from scratch, and a room can
-        // come back with a different camera assigned to the same id (an
-        // Assign action, a camera swap) - so a stream-info cache that outlived
-        // the render it was fetched for could hand a rebuilt tile the WRONG
-        // camera's url. Cleared here rather than left to expire on its own.
-        cameraStreamInfoCache.clear();
+        return cam;
       }
 
-      // Bumped once per render() call. A thumbnail build is async (two round
-      // trips to the server), so a room list change can start a second
-      // render() before the first one's thumbnails finish loading - this is
-      // how a late-arriving build recognises it is stale and backs off
-      // instead of planting a stream (or a DOM node) a newer render() already
-      // replaced.
-      let cameraRenderGeneration = 0;
-
-      // Belt and braces alongside closeCameraThumbStreams() at the top of
-      // render(): a tab/window close does not necessarily run through render()
-      // again first.
-      window.addEventListener("pagehide", closeCameraThumbStreams);
-
-      // Starts (or restarts) the WHEP stream for one camera in a room's
-      // thumbnail tile. Reused by the initial build below and by the
-      // left/right switcher, so there is exactly one place that constructs a
-      // CameraStream for a thumbnail. Whatever this room previously had open
-      // is closed FIRST, synchronously, before anything is awaited - the Map
-      // (keyed by roomId, one entry per room) never holds two live streams
-      // for the same room, even for the moment a switch is in flight.
-      // Per-room switch counter. cameraRenderGeneration only moves on a full
-      // render(), so on its own it cannot tell two arrow clicks apart: both
-      // would clear the fence, both would open a stream, and the one the Map
-      // lost track of would never be closed. Only the newest switch for a
-      // room may attach its stream.
-      const cameraSwitchSeq = new Map();
-
-      // "roomId/cameraId" -> that camera's get-camera-stream-info reply.
-      //
-      // A camera's WHEP url and stream kind do not change from one arrow
-      // press to the next - it is a card describing how to reach a camera,
-      // not a live reading - so fetching it again on every switch was pure
-      // waste. Worse than waste: startCameraStream() used to await that round
-      // trip AFTER already closing the old stream and painting "Connecting",
-      // so every arrow press froze the tile for however long the server took
-      // to answer. command.js's makeCameraTile() never has this problem
-      // because buildCameraTiles() fetches every camera's stream info ONCE,
-      // up front, in parallel (see its Promise.all) - this cache is the same
-      // fix applied per-switch instead of per-build, since a thumbnail's
-      // cameras arrive one at a time as the operator clicks through them
-      // rather than all at once. Cleared alongside cameraThumbStreams on
-      // every render(), so a room that gets reassigned a different camera
-      // list can never read a stale entry for a camera id that used to mean
-      // something else.
-      const cameraStreamInfoCache = new Map();
-
-      async function startCameraStream(roomId, camera, generation, { video, paint }) {
-        const seq = (cameraSwitchSeq.get(roomId) || 0) + 1;
-        cameraSwitchSeq.set(roomId, seq);
-        const isStale = () =>
-          generation !== cameraRenderGeneration || cameraSwitchSeq.get(roomId) !== seq;
-
-        const existing = cameraThumbStreams.get(roomId);
-        if (existing) {
-          try {
-            existing.close();
-          } catch (error) {
-            /* already gone */
-          }
-          cameraThumbStreams.delete(roomId);
+      // Called by render() after the cards are rebuilt: a room that has left
+      // the list has no card to show its camera on, so it must not keep
+      // streaming unseen.
+      function dropRoomCamsNotIn(rooms) {
+        const keep = new Set(rooms.map((r) => r.id));
+        for (const [roomId, cam] of roomCams) {
+          if (keep.has(roomId)) continue;
+          cam.stop();
+          roomCams.delete(roomId);
         }
-
-        // Only a live, playing stream hides the state text, so a black
-        // picture is always real video, never a camera that is stuck or dead.
-        paint("connecting");
-
-        const cacheKey = `${roomId}/${camera.id}`;
-        let streamInfo = cameraStreamInfoCache.get(cacheKey) || null;
-        if (!streamInfo) {
-          try {
-            streamInfo = await invokeForRoom("get-camera-stream-info", roomId, camera.id);
-          } catch (error) {
-            streamInfo = null;
-          }
-          // A later render() or a further switch has already moved on - back
-          // off rather than paint, cache, or open a stream for a camera
-          // nobody is looking at any more. Skipped entirely on a cache hit,
-          // which is exactly what makes switching BETWEEN already-seen
-          // cameras on a room's card feel instant instead of laggy.
-          if (isStale()) return;
-          if (streamInfo) cameraStreamInfoCache.set(cacheKey, streamInfo);
-        }
-
-        if (camera.enabled === false || !hasPlayableStream(streamInfo)) {
-          paint("offline");
-          return;
-        }
-
-        // Home Assistant cameras negotiate per-connection (see
-        // cameraStream.js's HomeAssistantWebrtcReader); this page has no
-        // window.cameraAPI of its own (that is webShim's, bound to one
-        // room), so it hands CameraStream a signal pair the same way
-        // command.js does for its multi-room view.
-        const webrtcSignal = {
-          offer: (cameraId, offerSdp) =>
-            invokeForRoom("camera-webrtc-offer", roomId, cameraId, offerSdp),
-          close: (sessionId) => invokeForRoom("camera-webrtc-close", roomId, sessionId),
-          logDisconnect: (record) => invokeForRoom("log-camera-disconnect", roomId, record),
-        };
-
-        const stream = new CameraStream({
-          url: resolveWhepUrl(whepUrlFor(streamInfo, QUALITY_SUB), streamInfo),
-          auth: streamInfo.streamAuth,
-          video,
-          label: `${roomId}/${camera.id}`,
-          // The GM-facing view, so a blip of a few seconds stays unlabelled
-          // (see QUIET_DROP_MS in cameraStream.js).
-          onState: (state, self) => paint(tileView(self).state),
-          id: camera.id,
-          streamKind: streamInfo && streamInfo.streamKind,
-          signal: webrtcSignal,
-          roomId,
-        });
-
-        if (isStale()) {
-          stream.close();
-          return;
-        }
-        cameraThumbStreams.set(roomId, stream);
-        stream.start();
       }
 
-      // Builds one room's thumbnail. Never throws - every path a real camera
-      // failure can take is caught here and turned into a small "No picture"
-      // state, so one room's broken camera cannot break render() for the
-      // others. Starts on camera index 0; when a room has more than one
-      // camera, left/right arrows switch which one is showing (wrapping
-      // around at either end) via startCameraStream() above.
-      async function buildRoomCameraThumb(roomId, generation) {
-        const wrap = el("div", "room-cam");
-        try {
+      // Belt and braces: a tab/window close does not run through render().
+      window.addEventListener("pagehide", () => {
+        for (const cam of roomCams.values()) cam.stop();
+      });
+
+      // One room's camera tile. Idle it is a button in the thumbnail's place;
+      // started, it streams until stop() - the operator's, a failure's or the
+      // ROOM_CAMERA_MAX_MS timer's, all of which release the same things.
+      function createRoomCam(roomId) {
+        const slot = el("div", "room-cam is-idle");
+
+        // Bumped by every start and stop. The start is async (two round trips),
+        // so anything it awaits compares against this to notice it was stopped
+        // or restarted meanwhile, rather than planting a stream nobody owns.
+        let session = 0;
+        let stream = null;
+        let video = null;
+        let stopTimer = null;
+        // "cameraId" -> get-camera-stream-info reply, for arrow switches within
+        // one run only. Dropped on stop so a camera reassigned to the room is
+        // never read through a stale entry.
+        let infoCache = new Map();
+
+        function showIdle(message) {
+          slot.className = "room-cam is-idle";
+          slot.textContent = "";
+          if (message) slot.append(el("span", "room-cam-note", message));
+          const start = el("button", "room-cam-start", "Show cameras");
+          start.type = "button";
+          start.onclick = guard(() => startRun());
+          slot.append(start);
+        }
+
+        // Releases everything a run holds. close() on the CameraStream closes
+        // the WHEP reader or, for a Home Assistant camera, its peer connection
+        // and (via the signal's camera-webrtc-close) the HA session, and clears
+        // its reconnect, first-frame, stall and stability timers.
+        function stop(message) {
+          session += 1;
+          if (stopTimer !== null) {
+            clearTimeout(stopTimer);
+            stopTimer = null;
+          }
+          if (stream) {
+            try {
+              stream.close();
+            } catch (error) {
+              /* already gone */
+            }
+            stream = null;
+          }
+          video = null;
+          infoCache = new Map();
+          showIdle(message);
+        }
+
+        async function connect(camera, mySession, paint) {
+          if (stream) {
+            try {
+              stream.close();
+            } catch (error) {
+              /* already gone */
+            }
+            stream = null;
+          }
+          paint("connecting");
+
+          const key = camera.id;
+          let streamInfo = infoCache.get(key) || null;
+          if (!streamInfo) {
+            try {
+              streamInfo = await invokeForRoom("get-camera-stream-info", roomId, camera.id);
+            } catch (error) {
+              streamInfo = null;
+            }
+            if (mySession !== session) return;
+            if (streamInfo) infoCache.set(key, streamInfo);
+          }
+
+          if (camera.enabled === false || !hasPlayableStream(streamInfo)) {
+            stop("No picture - press to try again");
+            return;
+          }
+
+          // Home Assistant cameras negotiate per-connection (see
+          // cameraStream.js's HomeAssistantWebrtcReader); this page has no
+          // window.cameraAPI of its own (that is webShim's, bound to one
+          // room), so it hands CameraStream a signal pair the same way
+          // command.js does for its multi-room view.
+          const webrtcSignal = {
+            offer: (cameraId, offerSdp) =>
+              invokeForRoom("camera-webrtc-offer", roomId, cameraId, offerSdp),
+            close: (sessionId) => invokeForRoom("camera-webrtc-close", roomId, sessionId),
+            logDisconnect: (record) => invokeForRoom("log-camera-disconnect", roomId, record),
+          };
+
+          let wasLive = false;
+          const next = new CameraStream({
+            url: resolveWhepUrl(whepUrlFor(streamInfo, QUALITY_SUB), streamInfo),
+            auth: streamInfo.streamAuth,
+            video,
+            label: `${roomId}/${camera.id}`,
+            onState: (state, self) => {
+              if (mySession !== session) return;
+              if (state === "live") wasLive = true;
+              // CameraStream retries a failed connect forever. For a camera
+              // that never came up (no stored password, wrong address) that
+              // is a request storm from every open page, so a first failure
+              // ends the run; only a stream that WAS live is left to
+              // reconnect itself, bounded by the five-minute stop.
+              if (state === "offline" && !wasLive) {
+                stop("Camera did not start - press to try again");
+                return;
+              }
+              paint(tileView(self).state);
+            },
+            id: camera.id,
+            streamKind: streamInfo && streamInfo.streamKind,
+            signal: webrtcSignal,
+            roomId,
+          });
+          stream = next;
+          next.start();
+        }
+
+        async function startRun() {
+          // A second press while a run is up must not open a second stream.
+          if (stream || video) return;
+          session += 1;
+          const mySession = session;
+
+          slot.className = "room-cam";
+          slot.textContent = "";
+          const stateEl = el("span", "room-cam-state", "Connecting");
+          slot.append(stateEl);
+
           let cameras;
           try {
             cameras = (await invokeForRoom("get-cameras", roomId)) || [];
           } catch (error) {
-            wrap.classList.add("is-empty");
-            wrap.append(el("span", "room-cam-state", "No picture"));
-            return wrap;
+            if (mySession === session) stop("Could not reach the cameras - press to try again");
+            return;
           }
-
-          if (generation !== cameraRenderGeneration) return null;
-
+          if (mySession !== session) return;
           if (!cameras.length) {
-            // No camera configured for this room - say so rather than draw
-            // an empty black box that looks like a feed.
-            wrap.classList.add("is-empty");
-            wrap.append(el("span", "room-cam-state", "No camera"));
-            return wrap;
+            stop("No camera");
+            return;
           }
 
-          const video = document.createElement("video");
+          video = document.createElement("video");
           video.autoplay = true;
           video.muted = true;
           video.playsInline = true;
-          wrap.append(video);
+          slot.prepend(video);
 
           const labelEl = el("span", "room-cam-label", "");
-          wrap.append(labelEl);
-          const stateEl = el("span", "room-cam-state", "Connecting");
-          wrap.append(stateEl);
-
+          slot.append(labelEl);
           const countEl = cameras.length > 1 ? el("span", "room-cam-count", "") : null;
-          if (countEl) wrap.append(countEl);
+          if (countEl) slot.append(countEl);
 
+          // Only a live, playing stream hides the state text, so a black
+          // picture is always real video, never a camera that is stuck or dead.
           function paint(state) {
             if (state === "live") {
               stateEl.hidden = true;
@@ -2153,61 +2174,55 @@
           }
 
           let index = 0;
-
-          function paintCurrent() {
+          function select(nextIndex) {
+            // Wraps around at either end rather than stopping, since the
+            // arrows have no other way to signal "no further camera that way".
+            index = (nextIndex + cameras.length) % cameras.length;
             const camera = cameras[index];
             labelEl.textContent = camera.name || camera.id;
             if (countEl) countEl.textContent = `${index + 1} / ${cameras.length}`;
-          }
-
-          // Wraps around at either end (index -1 -> the last camera, index
-          // length -> the first) rather than stopping, since the arrows have
-          // no other way to signal "no further camera that way".
-          function selectCamera(nextIndex) {
-            index = (nextIndex + cameras.length) % cameras.length;
-            paintCurrent();
-            startCameraStream(roomId, cameras[index], generation, { video, paint });
+            // Fenced by the same session, so a stop (or a restart) between
+            // two arrow presses cannot leave this connect running.
+            guard(() => connect(camera, session, paint))();
           }
 
           if (cameras.length > 1) {
-            const prevBtn = el("button", "room-cam-arrow prev");
-            prevBtn.type = "button";
-            prevBtn.setAttribute("aria-label", "Previous camera");
-            prevBtn.innerHTML =
-              '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
-              'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-              '<polyline points="15 18 9 12 15 6"></polyline></svg>';
-            prevBtn.addEventListener("click", (event) => {
-              event.stopPropagation();
-              selectCamera(index - 1);
-            });
-
-            const nextBtn = el("button", "room-cam-arrow next");
-            nextBtn.type = "button";
-            nextBtn.setAttribute("aria-label", "Next camera");
-            nextBtn.innerHTML =
-              '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
-              'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-              '<polyline points="9 18 15 12 9 6"></polyline></svg>';
-            nextBtn.addEventListener("click", (event) => {
-              event.stopPropagation();
-              selectCamera(index + 1);
-            });
-
-            wrap.append(prevBtn, nextBtn);
+            const arrow = (cls, label, points, delta) => {
+              const btn = el("button", `room-cam-arrow ${cls}`);
+              btn.type = "button";
+              btn.setAttribute("aria-label", label);
+              btn.innerHTML =
+                '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+                'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                `<polyline points="${points}"></polyline></svg>`;
+              btn.addEventListener("click", (event) => {
+                event.stopPropagation();
+                select(index + delta);
+              });
+              return btn;
+            };
+            slot.append(
+              arrow("prev", "Previous camera", "15 18 9 12 15 6", -1),
+              arrow("next", "Next camera", "9 18 15 12 9 6", 1)
+            );
           }
 
-          paintCurrent();
-          await startCameraStream(roomId, cameras[index], generation, { video, paint });
-
-          if (generation !== cameraRenderGeneration) return null;
-
-          return wrap;
-        } catch (error) {
-          const fallback = el("div", "room-cam is-empty");
-          fallback.append(el("span", "room-cam-state", "No picture"));
-          return fallback;
+          // Started once, here, and not by an arrow press: switching cameras
+          // must not buy the operator more time on a stream.
+          stopTimer = setTimeout(() => stop(), ROOM_CAMERA_MAX_MS);
+          select(0);
         }
+
+        // render() puts this slot into a new card. Taking a <video> out of the
+        // document pauses it, so a running stream needs a nudge to carry on.
+        function resume() {
+          if (!video) return;
+          const played = video.play();
+          if (played && typeof played.catch === "function") played.catch(() => {});
+        }
+
+        showIdle();
+        return { slot, stop, resume };
       }
 
       // XHR rather than fetch: fetch reports no upload progress, and a room's
@@ -3248,16 +3263,10 @@
       // fallback for a page opened without ?room=; a fixed install that needs a
       // particular one sets ACTIVE_ROOM in .env.
       async function render() {
-        // Every card - and every camera thumbnail on it - is about to be
-        // rebuilt from scratch. Close out the previous batch of thumbnail
-        // streams (and fence off any of their still-in-flight builds) before
-        // any of that happens, or a re-render leaks a WebRTC reader per room.
-        cameraRenderGeneration += 1;
-        closeCameraThumbStreams();
-
         const { rooms } = await invoke("list-rooms");
         latestRooms = rooms;
         roomNamesById = new Map(rooms.map((r) => [r.id, r.name]));
+        dropRoomCamsNotIn(rooms);
         const container = document.getElementById("rooms");
         container.textContent = "";
         dynamic.clear();
@@ -3314,26 +3323,11 @@
           if (descBlock.toggle) card.append(descBlock.toggle);
           card.append(descBlock.body);
 
-          // The room's first camera - see the .room-cam rules above. Built
-          // async (two server round trips), so a placeholder goes in now and
-          // is swapped for the real thing when it resolves; the captured
-          // generation is how that swap knows a later render() has not
-          // already moved on without it. The placeholder is a full-size
-          // "Connecting" tile, so the card does not jump when the camera lands.
-          const camSlot = el("div", "room-cam");
-          camSlot.append(el("span", "room-cam-state", "Connecting"));
-          card.append(camSlot);
-          const camGeneration = cameraRenderGeneration;
-          buildRoomCameraThumb(room.id, camGeneration)
-            .then((node) => {
-              if (camGeneration !== cameraRenderGeneration) return;
-              if (node) camSlot.replaceWith(node);
-              else camSlot.remove();
-            })
-            .catch(() => {
-              if (camGeneration !== cameraRenderGeneration) return;
-              camSlot.remove();
-            });
+          // The room's camera - see the .room-cam rules above. A button until
+          // the operator presses it, and the slot is the room's own (see
+          // roomCams), so a running stream carries over into this new card.
+          const cam = getRoomCam(room.id);
+          card.append(cam.slot);
 
           const meta = el("div", "meta");
           card.append(meta);
@@ -3488,6 +3482,7 @@
 
           setupBody.append(row);
           container.append(card);
+          cam.resume();
         }
       }
 
