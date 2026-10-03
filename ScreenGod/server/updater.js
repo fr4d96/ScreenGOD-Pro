@@ -225,8 +225,9 @@ function readRelease(payload) {
 
 // GitHub's /releases/latest excludes drafts and prereleases already, so a
 // half-finished release cannot reach the venue by being newest.
-async function fetchLatestRelease() {
-  const cfg = current();
+// `cfg` defaults to the running configuration; the Settings form's Test
+// button passes a draft instead, so details can be checked before saving.
+async function fetchLatestRelease(cfg = current()) {
   const headers = {
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28",
@@ -244,11 +245,11 @@ async function fetchLatestRelease() {
     // is worth saying out loud - "not found" sends someone hunting for a
     // missing release when the answer is a missing permission.
     throw new Error(
-      `No published release found for ${cfg.repo} (a private repo with no UPDATE_TOKEN looks the same)`
+      `No published release found for ${cfg.repo} (a private repo with no update token - UPDATE_TOKEN - looks the same)`
     );
   }
   if (response.status === 401 || response.status === 403) {
-    throw new Error(`UPDATE_TOKEN was rejected (HTTP ${response.status})`);
+    throw new Error(`The update token (UPDATE_TOKEN) was rejected (HTTP ${response.status})`);
   }
   if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`);
 
@@ -409,6 +410,41 @@ function stop() {
   pollTimer = null;
 }
 
+// New repo, token or poll interval from the Settings form, applied without a
+// restart. A check already on its way is waited out first: start() would
+// otherwise find it in flight, skip its own request, and leave the new repo
+// unchecked until the next poll - showing the old repo's answer meanwhile.
+async function reconfigure({ repo, token, pollMinutes }) {
+  if (inFlight) await inFlight.catch(() => {});
+  const before = current().repo;
+  configure({
+    repo: (repo || "").trim(),
+    token: (token || "").trim(),
+    pollMinutes:
+      Number.isFinite(pollMinutes) && pollMinutes >= MIN_POLL_MINUTES ? pollMinutes : DEFAULT_POLL_MINUTES,
+  });
+  // Another repo's latest release says nothing about this one.
+  if (current().repo !== before) {
+    state.latest = null;
+    state.lastError = null;
+    state.lastCheckedAt = null;
+  }
+  start();
+  return getStatus();
+}
+
+// The Test button: one request with the draft details, nothing stored.
+async function testSettings({ repo, token }) {
+  const draft = { ...current(), repo: (repo || "").trim(), token: (token || "").trim() };
+  if (!draft.repo) return { success: false, error: "Enter the release repo as owner/name." };
+  try {
+    const latest = await fetchLatestRelease(draft);
+    return { success: true, version: latest ? latest.version : null };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Would it be safe to apply, right now?
 // ---------------------------------------------------------------------------
@@ -531,6 +567,8 @@ module.exports = {
   SERVER_ASSET_NAME,
   start,
   stop,
+  reconfigure,
+  testSettings,
   checkNow,
   getStatus,
   getSummary,

@@ -6,9 +6,10 @@
 // server/localServer.js), reading included: the Home Assistant address is
 // the way into every bulb and camera in the building.
 //
-// No reply from here ever carries a token - describeHomeAssistant() leaves it
-// out, and the test result only says whether signing in worked.
+// No reply from here ever carries a token - the store's describe*() leave
+// them out, and a test result only says whether the details worked.
 const HomeAssistantClient = require("../automation/homeAssistantClient.js");
+const updater = require("../server/updater.js");
 
 function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaClient }) {
   const unavailable = { success: false, error: "Settings are not available on this server." };
@@ -24,6 +25,7 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
       return {
         success: true,
         homeAssistant: { ...appSettings.describeHomeAssistant(), status: haStatus() },
+        update: appSettings.describeUpdate(),
       };
     },
 
@@ -49,6 +51,30 @@ function buildSettingsHandlers({ appSettings, applyHomeAssistantSettings, getHaC
       appSettings.resetHomeAssistant();
       const applied = applyHomeAssistantSettings ? await applyHomeAssistantSettings() : null;
       return { success: true, applied };
+    },
+
+    // Software update (server/updater.js). Saving re-points the updater at
+    // once and starts a fresh check; the Update card shows its answer.
+    "settings-test-update": async (input) => {
+      if (!appSettings) return unavailable;
+      const draft = appSettings.resolveUpdateDraft(input);
+      if (!draft.ok) return { success: false, error: draft.error };
+      return updater.testSettings(draft.value);
+    },
+
+    "settings-save-update": async (input) => {
+      if (!appSettings) return unavailable;
+      const saved = appSettings.saveUpdate(input);
+      if (!saved.success) return saved;
+      await updater.reconfigure(appSettings.getUpdate());
+      return { success: true };
+    },
+
+    "settings-reset-update": async () => {
+      if (!appSettings) return unavailable;
+      appSettings.resetUpdate();
+      await updater.reconfigure(appSettings.getUpdate());
+      return { success: true };
     },
   };
 }

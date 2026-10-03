@@ -940,6 +940,7 @@
       .setting-source { color: var(--muted); font-size: 12px; white-space: nowrap; }
       .setting-source.saved { color: var(--success-soft); }
       .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      .settings-subhead { margin: 16px 0 4px; font-size: 13px; }
       .update-line .backup-restore { margin-left: auto; font-size: 12px; padding: 3px 8px; }
 
       /* A way into another page. Still an <a> so it opens in a new tab and
@@ -1604,6 +1605,15 @@
               What this machine is running, and what is published.
             </p>
             <div id="update-card" class="update-card"></div>
+            <!-- Where updates come from. Its own card, outside update-card,
+                 because that one is redrawn by the 5 s admin poll and would
+                 wipe what someone is typing. Drawn on opening the tab. -->
+            <h4 class="settings-subhead">Update settings</h4>
+            <p class="section-lead">
+              Anything not saved here comes from the <code>UPDATE_</code> lines
+              in <code>.env</code>.
+            </p>
+            <div id="update-settings-card" class="update-card"></div>
           </section>
 
           <!-- Daily state-only zip locally; weekly full zip (incl. media) into
@@ -3444,6 +3454,7 @@
         // seconds ago - the gap in which someone's game ends.
         if (name === "rooms") renderRoomsAdmin();
         if (name === "settings") guard(renderSettings)();
+        if (name === "update") guard(renderUpdateSettings)();
       }
 
       // A count worth acting on, or nothing at all. A grey "0" on a tab is a
@@ -3659,6 +3670,15 @@
         await renderPending();
         await renderUpdate();
         await renderBackups();
+        // The settings forms are never redrawn by this poll (it would wipe
+        // what someone is typing) - only filled in the first time, which is
+        // when the window was opened on their tab while still locked.
+        if (adminTab === "settings" && !document.getElementById("settings-ha-card").hasChildNodes()) {
+          await renderSettings();
+        }
+        if (adminTab === "update" && !document.getElementById("update-settings-card").hasChildNodes()) {
+          await renderUpdateSettings();
+        }
       }
 
       // --- software update (PLAN.md Phase 8a) -----------------------------
@@ -3993,11 +4013,38 @@
         return wrap;
       }
 
+      // Disables every button of a form while one of them works, and shows
+      // what it is doing on the one that was pressed ("Saving").
+      function busyButtons(buttons) {
+        return async (button, label, fn) => {
+          const original = button.textContent;
+          buttons.forEach((b) => (b.disabled = true));
+          button.textContent = label;
+          try {
+            await fn();
+          } finally {
+            buttons.forEach((b) => (b.disabled = false));
+            button.textContent = original;
+          }
+        };
+      }
+
+      function resultLine(node) {
+        return (ok, text) => {
+          node.className = ok ? "update-note" : "update-error";
+          node.textContent = text;
+        };
+      }
+
       // `message`: { ok, text } to show under the buttons after a redraw.
       async function renderSettings(message) {
         const card = document.getElementById("settings-ha-card");
         if (!card) return;
-        const reply = await invoke("settings-get");
+        // rawInvoke, not invoke: the window can open on this tab while
+        // locked, and drawing it must not pop up a password prompt. The
+        // card fills in once unlocked (see refreshAdmin).
+        const reply = await rawInvoke("settings-get");
+        if (reply && reply.needsAdmin) return;
         card.textContent = "";
         if (!reply.success) {
           card.append(el("div", "update-error", reply.error));
@@ -4073,22 +4120,8 @@
         resetBtn.title = "Forget the values saved here and go back to the HA_ lines in .env";
         const buttons = [testBtn, saveBtn, resetBtn];
 
-        const busy = async (button, label, fn) => {
-          const original = button.textContent;
-          buttons.forEach((b) => (b.disabled = true));
-          button.textContent = label;
-          try {
-            await fn();
-          } finally {
-            buttons.forEach((b) => (b.disabled = false));
-            button.textContent = original;
-          }
-        };
-
-        const showResult = (ok, text) => {
-          result.className = ok ? "update-note" : "update-error";
-          result.textContent = text;
-        };
+        const busy = busyButtons(buttons);
+        const showResult = resultLine(result);
 
         const appliedText = (applied) => {
           if (!applied) return "Saved.";
@@ -4133,6 +4166,146 @@
           await busy(resetBtn, "Resetting", async () => {
             await invoke("settings-reset-ha");
             await renderSettings();
+          });
+        });
+
+        const actions = el("div", "settings-actions");
+        actions.append(...buttons);
+        form.append(el("span"), actions);
+        card.append(form, result);
+      }
+
+      async function renderUpdateSettings(message) {
+        const card = document.getElementById("update-settings-card");
+        if (!card) return;
+        // rawInvoke for the same reason as renderSettings.
+        const reply = await rawInvoke("settings-get");
+        if (reply && reply.needsAdmin) return;
+        card.textContent = "";
+        if (!reply.success) {
+          card.append(el("div", "update-error", reply.error));
+          return;
+        }
+        const up = reply.update;
+
+        if (up.tokenUnreadable) {
+          card.append(
+            el(
+              "div",
+              "update-error",
+              "The saved token was encrypted on another PC and cannot be read here. Paste it again."
+            )
+          );
+        }
+
+        const form = el("div", "backup-form");
+
+        const repo = document.createElement("input");
+        repo.type = "text";
+        repo.value = up.repo;
+        repo.placeholder = "owner/name - empty turns update checks off";
+        repo.autocomplete = "off";
+        form.append(el("span", null, "Release repo"), settingField(repo, up.sources.repo));
+
+        const minutes = document.createElement("input");
+        minutes.type = "number";
+        minutes.min = "1";
+        minutes.max = "1440";
+        minutes.value = up.pollMinutes;
+        form.append(el("span", null, "Check every"), settingField(minutes, up.sources.pollMinutes));
+        minutes.after(el("span", "setting-source", "min"));
+
+        const token = document.createElement("input");
+        token.type = "password";
+        token.autocomplete = "new-password";
+        token.placeholder = up.tokenSet
+          ? "Set - leave blank to keep it"
+          : "Only needed while the repo is private";
+        form.append(
+          el("span", null, "Token"),
+          settingField(token, up.sources.token === "none" ? null : up.sources.token)
+        );
+
+        const result = el("div", message && !message.ok ? "update-error" : "update-note", message ? message.text : "");
+        const draft = (extra = {}) => ({
+          repo: repo.value,
+          pollMinutes: Number(minutes.value),
+          token: token.value,
+          ...extra,
+        });
+
+        const testBtn = el("button", null, "Test");
+        const saveBtn = el("button", null, "Save");
+        const clearBtn = el("button", null, "Remove token");
+        clearBtn.hidden = !up.tokenSet;
+        clearBtn.title = "For a public repo: stop sending a token, even the one in .env";
+        const resetBtn = el("button", null, "Use .env");
+        resetBtn.hidden = !up.hasSaved;
+        resetBtn.title = "Forget the values saved here and go back to the UPDATE_ lines in .env";
+        const buttons = [testBtn, saveBtn, clearBtn, resetBtn];
+        const busy = busyButtons(buttons);
+        const showResult = resultLine(result);
+
+        // Redraws both cards: the status card above shows the fresh check.
+        const afterSave = async (text) => {
+          await renderUpdateSettings({ ok: true, text });
+          await renderUpdate();
+        };
+
+        testBtn.onclick = guard(() =>
+          busy(testBtn, "Testing", async () => {
+            const reply = await invoke("settings-test-update", draft());
+            showResult(
+              reply.success,
+              reply.success
+                ? `Found release ${reply.version}. Not saved yet.`
+                : reply.error
+            );
+          })
+        );
+
+        saveBtn.onclick = guard(() =>
+          busy(saveBtn, "Saving", async () => {
+            const reply = await invoke("settings-save-update", draft());
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await afterSave(repo.value.trim() ? "Saved. Checking for updates now." : "Saved. Update checks are off.");
+          })
+        );
+
+        clearBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Remove the update token?",
+            paragraphs: [
+              "ScreenGod stops sending a token to GitHub, including the one in .env. Only do this if the release repo is public.",
+            ],
+            okLabel: "Remove token",
+          });
+          if (!ok) return;
+          await busy(clearBtn, "Removing", async () => {
+            const reply = await invoke("settings-save-update", draft({ token: "", clearToken: true }));
+            if (!reply.success) {
+              showResult(false, reply.error);
+              return;
+            }
+            await afterSave("Token removed.");
+          });
+        });
+
+        resetBtn.onclick = guard(async () => {
+          const ok = await ask({
+            title: "Use .env for updates?",
+            paragraphs: [
+              "The values saved here are forgotten and ScreenGod goes back to the UPDATE_ lines in .env.",
+            ],
+            okLabel: "Use .env",
+          });
+          if (!ok) return;
+          await busy(resetBtn, "Resetting", async () => {
+            await invoke("settings-reset-update");
+            await afterSave("Back on .env.");
           });
         });
 

@@ -367,6 +367,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "settings-test-ha",
   "settings-save-ha",
   "settings-reset-ha",
+  // Which repo the venue installs its exe from, and the token that reads it.
+  // Pointing it somewhere else is choosing what update-install would run.
+  "settings-test-update",
+  "settings-save-update",
+  "settings-reset-update",
 ]);
 
 // DELIBERATELY NOT ADMIN-ONLY: every inventory channel - "add-inventory-item",

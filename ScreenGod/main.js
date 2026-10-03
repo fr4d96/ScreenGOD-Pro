@@ -858,6 +858,9 @@ app.whenReady().then(async () => {
   // app.getVersion() rather than package.json: in a packaged build it is the
   // version that was actually shipped.
   updater.configure({
+    // Saved in the Settings form on the Update tab, else the UPDATE_* lines
+    // in .env - see settings/appSettingsStore.js.
+    ...appSettings.getUpdate(),
     currentVersion: app.getVersion(),
     applyUnavailableReason: portableExePath()
       ? null

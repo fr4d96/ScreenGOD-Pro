@@ -38,6 +38,13 @@ const SCHEMA_VERSION = 1;
 const FILE_NAME = "app-settings.json";
 
 const HA_DEFAULTS = { host: "homeassistant.local", port: 8123, ssl: false };
+// Same numbers as server/updater.js.
+const UPDATE_DEFAULTS = { repo: "", pollMinutes: 10 };
+const MIN_POLL_MINUTES = 1;
+const MAX_POLL_MINUTES = 24 * 60;
+// GitHub's own rules: owner up to 39 chars of letters, digits and hyphens;
+// repo names also allow dots and underscores.
+const REPO_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 const MAX_HOST_LENGTH = 253;
 const MAX_TOKEN_LENGTH = 4096;
 
@@ -75,6 +82,25 @@ function readHomeAssistantEnv(env) {
   };
 }
 
+// The UPDATE_* lines exactly as server/updater.js used to read them.
+function readUpdateEnv(env) {
+  const repo = env.UPDATE_REPO === undefined ? null : String(env.UPDATE_REPO).trim();
+  const token = (env.UPDATE_TOKEN || "").trim();
+  const minutes = Number(env.UPDATE_POLL_MINUTES);
+  return {
+    repo,
+    token: token || null,
+    pollMinutes:
+      env.UPDATE_POLL_MINUTES !== undefined && Number.isFinite(minutes) && minutes >= MIN_POLL_MINUTES
+        ? minutes
+        : null,
+  };
+}
+
+function isValidToken(token) {
+  return token.length <= MAX_TOKEN_LENGTH && !/\s/.test(token);
+}
+
 class AppSettingsStore {
   // `safeStorage` and `env` are injected so tests need neither Electron nor a
   // real process.env.
@@ -89,13 +115,13 @@ class AppSettingsStore {
   load() {
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, "utf8"));
-      return { version: SCHEMA_VERSION, homeAssistant: {}, ...parsed };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {}, ...parsed };
     } catch (error) {
       if (error.code !== "ENOENT") {
         // A corrupt file must not stop the app booting: .env still works.
         console.error(`${LOG_PREFIX} Could not read ${this.filePath}, using .env only:`, error.message);
       }
-      return { version: SCHEMA_VERSION, homeAssistant: {} };
+      return { version: SCHEMA_VERSION, homeAssistant: {}, update: {} };
     }
   }
 
@@ -191,7 +217,7 @@ class AppSettingsStore {
     let token = null;
     if (typeof input.token === "string" && input.token.trim() !== "") {
       token = input.token.trim();
-      if (token.length > MAX_TOKEN_LENGTH || /\s/.test(token)) {
+      if (!isValidToken(token)) {
         return { ok: false, error: "That does not look like a Home Assistant token." };
       }
     }
@@ -236,6 +262,113 @@ class AppSettingsStore {
     console.log(`${LOG_PREFIX} Home Assistant settings cleared - using .env`);
     return { success: true };
   }
+
+  // --- Software update ------------------------------------------------------
+  //
+  // An empty repo is a real value - "update checking is off" - so a saved ""
+  // wins over UPDATE_REPO in .env rather than falling through to it.
+  //
+  // Unlike Home Assistant, the token can be removed on purpose: it is only
+  // needed while the release repo is private.
+
+  getUpdate() {
+    const saved = this.data.update || {};
+    const env = readUpdateEnv(this.env);
+    const savedToken = saved.tokenCleared ? null : this.decrypt(saved.tokenEncrypted);
+    return {
+      repo: saved.repo ?? env.repo ?? UPDATE_DEFAULTS.repo,
+      pollMinutes: saved.pollMinutes ?? env.pollMinutes ?? UPDATE_DEFAULTS.pollMinutes,
+      token: saved.tokenCleared ? null : savedToken ?? env.token ?? null,
+    };
+  }
+
+  describeUpdate() {
+    const saved = this.data.update || {};
+    const env = readUpdateEnv(this.env);
+    const effective = this.getUpdate();
+    const sourceOf = (field) =>
+      saved[field] !== undefined ? "saved" : env[field] !== null ? "env" : "default";
+
+    const tokenUnreadable =
+      !saved.tokenCleared && !!saved.tokenEncrypted && this.decrypt(saved.tokenEncrypted) === null;
+    let tokenSource = "none";
+    if (saved.tokenCleared) tokenSource = "saved";
+    else if (saved.tokenEncrypted && !tokenUnreadable) tokenSource = "saved";
+    else if (env.token) tokenSource = "env";
+
+    return {
+      repo: effective.repo,
+      pollMinutes: effective.pollMinutes,
+      tokenSet: !!effective.token,
+      tokenUnreadable,
+      sources: { repo: sourceOf("repo"), pollMinutes: sourceOf("pollMinutes"), token: tokenSource },
+      hasSaved: Object.keys(saved).length > 0,
+      canEncrypt: this.canEncrypt(),
+    };
+  }
+
+  // `token`: omitted or "" keeps what is in effect; a string replaces it.
+  // `clearToken: true` removes it, overriding any UPDATE_TOKEN in .env.
+  validateUpdate(input = {}) {
+    const repo = String(input.repo ?? "").trim();
+    if (repo !== "" && !REPO_PATTERN.test(repo)) {
+      return { ok: false, error: "Enter the release repo as owner/name, e.g. WebTZ-dev/ScreenGod - or leave it empty to turn update checks off." };
+    }
+    const pollMinutes = Number(input.pollMinutes);
+    if (!Number.isInteger(pollMinutes) || pollMinutes < MIN_POLL_MINUTES || pollMinutes > MAX_POLL_MINUTES) {
+      return { ok: false, error: `Check every must be a whole number of minutes from ${MIN_POLL_MINUTES} to ${MAX_POLL_MINUTES}.` };
+    }
+    const clearToken = input.clearToken === true;
+    let token = null;
+    if (!clearToken && typeof input.token === "string" && input.token.trim() !== "") {
+      token = input.token.trim();
+      if (!isValidToken(token)) return { ok: false, error: "That does not look like a GitHub token." };
+    }
+    return { ok: true, value: { repo, pollMinutes, token, clearToken } };
+  }
+
+  resolveUpdateDraft(input) {
+    const checked = this.validateUpdate(input);
+    if (!checked.ok) return checked;
+    const { repo, pollMinutes, token, clearToken } = checked.value;
+    return {
+      ok: true,
+      value: { repo, pollMinutes, token: clearToken ? null : token ?? this.getUpdate().token },
+    };
+  }
+
+  saveUpdate(input) {
+    const checked = this.validateUpdate(input);
+    if (!checked.ok) return { success: false, error: checked.error };
+    const { repo, pollMinutes, token, clearToken } = checked.value;
+
+    const next = { ...(this.data.update || {}), repo, pollMinutes };
+    if (clearToken) {
+      delete next.tokenEncrypted;
+      next.tokenCleared = true;
+    } else if (token !== null) {
+      if (!this.canEncrypt()) {
+        return {
+          success: false,
+          error: "This PC cannot encrypt secrets, so the token was not saved. Keep it in .env instead.",
+        };
+      }
+      next.tokenEncrypted = this.encrypt(token);
+      delete next.tokenCleared;
+    }
+
+    this.data.update = next;
+    this.persist();
+    console.log(`${LOG_PREFIX} Update settings saved (${repo || "checking off"}, every ${pollMinutes} min)`);
+    return { success: true };
+  }
+
+  resetUpdate() {
+    this.data.update = {};
+    this.persist();
+    console.log(`${LOG_PREFIX} Update settings cleared - using .env`);
+    return { success: true };
+  }
 }
 
-module.exports = { AppSettingsStore, getSettingsPath, HA_DEFAULTS };
+module.exports = { AppSettingsStore, getSettingsPath, HA_DEFAULTS, UPDATE_DEFAULTS };

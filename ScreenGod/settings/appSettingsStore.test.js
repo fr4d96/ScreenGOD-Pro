@@ -130,3 +130,72 @@ test("a draft test uses the saved token when the form's token is blank", () => {
   assert.equal(draft.value.token, "env-token");
   assert.equal(draft.value.host, "other");
 });
+
+// --- Software update --------------------------------------------------------
+
+const UPDATE_ENV = { UPDATE_REPO: "venue/app", UPDATE_TOKEN: "env-gh", UPDATE_POLL_MINUTES: "15" };
+
+test("update: with nothing saved, every value comes from .env", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  assert.deepEqual(store.getUpdate(), { repo: "venue/app", pollMinutes: 15, token: "env-gh" });
+  assert.deepEqual(store.describeUpdate().sources, { repo: "env", pollMinutes: "env", token: "env" });
+});
+
+test("update: with no .env, checking is off at the updater's default interval", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: {} });
+  assert.deepEqual(store.getUpdate(), { repo: "", pollMinutes: 10, token: null });
+});
+
+test("update: a saved empty repo turns checking off even when .env names one", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  assert.equal(store.saveUpdate({ repo: "", pollMinutes: 15 }).success, true);
+  assert.equal(store.getUpdate().repo, "");
+});
+
+test("update: saved values win, the token is encrypted, and describe hides it", () => {
+  const dir = tempDir();
+  const store = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  store.saveUpdate({ repo: "other/app", pollMinutes: 5, token: "ghp_saved" });
+  const reopened = new AppSettingsStore({ userDataPath: dir, safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  assert.deepEqual(reopened.getUpdate(), { repo: "other/app", pollMinutes: 5, token: "ghp_saved" });
+  assert.equal(fs.readFileSync(getSettingsPath(dir), "utf8").includes("ghp_saved"), false);
+  assert.equal(JSON.stringify(reopened.describeUpdate()).includes("ghp_saved"), false);
+});
+
+test("update: removing the token overrides .env too, and pasting one brings it back", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  store.saveUpdate({ repo: "venue/app", pollMinutes: 15, clearToken: true });
+  assert.equal(store.getUpdate().token, null);
+  assert.equal(store.describeUpdate().tokenSet, false);
+  store.saveUpdate({ repo: "venue/app", pollMinutes: 15, token: "fresh" });
+  assert.equal(store.getUpdate().token, "fresh");
+});
+
+test("update: bad repo, interval or token is refused", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  for (const input of [
+    { repo: "https://github.com/venue/app", pollMinutes: 10 },
+    { repo: "just-a-name", pollMinutes: 10 },
+    { repo: "venue/app", pollMinutes: 0 },
+    { repo: "venue/app", pollMinutes: 2.5 },
+    { repo: "venue/app", pollMinutes: 99999 },
+    { repo: "venue/app", pollMinutes: 10, token: "has space" },
+  ]) {
+    assert.equal(store.saveUpdate(input).success, false, JSON.stringify(input));
+  }
+});
+
+test("update: a draft with a blank token tests with the one in effect; cleared tests with none", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: UPDATE_ENV });
+  assert.equal(store.resolveUpdateDraft({ repo: "a/b", pollMinutes: 10, token: "" }).value.token, "env-gh");
+  assert.equal(store.resolveUpdateDraft({ repo: "a/b", pollMinutes: 10, clearToken: true }).value.token, null);
+});
+
+test("update: reset goes back to .env and leaves Home Assistant alone", () => {
+  const store = new AppSettingsStore({ userDataPath: tempDir(), safeStorage: fakeSafeStorage(), env: { ...ENV, ...UPDATE_ENV } });
+  store.saveHomeAssistant({ host: "ha", port: 8123 });
+  store.saveUpdate({ repo: "x/y", pollMinutes: 3 });
+  store.resetUpdate();
+  assert.equal(store.getUpdate().repo, "venue/app");
+  assert.equal(store.getHomeAssistant().host, "ha");
+});
