@@ -940,7 +940,6 @@
       .setting-source { color: var(--muted); font-size: 12px; white-space: nowrap; }
       .setting-source.saved { color: var(--success-soft); }
       .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-      .settings-subhead { margin: 16px 0 4px; font-size: 13px; }
 
       /* Settings tab folds. "> summary" so the AI Assist card's own
          Advanced fold inside keeps its small look. */
@@ -971,7 +970,13 @@
       .setting-group-status.ok { color: var(--success-soft); }
       .setting-group-status.warn { color: var(--danger-soft); }
       .setting-group > :not(summary) { margin-left: 12px; margin-right: 12px; }
-      .setting-group > .update-card { margin-bottom: 12px; }
+      .setting-group > .update-card,
+      .setting-group > .fold-body-end { margin-bottom: 12px; }
+      /* A fold's own buttons sit at the top of its body - never inside the
+         summary, where a click would also open or close the fold. */
+      .fold-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+      .fold-actions .section-lead { margin: 0; flex: 1 1 240px; }
+      .fold-actions button { padding: 6px 11px; font-size: 13px; }
       .settings-advanced { grid-column: 1 / -1; }
       .settings-advanced summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 4px 0; }
       .settings-advanced .backup-form { margin-top: 6px; }
@@ -1605,13 +1610,23 @@
           </div>
         </div>
         <div id="admin-panel" hidden>
+          <!-- Every tab is made of folds (.setting-group), the same as the
+               Settings tab: a title with a one-word status beside it, so a tab
+               reads at a glance with everything folded. Folds that SHOW
+               something start open (data-default-open); forms start closed.
+               Which are open is remembered per browser - rememberFolds(). -->
           <section class="admin-section" data-panel="changes">
-            <div class="section-head"><h3>Changes awaiting approval</h3></div>
-            <p class="section-lead">
-              Edits an operator proposed from a room console. Nothing here has
-              taken effect yet.
-            </p>
-            <div id="pending-list"></div>
+            <details class="setting-group" data-group="changes" data-default-open>
+              <summary>
+                <span class="setting-group-title">Changes awaiting approval</span>
+                <span class="setting-group-status" id="fold-changes-status"></span>
+              </summary>
+              <p class="section-lead">
+                Edits an operator proposed from a room console. Nothing here has
+                taken effect yet.
+              </p>
+              <div id="pending-list" class="fold-body-end"></div>
+            </details>
           </section>
 
           <!-- The venue as it stands right now, and the one control that has
@@ -1619,51 +1634,84 @@
                running in. Built by renderRoomsAdmin from the same list-rooms
                reply the room cards use, so the two can never disagree. -->
           <section class="admin-section" data-panel="rooms" hidden>
-            <div class="section-head"><h3>Rooms</h3></div>
-            <p class="section-lead">
-              Every room and what it is doing. A game in progress can be ended
-              from here when the room's own console cannot do it.
-            </p>
-            <div id="rooms-admin-list"></div>
+            <details class="setting-group" data-group="rooms" data-default-open>
+              <summary>
+                <span class="setting-group-title">Rooms</span>
+                <span class="setting-group-status" id="fold-rooms-status"></span>
+              </summary>
+              <p class="section-lead">
+                Every room and what it is doing. A game in progress can be ended
+                from here when the room's own console cannot do it.
+              </p>
+              <div id="rooms-admin-list" class="fold-body-end"></div>
+            </details>
           </section>
 
           <!-- PLAN.md Phase 8a. Reports what release is out there and whether
-               the venue could take it right now. It cannot download or apply
-               anything - that is deliberate and the card says so. -->
+               the venue could take it right now. -->
           <section class="admin-section" data-panel="update" hidden>
-            <div class="section-head">
-              <h3>Software update</h3>
-              <button id="update-check">Check now</button>
-            </div>
-            <p class="section-lead">
-              What this machine is running, and what is published.
-            </p>
-            <div id="update-card" class="update-card"></div>
-            <!-- Where updates come from. Its own card, outside update-card,
-                 because that one is redrawn by the 5 s admin poll and would
-                 wipe what someone is typing. Drawn on opening the tab. -->
-            <h4 class="settings-subhead">Update settings</h4>
-            <p class="section-lead">
-              Anything not saved here comes from the <code>UPDATE_</code> lines
-              in <code>.env</code>.
-            </p>
-            <div id="update-settings-card" class="update-card"></div>
+            <details class="setting-group" data-group="update" data-default-open>
+              <summary>
+                <span class="setting-group-title">Software update</span>
+                <span class="setting-group-status" id="fold-update-status"></span>
+              </summary>
+              <div class="fold-actions">
+                <p class="section-lead">What this machine is running, and what is published.</p>
+                <button id="update-check">Check now</button>
+              </div>
+              <div id="update-card" class="update-card"></div>
+            </details>
+            <!-- Its own card, outside update-card, because that one is redrawn
+                 by the 5 s admin poll and would wipe what someone is typing.
+                 Drawn on opening the tab. -->
+            <details class="setting-group" data-group="update-settings">
+              <summary>
+                <span class="setting-group-title">Update settings</span>
+                <span class="setting-group-status" id="fold-update-settings-status"></span>
+              </summary>
+              <p class="section-lead">
+                Where updates come from. Anything not saved here comes from the
+                <code>UPDATE_</code> lines in <code>.env</code>.
+              </p>
+              <div id="update-settings-card" class="update-card"></div>
+            </details>
           </section>
 
           <!-- Daily state-only zip locally; weekly full zip (incl. media) into
-               a folder Google Drive for Desktop syncs. Same pattern as the
-               update card above: assembled fresh from a single status call. -->
+               a folder Google Drive for Desktop syncs. One backup-status call
+               fills all three folds - see renderBackups. -->
           <section class="admin-section" data-panel="backups" hidden>
-            <div class="section-head">
-              <h3>Backups</h3>
-              <button id="backup-daily-now">Back up now</button>
-              <button id="backup-weekly-now">Back up to Google Drive now</button>
-            </div>
-            <p class="section-lead">
-              Daily keeps rooms, clues and history. Weekly adds the media and
-              goes to Google Drive.
-            </p>
-            <div id="backup-card" class="update-card"></div>
+            <details class="setting-group" data-group="backup-status" data-default-open>
+              <summary>
+                <span class="setting-group-title">Backup status</span>
+                <span class="setting-group-status" id="fold-backup-status"></span>
+              </summary>
+              <div class="fold-actions">
+                <p class="section-lead">
+                  Daily keeps rooms, clues and history. Weekly adds the media and
+                  goes to Google Drive.
+                </p>
+                <button id="backup-daily-now">Back up now</button>
+                <button id="backup-weekly-now">Back up to Google Drive now</button>
+              </div>
+              <div id="backup-card" class="update-card"></div>
+            </details>
+            <details class="setting-group" data-group="backup-settings">
+              <summary>
+                <span class="setting-group-title">Backup settings</span>
+                <span class="setting-group-status" id="fold-backup-settings-status"></span>
+              </summary>
+              <p class="section-lead">When backups run, where they go and how many are kept.</p>
+              <div id="backup-settings-card" class="update-card"></div>
+            </details>
+            <details class="setting-group" data-group="backup-list">
+              <summary>
+                <span class="setting-group-title">Recent backups</span>
+                <span class="setting-group-status" id="fold-backup-list-status"></span>
+              </summary>
+              <p class="section-lead">The newest copies, and the way back to one of them.</p>
+              <div id="backup-list-card" class="update-card"></div>
+            </details>
           </section>
 
           <!-- Settings that used to mean editing .env by hand. Each field
@@ -3625,6 +3673,11 @@
           list.append(el("div", "pending-empty", "No rooms yet."));
         }
         setTabCount("tab-count-rooms", inPlay);
+        setGroupStatus(
+          "fold-rooms-status",
+          inPlay ? `${inPlay} game${inPlay === 1 ? "" : "s"} running` : "All rooms clear",
+          inPlay ? "warn" : "ok"
+        );
       }
 
       // Deliberately heavier than the room console's own Stop button. That one
@@ -3823,12 +3876,9 @@
           // means somebody should go and set something up.
           card.append(
             el("div", null, `Running version ${status.currentVersion}.`),
-            el(
-              "div",
-              "update-note",
-              "Update checking is off. Set UPDATE_REPO (and UPDATE_TOKEN while the repo is private) in .env and restart."
-            )
+            el("div", "update-note", "Update checking is off. Set a release repo under Update settings below.")
           );
+          setGroupStatus("fold-update-status", "Checks off");
           renderUpdateGate(card, status.safety);
           return;
         }
@@ -3838,8 +3888,12 @@
 
         if (status.updateAvailable) {
           line.append(el("span", "update-tag available", `${status.latest.version} available`));
+          setGroupStatus("fold-update-status", `${status.latest.version} available`, "warn");
         } else if (status.latest) {
           line.append(el("span", "update-tag current", "Up to date"));
+          setGroupStatus("fold-update-status", status.lastError ? "Check failed" : "Up to date", status.lastError ? "warn" : "ok");
+        } else {
+          setGroupStatus("fold-update-status", status.lastError ? "Check failed" : "Not checked yet", status.lastError ? "warn" : null);
         }
         card.append(line);
 
@@ -4023,7 +4077,6 @@
       }
 
       function renderBackupList(card, daily, weekly) {
-        card.append(el("div", "update-note", "Recent backups"));
         const entries = [
           ...daily.slice(0, 5).map((entry) => ({ entry, kind: "daily" })),
           ...weekly.slice(0, 5).map((entry) => ({ entry, kind: "weekly" })),
@@ -4111,24 +4164,25 @@
         node.className = `setting-group-status${tone ? ` ${tone}` : ""}`;
       }
 
-      // Which folds are open survives a reload, per browser. A convenience
-      // only: storage can be blocked, and then every fold just starts closed.
-      (function rememberSettingFolds() {
-        const KEY = "screengod.settingsOpen";
-        let open = [];
+      // Which folds are open survives a reload, per browser, on every admin
+      // tab. Stored as { group: true/false } so a fold never touched keeps its
+      // default (data-default-open). A convenience only: storage can be
+      // blocked, and then every fold just starts at its default.
+      (function rememberFolds() {
+        const KEY = "screengod.adminFolds";
+        let saved = {};
         try {
-          open = JSON.parse(localStorage.getItem(KEY) || "[]");
+          saved = JSON.parse(localStorage.getItem(KEY) || "{}") || {};
         } catch {
-          open = [];
+          saved = {};
         }
         for (const group of document.querySelectorAll(".setting-group")) {
-          group.open = open.includes(group.dataset.group);
+          const id = group.dataset.group;
+          group.open = id in saved ? !!saved[id] : group.hasAttribute("data-default-open");
           group.addEventListener("toggle", () => {
-            const now = [...document.querySelectorAll(".setting-group")]
-              .filter((g) => g.open)
-              .map((g) => g.dataset.group);
+            saved[id] = group.open;
             try {
-              localStorage.setItem(KEY, JSON.stringify(now));
+              localStorage.setItem(KEY, JSON.stringify(saved));
             } catch {
               /* nothing to do - it simply is not remembered */
             }
@@ -4683,6 +4737,7 @@
           return;
         }
         const up = reply.update;
+        setGroupStatus("fold-update-settings-status", up.repo || "Checks off");
 
         if (up.tokenUnreadable) {
           card.append(
@@ -4813,7 +4868,9 @@
 
       async function renderBackups() {
         const card = document.getElementById("backup-card");
-        if (!card || backupRestored) return;
+        const settingsCard = document.getElementById("backup-settings-card");
+        const listCard = document.getElementById("backup-list-card");
+        if (!card || !settingsCard || !listCard || backupRestored) return;
 
         try {
           const { settings, status, daily, weekly } = await invoke("backup-status");
@@ -4822,7 +4879,7 @@
           // A poll landing while an admin is typing a folder path would wipe
           // the field. Leave the card alone and just keep polling.
           const active = document.activeElement;
-          const typing = active && card.contains(active) && /^(INPUT|SELECT)$/.test(active.tagName);
+          const typing = active && settingsCard.contains(active) && /^(INPUT|SELECT)$/.test(active.tagName);
           if (status.running && typing) {
             backupPollTimer = setTimeout(() => {
               backupPollTimer = null;
@@ -4831,6 +4888,8 @@
             return;
           }
           card.textContent = "";
+          settingsCard.textContent = "";
+          listCard.textContent = "";
 
           if (status.running === "restore") {
             card.append(el("div", "update-note", "Restore in progress"));
@@ -4861,8 +4920,21 @@
             );
           }
 
-          renderBackupForm(card, settings, status);
-          renderBackupList(card, daily, weekly);
+          renderBackupForm(settingsCard, settings, status);
+          renderBackupList(listCard, daily, weekly);
+
+          // The fold titles. Failed beats Running beats OK: a failure is the
+          // one thing that must be seen with the fold closed.
+          const kinds = ["daily", "weekly"].map((k) => status[k]).filter((k) => k && k.configured);
+          const failed = kinds.some((k) => k.lastResult === "error");
+          setGroupStatus(
+            "fold-backup-status",
+            failed ? "Failed" : status.running ? "Running" : kinds.some((k) => k.lastResult === "ok") ? "OK" : "Not run yet",
+            failed ? "warn" : !status.running && kinds.some((k) => k.lastResult === "ok") ? "ok" : null
+          );
+          setGroupStatus("fold-backup-settings-status", settings.enabled ? `Daily at ${settings.dailyTime}` : "Off", settings.enabled ? null : "warn");
+          const listed = Math.min(daily.length, 5) + Math.min(weekly.length, 5);
+          setGroupStatus("fold-backup-list-status", listed ? `${listed} file${listed === 1 ? "" : "s"}` : "None yet");
 
           if (backupPollTimer) clearTimeout(backupPollTimer);
           backupPollTimer = status.running
@@ -4874,6 +4946,7 @@
         } catch (err) {
           card.textContent = "";
           card.append(el("div", "update-error", `Could not load backup status: ${err.message}`));
+          setGroupStatus("fold-backup-status", "Could not load", "warn");
         }
       }
 
@@ -5000,15 +5073,18 @@
 
         if (!result.success) {
           list.append(el("div", "pending-empty", result.error || "Could not load the queue."));
+          setGroupStatus("fold-changes-status", "Could not load", "warn");
           return;
         }
         if (!result.changes.length) {
           list.append(el("div", "pending-empty", "Nothing waiting. Changes operators propose show up here."));
           setTabCount("tab-count-changes", 0);
+          setGroupStatus("fold-changes-status", "Nothing waiting");
           return;
         }
 
         setTabCount("tab-count-changes", result.changes.length);
+        setGroupStatus("fold-changes-status", `${result.changes.length} waiting`, "warn");
 
         for (const change of result.changes) {
           const item = el("div", "pending-item");
