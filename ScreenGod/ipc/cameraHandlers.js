@@ -8,6 +8,7 @@ const homeAssistantCamera = require("../camera/homeAssistantCamera.js");
 const homeAssistantPtz = require("../camera/homeAssistantPtz.js");
 const homeAssistantCameraControls = require("../camera/homeAssistantCameraControls.js");
 const cameraDisconnectLog = require("../camera/cameraDisconnectLog.js");
+const cameraRecorder = require("../camera/cameraRecorder.js");
 
 const { KEEP_EXISTING_PASSWORD, subPathNameFor, mainPathNameFor, validateCamera } = cameraConfigStore;
 
@@ -171,6 +172,12 @@ function getCameraStatus(cameraService, room) {
     (camera) => !room || !camera.roomId || camera.roomId === room.id
   );
 
+  // Recording lives on the server (camera/cameraRecorder.js), so every client
+  // polling this sees the same thing. `elapsedMs` rather than a start time:
+  // the client's clock is not the server's.
+  const recorder = cameraService.recorder || null;
+  const recordings = recorder && room ? recorder.statusFor(room.id) : {};
+
   const cameras = forThisRoom.map((camera) => {
     let state = RENDERER_CAMERA_STATES.includes(camera.state) ? camera.state : "connecting";
     let lastError = safeMessage(camera.error, null);
@@ -196,6 +203,10 @@ function getCameraStatus(cameraService, room) {
       rotation: camera.rotation || 0,
       state,
       lastError: lastError || null,
+      // Why this camera cannot be recorded (null when it can), and the
+      // recording in progress, if any: { elapsedMs }.
+      recordUnsupported: cameraRecorder.unsupportedReason(camera),
+      recording: recordings[camera.id] ? { elapsedMs: recordings[camera.id].elapsedMs } : null,
     };
   });
 
@@ -532,6 +543,8 @@ async function testCamera(cameraService, room, input) {
   const prepared = prepareTestTarget(cameraService, room, input);
   if (!prepared.ok) return { ok: false, code: prepared.code, message: prepared.message };
 
+  if (prepared.target.kind === "controls") return testDirectControls(prepared.target);
+
   const { host, port, username, password, streamPath } = prepared.target;
 
   // Logged redacted, exactly like every other camera log line.
@@ -539,6 +552,27 @@ async function testCamera(cameraService, room, input) {
 
   const outcome = await rtspDescribe({ host, port, username, password, streamPath });
   console.log(`${LOG_PREFIX} Test result for ${host}:${port} - ${outcome.message}`);
+  return outcome;
+}
+
+// A Home Assistant camera's picture is Home Assistant's business, so its Test
+// checks the one thing ScreenGOD dials itself: the direct-controls login. One
+// CGI read - the preset list, which is also the first thing the Presets panel
+// asks - proves the address, port and login together. A camera that answers
+// but has no presets (a fixed one) has still logged in, so that is a success
+// with a note, not a failure.
+async function testDirectControls({ host, port, username, password }) {
+  console.log(`${LOG_PREFIX} Testing direct controls on ${host}:${port} ...`);
+  const result = await foscamPtz.readPresets({ host, port, username, password });
+  let outcome;
+  if (result.ok) {
+    outcome = { ok: true, code: "success", message: "Success - the controls login works." };
+  } else if (result.unsupported) {
+    outcome = { ok: true, code: "success", message: "Logged in, but this camera has no presets." };
+  } else {
+    outcome = { ok: false, code: "failed", message: safeMessage(result.error, TEST_RESULTS.failed) };
+  }
+  console.log(`${LOG_PREFIX} Direct controls test for ${host}:${port} - ${outcome.message}`);
   return outcome;
 }
 
@@ -574,6 +608,24 @@ function prepareTestTarget(cameraService, room, input) {
   const supplied = record.password;
   const hasSupplied =
     typeof supplied === "string" && supplied.length > 0 && supplied !== KEEP_EXISTING_PASSWORD;
+
+  if (camera.source === "homeassistant") {
+    if (!camera.host) {
+      return { ok: false, code: "invalid", message: "Enter the camera's address under Direct controls to test it." };
+    }
+    const controls = {
+      kind: "controls",
+      host: camera.host,
+      port: camera.httpPort || foscamPtz.DEFAULT_HTTP_PORT,
+      username: camera.username,
+    };
+    if (hasSupplied) return { ok: true, target: { ...controls, password: supplied } };
+    const recovered = stored ? store.controlPassword(stored.id) : { ok: false };
+    if (!recovered.ok) {
+      return { ok: false, code: "no-password", message: safeMessage(recovered.error, TEST_RESULTS.noPassword) };
+    }
+    return { ok: true, target: { ...controls, password: recovered.password } };
+  }
 
   if (hasSupplied) {
     return {
@@ -673,7 +725,10 @@ function toPlainRecord(stored) {
     id: stored.id,
     name: stored.name,
     enabled: stored.enabled,
+    source: stored.source,
+    haEntityId: stored.haEntityId,
     host: stored.host,
+    httpPort: stored.httpPort,
     rtspPort: stored.rtspPort,
     username: stored.username,
     subStreamPath: stored.subStreamPath,
@@ -961,6 +1016,55 @@ function resolveDevice(cameraService, room, id) {
   };
 }
 
+// resolveDevice for the CONTROLS - presets, cruise, mirror/flip, night
+// vision, prompt volume - rather than pan/tilt. Identical for a mediamtx camera
+// and for a Home Assistant camera without direct controls. A Home Assistant
+// camera WITH them (an address and login of its own, see validateCamera in
+// camera/cameraConfigStore.js) resolves to that login here, because Home
+// Assistant's Foscam integration has no equivalent for these controls.
+//
+// Pan/tilt deliberately keeps using resolveDevice, so such a camera still moves
+// through Home Assistant exactly as it did before it had direct controls.
+//
+// `directControls: true` on a failure means the camera HAS direct controls but
+// they cannot be used (most often no password on this machine) - callers show
+// that error rather than falling back to Home Assistant.
+function resolveControlDevice(cameraService, room, id) {
+  const resolved = resolveDevice(cameraService, room, id);
+  if (resolved.ok || !resolved.homeAssistant) return resolved;
+
+  const camera = resolved.camera;
+  if (!camera.host || !camera.username) return resolved;
+
+  let secret;
+  try {
+    secret = cameraService.storeFor(room).controlPassword(camera.id);
+  } catch (error) {
+    secret = { ok: false, error: error && error.message };
+  }
+  if (!secret || !secret.ok) {
+    return {
+      ok: false,
+      homeAssistant: true,
+      directControls: true,
+      camera,
+      error: safeMessage(secret && secret.error, TEST_RESULTS.noPassword),
+    };
+  }
+
+  return {
+    ok: true,
+    homeAssistant: true,
+    camera,
+    device: {
+      host: camera.host,
+      port: camera.httpPort || foscamPtz.DEFAULT_HTTP_PORT,
+      username: camera.username,
+      password: secret.password,
+    },
+  };
+}
+
 // Reorders one room's camera wall. The renderer sends camera IDs it already
 // has - never an index, never a position - so a list that has drifted out of
 // step with the store is rejected there rather than silently reshuffling the
@@ -992,6 +1096,15 @@ async function ptzCommand(cameraService, room, id, action, haPtz) {
     // through to resolveDevice's "not available" answer, unchanged.
     if (resolved.homeAssistant && homeAssistantPtz.isSupportedAction(action)) {
       return ptzCommandOverHomeAssistant(resolved.camera, action, haPtz);
+    }
+    // Recentre has no Home Assistant equivalent, but a camera with direct
+    // controls can take it straight from its own CGI API.
+    if (resolved.homeAssistant) {
+      const direct = resolveControlDevice(cameraService, room, id);
+      if (direct.ok) {
+        const result = await foscamPtz.sendPtzCommand({ ...direct.device, action });
+        return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
+      }
     }
     return { ok: false, error: resolved.error };
   }
@@ -1084,7 +1197,7 @@ async function cameraControl(cameraService, room, id, action, value) {
     return { ok: false, error: "Unknown camera control command." };
   }
 
-  const resolved = resolveDevice(cameraService, room, id);
+  const resolved = resolveControlDevice(cameraService, room, id);
   if (!resolved.ok) return { ok: false, error: resolved.error };
 
   const result = await foscamPtz.sendControlCommand({ ...resolved.device, action, value });
@@ -1106,7 +1219,7 @@ async function cameraControl(cameraService, room, id, action, value) {
 //
 // Every field it returns is a setting, never a credential.
 async function cameraControlState(cameraService, room, id) {
-  const resolved = resolveDevice(cameraService, room, id);
+  const resolved = resolveControlDevice(cameraService, room, id);
   if (!resolved.ok) return { ok: false, error: resolved.error };
 
   try {
@@ -1114,6 +1227,153 @@ async function cameraControlState(cameraService, room, id) {
     return { ok: true, ...state };
   } catch (error) {
     return { ok: false, error: safeMessage(error.message, "Could not read the camera's settings.") };
+  }
+}
+
+// The tile's Presets panel. One pair of channels for every camera that has
+// saved positions, whichever way it is connected: a Foscam wired straight in
+// keeps them on the camera and answers over CGI; a Tapo through Home
+// Assistant keeps them on the camera too, listed and moved by tapo_control.
+//
+// Replies to the renderer carry preset NAMES and what the camera can do with
+// them - never an entity id. A Foscam through Home Assistant has no preset
+// list there (foscam.ptz_preset can only go to a name it is given), so it
+// needs direct controls (resolveControlDevice) to have presets at all; without
+// them it gets an honest "not available" rather than an empty list.
+const PRESET_ACTIONS = new Set(["goto", "save", "delete"]);
+const FOSCAM_PRESET_ACTION = { goto: "preset-goto", save: "preset-add", delete: "preset-delete" };
+
+async function cameraPresetList(cameraService, room, id, directory) {
+  const resolved = resolveControlDevice(cameraService, room, id);
+
+  if (resolved.ok) {
+    const result = await foscamPtz.readPresets(resolved.device);
+    if (!result.ok) {
+      return {
+        ok: true,
+        supported: false,
+        names: [],
+        reason: result.unsupported
+          ? "This camera does not have presets."
+          : safeMessage(result.error, "Could not read this camera's presets."),
+      };
+    }
+    return { ok: true, supported: true, names: result.names, canSave: true, canDelete: true };
+  }
+
+  if (!resolved.homeAssistant || resolved.directControls) return { ok: false, error: resolved.error, names: [] };
+  if (!directory) return { ok: false, error: "Home Assistant is not connected.", names: [] };
+
+  const result = await directory.discover(resolved.camera.haEntityId);
+  if (!result.ok) return { ok: false, error: safeMessage(result.error, "Could not reach Home Assistant."), names: [] };
+
+  const presets = result.presets;
+  if (!presets) {
+    return {
+      ok: true,
+      supported: false,
+      names: [],
+      reason:
+        "Home Assistant does not list presets for this camera. For a Foscam, add its address and login under Direct controls in the Cameras window.",
+    };
+  }
+  if (presets.unavailable) {
+    return { ok: true, supported: false, names: [], reason: "Home Assistant says this camera's presets are unavailable right now." };
+  }
+  return { ok: true, supported: true, names: presets.names, canSave: presets.canSave, canDelete: presets.canDelete };
+}
+
+async function cameraPreset(cameraService, room, id, action, name, directory, getHaClient) {
+  if (!PRESET_ACTIONS.has(action)) return { ok: false, error: "Unknown preset action." };
+
+  const resolved = resolveControlDevice(cameraService, room, id);
+
+  if (resolved.ok) {
+    const result = await foscamPtz.sendControlCommand({
+      ...resolved.device,
+      action: FOSCAM_PRESET_ACTION[action],
+      value: name,
+    });
+    if (result.ok) return { ok: true };
+    return { ok: false, error: safeMessage(result.error, "The camera refused the command.") };
+  }
+
+  if (!resolved.homeAssistant || resolved.directControls) return { ok: false, error: resolved.error };
+  if (!directory) return { ok: false, error: "Home Assistant is not connected." };
+
+  const result = await directory.discover(resolved.camera.haEntityId);
+  if (!result.ok) return { ok: false, error: safeMessage(result.error, "Could not reach Home Assistant.") };
+
+  const plan = homeAssistantCameraControls.planPresetCall(result.presets, action, name);
+  if (!plan.ok) return { ok: false, error: plan.error };
+
+  const client = getHaClient ? getHaClient() : null;
+  if (!client) return { ok: false, error: "Home Assistant is not connected." };
+
+  try {
+    for (const call of plan.calls) {
+      await client.callService(call.domain, call.service, call.data);
+    }
+  } catch (error) {
+    return { ok: false, error: safeMessage(error && error.message, "Home Assistant refused the preset.") };
+  }
+  return { ok: true };
+}
+
+// Record a camera's main stream on the server PC (camera/cameraRecorder.js).
+// `action` is "start" or "stop"; `mode` is "browser" for a Home Assistant
+// camera, whose video the browser records and uploads. A stop for a camera that is not recording is
+// a success, so two consoles pressing Stop together do not fight.
+async function cameraRecording(cameraService, room, id, action, mode, container) {
+  if (action !== "start" && action !== "stop") return { ok: false, error: "Unknown recording action." };
+  const recorder = cameraService && cameraService.recorder;
+  if (!recorder || !room) return { ok: false, error: "The camera service is not running." };
+
+  const cameraId = asStringId(id);
+  try {
+    if (action === "stop") {
+      const result = await recorder.stop(room.id, cameraId);
+      return { ok: true, recording: false, elapsedMs: result.elapsedMs || 0 };
+    }
+
+    const camera = (cameraService.cameras || []).find((entry) => entry.id === cameraId && entry.roomId === room.id);
+    if (camera && camera.enabled === false) return { ok: false, error: "That camera is disabled." };
+    const result = await recorder.start(room.id, camera, { mode: mode === cameraRecorder.BROWSER_MODE ? mode : null, container });
+    if (!result.ok) return { ok: false, error: safeMessage(result.error, "Could not start recording.") };
+    // `recordingId` exists only for a browser recording, and only the console
+    // that started it is told: it is what that page uploads its pieces under.
+    return { ok: true, recording: true, elapsedMs: result.elapsedMs, ...(result.recordingId ? { recordingId: result.recordingId } : {}) };
+  } catch (error) {
+    return { ok: false, error: safeMessage(error && error.message, "Could not change recording.") };
+  }
+}
+
+// The Recordings window's list: this room's files, newest first, with camera
+// names resolved from the room's own camera list. No path leaves this module -
+// the window gets file NAMES and asks for one by name.
+async function cameraRecordingsList(cameraService, room) {
+  const recorder = cameraService && cameraService.recorder;
+  if (!recorder || !room) return { ok: false, error: "The camera service is not running.", recordings: [] };
+  try {
+    const names = {};
+    for (const camera of getCameras(cameraService, room)) names[camera.id] = camera.name || camera.id;
+    return { ok: true, roomId: room.id, recordings: recorder.listRecordings(room.id, names) };
+  } catch (error) {
+    return { ok: false, error: safeMessage(error && error.message, "Could not list the recordings."), recordings: [] };
+  }
+}
+
+// Deletes one of this room's recordings by file name. Operator-level like
+// delete-camera and the inventory deletes, pinned to the sender's room; the
+// recorder validates the name and refuses a file still being recorded.
+async function cameraRecordingDelete(cameraService, room, fileName) {
+  const recorder = cameraService && cameraService.recorder;
+  if (!recorder || !room) return { ok: false, error: "The camera service is not running." };
+  try {
+    const result = recorder.deleteRecording(room.id, fileName);
+    return result.ok ? { ok: true } : { ok: false, error: safeMessage(result.error, "Could not delete the recording.") };
+  } catch (error) {
+    return { ok: false, error: safeMessage(error && error.message, "Could not delete the recording.") };
   }
 }
 
@@ -1154,6 +1414,11 @@ module.exports = {
   cameraControlState,
   cameraSettingsList,
   cameraSettingSet,
+  cameraPresetList,
+  cameraPreset,
+  cameraRecording,
+  cameraRecordingsList,
+  cameraRecordingDelete,
   // Exported for tests and for the web transport's channel table.
   RENDERER_CAMERA_STATES,
   TEST_RESULTS,

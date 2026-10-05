@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="styles/lights.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
+    <link rel="stylesheet" href="styles/recordings.css" />
     <link rel="stylesheet" href="styles/translation-editor.css" />
     <link rel="stylesheet" href="styles/game-setup.css" />
     <link rel="stylesheet" href="styles/game-finish.css" />
@@ -83,6 +84,13 @@
                   >Camera</span
                 >
                 <span class="camera-state" id="camera-expanded-source"></span>
+                <button
+                  class="camera-btn camera-expanded-record"
+                  id="camera-expanded-record"
+                  type="button"
+                >
+                  Record
+                </button>
                 <button class="camera-btn" id="camera-expanded-mute" disabled>
                   Unmute
                 </button>
@@ -201,47 +209,6 @@
                       id="cruise-start"
                       type="button"
                       title="Start cruising"
-                    >
-                      &#9654;
-                    </button>
-                  </div>
-                </div>
-
-                <div class="camera-ctl-group">
-                  <span class="camera-ctl-label">Preset</span>
-                  <select class="camera-ctl-select" id="preset-name"></select>
-                  <!-- Electron does not give the renderer window.prompt, so
-                       naming a new preset happens in place: "+" reveals this,
-                       "+" again (or Enter) saves. -->
-                  <input
-                    class="camera-ctl-input hidden"
-                    id="preset-new-name"
-                    type="text"
-                    maxlength="32"
-                    placeholder="Preset name"
-                  />
-                  <div class="camera-ctl-buttons">
-                    <button
-                      class="camera-btn is-small"
-                      id="preset-add"
-                      type="button"
-                      title="Save where this camera is pointing now"
-                    >
-                      +
-                    </button>
-                    <button
-                      class="camera-btn is-small"
-                      id="preset-delete"
-                      type="button"
-                      title="Delete the selected preset"
-                    >
-                      &#128465;
-                    </button>
-                    <button
-                      class="camera-btn is-small"
-                      id="preset-goto"
-                      type="button"
-                      title="Point the camera at the selected preset"
                     >
                       &#9654;
                     </button>
@@ -812,6 +779,17 @@
         >
           Cameras
         </button>
+        <!-- What this room's cameras have recorded on the server PC, played in
+             the console itself - never on the players' display. See
+             control_section/recordings.js. -->
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="recordings-open"
+          type="button"
+          title="Camera recordings saved for this room"
+        >
+          Recordings
+        </button>
         <!-- This room's spare parts, and nothing else's. Here rather than on
              the Rooms page because the count changes during a shift, and the
              person who just used the last spare battery is standing at this
@@ -887,6 +865,30 @@
     >
       &#9650;
     </button>
+    <!-- Camera recordings: the list, and a player over it. Behaviour lives in
+         control_section/recordings.js. -->
+    <div class="recordings-overlay hidden" id="recordings-overlay">
+      <div class="recordings-panel" role="dialog" aria-label="Recordings">
+        <div class="recordings-head">
+          <h2>Recordings</h2>
+          <button class="recordings-refresh camera-btn is-small" id="recordings-refresh" type="button">Refresh</button>
+          <button class="recordings-close" id="recordings-close" type="button" title="Close">&#10005;</button>
+        </div>
+        <ul class="recordings-list" id="recordings-list"></ul>
+        <p class="recordings-empty hidden" id="recordings-empty"></p>
+      </div>
+    </div>
+    <div class="recordings-overlay recordings-player-overlay hidden" id="recordings-player-overlay">
+      <div class="recordings-panel recordings-player-panel" role="dialog" aria-label="Recording">
+        <div class="recordings-head">
+          <h2 id="recordings-player-title">Recording</h2>
+          <button class="recordings-close" id="recordings-player-close" type="button" title="Close">&#10005;</button>
+        </div>
+        <video class="recordings-video" id="recordings-video" controls playsinline></video>
+        <p class="recordings-note hidden" id="recordings-player-note"></p>
+      </div>
+    </div>
+
     <!-- ====================================================================
          Room documents: this room's training material and reset guide.
          A modal for the same reason camera settings is one - window.documentsAPI
@@ -1068,39 +1070,56 @@
             <p class="camera-settings-hint" id="camera-field-ha-hint"></p>
           </div>
 
-          <div id="camera-field-mediamtx-rows">
-            <label for="camera-field-host">Camera IP / Hostname</label>
-            <input
-              type="text"
-              id="camera-field-host"
-              placeholder="192.168.1.50"
-              autocomplete="off"
-            />
+          <!-- Home Assistant only: the optional direct-controls login. The
+               address/port/username/password rows below are shared with a
+               "This computer" camera; the RTSP-only rows are hidden for a
+               Home Assistant one (control_section/cameraSettings.js,
+               applySourceVisibility). -->
+          <div id="camera-field-direct-head">
+            <p class="camera-settings-section">Direct controls <span>(optional)</span></p>
+            <p class="camera-settings-hint camera-settings-hint-wide">
+              For a Foscam: its own address and an admin login let ScreenGOD use
+              presets, cruise, mirror/flip and night vision, which Home Assistant
+              cannot. The picture and pan/tilt still come through Home Assistant.
+              Leave empty if you do not need them.
+            </p>
+          </div>
 
+          <label for="camera-field-host">Camera IP / Hostname</label>
+          <input
+            type="text"
+            id="camera-field-host"
+            placeholder="192.168.1.50"
+            autocomplete="off"
+          />
+
+          <div id="camera-field-rtsp-row">
             <label for="camera-field-rtsp-port">RTSP Port</label>
             <input type="number" id="camera-field-rtsp-port" min="1" max="65535" />
+          </div>
 
-            <label for="camera-field-http-port">HTTP Port</label>
-            <input type="number" id="camera-field-http-port" min="1" max="65535" />
-            <p class="camera-settings-hint">
-              Optional. Only needed for pan/tilt when the camera answers its web
-              API on a different port from RTSP.
-            </p>
+          <label for="camera-field-http-port">HTTP Port</label>
+          <input type="number" id="camera-field-http-port" min="1" max="65535" />
+          <p class="camera-settings-hint" id="camera-field-http-hint">
+            Optional. Only needed for pan/tilt when the camera answers its web
+            API on a different port from RTSP.
+          </p>
 
-            <label for="camera-field-username">Username</label>
-            <input type="text" id="camera-field-username" autocomplete="off" />
+          <label for="camera-field-username">Username</label>
+          <input type="text" id="camera-field-username" autocomplete="off" />
 
-            <label for="camera-field-password">Password</label>
-            <input
-              type="password"
-              id="camera-field-password"
-              autocomplete="new-password"
-            />
-            <p class="camera-settings-hint hidden" id="camera-field-password-hint">
-              A password is already saved for this camera. Leave this field
-              untouched to keep it.
-            </p>
+          <label for="camera-field-password">Password</label>
+          <input
+            type="password"
+            id="camera-field-password"
+            autocomplete="new-password"
+          />
+          <p class="camera-settings-hint hidden" id="camera-field-password-hint">
+            A password is already saved for this camera. Leave this field
+            untouched to keep it.
+          </p>
 
+          <div id="camera-field-stream-rows">
             <label for="camera-field-sub">Substream Path</label>
             <input type="text" id="camera-field-sub" autocomplete="off" />
 
@@ -2023,6 +2042,7 @@
          one sees the DOM those handlers have already updated. -->
     <script src="control_section/history.js"></script>
     <script src="control_section/documents.js"></script>
+    <script src="control_section/recordings.js"></script>
     <!-- Stage 6: the Leaderboard + Analytics modal.
          analytics/analyticsService.js is deliberately NOT loaded here. It runs
          in the MAIN process only (behind `get-analytics-report`), for two

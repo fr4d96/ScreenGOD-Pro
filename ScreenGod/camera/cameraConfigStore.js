@@ -226,12 +226,20 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
   }
   const isHomeAssistant = source === "homeassistant";
 
+  // A Home Assistant camera's picture comes through Home Assistant, which owns
+  // the RTSP side entirely. It MAY still carry the camera's own address and
+  // login - "direct controls" - so presets, cruise, mirror/flip and night
+  // vision can reach a Foscam's CGI API, which Home Assistant does not expose.
+  // Optional: no address means no direct controls, and then host, httpPort and
+  // username are all null, exactly as before this existed. The RTSP fields
+  // (rtspPort, stream paths, transport) stay null for it either way.
+  const directControls = isHomeAssistant && asString(record.host) !== "";
+
   // The Foscam/MediaMTX fields below are meaningless for a Home Assistant
-  // camera - it has no RTSP host, port or credentials here, HA owns all of
-  // that. They are stored as null rather than required, while staying exactly
-  // as strict as before for a mediamtx camera.
+  // camera without direct controls. They are stored as null rather than
+  // required, while staying exactly as strict as before for a mediamtx camera.
   let host = null;
-  if (!isHomeAssistant) {
+  if (!isHomeAssistant || directControls) {
     host = asString(record.host);
     if (!host) errors.push("Camera IP address or hostname is required.");
     else if (!isValidHost(host)) errors.push(`"${host}" is not a valid IP address or hostname.`);
@@ -248,7 +256,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
   // pan/tilt (camera/foscamPtz.js). Left unset it falls back to rtspPort, which
   // is correct on the single-port Foscam models where both share port 88.
   let httpPort = null;
-  if (!isHomeAssistant) {
+  if (!isHomeAssistant || directControls) {
     const httpPortRaw = record.httpPort;
     if (httpPortRaw !== undefined && httpPortRaw !== null && asString(httpPortRaw) !== "") {
       httpPort =
@@ -261,7 +269,7 @@ function validateCamera(input, { existingIds = new Set(), id = null } = {}) {
   }
 
   let username = null;
-  if (!isHomeAssistant) {
+  if (!isHomeAssistant || directControls) {
     username = asString(record.username);
     if (!username) errors.push("Camera username is required.");
     else if (/[\s\u0000-\u001f]/.test(username))
@@ -409,7 +417,7 @@ class CameraConfigStore {
   }
 
   // The ONLY decryption point in ScreenGod, called only from
-  // buildMediaMtxPaths() in the main process. Returns
+  // buildMediaMtxPaths() and controlPassword() in the main process. Returns
   // { ok: true, password } or { ok: false, error } - never throws, so one
   // undecryptable camera cannot take out the others.
   _decrypt(camera) {
@@ -447,6 +455,19 @@ class CameraConfigStore {
 
   hasPassword(id) {
     return !!this.credentials[id];
+  }
+
+  // The password for a Home Assistant camera's direct controls. Such a camera
+  // never gets a MediaMTX path, so buildMediaMtxPaths() - the way every other
+  // stored password is reached - has nothing to hand back for it. Main process
+  // only; refuses anything that is not a Home Assistant camera with an
+  // address, so it cannot become a general way to read a password out.
+  controlPassword(id) {
+    const camera = this.getCamera(id);
+    if (!camera || camera.source !== "homeassistant" || !camera.host) {
+      return { ok: false, error: "This camera has no direct controls." };
+    }
+    return this._decrypt(camera);
   }
 
   // ---- load / save --------------------------------------------------------
@@ -640,12 +661,19 @@ class CameraConfigStore {
     // Home Assistant (HA_TOKEN) and never to the camera. So there is nothing to
     // encrypt and nothing to write to the credential file - and deliberately no
     // empty ciphertext either, which would later read as a real stored password.
+    //
+    // The exception is direct controls (see validateCamera): a Home Assistant
+    // camera given its own address keeps that login's password here, exactly
+    // as a mediamtx camera does. Optional even then - without it the camera is
+    // saved and its controls say a password is needed.
     const isHomeAssistant = validation.camera.source === "homeassistant";
+    const password = input && input.password;
+    const passwordGiven =
+      password !== KEEP_EXISTING_PASSWORD && password !== undefined && password !== null && password !== "";
 
     let encrypted = null;
-    if (!isHomeAssistant) {
-      const password = input && input.password;
-      if (password === KEEP_EXISTING_PASSWORD || password === undefined || password === null || password === "") {
+    if (!isHomeAssistant || (validation.camera.host && passwordGiven)) {
+      if (!passwordGiven) {
         return { ok: false, errors: ["A password is required when adding a camera."] };
       }
 
@@ -715,6 +743,12 @@ class CameraConfigStore {
       const encrypted = this._encrypt(password);
       if (!encrypted) return { ok: false, errors: [this._encryptionUnavailableMessage()] };
       encryptedPassword = encrypted;
+    }
+
+    // A Home Assistant camera whose direct controls were cleared (or that
+    // never had any) has no business keeping a camera password on this machine.
+    if (validation.camera.source === "homeassistant" && !validation.camera.host) {
+      encryptedPassword = undefined;
     }
 
     const updated = { ...validation.camera };

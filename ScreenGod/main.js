@@ -391,6 +391,8 @@ const cameraService = new CameraService({
   // camera migration and for resolving a default room folder.
   getActiveRoom: () => roomRegistry.getActiveRoom(),
   listRooms: () => roomRegistry.listRooms(),
+  // Recordings go under the same data folder as hint-events.json.
+  getDataDir: getDataFolderPath,
 });
 
 // Camera streams are loopback-only unless explicitly exposed, and exposure

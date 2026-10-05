@@ -875,6 +875,31 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // entity up itself (see "camera-setting-set" in server/localServer.js).
     listControls: (id) => invoke("camera-settings-list", id),
     setControl: (id, key, value) => invoke("camera-setting-set", id, key, value),
+    // A tile's Presets panel, for any camera with saved positions. `action` is
+    // "goto", "save" or "delete"; `name` is a preset name, never an entity.
+    listPresets: (id) => invoke("camera-presets-list", id),
+    preset: (id, action, name) => invoke("camera-preset", id, action, name),
+    // A tile's Record button. `action` is "start" or "stop"; the recording is
+    // made and kept on the server PC, and getCameraStatus() reports it.
+    recording: (id, action, mode, container) => invoke("camera-recording", id, action, mode, container),
+    // The Recordings window. recordingUrl() is the playback address of one file
+    // of THIS room, by name; the server resolves and checks it.
+    listRecordings: () => invoke("camera-recordings-list"),
+    deleteRecording: (fileName) => invoke("camera-recording-delete", fileName),
+    recordingUrl: async (fileName) => {
+      const roomId = window.currentRoomId || (await invoke("get-room-id"));
+      return `/camera-recordings/${encodeURIComponent(roomId)}/${encodeURIComponent(fileName)}`;
+    },
+    // One ~3 second piece of a Home Assistant camera's browser recording, under
+    // the id the server issued on start. Raw body; the server picks the file.
+    uploadRecordingChunk: async (recordingId, blob, { newFile = false } = {}) => {
+      const roomId = window.currentRoomId || (await invoke("get-room-id"));
+      const response = await fetch(
+        `/camera-recording/${encodeURIComponent(roomId)}/${encodeURIComponent(recordingId)}${newFile ? "?newFile=1" : ""}`,
+        { method: "POST", body: blob }
+      );
+      return response.json().catch(() => ({ success: false, error: `Upload failed (HTTP ${response.status})` }));
+    },
     // A tile's presence badge. presenceState() is who this room's cameras saw
     // lately, as [{ cameraId, kind, ageMs }], for a console that just opened;
     // onPresence then fires with { cameraId, kind, ageMs: 0 } on each new

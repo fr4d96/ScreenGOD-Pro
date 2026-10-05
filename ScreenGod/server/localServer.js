@@ -10,6 +10,8 @@ const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const lightHandlers = require("../ipc/lightHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
+const cameraRecorder = require("../camera/cameraRecorder.js");
+const { serveRangeFile } = require("./rangeFile.js");
 const { HomeAssistantPtz } = require("../camera/homeAssistantPtz.js");
 const { CameraControlsDirectory } = require("../camera/homeAssistantCameraControls.js");
 const { CameraPresence } = require("../camera/cameraPresence.js");
@@ -453,6 +455,14 @@ const ROOM_LOCKED_CHANNELS = new Set([
   // A camera's own settings: its siren, speaker and microphone act on the
   // players in the room, so the same pin as camera-ptz.
   "camera-setting-set",
+  // Going to a preset points a camera, exactly as camera-ptz does.
+  "camera-preset",
+  // Starts and stops a recording of a camera in that room.
+  "camera-recording",
+  // Lists only the connected room's recordings.
+  "camera-recordings-list",
+  // Deletes a file from the connected room's recordings only.
+  "camera-recording-delete",
   // Switches a real bulb in front of the players. Same reasoning as camera-ptz:
   // an operator changes the room they are standing in, not one down the hall.
   "light-set",
@@ -713,6 +723,93 @@ function handleUpload(req, res, urlPath) {
   req.pipe(out);
 }
 
+// GET /camera-recordings/<roomId>/<file>   (Range supported)
+//
+// Plays back a recording in the console's own <video>. Behind the auth gate.
+// <file> is matched against a strict name pattern and must be a regular file
+// directly inside that room's recordings folder (cameraRecorder.js
+// resolveRecordingFile); no client string is ever used as a path.
+function handleRecordingDownload(req, res, url, cameraService) {
+  const parts = url.pathname.replace(/^\/camera-recordings\/?/, "").split("/");
+  let roomId;
+  let name;
+  try {
+    if (parts.length !== 2) throw new Error("shape");
+    roomId = decodeURIComponent(parts[0]);
+    name = decodeURIComponent(parts[1]);
+  } catch {
+    res.writeHead(404);
+    return res.end("Not found");
+  }
+  const room = roomRegistry.getRoom(roomId);
+  const recorder = cameraService && cameraService.recorder;
+  const file = room && recorder ? cameraRecorder.resolveRecordingFile(recorder.recordingsDir(room.id), name) : null;
+  if (!file) {
+    res.writeHead(404);
+    return res.end("Not found");
+  }
+  serveRangeFile(req, res, file, file.endsWith(".mp4") ? "video/mp4" : "video/webm");
+}
+
+// POST /camera-recording/<roomId>/<recordingId>[?newFile=1]   (raw body)
+//
+// One piece (~3s) of a Home Assistant camera's recording, made by the browser
+// (MediaRecorder) and appended to the file the SERVER chose when it issued
+// <recordingId> through the camera-recording channel. Behind the same auth gate
+// as /upload. The id is bound to the room it was issued for, so it is worthless
+// against any other room, and no client value ever becomes part of a path.
+function handleRecordingChunk(req, res, url, cameraService) {
+  const parts = url.pathname.replace(/^\/camera-recording\/?/, "").split("/");
+  if (parts.length !== 2) return sendJson(res, 404, { success: false, error: "Not found" });
+
+  let roomId;
+  let recordingId;
+  try {
+    roomId = decodeURIComponent(parts[0]);
+    recordingId = decodeURIComponent(parts[1]);
+  } catch {
+    return sendJson(res, 400, { success: false, error: "Bad request" });
+  }
+
+  const room = roomRegistry.getRoom(roomId);
+  const recorder = cameraService && cameraService.recorder;
+  if (!room || !recorder) return sendJson(res, 404, { success: false, stopped: true, error: "This recording has ended." });
+
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > cameraRecorder.MAX_CHUNK_BYTES) {
+    return sendJson(res, 413, { success: false, error: "That piece is too large." });
+  }
+
+  const pieces = [];
+  let received = 0;
+  let refused = false;
+  req.on("data", (chunk) => {
+    if (refused) return;
+    received += chunk.length;
+    if (received > cameraRecorder.MAX_CHUNK_BYTES) {
+      refused = true;
+      sendJson(res, 413, { success: false, error: "That piece is too large." });
+      req.destroy();
+      return;
+    }
+    pieces.push(chunk);
+  });
+  req.on("end", () => {
+    if (refused) return;
+    const result = recorder.appendChunk(room.id, recordingId, Buffer.concat(pieces), {
+      newFile: url.searchParams.get("newFile") === "1",
+    });
+    sendJson(res, result.status || (result.ok ? 200 : 400), {
+      success: !!result.ok,
+      ...(result.stopped ? { stopped: true } : {}),
+      ...(result.error ? { error: result.error } : {}),
+    });
+  });
+  req.on("error", () => {
+    if (!refused) sendJson(res, 400, { success: false, error: "Upload aborted" });
+  });
+}
+
 function serveFile(res, absolutePath) {
   fs.stat(absolutePath, (err, stats) => {
     if (err || !stats.isFile()) {
@@ -776,7 +873,7 @@ function handleLogin(req, res) {
   });
 }
 
-function handleHttpRequest(req, res, { appRootPath }) {
+function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
   const urlPath = req.url || "/";
   const url = new URL(urlPath, "http://localhost");
 
@@ -816,7 +913,14 @@ function handleHttpRequest(req, res, { appRootPath }) {
 
   if (req.method === "POST") {
     if (urlPath.startsWith("/upload/")) return handleUpload(req, res, urlPath);
+    if (url.pathname.startsWith("/camera-recording/")) {
+      return handleRecordingChunk(req, res, url, getCameraService ? getCameraService() : null);
+    }
     return sendJson(res, 404, { success: false, error: "Not found" });
+  }
+
+  if (url.pathname.startsWith("/camera-recordings/")) {
+    return handleRecordingDownload(req, res, url, getCameraService ? getCameraService() : null);
   }
 
   const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
@@ -1133,6 +1237,20 @@ function buildInvokeHandlers({
       cameraHandlers.cameraSettingsList(cameraService(), room, id, cameraControlsDirectory),
     "camera-setting-set": async (room, id, key, value) =>
       cameraHandlers.cameraSettingSet(cameraService(), room, id, key, value, cameraControlsDirectory, getHaClient),
+    // The Presets button on a camera tile. Names only; the entity behind a
+    // Home Assistant camera's presets is looked up here, never sent.
+    "camera-presets-list": async (room, id) =>
+      cameraHandlers.cameraPresetList(cameraService(), room, id, cameraControlsDirectory),
+    "camera-preset": async (room, id, action, name) =>
+      cameraHandlers.cameraPreset(cameraService(), room, id, action, name, cameraControlsDirectory, getHaClient),
+    // Record button on a camera tile: "start" or "stop". The state is read back
+    // through get-camera-status (`recording`), so every client sees it.
+    "camera-recording": async (room, id, action, mode, container) =>
+      cameraHandlers.cameraRecording(cameraService(), room, id, action, mode, container),
+    // The Recordings window: what this room has recorded, newest first.
+    "camera-recordings-list": async (room) => cameraHandlers.cameraRecordingsList(cameraService(), room),
+    "camera-recording-delete": async (room, fileName) =>
+      cameraHandlers.cameraRecordingDelete(cameraService(), room, fileName),
     // Who each of this room's cameras saw lately, for a console that has just
     // opened; after that, "camera-presence" pushes keep it current.
     "camera-presence-state": async (room) => (cameraPresence ? cameraPresence.snapshot(room) : []),
@@ -2114,7 +2232,7 @@ function startLocalServer({
   const eventHandlers = buildEventHandlers();
 
   const scheme = tls ? "https" : "http";
-  const onRequest = (req, res) => handleHttpRequest(req, res, { appRootPath });
+  const onRequest = (req, res) => handleHttpRequest(req, res, { appRootPath, getCameraService });
   const httpServer = tls
     ? https.createServer({ cert: tls.cert, key: tls.key }, onRequest)
     : http.createServer(onRequest);

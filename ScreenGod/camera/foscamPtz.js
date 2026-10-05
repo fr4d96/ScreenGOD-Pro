@@ -530,10 +530,27 @@ async function readControlState({ host, port, username, password, timeoutMs }) {
   return state;
 }
 
+// Just the preset list, for the tile's Presets panel. readControlState asks
+// the camera six questions; the panel only needs this one, and it is asked on
+// every open.
+async function readPresets({ host, port, username, password, timeoutMs }) {
+  const result = await request({ host, port, username, password, cmd: CONTROL_READS.presets.cmd, timeoutMs });
+  if (!result.ok) return { ok: false, unsupported: !!result.unsupported, error: result.error };
+  return { ok: true, names: parsePresetList(result.body) };
+}
+
+// The one rule for a preset name an operator types, whichever camera it is
+// for - see VALUE_KINDS.presetName.
+function cleanPresetName(value) {
+  return VALUE_KINDS.presetName(value);
+}
+
 module.exports = {
   sendPtzCommand,
   sendControlCommand,
   readControlState,
+  readPresets,
+  cleanPresetName,
   isKnownAction,
   isKnownControl,
   PTZ_ACTIONS,

@@ -1,0 +1,215 @@
+/* Recordings: a list of what this room's cameras have recorded, and a player
+   over it. A modal over the console, like documents.css, so the served browser
+   page gets it too. Every hideable element declares its own .hidden rule: this
+   file is linked after popup.css, whose shared .hidden a bare display would
+   outrank. */
+
+.recordings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+.recordings-overlay.hidden {
+  display: none;
+}
+/* The player sits over the list. */
+.recordings-player-overlay {
+  z-index: 2001;
+}
+
+.recordings-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 94vw);
+  max-height: 88vh;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
+  overflow: hidden;
+}
+.recordings-player-panel {
+  width: min(1100px, 94vw);
+}
+
+.recordings-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.recordings-head h2 {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recordings-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.recordings-close:hover {
+  background: var(--surface-4);
+  color: var(--text);
+}
+
+.recordings-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+}
+.recordings-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+.recordings-list li + li {
+  margin-top: 6px;
+}
+.recordings-row:hover {
+  border-color: var(--accent);
+}
+.recordings-camera {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recordings-when,
+.recordings-size {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recordings-live {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  background: var(--danger);
+  border-radius: var(--radius-pill);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.recordings-live.hidden {
+  display: none;
+}
+
+.recordings-empty,
+.recordings-note {
+  margin: 0;
+  padding: 16px;
+  color: var(--muted);
+}
+.recordings-empty.hidden,
+.recordings-note.hidden {
+  display: none;
+}
+
+.recordings-video {
+  display: block;
+  width: 100%;
+  max-height: 76vh;
+  background: #000;
+}
+
+/* A row and its Delete side by side. Delete is a sibling of the row button, so
+   pressing it never opens the player. */
+.recordings-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.recordings-item .recordings-row {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.recordings-delete {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--danger-soft);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.recordings-delete:hover:not(:disabled) {
+  background: var(--danger-deep);
+  border-color: var(--danger);
+  color: var(--text);
+}
+.recordings-delete:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.recordings-confirm {
+  max-width: 380px;
+  padding: 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+.recordings-confirm::backdrop {
+  background: rgba(8, 6, 4, 0.6);
+}
+.recordings-confirm p {
+  margin: 0 0 14px;
+}
+.recordings-confirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.recordings-confirm-buttons .recordings-delete {
+  padding: 4px 14px;
+}

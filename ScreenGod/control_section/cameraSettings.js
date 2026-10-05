@@ -35,6 +35,9 @@
 
   // What a saved-but-unknown password looks like in the form. Never sent.
   const PASSWORD_MASK = "••••••••";
+  // A Foscam answers its web API (and so its direct controls) on 88 unless it
+  // has been changed - the same default camera/foscamPtz.js falls back to.
+  const DIRECT_CONTROLS_DEFAULT_PORT = 88;
 
   // Same cadence the camera wall polls at.
   const STATUS_POLL_INTERVAL_MS = 4000;
@@ -430,20 +433,25 @@
     els.name.focus();
   }
 
-  // Home Assistant needs none of the MediaMTX-only fields - it holds the
-  // camera's credentials itself - so the two groups are mutually exclusive
-  // rather than just reordered.
+  // Home Assistant needs none of the RTSP fields - it fetches the picture
+  // itself - so those rows are hidden for it. The address, HTTP port and login
+  // rows stay, under a "Direct controls (optional)" heading: for a Home
+  // Assistant camera they are the camera's own login for the controls Home
+  // Assistant does not offer (presets, cruise, mirror/flip, night vision).
+  //
+  // Test Connection stays too. For a Home Assistant camera it tests that
+  // login rather than a stream (ipc/cameraHandlers.js, testDirectControls).
   function applySourceVisibility() {
     const els = state.els;
     const isHa = els.source.value === "homeassistant";
-    show(els.mediamtxRows, !isHa);
     show(els.haRow, isHa);
-    // Test Connection opens an RTSP DESCRIBE against host/port/credentials this
-    // camera does not have, so for Home Assistant it can only ever fail - and
-    // it failed by demanding a password from a field that is hidden, which the
-    // operator has no way to satisfy. Home Assistant vouches for the camera
-    // itself; the honest move is not to offer the button.
-    show(els.test, !isHa);
+    show(els.directHead, isHa);
+    show(els.rtspRow, !isHa);
+    show(els.streamRows, !isHa);
+    els.httpPort.placeholder = isHa ? String(DIRECT_CONTROLS_DEFAULT_PORT) : "";
+    els.httpHint.textContent = isHa
+      ? `The port the camera's own web page answers on. Leave empty for ${DIRECT_CONTROLS_DEFAULT_PORT}.`
+      : "Optional. Only needed for pan/tilt when the camera answers its web API on a different port from RTSP.";
   }
 
   // Fetches the Home Assistant camera list at most once per form session
@@ -548,12 +556,22 @@
     if (state.editing) record.id = state.editing.id;
 
     if (source === "homeassistant") {
-      // Home Assistant holds this camera's credentials; ScreenGod only needs
-      // to know which entity to ask for. The MediaMTX-only fields are left
-      // off the record entirely rather than sent as empty strings - an empty
-      // string would fail validation as a malformed value instead of being
-      // treated as absent.
+      // Home Assistant holds this camera's stream; ScreenGod only needs to
+      // know which entity to ask for. The RTSP-only fields are left off the
+      // record entirely rather than sent as empty strings - an empty string
+      // would fail validation as a malformed value instead of being treated
+      // as absent.
       record.haEntityId = els.haEntity.value;
+      // Direct controls. `host` is always sent, even empty: an empty address is
+      // how an operator removes direct controls (the store then drops the
+      // password too - see CameraConfigStore.updateCamera).
+      record.host = els.host.value.trim();
+      if (record.host) {
+        record.httpPort = els.httpPort.value.trim();
+        record.username = els.username.value.trim();
+        const typedHa = els.password.value;
+        if (typedHa && typedHa !== PASSWORD_MASK) record.password = typedHa;
+      }
       return record;
     }
 
@@ -588,11 +606,30 @@
     }
 
     if (record.source === "homeassistant") {
-      // None of the MediaMTX checks below apply - Home Assistant is the only
-      // thing that needs to know a host, a port or a password for this camera.
+      // None of the RTSP checks below apply. Direct controls are optional, but
+      // once an address is given the login has to be complete, or the
+      // controls would only ever fail.
       if (!record.haEntityId) {
         problems.push("Choose a Home Assistant camera.");
         els.haEntity.classList.add("error");
+      }
+      if (record.host) {
+        if (record.httpPort) {
+          const httpPort = Number.parseInt(record.httpPort, 10);
+          if (!Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535) {
+            problems.push("HTTP port must be a whole number between 1 and 65535.");
+            els.httpPort.classList.add("error");
+          }
+        }
+        if (!record.username) {
+          problems.push("Enter the camera's username for direct controls.");
+          els.username.classList.add("error");
+        }
+        const hasStored = !!(state.editing && state.editing.hasPassword && state.editing.host);
+        if (!record.password && !hasStored) {
+          problems.push("Enter the camera's password for direct controls.");
+          els.password.classList.add("error");
+        }
       }
       return problems;
     }
@@ -698,6 +735,11 @@
   // comes back.
   async function test() {
     const record = readForm();
+    if (record.source === "homeassistant" && !record.host) {
+      setMessage("Enter the camera's address under Direct controls to test it.", "error");
+      state.els.host.classList.add("error");
+      return;
+    }
     // The password is the one field the test can do without: an existing camera
     // falls back to the stored one in main.
     const problems = validateForm(record, { requirePassword: !state.editing });
@@ -809,7 +851,10 @@
       haRow: document.getElementById("camera-field-ha-row"),
       haEntity: document.getElementById("camera-field-ha-entity"),
       haHint: document.getElementById("camera-field-ha-hint"),
-      mediamtxRows: document.getElementById("camera-field-mediamtx-rows"),
+      directHead: document.getElementById("camera-field-direct-head"),
+      rtspRow: document.getElementById("camera-field-rtsp-row"),
+      streamRows: document.getElementById("camera-field-stream-rows"),
+      httpHint: document.getElementById("camera-field-http-hint"),
       host: document.getElementById("camera-field-host"),
       rtspPort: document.getElementById("camera-field-rtsp-port"),
       httpPort: document.getElementById("camera-field-http-port"),

@@ -143,6 +143,41 @@
   color: var(--on-accent);
 }
 
+/* Presets, one more slot to the left of the gear (fullscreen at 4px, gear at
+   30px, this at 56px). Same look as the gear, so the corner reads as one row
+   of controls. */
+.camera-tile-presets-btn {
+  position: absolute;
+  top: 4px;
+  right: 56px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  line-height: 1;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.camera-tile:hover .camera-tile-presets-btn {
+  opacity: 1;
+}
+
+.camera-tile-presets-btn:hover,
+.camera-tile-presets-btn.is-open {
+  background: var(--accent);
+  opacity: 1;
+  color: var(--on-accent);
+}
+
 /* Presence badge: top-LEFT, so it never competes with the fullscreen/settings
    corner (top-right) or the bottom bar. pointer-events: none on both the
    badge and the outline below - a person standing in frame must never make
@@ -318,6 +353,125 @@
 
 .camera-tile-settings-message.hidden {
   display: none;
+}
+
+/* A confirmation ("Moving to Viewpoint 1"), not a fault. */
+.camera-tile-settings-message.is-info {
+  color: var(--success-soft);
+}
+
+/* --- Presets panel (the bookmark beside the gear) -------------------------
+   Shares .camera-tile-settings-panel's box and position; only the inside is
+   its own. Each preset is one wide button - going to a view is the thing done
+   mid-game, so it gets the big target and delete gets the small one. */
+.camera-tile-presets-head {
+  color: var(--text-2);
+  font-size: 0.72rem;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.camera-tile-presets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.camera-tile-presets-row {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.camera-tile-presets-go {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camera-tile-presets-go::before {
+  content: "\25B6";
+  margin-right: 6px;
+  font-size: 0.6rem;
+  color: var(--accent);
+}
+
+.camera-tile-presets-go:hover:not(:disabled) {
+  background: var(--surface-5);
+  border-color: var(--accent);
+}
+
+.camera-tile-presets-go:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.camera-tile-presets-delete {
+  flex: 0 0 auto;
+  min-width: 28px;
+  padding: 0 6px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.camera-tile-presets-delete:hover {
+  color: var(--danger-soft);
+  border-color: var(--danger);
+}
+
+.camera-tile-presets-delete.is-confirming {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+  font-weight: 600;
+}
+
+.camera-tile-presets-save {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.camera-tile-presets-save.hidden {
+  display: none;
+}
+
+.camera-tile-presets-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--surface-1);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+  font-size: 0.75rem;
+}
+
+.camera-tile-presets-input:focus {
+  outline: 1px solid var(--success);
+  outline-offset: 0;
 }
 
 /* Checkbox styled as a switch, rather than the plain checkbox the PTZ panel
@@ -1379,4 +1533,81 @@
 .camera-tile[data-rotation="270"] > .camera-frozen,
 .camera-expanded-stage[data-rotation="270"] > video {
   rotate: 270deg;
+}
+
+/* Record button in a tile's bottom bar. Quiet until it is recording, then a
+   red "Stop" with the elapsed time - the one thing on a tile that must be
+   noticed. Pushed right of the state label by the auto margin. */
+.camera-record-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+.camera-record-btn::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.camera-record-btn:hover:not(:disabled) {
+  opacity: 1;
+}
+.camera-record-btn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.camera-record-btn.is-recording {
+  opacity: 1;
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.camera-record-btn.is-recording::before {
+  border-radius: 1px;
+  background: #fff;
+}
+.camera-record-btn.is-error {
+  border-color: var(--danger);
+  color: var(--danger-soft);
+}
+
+/* Record in the full-screen bar: a normal bar button until it is recording,
+   then the same red "Stop mm:ss" as on the tile. */
+.camera-expanded-record::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.camera-expanded-record.is-recording {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.camera-expanded-record.is-recording::before {
+  border-radius: 1px;
+  background: #fff;
+}
+.camera-expanded-record.is-error {
+  border-color: var(--danger);
+  color: var(--danger-soft);
 }

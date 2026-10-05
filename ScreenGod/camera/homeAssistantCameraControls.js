@@ -44,6 +44,8 @@
 //   must be present or the camera is treated as having no PTZ at all,
 //   since a panel with only some of the four arrows is worse than none.
 
+const { cleanPresetName } = require("./foscamPtz.js");
+
 const UNAVAILABLE_STATES = new Set(["unavailable", "unknown"]);
 
 // The option a detection select uses for "not detecting".
@@ -286,8 +288,48 @@ function discoverPtz(deviceEntities, states) {
   return null;
 }
 
+// The camera's saved positions. tapo_control lists them as the options of a
+// select ("Move to Preset" - select.jp_1_move_to_preset), and choosing an
+// option is what moves the camera, so the list and "go to" are one entity.
+// Saving and deleting are services aimed at the CAMERA entity instead
+// (tapo_control.save_preset / delete_preset), and only that integration has
+// them - so they are offered only when the camera entity is tapo_control's.
+//
+// The select normally reads "unknown": nothing has been chosen since Home
+// Assistant started. Only "unavailable" (or no state at all) means the device
+// is gone - the JP 1 C212's old registry entries, left behind by the same
+// rename preferLive works around, read exactly that, with no options.
+const PRESET_SELECT = /move.*preset|(^|[_ ])presets?$/i;
+const SAVES_PRESETS = new Set(["tapo_control"]);
+
+function discoverPresets(cameraEntity, deviceEntities, states) {
+  const [entity] = preferLive(
+    deviceEntities.filter(
+      (e) => domainOf(e.entity_id || "") === "select" && matchTexts(e).some((t) => PRESET_SELECT.test(t))
+    ),
+    states
+  );
+  if (!entity) return null;
+
+  const record = lookupState(states, entity.entity_id);
+  const unavailable = !record || record.state == null || record.state === "unavailable";
+  const options = !unavailable && Array.isArray(record.attributes && record.attributes.options)
+    ? record.attributes.options.filter((o) => typeof o === "string" && o)
+    : [];
+  const canSave = SAVES_PRESETS.has(cameraEntity.platform);
+
+  return {
+    entityId: entity.entity_id,
+    cameraEntityId: cameraEntity.entity_id,
+    names: options,
+    unavailable,
+    canSave,
+    canDelete: canSave,
+  };
+}
+
 async function discoverCameraControls({ entityRegistry, deviceRegistry, states, entityId } = {}) {
-  const empty = { ok: false, error: "", deviceId: null, deviceName: null, controls: [], ptz: null, presence: null };
+  const empty = { ok: false, error: "", deviceId: null, deviceName: null, controls: [], ptz: null, presence: null, presets: null };
 
   if (typeof entityId !== "string" || !entityId) {
     return { ...empty, error: "No camera entity id was given." };
@@ -325,8 +367,59 @@ async function discoverCameraControls({ entityRegistry, deviceRegistry, states, 
 
   const ptz = discoverPtz(deviceEntities, states);
   const presence = discoverPresence(deviceEntities, states);
+  const presets = discoverPresets(cameraEntity, deviceEntities, states);
 
-  return { ok: true, deviceId, deviceName, controls, ptz, presence };
+  return { ok: true, deviceId, deviceName, controls, ptz, presence, presets };
+}
+
+// Turns one Presets panel action into the Home Assistant service call that
+// does it. Pure, and like planControlCall the descriptor must come from a
+// fresh discovery on the server: the renderer names an action and a preset,
+// never an entity.
+//
+// "goto" and "delete" only accept a name the camera already lists, so the
+// only free text that ever reaches Home Assistant is a NEW preset's name, and
+// that goes through the same rule a Foscam preset name does.
+function planPresetCall(presets, action, name) {
+  if (!presets) return { ok: false, error: "This camera has no presets in Home Assistant." };
+  if (presets.unavailable) return { ok: false, error: "Home Assistant says this camera's presets are unavailable right now." };
+
+  const names = Array.isArray(presets.names) ? presets.names : [];
+
+  switch (action) {
+    case "goto":
+      if (typeof name !== "string" || !names.includes(name)) {
+        return { ok: false, error: "This camera has no preset by that name." };
+      }
+      return { ok: true, calls: [{ domain: "select", service: "select_option", data: { entity_id: presets.entityId, option: name } }] };
+
+    case "save": {
+      if (!presets.canSave) return { ok: false, error: "This camera cannot save presets from ScreenGOD." };
+      const clean = cleanPresetName(name);
+      if (clean === null) {
+        return { ok: false, error: "A preset name is up to 32 letters, numbers, spaces, dashes or underscores." };
+      }
+      if (names.includes(clean)) return { ok: false, error: `There is already a preset called "${clean}".` };
+      return {
+        ok: true,
+        name: clean,
+        calls: [{ domain: "tapo_control", service: "save_preset", data: { entity_id: presets.cameraEntityId, name: clean } }],
+      };
+    }
+
+    case "delete":
+      if (!presets.canDelete) return { ok: false, error: "This camera cannot delete presets from ScreenGOD." };
+      if (typeof name !== "string" || !names.includes(name)) {
+        return { ok: false, error: "This camera has no preset by that name." };
+      }
+      return {
+        ok: true,
+        calls: [{ domain: "tapo_control", service: "delete_preset", data: { entity_id: presets.cameraEntityId, preset: name } }],
+      };
+
+    default:
+      return { ok: false, error: "Unknown preset action." };
+  }
 }
 
 // Turns one panel change - a control descriptor this module produced, and
@@ -493,4 +586,4 @@ class CameraControlsDirectory {
   }
 }
 
-module.exports = { discoverCameraControls, planControlCall, CameraControlsDirectory, REGISTRY_TTL_MS };
+module.exports = { discoverCameraControls, planControlCall, planPresetCall, CameraControlsDirectory, REGISTRY_TTL_MS };

@@ -209,6 +209,11 @@
     expanded: null,
     audibleId: null,
     statusTimer: null,
+    recordTimer: null,
+    // camera id -> { recording, busy, error }; see recordState().
+    recordStates: new Map(),
+    // camera id -> a browser recording this page is making (HA cameras).
+    recorders: new Map(),
     signature: "",
     rebuildToken: 0,
     els: null,
@@ -229,6 +234,11 @@ controlsOpen: false,
     // id of the tile whose per-camera settings panel is open, if any - only
     // one is ever open at a time.
     settingsOpenId: null,
+    // Same, for the Presets panel. A tile's settings and presets panels share
+    // its corner, so opening either closes the other (and any other tile's).
+    presetsOpenId: null,
+    // Home Assistant cameras that also have direct controls (renderPtzTargets).
+    directControls: new Set(),
     // Presence is a property of the CAMERA, not the tile: id -> { kind, until,
     // timer }, so a hold survives destroyTiles()/rebuild() and just gets
     // re-applied to whatever tile shows up next for that camera.
@@ -548,6 +558,7 @@ controlsOpen: false,
     view.tiles.clear();
     if (view.audibleId !== null && !view.expanded) view.audibleId = null;
     view.settingsOpenId = null;
+    view.presetsOpenId = null;
   }
 
   function createTile(camera, streamInfo) {
@@ -601,6 +612,13 @@ controlsOpen: false,
     stateEl.textContent = labelFor("connecting");
     bar.appendChild(stateEl);
 
+    // Records this camera's main stream on the server PC. Lives in the bar so
+    // an elapsed time can sit on it while recording; see renderRecording().
+    const recordBtn = document.createElement("button");
+    recordBtn.className = "camera-record-btn";
+    recordBtn.type = "button";
+    bar.appendChild(recordBtn);
+
     root.appendChild(bar);
 
     // Top-right corner, deliberately OUTSIDE the bottom bar: expanding is the
@@ -623,6 +641,21 @@ controlsOpen: false,
     settingsBtn.textContent = "⚙";
     root.appendChild(settingsBtn);
 
+    // Beside the gear, one slot further left: saved camera positions. On every
+    // tile - whether this camera has presets is only known by asking it, and
+    // the panel says so when it does not.
+    const presetsBtn = document.createElement("button");
+    presetsBtn.className = "camera-tile-presets-btn";
+    presetsBtn.type = "button";
+    presetsBtn.title = "Presets";
+    presetsBtn.setAttribute("aria-label", "Presets");
+    // Static markup, no camera data.
+    presetsBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
+      'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
+    root.appendChild(presetsBtn);
+
     const zoomEl = document.createElement("span");
     zoomEl.className = "camera-zoom hidden";
     bar.appendChild(zoomEl);
@@ -639,6 +672,8 @@ controlsOpen: false,
       rotateBtn,
       fullscreenBtn,
       settingsBtn,
+      presetsBtn,
+      recordBtn,
       zoomEl,
       // Held on the tile so the quality button can answer "is there even a
       // main stream for this camera?" without going back to the API.
@@ -657,6 +692,11 @@ controlsOpen: false,
       // Bumped on every listControls() call so a reply that comes back after
       // the panel was closed and reopened (or the tile rebuilt) is ignored.
       settingsToken: 0,
+      // The Presets panel, built the same lazy way. presetsToken guards its
+      // list replies exactly as settingsToken does.
+      presetsPanel: null,
+      presetsOpen: false,
+      presetsToken: 0,
       // Built lazily the first time this tile has presence to show - see
       // ensurePresenceBadge().
       presenceBadge: null,
@@ -720,6 +760,16 @@ controlsOpen: false,
       toggleCameraSettings(tile);
     });
 
+    presetsBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      togglePresets(tile);
+    });
+
+    recordBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleRecording(tile.id);
+    });
+
     if (enabled) {
       tile.stream.start();
     } else {
@@ -727,6 +777,377 @@ controlsOpen: false,
     }
 
     return tile;
+  }
+
+  // --- recording -----------------------------------------------------------
+  //
+  // The recording itself is made and remembered by the server (MediaMTX writes
+  // the file on the server PC). The tile only asks for start/stop and paints
+  // what getCameraStatus() reports, so a second console shows the same thing.
+
+  function formatElapsed(ms) {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const two = (n) => String(n).padStart(2, "0");
+    return h ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`;
+  }
+
+  // One state object per camera id, shared by the tile's button and the
+  // full-screen button: { recording: {elapsedMs, at} | null, busy, error }.
+  // `at` is when we heard the elapsed time, so the clock keeps counting between
+  // polls without trusting this machine's clock to match the server's.
+  function recordState(id) {
+    let state = view.recordStates.get(id);
+    if (!state) {
+      state = { recording: null, busy: false, error: "", local: false };
+      view.recordStates.set(id, state);
+    }
+    return state;
+  }
+
+  function paintRecordButton(btn, state, camera) {
+    if (!btn) return;
+    const recording = !!state.recording;
+    // A Home Assistant camera is recorded by this browser, so a browser with no
+    // MediaRecorder cannot do it; the server only knows the camera has a stream.
+    const unsupported =
+      (camera && camera.recordUnsupported) ||
+      (camera && camera.source === "homeassistant" && !pickRecordingMimeType() ? "This browser cannot record video." : null);
+
+    btn.classList.toggle("is-recording", recording);
+    btn.classList.toggle("is-error", !!state.error);
+    btn.disabled = state.busy || (!recording && (!!unsupported || !camera || !camera.enabled));
+
+    if (recording) {
+      const elapsed = state.recording.elapsedMs + (Date.now() - state.recording.at);
+      btn.textContent = `Stop ${formatElapsed(elapsed)}`;
+      btn.title = state.local
+        ? "Stop recording. Recording from this screen - keep it open. The video is saved on the server PC."
+        : "Stop recording. The video is saved on the server PC.";
+      btn.setAttribute("aria-label", "Stop recording");
+    } else {
+      btn.textContent = "Record";
+      btn.title = state.error || unsupported || "Record this camera's video to the server PC";
+      btn.setAttribute("aria-label", "Record");
+    }
+  }
+
+  // Paints every Record button for this camera: its tile's and, when it is the
+  // one on full screen, the expanded view's.
+  function renderRecording(id) {
+    const state = recordState(id);
+    const tile = view.tiles.get(id);
+    if (tile) paintRecordButton(tile.recordBtn, state, tile.camera);
+    if (view.expanded && view.expanded.id === id) {
+      paintRecordButton(view.els.expandedRecord, state, view.expanded.camera);
+    }
+  }
+
+  // Adopt the server's view of this camera.
+  function applyRecordingStatus(id, recording) {
+    const state = recordState(id);
+    if (!state.busy) {
+      state.recording =
+        recording && typeof recording.elapsedMs === "number" ? { elapsedMs: recording.elapsedMs, at: Date.now() } : null;
+      // Stopped from another console, or closed by the server as stale: this
+      // page's MediaRecorder has nothing left to write to.
+      if (!state.recording && view.recorders.has(id)) abandonBrowserRecording(id);
+    }
+    renderRecording(id);
+  }
+
+  // --- recording a Home Assistant camera from this browser ------------------
+  //
+  // A Home Assistant camera never passes through MediaMTX, so the server has
+  // nothing to record. This page records the picture it already receives over
+  // WebRTC (MediaRecorder) and uploads it in ~3 second pieces; the server
+  // appends them to a file it chose (camera/cameraRecorder.js), so a closed tab
+  // loses at most the last few seconds.
+  //
+  // The recording has its OWN hidden CameraStream and does not use the tile's or
+  // the full-screen view's. Both of those are closed when the grid is replaced
+  // by the full-screen view (and back) - CameraStream.close() ends the WebRTC
+  // session and clears srcObject, which would end the MediaRecorder with it.
+  // It costs one extra WebRTC session to Home Assistant while recording.
+
+  const RECORD_TIMESLICE_MS = 3000;
+  // MP4 first: Chromium's MP4 MediaRecorder writes fragmented MP4 with a proper
+  // header, so the file seeks and has a length, which a WebM from MediaRecorder
+  // never does. WebM only when this browser has no MP4 recorder.
+  const RECORD_MIME_CANDIDATES = [
+    "video/mp4;codecs=avc1.640028,mp4a.40.2",
+    "video/mp4;codecs=avc1,mp4a.40.2",
+    "video/mp4;codecs=avc1,opus",
+    "video/mp4",
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm;codecs=h264,opus",
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm;codecs=h264",
+    "video/webm",
+  ];
+  // ~4 Mbps keeps a 1080p H.264 encode comfortable for the machine doing it.
+  const RECORD_VIDEO_BITS_PER_SECOND = 4000000;
+  const RECORD_STREAM_WAIT_MS = 20000;
+  const RECORD_UPLOAD_RETRIES = 3;
+
+  function pickRecordingMimeType() {
+    if (typeof window.MediaRecorder !== "function" || typeof window.MediaRecorder.isTypeSupported !== "function") {
+      return null;
+    }
+    return RECORD_MIME_CANDIDATES.find((type) => window.MediaRecorder.isTypeSupported(type)) || null;
+  }
+
+  function recordTarget(id) {
+    const tile = view.tiles.get(id);
+    if (tile) return { camera: tile.camera, streamInfo: tile.streamInfo };
+    if (view.expanded && view.expanded.id === id) {
+      return { camera: view.expanded.camera, streamInfo: view.expanded.streamInfo };
+    }
+    return null;
+  }
+
+  // Sends queued pieces one at a time, in order. A refusal that says the
+  // recording has ended (or a piece the server will not take) ends the session.
+  async function pumpRecordingUploads(session) {
+    if (session.pumping) return;
+    session.pumping = true;
+    try {
+      while (session.queue.length) {
+        const piece = session.queue[0];
+        let result = null;
+        for (let attempt = 0; attempt < RECORD_UPLOAD_RETRIES; attempt += 1) {
+          try {
+            result = await window.cameraAPI.uploadRecordingChunk(session.recordingId, piece.blob, { newFile: piece.newFile });
+          } catch (error) {
+            result = { success: false, error: "Could not reach the server." };
+          }
+          if (result.success || result.stopped) break;
+          await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        }
+        session.queue.shift();
+        if (result && result.stopped) {
+          abandonBrowserRecording(session.id);
+          return;
+        }
+      }
+    } finally {
+      session.pumping = false;
+    }
+  }
+
+  function attachRecorder(session, mediaStream) {
+    const options = { mimeType: session.mimeType, videoBitsPerSecond: RECORD_VIDEO_BITS_PER_SECOND };
+    let recorder;
+    try {
+      recorder = new window.MediaRecorder(mediaStream, options);
+    } catch (error) {
+      console.error("[cameras] Could not start the recorder:", error && error.message);
+      return;
+    }
+    const newFile = session.wroteAny;
+    let first = true;
+    recorder.ondataavailable = (event) => {
+      if (!event.data || !event.data.size) return;
+      session.queue.push({ blob: event.data, newFile: first && newFile });
+      first = false;
+      session.wroteAny = true;
+      pumpRecordingUploads(session);
+    };
+    recorder.onstop = () => {
+      if (session.recorder === recorder) session.recorder = null;
+      if (session.currentStream === mediaStream) session.currentStream = null;
+      if (session.onRecorderStop) session.onRecorderStop();
+    };
+    session.recorder = recorder;
+    session.currentStream = mediaStream;
+    recorder.start(RECORD_TIMESLICE_MS);
+  }
+
+  // Every second: when the hidden stream has (re)connected to a new
+  // MediaStream, record that one. A drop ends the old recorder with its tracks;
+  // the picture coming back continues in a new part file on the server.
+  function watchRecordingStream(session) {
+    const mediaStream = session.video.srcObject;
+    if (session.closing || !mediaStream || mediaStream === session.currentStream) return;
+    if (!mediaStream.getVideoTracks().length) return;
+    if (session.recorder && session.recorder.state !== "inactive") {
+      try {
+        session.recorder.stop();
+      } catch (error) {
+        /* already stopping */
+      }
+    }
+    attachRecorder(session, mediaStream);
+    session.everRecording = true;
+  }
+
+  function teardownRecordingSession(session) {
+    window.clearInterval(session.watchTimer);
+    session.closing = true;
+    try {
+      session.stream.close();
+    } catch (error) {
+      /* already closed */
+    }
+    view.recorders.delete(session.id);
+    const state = recordState(session.id);
+    state.local = false;
+  }
+
+  // The server has ended this recording (another console pressed Stop, or it
+  // closed it as stale). Stop writing; there is nowhere to send anything.
+  function abandonBrowserRecording(id) {
+    const session = view.recorders.get(id);
+    if (!session) return;
+    session.queue.length = 0;
+    if (session.recorder && session.recorder.state !== "inactive") {
+      session.recorder.ondataavailable = null;
+      try {
+        session.recorder.stop();
+      } catch (error) {
+        /* already stopping */
+      }
+    }
+    teardownRecordingSession(session);
+    recordState(id).recording = null;
+    renderRecording(id);
+  }
+
+  // Stop pressed on the console that owns the recording: stop the recorder,
+  // let the last piece upload, THEN tell the server it is over.
+  async function finishBrowserRecording(session) {
+    session.closing = true;
+    window.clearInterval(session.watchTimer);
+    if (session.recorder && session.recorder.state !== "inactive") {
+      await new Promise((resolve) => {
+        session.onRecorderStop = resolve;
+        try {
+          session.recorder.stop();
+        } catch (error) {
+          resolve();
+        }
+      });
+    }
+    while (session.pumping || session.queue.length) {
+      await pumpRecordingUploads(session);
+      if (session.pumping) await new Promise((resolve) => window.setTimeout(resolve, 100));
+    }
+    teardownRecordingSession(session);
+  }
+
+  async function startBrowserRecording(id, target, state) {
+    const mimeType = pickRecordingMimeType();
+    if (!mimeType) return { ok: false, error: "This browser cannot record video." };
+    if (!target || !target.streamInfo) return { ok: false, error: "This camera has no stream to record." };
+    if (typeof window.cameraAPI.uploadRecordingChunk !== "function") {
+      return { ok: false, error: "Recording is not available in this build." };
+    }
+
+    const container = mimeType.startsWith("video/mp4") ? "mp4" : "webm";
+    const result = await window.cameraAPI.recording(id, "start", "browser", container);
+    if (!result || !result.ok) return result || { ok: false, error: "Recording failed." };
+    // Already recording elsewhere: show it, do not take it over.
+    if (!result.recordingId) return result;
+
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    const stream = new CameraStream({
+      url: null,
+      auth: null,
+      video,
+      label: `${id}:recording`,
+      onState: () => {},
+      id,
+      streamKind: target.streamInfo.streamKind,
+    });
+    const session = {
+      id,
+      recordingId: result.recordingId,
+      mimeType,
+      video,
+      stream,
+      recorder: null,
+      currentStream: null,
+      queue: [],
+      pumping: false,
+      wroteAny: false,
+      closing: false,
+      everRecording: false,
+      watchTimer: null,
+      onRecorderStop: null,
+    };
+    view.recorders.set(id, session);
+    state.local = true;
+    stream.start();
+    const startedWaiting = Date.now();
+    session.watchTimer = window.setInterval(() => {
+      watchRecordingStream(session);
+      // Never got a picture: do not leave the server holding an empty recording.
+      if (!session.everRecording && Date.now() - startedWaiting > RECORD_STREAM_WAIT_MS) {
+        teardownRecordingSession(session);
+        window.cameraAPI.recording(id, "stop").catch(() => {});
+        const failed = recordState(id);
+        failed.recording = null;
+        failed.error = "The camera did not send a picture to record.";
+        window.setTimeout(() => {
+          failed.error = "";
+          renderRecording(id);
+        }, 6000);
+        renderRecording(id);
+      }
+    }, 1000);
+    return result;
+  }
+
+  async function toggleRecording(id) {
+    const state = recordState(id);
+    if (state.busy) return;
+    if (!window.cameraAPI || typeof window.cameraAPI.recording !== "function") return;
+
+    const action = state.recording ? "stop" : "start";
+    const target = recordTarget(id);
+    const browserSession = view.recorders.get(id);
+    state.busy = true;
+    state.error = "";
+    renderRecording(id);
+
+    let result;
+    try {
+      if (action === "stop" && browserSession) {
+        await finishBrowserRecording(browserSession);
+        result = await window.cameraAPI.recording(id, "stop");
+      } else if (action === "start" && target && target.camera && target.camera.source === "homeassistant") {
+        result = await startBrowserRecording(id, target, state);
+      } else {
+        result = await window.cameraAPI.recording(id, action);
+      }
+    } catch (error) {
+      result = { ok: false, error: "Could not reach the server." };
+    }
+
+    state.busy = false;
+    if (result && result.ok) {
+      state.recording = result.recording ? { elapsedMs: result.elapsedMs || 0, at: Date.now() } : null;
+    } else {
+      state.error = (result && result.error) || "Recording failed.";
+      console.error("[cameras] Recording:", state.error);
+      window.setTimeout(() => {
+        state.error = "";
+        renderRecording(id);
+      }, 6000);
+    }
+    renderRecording(id);
+  }
+
+  function tickRecordings() {
+    view.recordStates.forEach((state, id) => {
+      if (state.recording) renderRecording(id);
+    });
   }
 
   function renderTileState(tile) {
@@ -834,6 +1255,7 @@ controlsOpen: false,
       const other = view.tiles.get(view.settingsOpenId);
       if (other) closeCameraSettings(other);
     }
+    closeOpenPresets();
 
     ensureSettingsPanel(tile);
     tile.settingsOpen = true;
@@ -845,6 +1267,263 @@ controlsOpen: false,
     // ensureSettingsPanel(). A Foscam's panel is done as soon as it opens.
     if (tile.camera.source === "homeassistant") {
       loadCameraSettings(tile);
+    }
+  }
+
+  // --- per-camera Presets panel -----------------------------------------
+  //
+  // Saved camera positions, one tap to go to each. Opened by the bookmark
+  // beside the gear. The server answers for both kinds of camera that have
+  // them - a Foscam wired straight in, and a Tapo through Home Assistant (see
+  // cameraPresetList in ipc/cameraHandlers.js) - so this panel never needs to
+  // know which it is talking to: it draws the names, and the Save row and
+  // delete buttons only when the camera says it can do those.
+
+  // How long a delete button waits for its confirming second click.
+  const PRESET_DELETE_CONFIRM_MS = 3000;
+  // tapo_control lists a new preset on its next poll, not at once - re-read
+  // after this long when the first re-read does not show it yet.
+  const PRESET_RELIST_DELAY_MS = 3000;
+
+  function ensurePresetsPanel(tile) {
+    if (tile.presetsPanel) return tile.presetsPanel;
+
+    const panel = document.createElement("div");
+    panel.className = "camera-tile-settings-panel camera-tile-presets-panel";
+    panel.addEventListener("click", (event) => event.stopPropagation());
+
+    const head = document.createElement("div");
+    head.className = "camera-tile-presets-head";
+    head.textContent = "Presets";
+    panel.appendChild(head);
+
+    const list = document.createElement("div");
+    list.className = "camera-tile-presets-list";
+    panel.appendChild(list);
+
+    const saveRow = document.createElement("form");
+    saveRow.className = "camera-tile-presets-save hidden";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 32;
+    input.placeholder = "Name this view";
+    input.className = "camera-tile-presets-input";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "submit";
+    saveBtn.className = "camera-btn is-small";
+    saveBtn.textContent = "Save";
+    saveBtn.title = "Save where this camera is pointing now";
+    saveRow.append(input, saveBtn);
+    saveRow.addEventListener("submit", (event) => {
+      event.preventDefault();
+      savePreset(tile);
+    });
+    // Typing a name must not reach the console's own keyboard shortcuts.
+    input.addEventListener("keydown", (event) => event.stopPropagation());
+    panel.appendChild(saveRow);
+
+    const message = document.createElement("div");
+    message.className = "camera-tile-settings-message hidden";
+    panel.appendChild(message);
+
+    tile.root.appendChild(panel);
+    tile.presetsPanel = panel;
+    tile.presetsEls = { list, saveRow, input, saveBtn, message };
+    return panel;
+  }
+
+  function setPresetsMessage(tile, text, { info = false } = {}) {
+    const message = tile.presetsEls && tile.presetsEls.message;
+    if (!message) return;
+    message.textContent = text || "";
+    message.classList.toggle("hidden", !text);
+    message.classList.toggle("is-info", !!info);
+  }
+
+  function togglePresets(tile) {
+    if (tile.presetsOpen) closePresets(tile);
+    else openPresets(tile);
+  }
+
+  function closePresets(tile) {
+    tile.presetsOpen = false;
+    if (tile.presetsPanel) tile.presetsPanel.classList.remove("is-open");
+    if (tile.presetsBtn) tile.presetsBtn.classList.remove("is-open");
+    if (view.presetsOpenId === tile.id) view.presetsOpenId = null;
+  }
+
+  function closeOpenPresets() {
+    if (!view.presetsOpenId) return;
+    const open = view.tiles.get(view.presetsOpenId);
+    if (open) closePresets(open);
+    else view.presetsOpenId = null;
+  }
+
+  function openPresets(tile) {
+    closeOpenPresets();
+    if (view.settingsOpenId) {
+      const settings = view.tiles.get(view.settingsOpenId);
+      if (settings) closeCameraSettings(settings);
+    }
+
+    ensurePresetsPanel(tile);
+    tile.presetsOpen = true;
+    view.presetsOpenId = tile.id;
+    tile.presetsPanel.classList.add("is-open");
+    tile.presetsBtn.classList.add("is-open");
+    setPresetsMessage(tile, "");
+    // Re-read on every open: another console, or the Tapo app, can have
+    // changed the list since.
+    loadPresets(tile);
+  }
+
+  function presetNote(tile, text) {
+    const { list } = tile.presetsEls;
+    list.textContent = "";
+    const note = document.createElement("div");
+    note.className = "camera-tile-settings-note";
+    note.textContent = text;
+    list.appendChild(note);
+  }
+
+  // Resolves with the names it drew, or null when nothing was drawn (a stale
+  // reply, a closed panel, a failure) - savePreset uses that to tell whether
+  // a new preset has appeared yet.
+  async function loadPresets(tile) {
+    if (!window.cameraAPI || typeof window.cameraAPI.listPresets !== "function") {
+      presetNote(tile, "Presets are not available in this build.");
+      return null;
+    }
+    const token = (tile.presetsToken += 1);
+    if (!tile.presetsEls.list.childElementCount) presetNote(tile, "Loading");
+
+    let result;
+    try {
+      result = await window.cameraAPI.listPresets(tile.id);
+    } catch (error) {
+      result = { ok: false, error: error.message };
+    }
+    if (view.tiles.get(tile.id) !== tile || tile.presetsToken !== token || !tile.presetsOpen) return null;
+
+    if (!result || !result.ok) {
+      presetNote(tile, (result && result.error) || "Could not read this camera's presets.");
+      tile.presetsEls.saveRow.classList.add("hidden");
+      return null;
+    }
+    if (!result.supported) {
+      presetNote(tile, result.reason || "This camera does not have presets.");
+      tile.presetsEls.saveRow.classList.add("hidden");
+      return null;
+    }
+
+    renderPresetList(tile, result);
+    tile.presetsEls.saveRow.classList.toggle("hidden", !result.canSave);
+    return result.names;
+  }
+
+  function renderPresetList(tile, result) {
+    const { list } = tile.presetsEls;
+    list.textContent = "";
+
+    if (!result.names.length) {
+      presetNote(tile, result.canSave ? "No presets yet. Point the camera, then save the view below." : "No presets yet.");
+      return;
+    }
+
+    result.names.forEach((name) => {
+      const row = document.createElement("div");
+      row.className = "camera-tile-presets-row";
+
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "camera-tile-presets-go";
+      go.title = `Point the camera at ${name}`;
+      go.textContent = name;
+      go.addEventListener("click", () => gotoPreset(tile, name, go));
+      row.appendChild(go);
+
+      if (result.canDelete) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "camera-tile-presets-delete";
+        del.title = `Delete ${name}`;
+        del.textContent = "✕";
+        // Two clicks: deleting a preset cannot be undone from here, and the
+        // button is small and next to the one used all game.
+        let confirmTimer = null;
+        del.addEventListener("click", () => {
+          if (!del.classList.contains("is-confirming")) {
+            del.classList.add("is-confirming");
+            del.textContent = "Delete?";
+            confirmTimer = window.setTimeout(() => {
+              del.classList.remove("is-confirming");
+              del.textContent = "✕";
+            }, PRESET_DELETE_CONFIRM_MS);
+            return;
+          }
+          window.clearTimeout(confirmTimer);
+          deletePreset(tile, name);
+        });
+        row.appendChild(del);
+      }
+
+      list.appendChild(row);
+    });
+  }
+
+  async function runPreset(tile, action, name) {
+    if (!window.cameraAPI || typeof window.cameraAPI.preset !== "function") return false;
+    let result;
+    try {
+      result = await window.cameraAPI.preset(tile.id, action, name);
+    } catch (error) {
+      result = { ok: false, error: error.message };
+    }
+    if (view.tiles.get(tile.id) !== tile) return false;
+    if (!result || !result.ok) {
+      setPresetsMessage(tile, (result && result.error) || "The camera refused the preset.");
+      return false;
+    }
+    return true;
+  }
+
+  async function gotoPreset(tile, name, button) {
+    setPresetsMessage(tile, "");
+    button.disabled = true;
+    const ok = await runPreset(tile, "goto", name);
+    button.disabled = false;
+    if (ok) setPresetsMessage(tile, `Moving to ${name}`, { info: true });
+  }
+
+  async function deletePreset(tile, name) {
+    setPresetsMessage(tile, "");
+    if (await runPreset(tile, "delete", name)) {
+      setPresetsMessage(tile, `Deleted ${name}`, { info: true });
+      loadPresets(tile);
+    }
+  }
+
+  async function savePreset(tile) {
+    const { input, saveBtn } = tile.presetsEls;
+    const name = input.value.trim();
+    if (!name) {
+      input.focus();
+      return;
+    }
+    setPresetsMessage(tile, "");
+    saveBtn.disabled = true;
+    const ok = await runPreset(tile, "save", name);
+    saveBtn.disabled = false;
+    if (!ok) return;
+
+    input.value = "";
+    setPresetsMessage(tile, `Saved ${name}`, { info: true });
+    const names = await loadPresets(tile);
+    if (names && !names.includes(name)) {
+      setPresetsMessage(tile, `Saved ${name}. It will appear in the list in a moment.`, { info: true });
+      window.setTimeout(() => {
+        if (tile.presetsOpen) loadPresets(tile);
+      }, PRESET_RELIST_DELAY_MS);
     }
   }
 
@@ -1318,11 +1997,12 @@ controlsOpen: false,
 
     view.els.expandedStage.dataset.rotation = rotationOf(camera);
 
-    view.expanded = { id, camera, stream, zoom, dragSteer };
+    view.expanded = { id, camera, streamInfo, stream, zoom, dragSteer };
     view.audibleId = null;
     setPtzTarget(id);
     stream.start();
     renderExpandedState();
+    renderRecording(id);
   }
 
   function closeExpanded() {
@@ -1473,8 +2153,12 @@ controlsOpen: false,
   // operator just used - selection, room entry, opening the ⚙ panel - comes
   // through here, so a Home Assistant camera never asks and never shows the
   // message. Its controls stay disabled, which already says they do nothing.
+  //
+  // The exception is a Home Assistant camera with direct controls - its own
+  // address and login, set in the Cameras window - which answers these
+  // controls itself, exactly like a Foscam wired straight in.
   function loadControlStateForTarget(id) {
-    if (!id || isHomeAssistantTarget(id)) {
+    if (!id || (isHomeAssistantTarget(id) && !view.directControls.has(id))) {
       setControlsEnabled(false);
       return;
     }
@@ -1498,7 +2182,6 @@ controlsOpen: false,
     // the camera happens on every change of target, because two cameras on one
     // wall are routinely different models with different capabilities.
     if (changed) {
-      hidePresetInput();
       view.controlState = null;
       loadControlStateForTarget(id);
     }
@@ -1524,6 +2207,9 @@ controlsOpen: false,
   function renderPtzTargets(cameras) {
     if (!view.els) return;
     view.sources = new Map(cameras.map((camera) => [camera.id, camera.source]));
+    view.directControls = new Set(
+      cameras.filter((camera) => camera.source === "homeassistant" && camera.host).map((camera) => camera.id)
+    );
     const usable = cameras.filter((camera) => camera.enabled);
 
     const stillThere = usable.some((camera) => camera.id === view.ptz.target);
@@ -1537,7 +2223,6 @@ controlsOpen: false,
       // well as from setPtzTarget - otherwise the pages sit disabled until the
       // wall is clicked, which reads as them being broken.
       if (view.ptz.target !== previous) {
-        hidePresetInput();
         view.controlState = null;
         loadControlStateForTarget(view.ptz.target);
       }
@@ -1622,6 +2307,10 @@ controlsOpen: false,
       return;
     }
 
+    // Recording is server state, shared by the tile and full-screen buttons.
+    // Applied before the expanded branch below, which returns early.
+    cameras.forEach((camera) => applyRecordingStatus(camera.id, camera.recording));
+
     // The set of cameras is unchanged, but their ORDER may not be - it is not
     // part of the signature any more.
     applyCameraOrder(cameras);
@@ -1647,6 +2336,7 @@ controlsOpen: false,
       tile.root.dataset.rotation = rotationOf(tile.camera);
       if (!tile.rotating) renderTileRotation(tile);
       tile.apiState = !camera.enabled ? "disabled" : camera.state === "error" ? "error" : null;
+      renderRecording(camera.id);
       renderTileState(tile);
     });
   }
@@ -1685,6 +2375,7 @@ controlsOpen: false,
       tile.apiState = !camera.enabled ? "disabled" : camera.state === "error" ? "error" : null;
       view.tiles.set(camera.id, tile);
       view.els.grid.appendChild(tile.root);
+      applyRecordingStatus(camera.id, camera.recording);
       renderTileState(tile);
     });
 
@@ -1707,6 +2398,9 @@ controlsOpen: false,
     if (view.statusTimer === null) {
       view.statusTimer = window.setInterval(refresh, STATUS_POLL_INTERVAL_MS);
     }
+    if (view.recordTimer === null) {
+      view.recordTimer = window.setInterval(tickRecordings, 1000);
+    }
   }
 
   // Tears every reader down. The only caller left is pagehide - with the tab
@@ -1716,6 +2410,14 @@ controlsOpen: false,
       window.clearInterval(view.statusTimer);
       view.statusTimer = null;
     }
+    if (view.recordTimer !== null) {
+      window.clearInterval(view.recordTimer);
+      view.recordTimer = null;
+    }
+    // Page is going away: a browser recording cannot outlive it, and the server
+    // closes it as stale. Closing the pieces out here is best effort.
+    view.recorders.forEach((session) => teardownRecordingSession(session));
+    view.recordStates.clear();
     view.rebuildToken += 1;
     stopPtzMove();
     closeExpanded();
@@ -1754,10 +2456,6 @@ controlsOpen: false,
       view.els.cruiseMode,
       view.els.cruiseStart,
       view.els.cruiseStop,
-      view.els.presetSelect,
-      view.els.presetAdd,
-      view.els.presetDelete,
-      view.els.presetGoto,
       view.els.displayWdr,
       view.els.displayMirror,
       view.els.displayFlip,
@@ -1767,7 +2465,6 @@ controlsOpen: false,
     controls.forEach((el) => {
       if (el) el.disabled = !enabled;
     });
-    if (!enabled) hidePresetInput();
   }
 
   // Paints the pages from what the camera just told us about itself.
@@ -1811,10 +2508,6 @@ controlsOpen: false,
         "standard two. If the camera does not have one, it will say so.";
     }
 
-    applySupport(view.els.presetSelect, "presets");
-    [view.els.presetAdd, view.els.presetDelete, view.els.presetGoto].forEach((button) => {
-      if (button) button.disabled = supported.presets !== true;
-    });
 
     // --- positions ---
     //
@@ -1838,7 +2531,6 @@ controlsOpen: false,
       }
     }
 
-    renderPresets((state && state.presets) || []);
     renderCruiseMaps((state && state.cruiseMaps) || []);
   }
 
@@ -1895,33 +2587,6 @@ controlsOpen: false,
     }
   }
 
-  function renderPresets(names) {
-    const select = view.els && view.els.presetSelect;
-    if (!select) return;
-
-    const previous = select.value;
-    select.textContent = "";
-
-    if (!names.length) {
-      const option = document.createElement("option");
-      option.value = "";
-      option.textContent = "No presets";
-      select.appendChild(option);
-      select.disabled = true;
-      if (view.els.presetDelete) view.els.presetDelete.disabled = true;
-      if (view.els.presetGoto) view.els.presetGoto.disabled = true;
-      return;
-    }
-
-    names.forEach((name) => {
-      const option = document.createElement("option");
-      option.value = name;
-      option.textContent = name;
-      select.appendChild(option);
-    });
-    if (names.includes(previous)) select.value = previous;
-  }
-
   // Asks the selected camera about itself. Token-guarded the same way rebuild()
   // is: selecting a second camera while the first is still answering must not
   // let the first camera's reply paint the second camera's controls.
@@ -1954,10 +2619,8 @@ controlsOpen: false,
     renderNightVision(state);
   }
 
-  // Sends one control change and reports what the camera said. `reload` re-reads
-  // the camera afterwards, for the changes whose result we cannot predict -
-  // adding a preset, for instance, is only confirmed by the new list.
-  async function applyControl(action, value, { reload = false } = {}) {
+  // Sends one control change and reports what the camera said.
+  async function applyControl(action, value) {
     const id = view.ptz.target;
     if (!id) {
       ptzMessage("No camera selected.", true);
@@ -1982,7 +2645,6 @@ controlsOpen: false,
     }
 
     ptzMessage("");
-    if (reload) loadControlState(id);
     return true;
   }
 
@@ -1995,10 +2657,7 @@ controlsOpen: false,
     view.els.ctlToggle.classList.toggle("is-open", view.controlsOpen);
     view.els.ctlToggle.setAttribute("aria-expanded", view.controlsOpen ? "true" : "false");
 
-    if (!view.controlsOpen) {
-      hidePresetInput();
-      return;
-    }
+    if (!view.controlsOpen) return;
 
     // Re-read on open rather than only on selection: the panel is shut most of
     // the time, and a camera can be changed from another console in between.
@@ -2007,37 +2666,6 @@ controlsOpen: false,
 
   function toggleControls() {
     setControlsOpen(!view.controlsOpen);
-  }
-
-  // --- preset naming -------------------------------------------------------
-
-  function hidePresetInput() {
-    if (!view.els || !view.els.presetInput) return;
-    view.els.presetInput.classList.add("hidden");
-    view.els.presetInput.value = "";
-    if (view.els.presetSelect) view.els.presetSelect.classList.remove("hidden");
-    if (view.els.presetAdd) view.els.presetAdd.title = "Save where this camera is pointing now";
-  }
-
-  function showPresetInput() {
-    if (!view.els || !view.els.presetInput) return;
-    view.els.presetInput.classList.remove("hidden");
-    if (view.els.presetSelect) view.els.presetSelect.classList.add("hidden");
-    if (view.els.presetAdd) view.els.presetAdd.title = "Save this preset";
-    view.els.presetInput.focus();
-  }
-
-  async function commitPreset() {
-    const input = view.els && view.els.presetInput;
-    if (!input) return;
-
-    const name = input.value.trim();
-    if (!name) {
-      hidePresetInput();
-      return;
-    }
-    const saved = await applyControl("preset-add", name, { reload: true });
-    if (saved) hidePresetInput();
   }
 
   // -------------------------------------------------------------------------
@@ -2383,6 +3011,7 @@ controlsOpen: false,
       expandedSource: document.getElementById("camera-expanded-source"),
       expandedState: document.getElementById("camera-expanded-state"),
       expandedMute: document.getElementById("camera-expanded-mute"),
+      expandedRecord: document.getElementById("camera-expanded-record"),
       expandedBack: document.getElementById("camera-expanded-back"),
       expandedBar: document.getElementById("camera-expanded-bar"),
       expandedStage: cameraView.querySelector(".camera-expanded-stage"),
@@ -2398,11 +3027,6 @@ controlsOpen: false,
       cruiseStart: document.getElementById("cruise-start"),
       cruiseStop: document.getElementById("cruise-stop"),
 
-      presetSelect: document.getElementById("preset-name"),
-      presetInput: document.getElementById("preset-new-name"),
-      presetAdd: document.getElementById("preset-add"),
-      presetDelete: document.getElementById("preset-delete"),
-      presetGoto: document.getElementById("preset-goto"),
 
       displayWdr: document.getElementById("display-wdr"),
       displayMirror: document.getElementById("display-mirror"),
@@ -2420,6 +3044,9 @@ controlsOpen: false,
       refresh();
     });
 
+    view.els.expandedRecord.addEventListener("click", () => {
+      if (view.expanded) toggleRecording(view.expanded.id);
+    });
     view.els.expandedMute.addEventListener("click", () => {
       if (!view.expanded) return;
       setAudible(view.audibleId === view.expanded.id ? null : view.expanded.id);
@@ -2476,29 +3103,6 @@ controlsOpen: false,
     });
     view.els.cruiseStop.addEventListener("click", () => {
       applyControl("cruise-stop", null);
-    });
-
-    // Presets. "+" reveals the name field, then saves.
-    view.els.presetAdd.addEventListener("click", () => {
-      if (view.els.presetInput.classList.contains("hidden")) showPresetInput();
-      else commitPreset();
-    });
-    view.els.presetInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        commitPreset();
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        hidePresetInput();
-      }
-    });
-    view.els.presetGoto.addEventListener("click", () => {
-      const name = view.els.presetSelect.value;
-      if (name) applyControl("preset-goto", name);
-    });
-    view.els.presetDelete.addEventListener("click", () => {
-      const name = view.els.presetSelect.value;
-      if (name) applyControl("preset-delete", name, { reload: true });
     });
 
     // Display. Each checkbox is its own command; a failure puts the box back

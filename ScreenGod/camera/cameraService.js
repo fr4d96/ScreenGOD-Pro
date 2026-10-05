@@ -5,6 +5,7 @@ const { resolveMediaMtxBinary } = require("./mediamtxBinary.js");
 const mediamtxConfig = require("./mediamtxConfig.js");
 const { MediaMtxProcess } = require("./mediamtxProcess.js");
 const cameraConfigStore = require("./cameraConfigStore.js");
+const { CameraRecorder } = require("./cameraRecorder.js");
 const { CameraConfigStore } = cameraConfigStore;
 
 // Phase C1/C2/C3 (CAMERA_PLAN.md): the single object main.js talks to for
@@ -79,6 +80,7 @@ class CameraService {
     safeStorage = null,
     getActiveRoom = null,
     listRooms = null,
+    getDataDir = null,
   }) {
     this.userDataPath = userDataPath;
     this.appRootPath = appRootPath;
@@ -112,6 +114,9 @@ class CameraService {
     this.getActiveRoom = getActiveRoom;
     this.listRooms = listRooms;
     this.storesByRoomId = new Map();
+
+    // Records a camera's main stream to <data>/recordings (camera/cameraRecorder.js).
+    this.recorder = new CameraRecorder({ getDataDir });
 
     // Generated MediaMTX path definitions. This is the ONLY place in the
     // service a credentialed RTSP URL exists, and it exists only long enough to
@@ -253,6 +258,12 @@ class CameraService {
   async stop() {
     this._stopPathMonitor();
     this._stopStoreWatcher();
+    // Close every recording while MediaMTX is still up to finish its files.
+    try {
+      await this.recorder.stopAll();
+    } catch (error) {
+      console.warn(`${LOG_PREFIX} Could not stop recordings cleanly:`, error.message);
+    }
     if (!this.process) {
       this.state = "stopped";
       return;
@@ -421,7 +432,9 @@ class CameraService {
       for (const camera of built.cameras) cameras.push({ ...camera, roomId: room.id });
     }
 
-    this.cameraPaths = paths;
+    // Active recordings must survive a config rewrite, or MediaMTX would
+    // reload the file and quietly switch them off.
+    this.cameraPaths = this.recorder.applyToPaths(paths);
     this.cameras = cameras;
 
     this.pathStates = new Map();

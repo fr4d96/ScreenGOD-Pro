@@ -278,12 +278,37 @@
    the fields line up exactly as they did before they were grouped. The
    `.hidden` rules below are more specific than the id alone, so hiding a whole
    group still wins. */
-#camera-field-mediamtx-rows,
+#camera-field-direct-head,
+#camera-field-rtsp-row,
+#camera-field-stream-rows,
 #camera-field-ha-row {
   display: contents;
 }
 
-#camera-field-mediamtx-rows.hidden,
+#camera-field-direct-head.hidden,
+#camera-field-rtsp-row.hidden,
+#camera-field-stream-rows.hidden,
 #camera-field-ha-row.hidden {
   display: none;
+}
+
+/* A heading across both columns, for the Home Assistant camera's optional
+   Direct controls block. */
+.camera-settings-section {
+  grid-column: 1 / -1;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.camera-settings-section span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.camera-settings-hint-wide {
+  grid-column: 1 / -1;
 }
