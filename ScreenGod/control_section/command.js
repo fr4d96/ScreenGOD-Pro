@@ -117,7 +117,7 @@
   // One socket per room on screen, closed with the panel it belongs to.
   const roomSockets = new Map();
 
-  function openRoomSocket(roomId, onClueState) {
+  function openRoomSocket(roomId, onClueState, onTranslation) {
     const socket = new WebSocket(
       `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}` +
         `/ws?role=control&room=${encodeURIComponent(roomId)}`
@@ -130,15 +130,22 @@
       } catch {
         return;
       }
-      if (msg.type === "event" && msg.channel === "clue-state") onClueState(msg.data);
+      if (msg.type !== "event") return;
+      if (msg.channel === "clue-state") onClueState(msg.data);
+      // Pushed to a control client on connect, and whenever the language
+      // changes. Hints sent from here need it for the same reason the
+      // console's do: see substituteTranslation.
+      else if (msg.channel === "translation-loaded" && onTranslation) onTranslation(msg.data);
     });
 
     const handle = {
       socket,
+      // Says whether it went. A hint that was not sent must not be recorded
+      // as one - see sendHint.
       send(channel, data) {
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: "event", channel, data }));
-        }
+        if (socket.readyState !== WebSocket.OPEN) return false;
+        socket.send(JSON.stringify({ type: "event", channel, data }));
+        return true;
       },
       close() {
         try {
@@ -195,6 +202,37 @@
   // same answer about what is worth the bandwidth.
   const quality = createQualityStore("screengod.command.quality");
 
+  // Which camera is the big one in each room's panel. Remembered per device and
+  // keyed by room, for the same reasons as the selection above: a view
+  // preference, not venue state, and a screen that cannot store it still works
+  // (the first camera is the default). Survives buildGrid re-runs, which would
+  // otherwise put every room back to its first camera on each Refresh or
+  // picker change.
+  const MAIN_CAMERA_KEY = "screengod.command.mainCamera";
+
+  function loadMainCameras() {
+    try {
+      const raw = window.localStorage.getItem(MAIN_CAMERA_KEY);
+      const stored = raw ? JSON.parse(raw) : null;
+      return new Map(
+        stored && typeof stored === "object" && !Array.isArray(stored) ? Object.entries(stored) : []
+      );
+    } catch {
+      return new Map();
+    }
+  }
+
+  const mainCameras = loadMainCameras();
+
+  function rememberMainCamera(roomId, cameraId) {
+    mainCameras.set(roomId, cameraId);
+    try {
+      window.localStorage.setItem(MAIN_CAMERA_KEY, JSON.stringify(Object.fromEntries(mainCameras)));
+    } catch {
+      /* remembered for this session only */
+    }
+  }
+
   const state = {
     rooms: [],          // latest list-rooms payload
     panels: new Map(),  // roomId -> { root, timer, stateEl, streams }
@@ -202,6 +240,10 @@
     stripPanels: new Map(),
     selected: loadSelection(),   // null until the first list-rooms decides
     cameraCounts: new Map(),     // roomId -> how many cameras it has
+    // roomId -> the hint section chosen in that room's dropdown. Kept here, not
+    // on the panel, because a panel is rebuilt on Refresh and when a room is
+    // opened and closed; the operator's place should survive that.
+    hintChoice: new Map(),
   };
 
   // The rooms actually drawn, in the server's order so the columns do not
@@ -225,8 +267,9 @@
   // reader per swap, which is the failure the introspection hooks in
   // cameraStream.js exist to catch.
   //
-  // No click handler of its own: the whole room block opens the room, so a tile
-  // that also handled clicks would call openRoom twice for one click.
+  // No click handler of its own: in the grid the small tiles get theirs from
+  // arrangeCameras, and in the focus strip the whole room block switches rooms,
+  // so a tile that also handled clicks would act twice for one click.
   function makeCameraTile(roomId, camera, streamInfo, { showQuality = false } = {}) {
     const root = el("div", "cc-cam");
     // Same per-camera rotation as the room's camera tiles (cameras.js): CSS
@@ -368,8 +411,8 @@
       qualityBtn = el("button", "cc-cam-quality");
       qualityBtn.type = "button";
       qualityBtn.addEventListener("click", (event) => {
-        // The room block owns clicks and opens the room. Without this, lifting
-        // a camera to HD would also change what the whole page is showing.
+        // The tile owns clicks too - a small tile becomes the big one, a strip
+        // tile switches rooms - and lifting a camera to HD should do neither.
         event.stopPropagation();
         setQuality(current === QUALITY_MAIN ? QUALITY_SUB : QUALITY_MAIN);
       });
@@ -379,6 +422,8 @@
 
     return {
       root,
+      cameraId: camera.id,
+      name: camera.name || camera.id,
       destroy() {
         if (stream) stream.close();
         frozen.destroy();
@@ -387,7 +432,7 @@
   }
 
   function emptySlot() {
-    return { root: el("div", "cc-cam is-empty"), destroy() {} };
+    return { root: el("div", "cc-cam is-empty"), cameraId: null, name: "", destroy() {} };
   }
 
   // Builds a room's tiles, padded to CAMERA_SLOTS. `slots` is how many to draw;
@@ -422,6 +467,72 @@
     return tiles;
   }
 
+  // One big camera with the rest beside it. Clicking a small one swaps the two.
+  //
+  // The swap changes CLASSES and CSS `order` only - the tiles are never moved
+  // in the DOM and never rebuilt. Both would cost a reconnect: CameraStream
+  // readers are bound to their <video>, and a <video> that is removed from the
+  // document is paused by the browser, so re-parenting it would freeze the
+  // picture until something restarted it. The stream a tile is showing (SD or
+  // HD) is deliberately NOT tied to its size either: switching on a swap would
+  // reconnect the very streams this avoids, so quality stays the operator's own
+  // per-camera choice (the SD/HD button, which every tile keeps).
+  //
+  // `order[0]` is the big one. The layout itself is in command.css.
+  function arrangeCameras(roomId, tiles) {
+    const real = tiles.filter((tile) => tile.cameraId);
+    const empty = tiles.filter((tile) => !tile.cameraId);
+    const wanted = mainCameras.get(roomId);
+    const main = real.find((tile) => tile.cameraId === wanted) || real[0] || empty[0];
+    if (!main) return;
+
+    const order = [main, ...real.filter((tile) => tile !== main), ...empty.filter((tile) => tile !== main)];
+
+    function apply() {
+      order.forEach((tile, index) => {
+        const small = index > 0;
+        tile.root.classList.toggle("is-main", !small);
+        tile.root.classList.toggle("is-small", small);
+        tile.root.style.order = String(index);
+        // A small camera is a button; the big one is not - it does nothing.
+        if (small && tile.cameraId) {
+          tile.root.tabIndex = 0;
+          tile.root.setAttribute("role", "button");
+          tile.root.title = `Make ${tile.name} the main camera`;
+        } else {
+          tile.root.removeAttribute("tabindex");
+          tile.root.removeAttribute("role");
+          tile.root.removeAttribute("title");
+        }
+      });
+    }
+
+    function promote(tile) {
+      const index = order.indexOf(tile);
+      if (index < 1 || !tile.cameraId) return;
+      // The old main takes the clicked tile's place in the small stack, so the
+      // thing that moved is the thing that was clicked.
+      [order[0], order[index]] = [order[index], order[0]];
+      rememberMainCamera(roomId, tile.cameraId);
+      apply();
+    }
+
+    for (const tile of tiles) {
+      tile.root.addEventListener("click", (event) => {
+        if (order[0] === tile) return; // already the big one
+        event.stopPropagation();
+        promote(tile);
+      });
+      tile.root.addEventListener("keydown", (event) => {
+        if (order[0] === tile || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        promote(tile);
+      });
+    }
+    apply();
+  }
+
   // --- the room's guest display --------------------------------------------
 
   function buildDisplay(roomId) {
@@ -450,6 +561,355 @@
     new ResizeObserver(fit).observe(wrap);
     fit();
     return wrap;
+  }
+
+  // --- hints from here ------------------------------------------------------
+  //
+  // The room's clue board, in the console's own sections, so a hint can be given
+  // without leaving the overview. The data is the console's: get-clues, a
+  // room-scoped read the server honours with an explicit `room` (it is not in
+  // ROOM_LOCKED_CHANNELS). The SENDING is not a read, so it goes down the
+  // room's own control socket as the console's clue-state - the same message
+  // shape, no new channel.
+
+  // Same URL the console builds for an image clue (webShim.js mediaUrl); this
+  // page does not load webShim, so the rule is repeated here. Each path segment
+  // is encoded separately so "clue #3.png" survives.
+  function mediaUrlFor(base, relativePath) {
+    if (!relativePath) return "";
+    const encoded = String(relativePath)
+      .replace(/\\/g, "/")
+      .split("/")
+      .filter(Boolean)
+      .map(encodeURIComponent)
+      .join("/");
+    return `${base}/${encoded}`;
+  }
+
+  // A text hint goes out in the room's active language when the translation
+  // covers it - the console does exactly this in sendCurrentClue, and a hint
+  // that arrived in the wrong language from here would be worse than none.
+  // `controlClue` stays the original either way. Images are not translated.
+  function substituteTranslation(clue, translated) {
+    if (!clue || clue.type !== "text" || !Array.isArray(translated)) return clue;
+    for (const container of translated) {
+      const match = container && container.clues && container.clues.find((c) => c.uniqueID === clue.uniqueID);
+      if (match) return match;
+    }
+    return clue;
+  }
+
+  // What the console sends when a clue box is clicked (clueBoxClicked ->
+  // sendCurrentClue): clicking the clue that is already up takes it down, and
+  // anything else shows it and appends its id to shownClueIds. Ids are strings
+  // there (they come from the DOM), so they are here.
+  function sendHint(roomId, panel, clue, containerName) {
+    const socket = roomSockets.get(roomId);
+    if (!socket) return;
+
+    const id = String(clue.uniqueID);
+    const clearing = panel.clickedClueId === id;
+    const shownClueIds = [...panel.shownClueIds];
+    if (!clearing && !shownClueIds.includes(id)) shownClueIds.push(id);
+
+    const sentClue = clearing ? null : substituteTranslation(clue, panel.translated);
+    const sent = socket.send("clue-state", {
+      clue: sentClue,
+      controlClue: clearing ? null : clue,
+      clickedClueId: clearing ? null : id,
+      shownClueIds,
+    });
+
+    // The console reports every hint that reaches the players (hint-sent,
+    // recorded by the session for the leaderboard and exports), and a clear is
+    // not a hint. Skipping this would give the room a hint the analytics never
+    // saw. Fire-and-forget and after the send, as there.
+    if (sent && !clearing && window.hintDetails) {
+      try {
+        const payload = window.hintDetails.describeSend({ clue, sentClue, containerName });
+        if (payload) socket.send("hint-sent", payload);
+      } catch (error) {
+        console.error("[command] Could not record the hint that was sent:", error);
+      }
+    }
+  }
+
+  function sendCustomHint(roomId, text) {
+    const socket = roomSockets.get(roomId);
+    const panel = state.panels.get(roomId);
+    if (!socket || !panel) return false;
+    const clue = { type: "text", text };
+    const sent = socket.send("clue-state", {
+      clue,
+      controlClue: clue,
+      clickedClueId: null,
+      shownClueIds: [...panel.shownClueIds],
+    });
+    // Recorded like any hint, as a custom one (hintDetails: no preset id).
+    if (sent && window.hintDetails) {
+      try {
+        const payload = window.hintDetails.describeSend({ clue, sentClue: clue, containerName: null });
+        if (payload) socket.send("hint-sent", payload);
+      } catch (error) {
+        console.error("[command] Could not record the hint that was sent:", error);
+      }
+    }
+    return Boolean(sent);
+  }
+
+  function buildHintsShell() {
+    const root = el("div", "cc-hints");
+    root.append(el("div", "cc-hints-title", "Hints"));
+    // The select and the clue buttons are separate children so a section
+    // change only swaps the buttons and never rebuilds the select under the
+    // operator's cursor.
+    const pick = el("div", "cc-hints-pick");
+    const body = el("div", "cc-hints-body");
+    body.append(el("div", "cc-hints-note", "Loading"));
+    root.append(pick, body);
+    return { root, pick, body };
+  }
+
+  function clueLabelText(clue) {
+    if (clue.type === "image") return String(clue.path || "Image").split(/[\\/]/).pop();
+    return String(clue.text || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function makeClueButton(roomId, panel, clue, containerName) {
+    const button = el("button", "cc-hint-clue");
+    button.type = "button";
+    if (clue.type === "image" && clue.fullPath) {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.alt = clueLabelText(clue);
+      img.src = clue.fullPath;
+      button.append(img);
+    } else {
+      button.append(el("span", "cc-hint-clue-text", clueLabelText(clue)));
+    }
+    button.title = clueLabelText(clue);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      sendHint(roomId, panel, clue, containerName);
+    });
+    return button;
+  }
+
+  // Marks follow the room's clue-state rather than being set on click, so a
+  // hint given from the console (or another operator) shows up here too.
+  function paintHintMarks(panel) {
+    if (!panel.clueButtons) return;
+    const shown = new Set(panel.shownClueIds);
+    for (const [id, button] of panel.clueButtons) {
+      button.classList.toggle("is-shown", shown.has(id));
+      button.classList.toggle("is-current", id === panel.clickedClueId);
+    }
+    // Every section's count is repainted, not just the one on show, so a hint
+    // given from the console updates the menu too.
+    for (const section of panel.hintSections) {
+      const used = section.ids.filter((id) => shown.has(id)).length;
+      section.count = `${used}/${section.ids.length}`;
+      section.countEl.textContent = section.count;
+      section.countEl.classList.toggle("is-used", used > 0);
+    }
+    if (panel.hintPicker) panel.hintPicker.paint();
+  }
+
+  // Only the chosen section's buttons exist. A room can hold hundreds of clues
+  // and image hints each fetch a picture, so nothing is built until asked for.
+  // `index` is a section index or null for "none". Not a string: Number("")
+  // is 0, which is how choosing "Choose a section" used to show the first one.
+  function showHintSection(roomId, panel, index) {
+    const body = panel.hints.body;
+    body.textContent = "";
+    panel.clueButtons = new Map();
+    state.hintChoice.set(roomId, index);
+    if (panel.hintPicker) panel.hintPicker.paint();
+
+    const section = index === null ? null : panel.hintSections[index];
+    if (!section) return;
+    for (const clue of section.clues) {
+      const button = makeClueButton(roomId, panel, clue, section.name);
+      panel.clueButtons.set(String(clue.uniqueID), button);
+      body.append(button);
+    }
+    paintHintMarks(panel);
+  }
+
+  function renderHints(roomId, panel, sections, dataFolder) {
+    const { pick, body } = panel.hints;
+    if (panel.hintPicker) panel.hintPicker.close();
+    pick.textContent = "";
+    body.textContent = "";
+    panel.clueButtons = new Map();
+    panel.hintSections = [];
+
+    if (!sections.length) {
+      body.append(el("div", "cc-hints-note", "This room has no hints"));
+      return;
+    }
+
+    sections.forEach((container) => {
+      const clues = ((container && container.clues) || [])
+        .filter((clue) => clue && clue.uniqueID !== undefined && clue.uniqueID !== null)
+        // The console gives an image clue its URL at load; the room's data
+        // folder is what that URL is made from.
+        .map((clue) => (clue.type === "image" ? { ...clue, fullPath: mediaUrlFor(dataFolder, clue.path) } : clue));
+      panel.hintSections.push({
+        name: (container && container.name) || "Hints",
+        clues,
+        ids: clues.map((clue) => String(clue.uniqueID)),
+        count: "",
+        countEl: el("span", "cc-hint-count"),
+      });
+    });
+
+    panel.hintPicker = buildHintPicker(roomId, panel);
+    pick.append(panel.hintPicker.root);
+    paintHintMarks(panel);
+
+    // Starts on nothing, so a room opens with no hints on screen and nothing
+    // can be sent by a stray tap before the operator has chosen where to look.
+    const remembered = state.hintChoice.get(roomId);
+    if (Number.isInteger(remembered) && panel.hintSections[remembered]) {
+      showHintSection(roomId, panel, remembered);
+    }
+  }
+
+  // A drawn dropdown, not a <select>: the list a native select opens is drawn
+  // by the operating system and ignores the page's styles, and it cannot show
+  // the used/total count as a badge. The menu is position: fixed because the
+  // hints box scrolls, and anything absolutely positioned inside it would be
+  // clipped by its edges.
+  function buildHintPicker(roomId, panel) {
+    const root = el("div", "cc-hint-picker");
+    const trigger = el("button", "cc-hint-trigger");
+    trigger.type = "button";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    const triggerLabel = el("span", "cc-hint-trigger-label");
+    const triggerCount = el("span", "cc-hint-count");
+    const chevron = el("span", "cc-hint-chevron");
+    chevron.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    trigger.append(triggerLabel, triggerCount, chevron);
+    root.append(trigger);
+
+    const menu = el("div", "cc-hint-menu");
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+
+    const items = [];
+    const addItem = (index, label, countEl) => {
+      const item = el("button", "cc-hint-item");
+      item.type = "button";
+      item.setAttribute("role", "option");
+      item.append(el("span", "cc-hint-item-label", label));
+      if (countEl) item.append(countEl);
+      item.addEventListener("click", () => {
+        close();
+        showHintSection(roomId, panel, index);
+        trigger.focus();
+      });
+      items.push({ index, item });
+      menu.append(item);
+    };
+    addItem(null, "None");
+    panel.hintSections.forEach((section, index) => addItem(index, section.name, section.countEl));
+
+    function place() {
+      const box = trigger.getBoundingClientRect();
+      const below = window.innerHeight - box.bottom - 8;
+      const above = box.top - 8;
+      // Open upwards when the panel's bottom edge leaves no room below.
+      const up = below < 200 && above > below;
+      menu.style.left = `${box.left}px`;
+      menu.style.width = `${box.width}px`;
+      menu.style.maxHeight = `${Math.max(120, Math.min(320, up ? above : below))}px`;
+      menu.style.top = up ? "" : `${box.bottom + 4}px`;
+      menu.style.bottom = up ? `${window.innerHeight - box.top + 4}px` : "";
+    }
+    function onOutside(event) {
+      if (!root.contains(event.target) && !menu.contains(event.target)) close();
+    }
+    function onKey(event) {
+      if (event.key === "Escape") {
+        close();
+        trigger.focus();
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const buttons = items.map((entry) => entry.item);
+      const at = buttons.indexOf(document.activeElement);
+      const next = event.key === "ArrowDown" ? Math.min(buttons.length - 1, at + 1) : Math.max(0, at - 1);
+      buttons[next].focus();
+    }
+    function open() {
+      document.body.append(menu);
+      menu.hidden = false;
+      place();
+      trigger.setAttribute("aria-expanded", "true");
+      root.classList.add("is-open");
+      document.addEventListener("pointerdown", onOutside, true);
+      document.addEventListener("keydown", onKey, true);
+      // Scrolling the panel would leave a fixed menu floating away from it.
+      window.addEventListener("scroll", close, true);
+      window.addEventListener("resize", close);
+      const chosen = items.find((entry) => entry.index === state.hintChoice.get(roomId));
+      (chosen || items[0]).item.focus();
+    }
+    function close() {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      menu.remove();
+      trigger.setAttribute("aria-expanded", "false");
+      root.classList.remove("is-open");
+      document.removeEventListener("pointerdown", onOutside, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    }
+    trigger.addEventListener("click", () => (menu.hidden ? open() : close()));
+
+    function paint() {
+      const index = state.hintChoice.get(roomId);
+      const section = Number.isInteger(index) ? panel.hintSections[index] : null;
+      triggerLabel.textContent = section ? section.name : "Choose a section";
+      trigger.classList.toggle("is-empty", !section);
+      triggerCount.hidden = !section;
+      if (section) {
+        triggerCount.textContent = section.count;
+        triggerCount.classList.toggle("is-used", section.countEl.classList.contains("is-used"));
+      }
+      for (const entry of items) {
+        const selected = entry.index === (section ? index : null);
+        entry.item.classList.toggle("is-selected", selected);
+        entry.item.setAttribute("aria-selected", String(selected));
+      }
+    }
+
+    return { root, paint, close };
+  }
+
+  async function loadHints(roomId, panel) {
+    let sections = [];
+    let dataFolder = `/media/${encodeURIComponent(roomId)}`;
+    try {
+      sections = (await invoke("get-clues", roomId)) || [];
+      dataFolder = (await invoke("get-data-folder-path", roomId)) || dataFolder;
+    } catch {
+      // Offline is already announced by the banner; say what is missing here.
+      if (state.panels.get(roomId) === panel) {
+        panel.hints.body.textContent = "";
+        panel.hints.body.append(el("div", "cc-hints-note", "Hints are not available"));
+      }
+      return;
+    }
+    // The grid may have been rebuilt or left while this was in flight.
+    if (state.panels.get(roomId) !== panel) return;
+    renderHints(roomId, panel, Array.isArray(sections) ? sections : [], dataFolder);
   }
 
   // --- command centre -------------------------------------------------------
@@ -574,6 +1034,134 @@
     toggle.setAttribute("aria-expanded", String(show));
   }
 
+  // --- per-room game controls ----------------------------------------------
+
+  // Start and Stop are not messages. In the console they run client-side logic
+  // (clues.js startGame/stopGame: wait for a guest display, send game-started,
+  // open the Start Game dialog / Finish dialog, write history), so there is no
+  // channel to send from here and re-implementing it would be a second console.
+  // They open the room's real console and press ITS button once it has loaded,
+  // which puts the real dialog in front of the operator.
+  function pressInConsole(roomId, selector) {
+    openRoom(roomId);
+    const frame = document.getElementById("focus-frame");
+    const press = () => {
+      let doc = null;
+      try {
+        doc = frame.contentDocument;
+      } catch {
+        return;
+      }
+      const button = doc && doc.querySelector(selector);
+      if (button) button.click();
+    };
+    // The console wires its buttons in scripts that finish after load.
+    frame.addEventListener("load", () => setTimeout(press, 600), { once: true });
+  }
+
+  // Everything else is the console's own message, sent over the room's socket.
+  // The server pins timer-command and to-second-window to the connection's own
+  // room, which these per-room sockets are, so nothing is refused.
+  // Line icons rather than emoji: emoji render as colour pictures at a size
+  // the button does not control, which is what made the first row look like a
+  // toolbar of stickers. These take the button's text colour.
+  const ICONS = {
+    play: '<path d="M7 5l12 7-12 7z" fill="currentColor" stroke="none"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+    minus: '<path d="M6 12h12"/>',
+    plus: '<path d="M12 6v12M6 12h12"/>',
+    ping: '<path d="M4 10v4h3l5 4V6L7 10z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+    send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
+  };
+  function icon(name) {
+    const span = el("span", "cc-ctl-icon");
+    span.innerHTML =
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ` +
+      `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+    return span;
+  }
+
+  function buildRoomControls(room) {
+    const bar = el("div", "cc-controls");
+    const make = (parent, iconName, label, title, onClick, extra) => {
+      const button = el("button", `cc-ctl${extra ? ` ${extra}` : ""}`);
+      button.type = "button";
+      button.title = title;
+      button.append(icon(iconName));
+      if (label) button.append(el("span", "cc-ctl-label", label));
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        onClick();
+      });
+      parent.append(button);
+      return button;
+    };
+    const send = (channel, data) => {
+      const socket = roomSockets.get(room.id);
+      if (socket) socket.send(channel, data);
+    };
+    const timerCommand = (action, extra) => send("timer-command", { action, ...(extra || {}) });
+
+    // The game, then ping and the clock, then a typed hint - the order they
+    // are reached for during a shift.
+    const game = el("div", "cc-ctl-row");
+    const clock = el("div", "cc-ctl-row");
+    const minutes = el("div", "cc-ctl-joined");
+    const custom = el("form", "cc-ctl-row cc-custom-hint");
+    bar.append(game, clock, custom);
+
+    const start = make(game, "play", "Start", "Open the room and start the game", () =>
+      pressInConsole(room.id, "#btns-start-stop-id .btn-start"), "is-start"
+    );
+    const stop = make(game, "stop", "Stop", "End game", () => {
+      if (window.confirm(`Stop the game in ${room.name}?`)) {
+        pressInConsole(room.id, "#btns-start-stop-id .btn-stop");
+      }
+    }, "is-stop");
+
+    const subtract = make(minutes, "minus", "1", "Take a minute off", () =>
+      timerCommand("subtract", { seconds: 60 })
+    );
+    const add = make(minutes, "plus", "1", "Add a minute", () => timerCommand("add", { seconds: 60 }));
+
+    // control_section/media.js: the console's ping sends audio-control via
+    // sendToSecondWindow, which webShim wraps as to-second-window.
+    const ping = make(clock, "ping", "Ping", "Play the ping sound in the room", () =>
+      send("to-second-window", { channel: "audio-control", data: { track: "sound", action: "play", value: undefined } })
+    );
+    // Ping first, the minutes after it.
+    clock.append(minutes);
+
+    // A typed hint, as the console's custom-clue box sends it (clues.js
+    // "send-hint"): a bare text clue, no preset id, the shown list untouched -
+    // a custom hint is not one of the board's hints, so it marks none of them.
+    const input = document.createElement("input");
+    input.className = "cc-custom-input";
+    input.type = "text";
+    input.placeholder = "Type a hint";
+    input.setAttribute("aria-label", `Custom hint for ${room.name}`);
+    const sendBtn = el("button", "cc-ctl cc-custom-send");
+    sendBtn.type = "submit";
+    sendBtn.title = "Send this hint to the room's screen";
+    sendBtn.append(icon("send"));
+    sendBtn.disabled = true;
+    custom.append(input, sendBtn);
+    input.addEventListener("input", () => {
+      sendBtn.disabled = !input.value.trim();
+    });
+    custom.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      if (sendCustomHint(room.id, text)) {
+        input.value = "";
+        sendBtn.disabled = true;
+      }
+    });
+
+    return { bar, ping, start, stop, add, subtract };
+  }
+
   async function buildGrid() {
     const grid = document.getElementById("grid");
     destroyPanels();
@@ -596,12 +1184,25 @@
       head.append(timer);
       const stateEl = el("span", "cc-room-state");
       head.append(stateEl);
+      // Opening the room is this button and nothing else. The panel is full of
+      // things to click - cameras to swap, hints to send - and a stray click
+      // anywhere on it used to swap the overview for the console mid-hint.
+      const openBtn = el("button", "cc-room-open", "Open room");
+      openBtn.type = "button";
+      openBtn.title = `Open ${room.name}`;
+      openBtn.addEventListener("click", () => openRoom(room.id));
+      head.append(openBtn);
       root.append(head);
 
       const cams = el("div", "cc-cams");
       root.append(cams);
 
-      root.append(buildDisplay(room.id));
+      // The guest display and the game controls share a row: what the team is
+      // looking at sits right beside the buttons that change it.
+      const controls = buildRoomControls(room);
+      const stage = el("div", "cc-stage");
+      stage.append(buildDisplay(room.id), controls.bar);
+      root.append(stage);
 
       // Clearing a hint is the one thing an operator wants to do without
       // leaving the overview: the team has read it, and leaving it up covers
@@ -613,9 +1214,7 @@
       const hintText = el("span", "cc-hint-text");
       const hintBtn = el("button", "cc-hint-remove", "Remove hint");
       hintBtn.type = "button";
-      hintBtn.addEventListener("click", (event) => {
-        // The panel itself opens the room; this button must not do both.
-        event.stopPropagation();
+      hintBtn.addEventListener("click", () => {
         const panel = state.panels.get(room.id);
         const socket = roomSockets.get(room.id);
         if (!socket) return;
@@ -633,21 +1232,35 @@
       hintBar.append(hintText, hintBtn);
       root.append(hintBar);
 
-      // The whole block, not just a camera - the grey slots and the display are
-      // part of "that room" as far as anyone looking at it is concerned.
-      root.title = `Open ${room.name}`;
-      root.addEventListener("click", () => openRoom(room.id));
+      const hints = buildHintsShell();
+      root.append(hints.root);
+
       grid.append(root);
 
       const streams = await buildCameraTiles(room.id, cams, CAMERA_SLOTS, {
         showQuality: true,
       });
-      const panel = { root, timer, stateEl, streams, hintBar, hintText, shownClueIds: [] };
+      arrangeCameras(room.id, streams);
+      const panel = {
+        root, timer, stateEl, streams, hintBar, hintText, hints, controls,
+        shownClueIds: [],
+        clickedClueId: null,
+        translated: null,
+        clueButtons: null,
+        hintSections: [],
+      };
       state.panels.set(room.id, panel);
 
       // The server sends clue-state to a control client on connect and after
       // every change, so this follows the room without polling.
-      openRoomSocket(room.id, (clueState) => applyClueState(room.id, clueState));
+      openRoomSocket(
+        room.id,
+        (clueState) => applyClueState(room.id, clueState),
+        (translation) => {
+          panel.translated = translation || null;
+        }
+      );
+      loadHints(room.id, panel);
     }
     paintRooms();
   }
@@ -671,6 +1284,9 @@
       ? [...clueState.shownClueIds]
       : [];
 
+    panel.clickedClueId = clueState && clueState.clickedClueId ? String(clueState.clickedClueId) : null;
+    paintHintMarks(panel);
+
     const clue = clueState && clueState.clue;
     panel.hintBar.hidden = !clue;
     panel.hintText.textContent = describeClue(clue);
@@ -679,6 +1295,8 @@
   function destroyPanels() {
     for (const panel of state.panels.values()) {
       for (const tile of panel.streams) tile.destroy();
+      // An open hint menu lives on <body>, outside the panel being removed.
+      if (panel.hintPicker) panel.hintPicker.close();
     }
     state.panels.clear();
     // These belong to the panels; a page that swapped views without closing
@@ -710,6 +1328,16 @@
         panel.stateEl.textContent = activity.label;
         panel.stateEl.className = `cc-room-state is-${activity.label}`;
         panel.root.classList.toggle("is-running", activity.inPlay);
+
+        // A game is on while the clock runs or the intro plays, and also while
+        // a paused clock still shows time off the full duration - minutes can
+        // still be given or taken then. A reset clock (the full duration back)
+        // is what turns these off.
+        const c = panel.controls;
+        const timer = room.timer;
+        const inGame =
+          activity.inPlay || Boolean(timer && timer.totalSeconds < (room.durationSeconds || Infinity));
+        for (const button of [c.stop, c.add, c.subtract]) button.disabled = !inGame;
       }
 
       const strip = state.stripPanels.get(room.id);

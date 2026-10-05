@@ -60,7 +60,8 @@ body {
   color: var(--muted);
 }
 .cc-header button,
-.cc-focus-bar button {
+.cc-focus-bar button,
+.cc-room-open {
   background: var(--surface-5);
   color: var(--text);
   border: none;
@@ -69,7 +70,8 @@ body {
   cursor: pointer;
 }
 .cc-header button:hover,
-.cc-focus-bar button:hover {
+.cc-focus-bar button:hover,
+.cc-room-open:hover {
   background: var(--surface-6);
 }
 .cc-link {
@@ -116,13 +118,8 @@ body {
 /* Below this a three-across layout gives each room a strip too narrow to read,
    so they stack and the page scrolls instead.
  *
- * Stacking alone is not enough. Side by side, each room panel is as tall as the
- * viewport and `minmax(0, 1fr)` gives the camera grid whatever the header and
- * display do not use. Stacked, the panel has no definite height at all: the
- * camera row collapses to nothing and the display - which has an aspect ratio
- * and therefore a height derived from the full page width - fills the screen on
- * its own. So the panel gets a real height back, and the display is capped and
- * centred so its aspect ratio sizes it from its height instead of its width. */
+ * The cameras and the display carry their own sizes (see .cc-cams and
+ * .cc-display), so a stacked panel with no definite height still lays out. */
 @media (max-width: 1023px) {
   .cc-grid {
     /* The grid has a definite height (it fills what the header leaves), so
@@ -133,24 +130,23 @@ body {
     align-content: start;
   }
 
-  /* Rows sized by content rather than by a share of a height the panel no
-     longer has. A 2x2 of 16:9 tiles is itself 16:9, so the camera grid can
-     state its own shape and stop depending on leftover space. */
-  .cc-room {
-    grid-template-rows: auto auto auto;
-  }
-
-  .cc-cams {
-    aspect-ratio: 16 / 9;
+  /* Stacked, the panel sizes to its content, so the hint list needs its own
+     cap or a long board makes one room as tall as the page. */
+  .cc-hints {
+    flex: none;
+    max-height: 30dvh;
   }
 
 
 }
 
 .cc-room {
-  cursor: pointer;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* The camera layout asks how wide THIS panel is (see .cc-cams). */
+  container-type: inline-size;
+  /* Cameras and display have fixed sizes of their own; the hint list is what
+     grows into the rest of the panel, since that is what gets scrolled. */
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
   min-height: 0;
@@ -164,10 +160,6 @@ body {
   border-color: var(--success);
 }
 
-/* The whole block is the target, so it should look like one. */
-.cc-room:hover {
-  border-color: var(--accent);
-}
 .cc-strip-room {
   cursor: pointer;
   border-radius: var(--radius-xs);
@@ -196,6 +188,12 @@ body {
   margin-left: auto;
   white-space: nowrap;
 }
+.cc-room-open {
+  align-self: center;
+  flex: none;
+  font-size: 12px;
+  padding: 4px 10px;
+}
 .cc-room-timer {
   font-family: var(--font-mono);
   font-size: 22px;
@@ -212,10 +210,71 @@ body {
 
 .cc-cams {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  /* One big camera and up to three small ones beside it. 3fr x 3 rows against
+     1fr x 1 row each makes the big tile three times the small one's size and,
+     in a 16:9 box, 4:3 - the shape these cameras actually send. Which tile is
+     big is a class (see arrangeCameras in command.js), so a swap re-flows this
+     grid without touching a <video>. */
+  grid-template-columns: 3fr 1fr;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  min-height: 0;
+  /* A watching size, not a filling one - the operator asked for it smaller.
+     Width is the definite side and the ratio derives the height, so a narrow
+     panel shrinks the block instead of overflowing it. */
+  --cams-h: clamp(160px, 42dvh, 520px);
+  flex: none;
+  align-self: center;
+  width: min(100%, calc(var(--cams-h) * 16 / 9));
+  aspect-ratio: 16 / 9;
+}
+.cc-cams > .cc-cam.is-main {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+.cc-cams > .cc-cam.is-small {
+  grid-column: 2;
+  cursor: pointer;
+}
+.cc-cams > .cc-cam.is-small.is-empty {
+  cursor: default;
+}
+.cc-cams > .cc-cam.is-small:not(.is-empty):hover,
+.cc-cams > .cc-cam.is-small:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+/* A tall, narrow panel (three rooms across): the small ones go in a row
+   underneath, so the big camera gets the panel's full width rather than three
+   quarters of it. Measured on the panel rather than the window, because the
+   same window holds anywhere from one to four panels. */
+@container (max-width: 700px) {
+  .cc-cams {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 3fr) minmax(0, 1fr);
+    /* Roughly square: a 4:3 big tile over a row of three 4:3 thumbnails. */
+    width: min(100%, 56dvh);
+    aspect-ratio: 1 / 1;
+  }
+  .cc-cams > .cc-cam.is-main {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .cc-cams > .cc-cam.is-small {
+    grid-column: auto;
+  }
+}
+/* A thumbnail has no room for words: the state shrinks to its dot (the colour
+   still says live or not), and the label to what fits. */
+.cc-cam.is-small .cc-cam-state {
+  font-size: 0;
+  gap: 0;
+}
+.cc-cam.is-small .cc-cam-label {
+  max-width: calc(100% - 22px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
 }
 
 .cc-cam {
@@ -425,7 +484,9 @@ body {
 .cc-display {
   position: relative;
   aspect-ratio: 16 / 9;
-  height: clamp(110px, 20dvh, 250px);
+  height: clamp(110px, 19dvh, 230px);
+  flex: none;
+  align-self: center;
   width: auto;
   /* Sizing from the height means the width is DERIVED, and on a narrow screen
      that derived width can exceed the panel - a 163px height asks for 289px of
@@ -654,4 +715,381 @@ body {
 }
 .cc-room-state.is-idle {
   color: var(--faint);
+}
+
+/* --- give a hint without leaving the overview ------------------------------
+   No section is chosen at first. The buttons scroll inside a capped box so a
+   long section cannot push the cameras and the display off the panel. */
+.cc-hints {
+  cursor: default;
+  min-width: 0;
+  /* Last in line for space: cameras and controls take what they need first,
+     and the list scrolls within whatever is left. */
+  flex: 1 1 0;
+  min-height: 110px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  padding: 4px 6px 6px;
+}
+.cc-hints-title {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.cc-hints-note {
+  color: var(--faint);
+  font-size: 12px;
+  padding: 4px 0;
+}
+.cc-hints-pick:empty {
+  display: none;
+}
+/* --- the section picker ----------------------------------------------------
+   Same family as the game controls: a 30px button with the section and its
+   used/total badge, opening a floating list (see buildHintPicker). */
+.cc-hint-picker {
+  margin-bottom: 6px;
+}
+.cc-hint-trigger {
+  width: 100%;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  background: var(--surface-4);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--highlight);
+  font: 600 12px/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.cc-hint-trigger:hover,
+.cc-hint-picker.is-open .cc-hint-trigger {
+  background: var(--surface-5);
+  border-color: var(--line-bright);
+}
+.cc-hint-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.cc-hint-trigger.is-empty .cc-hint-trigger-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+.cc-hint-trigger-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-hint-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.cc-hint-chevron svg {
+  width: 13px;
+  height: 13px;
+}
+.cc-hint-picker.is-open .cc-hint-chevron {
+  transform: rotate(180deg);
+}
+
+/* used/total - gold once a section has had a hint, so a glance down the list
+   says which puzzles the team has needed help with. */
+.cc-hint-count {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--faint);
+  font: 600 10px/1.2 var(--font-mono);
+}
+.cc-hint-count.is-used {
+  background: var(--accent-deep);
+  color: var(--accent-soft);
+}
+
+.cc-hint-menu {
+  position: fixed;
+  z-index: 50;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-3);
+}
+.cc-hint-item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px 0 10px;
+  background: transparent;
+  color: var(--text-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  font: 500 12px/1.2 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.cc-hint-item:hover,
+.cc-hint-item:focus-visible {
+  outline: none;
+  background: var(--surface-5);
+  color: var(--text);
+}
+.cc-hint-item.is-selected {
+  color: var(--accent-soft);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cc-hint-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-hint-item:first-child {
+  color: var(--muted);
+}
+.cc-hints-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 4px;
+  padding-bottom: 4px;
+}
+.cc-hints-body > .cc-hints-note {
+  grid-column: 1 / -1;
+}
+.cc-hint-clue {
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cc-hint-clue:hover {
+  border-color: var(--accent);
+}
+.cc-hint-clue-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.cc-hint-clue img {
+  display: block;
+  width: 100%;
+  max-height: 64px;
+  object-fit: contain;
+}
+/* Already given to this team: dimmer, so what is still unused stands out. */
+.cc-hint-clue.is-shown {
+  background: var(--surface-1);
+  border-color: var(--line);
+  color: var(--muted);
+}
+/* On the guest screen now. Pressing it again takes it down. */
+.cc-hint-clue.is-current {
+  background: var(--accent-deep);
+  border-color: var(--accent);
+  color: var(--accent-soft);
+}
+
+/* --- the guest display and the game controls, side by side ----------------
+   The display keeps its own fixed height (see .cc-display); the controls card
+   matches it and takes the width that is left, up to a comfortable size. A
+   panel too narrow for both puts the controls underneath. */
+.cc-stage {
+  flex: none;
+  display: grid;
+  /* Two columns that share the panel's width, so the display and the controls
+     always sit side by side; the display is sized from its column's width. */
+  grid-template-columns: minmax(0, 1.35fr) minmax(170px, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  /* One room on a wide screen would otherwise stretch the display past
+     anything useful. */
+  max-width: 720px;
+  align-self: center;
+  min-width: 0;
+}
+.cc-stage > .cc-display {
+  align-self: center;
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
+/* Too narrow for two columns: controls go under the display. */
+@container (max-width: 400px) {
+  .cc-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cc-stage > .cc-display {
+    width: min(100%, 300px);
+    justify-self: center;
+  }
+}
+
+.cc-controls {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.cc-ctl-row {
+  display: flex;
+  gap: 6px;
+}
+
+.cc-ctl {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  background: var(--surface-4);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--highlight);
+  font: 600 13px/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+.cc-ctl:hover:not(:disabled) {
+  background: var(--surface-5);
+  color: var(--text);
+}
+.cc-ctl:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.cc-ctl:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.cc-ctl-icon {
+  display: inline-flex;
+  flex: none;
+}
+.cc-ctl-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.cc-ctl-label {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Start is the one positive action; Stop ends a game, so it reads as a
+   warning without shouting before it is needed. */
+.cc-ctl.is-start {
+  background: var(--success-strong);
+  border-color: var(--success);
+  color: var(--text);
+}
+.cc-ctl.is-start:hover:not(:disabled) {
+  background: var(--success);
+}
+.cc-ctl.is-stop {
+  background: var(--danger-deep);
+  border-color: var(--danger-strong);
+  color: var(--danger-soft);
+}
+.cc-ctl.is-stop:hover:not(:disabled) {
+  background: var(--danger-strong);
+  color: var(--text);
+}
+
+/* -1 / +1 read as one control for the clock: joined, beside Ping. */
+.cc-ctl-joined {
+  flex: 1 1 0;
+  display: flex;
+  min-width: 0;
+}
+.cc-ctl-joined .cc-ctl {
+  border-radius: 0;
+}
+.cc-ctl-joined .cc-ctl + .cc-ctl {
+  border-left-width: 0;
+}
+.cc-ctl-joined .cc-ctl:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.cc-ctl-joined .cc-ctl:last-child {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+/* The typed hint: a field and a send arrow, the same height as the buttons. */
+.cc-custom-hint {
+  margin: 0;
+}
+.cc-custom-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font: 500 13px/1 var(--font-ui);
+}
+.cc-custom-input::placeholder {
+  color: var(--faint);
+}
+.cc-custom-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-deep);
+}
+.cc-ctl.cc-custom-send {
+  flex: 0 0 40px;
+  padding: 0;
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.cc-ctl.cc-custom-send:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.cc-ctl.cc-custom-send:disabled {
+  background: var(--surface-4);
+  border-color: var(--line-strong);
+  color: var(--muted);
 }
