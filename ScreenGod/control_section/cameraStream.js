@@ -462,7 +462,7 @@
   // -------------------------------------------------------------------------
 
   class CameraStream {
-    constructor({ url, auth, video, label, onState, id, streamKind, signal, roomId }) {
+    constructor({ url, auth, video, label, onState, id, streamKind, signal, roomId, neverUpRetryMs }) {
       this.url = url;
       // MediaMTX credentials, when camera streams are network-exposed.
       this.auth = auth || null;
@@ -481,6 +481,17 @@
       // Only used to label the disconnect log. Optional: a page that does not
       // pass it gets the server's active room recorded instead.
       this.roomId = roomId || null;
+      // Opt-in, for a page that opens every camera on its own rather than
+      // because someone asked to watch (rooms.html). Once the backoff has run
+      // out, a camera that has NEVER held a picture since this stream was made
+      // retries at this pace instead of every 10s forever - a camera that is
+      // simply off, or unreachable from this PC, would otherwise cost every
+      // open page six failed connects a minute. A camera that was up and then
+      // dropped keeps the normal backoff: that is the picture the GM wants
+      // back quickly. Null (the default) leaves every other page unchanged.
+      this.neverUpRetryMs = Number(neverUpRetryMs) > 0 ? Number(neverUpRetryMs) : null;
+      // Set once a picture has held for MIN_STABLE_LIVE_MS, never cleared.
+      this.everUp = false;
 
       this.reader = null;
       this.state = "connecting";
@@ -546,6 +557,7 @@
             // Read BEFORE the reset: the attempts it took are the point.
             this.closeOutage("up", { movedBy: moved });
             this.attempt = 0;
+            this.everUp = true;
           }, MIN_STABLE_LIVE_MS);
         };
         confirm();
@@ -792,7 +804,9 @@
     scheduleReconnect() {
       if (this.destroyed || this.reconnectTimer !== null) return;
       const index = Math.min(this.attempt, RECONNECT_BACKOFF_MS.length - 1);
-      const delay = RECONNECT_BACKOFF_MS[index];
+      const slow =
+        this.neverUpRetryMs !== null && !this.everUp && this.attempt >= RECONNECT_BACKOFF_MS.length;
+      const delay = slow ? this.neverUpRetryMs : RECONNECT_BACKOFF_MS[index];
       this.attempt += 1;
       this.lastDelayMs = delay;
       this.reconnectTimer = window.setTimeout(() => {

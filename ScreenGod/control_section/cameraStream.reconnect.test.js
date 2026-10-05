@@ -31,7 +31,7 @@ class FakePeerConnection {
   }
 }
 
-function harness({ streamKind = "whep" } = {}) {
+function harness({ streamKind = "whep", neverUpRetryMs } = {}) {
   let now = 1_000_000;
   let nextTimer = 1;
   const timers = new Map();
@@ -65,7 +65,7 @@ function harness({ streamKind = "whep" } = {}) {
   };
   const stream = new kit.CameraStream({
     url: "http://x/whep", video, label: "jp/cam1", id: "cam1", roomId: "jp",
-    streamKind, signal: {},
+    streamKind, signal: {}, neverUpRetryMs,
     onState: (state, self) => states.push(self.viewState),
   });
 
@@ -113,6 +113,37 @@ test("a picture that moves is recovered once it has held, and the backoff resets
   h.advance(4000);
   assert.equal(h.stream.outage, null);
   assert.equal(h.stream.attempt, 0);
+});
+
+// --- 1b. a camera that never came up slows down (rooms.html's opt-in) -------
+
+function failRepeatedly(h, times) {
+  const delays = [];
+  for (let i = 0; i < times; i += 1) {
+    h.stream.fail("no route");
+    delays.push(h.stream.lastDelayMs);
+    h.advance(h.stream.lastDelayMs);
+  }
+  return delays;
+}
+
+test("with neverUpRetryMs, a camera that never came up drops to the slow pace after the backoff", () => {
+  const h = harness({ neverUpRetryMs: 60_000 });
+  assert.deepEqual(failRepeatedly(h, 6), [1000, 2000, 5000, 10000, 60000, 60000]);
+});
+
+test("with neverUpRetryMs, a camera that was up keeps the normal backoff", () => {
+  const h = harness({ neverUpRetryMs: 60_000 });
+  h.playing();
+  h.progress();
+  h.advance(4000);
+  assert.equal(h.stream.everUp, true);
+  assert.deepEqual(failRepeatedly(h, 6), [1000, 2000, 5000, 10000, 10000, 10000]);
+});
+
+test("without neverUpRetryMs, nothing changes", () => {
+  const h = harness();
+  assert.deepEqual(failRepeatedly(h, 6), [1000, 2000, 5000, 10000, 10000, 10000]);
 });
 
 // --- 2. a Home Assistant stream rides out ICE "disconnected" ---------------
