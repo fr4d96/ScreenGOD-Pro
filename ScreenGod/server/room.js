@@ -31,6 +31,12 @@ const MAX_HISTORY_ENTRIES = 200;
 // The clue file a room gets when nothing has bound one yet.
 const DEFAULT_CLUES_FILE = "clues.json";
 
+// Seasonal looks a room's console can wear (styles/seasonal.css). A room-level
+// setting, not a per-browser one: every console on the room - the venue PC,
+// a GM's laptop, an iPad - should agree that Jackpot is running its Halloween
+// weeks. Only the console changes; the players' screen keeps its own artwork.
+const ROOM_THEMES = ["halloween"];
+
 const ROOM_DURATION_SECONDS = 60 * 60;
 
 // Staff-facing documents live in the room folder, one folder per category:
@@ -280,6 +286,64 @@ class Room {
     const config = this.loadConfig();
     config[type] = value;
     this.saveConfig(config);
+  }
+
+  // ---- seasonal theme ----------------------------------------------------
+
+  // Switches the room's theme and, with it, any media slot the room folder has
+  // a seasonal file for: turning Halloween on in Jackpot picks
+  // "_NEW Halloween Jackpot ... Video.mp4" as the intro, because that file has
+  // "halloween" in its name. `slots` maps a config slot to the files it takes:
+  // `{ extensions, require?, exclude? }`, the last two regexes on the file
+  // name (localServer's THEME_MEDIA_SLOTS). They are what keeps music and
+  // sound apart - both are .mp3, so without them "HalloweenSound.mp3" would be
+  // picked as the Halloween music as well.
+  //
+  // What a slot held before is kept in config.themeRestore, so turning the
+  // theme off puts it back - but only if the slot still holds the seasonal
+  // file. An operator who picked something else in the meantime meant it.
+  //
+  // Returns the slots that changed, for the caller to broadcast.
+  setTheme(theme, slots) {
+    const config = this.loadConfig();
+    const restore = config.themeRestore || {};
+    const changed = {};
+
+    // Undo the previous theme's swaps first, so going from one theme to
+    // another never stacks them.
+    for (const [kind, { from, to }] of Object.entries(restore)) {
+      if (config[kind] === to) {
+        config[kind] = from;
+        changed[kind] = from;
+      }
+    }
+    config.themeRestore = {};
+
+    if (theme) {
+      let files = [];
+      try {
+        files = fs.readdirSync(this.folderPath).sort();
+      } catch {
+        /* no folder - nothing to swap */
+      }
+      for (const [kind, slot] of Object.entries(slots)) {
+        const seasonal = files.find(
+          (name) =>
+            name.toLowerCase().includes(theme) &&
+            slot.extensions.has(path.extname(name).toLowerCase()) &&
+            (!slot.require || slot.require.test(name)) &&
+            (!slot.exclude || !slot.exclude.test(name))
+        );
+        if (!seasonal || config[kind] === seasonal) continue;
+        config.themeRestore[kind] = { from: config[kind] || null, to: seasonal };
+        config[kind] = seasonal;
+        changed[kind] = seasonal;
+      }
+    }
+
+    config.theme = theme || null;
+    this.saveConfig(config);
+    return changed;
   }
 
   // ---- clues -------------------------------------------------------------
@@ -873,6 +937,9 @@ class Room {
       // The room's story as players are told it, entered on the Rooms page.
       description: typeof config.description === "string" ? config.description : "",
       clueFile: config.lastOpenedFile || null,
+      // The console's look for this room - null for the everyday Gold Rush
+      // theme, or one of ROOM_THEMES for a seasonal run.
+      theme: ROOM_THEMES.includes(config.theme) ? config.theme : null,
       haLinksFile: config.haLinksFile || "ha-links.json",
       controlClients: this.controlClients.size,
       displayClients: this.displayClients.size,
@@ -897,6 +964,7 @@ class Room {
 
 module.exports = {
   Room,
+  ROOM_THEMES,
   DOCUMENT_CATEGORIES,
   documentTitle,
   isValidRoomId,

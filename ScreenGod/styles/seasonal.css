@@ -1,0 +1,233 @@
+/* Seasonal looks for a room's console, switched per room on the Rooms page
+   (config.theme, see ROOM_THEMES in server/room.js) and applied by
+   control_section/roomBar.js as <html data-theme="...">.
+
+   Mostly token overrides on top of theme.css: every console stylesheet already
+   reads its colours from those tokens, so swapping them re-dresses the whole
+   console without page rules being copied here. The few rules below them are
+   the places that hard-code the everyday gold (the clock, the dock) plus the
+   decorations. The semantic families keep their meaning - green is still Go,
+   red is still Stop - because a GM running a live game reads colour before
+   text. */
+
+/* --- Halloween ------------------------------------------------------------
+   Jackpot's Halloween weeks. Ember-dark panels with pumpkin-orange edges,
+   pumpkin orange for the main action and the clock, a purple night sky behind
+   it all. Decorations live in styles/halloween/.
+
+   The tokens apply to a room's card on the Rooms page as well (rooms.html sets
+   data-theme on the card, not the page): custom properties inherit, so the
+   card and everything in it re-colours while the other rooms' cards keep the
+   everyday look. */
+:root[data-theme="halloween"],
+.room[data-theme="halloween"] {
+  --bg: #0c0709;
+  --surface-1: #140b0b;
+  --surface-2: #1b0f0d;
+  --surface-3: #241410;
+  --surface-4: #2f1a13;
+  --surface-5: #3d2217;
+  --surface-6: #522e1c;
+
+  /* Clue cards: a pumpkin-pale card rather than parchment. */
+  --paper: #ffdcb5;
+  --paper-2: #f8c995;
+  --paper-3: #dca06a;
+  --ink: #1f0e06;
+
+  /* Every panel edge is orange - the single biggest "more orange" lever, as
+     nearly every box on the console draws its border from these. */
+  --line: rgba(245, 124, 31, 0.22);
+  --line-strong: rgba(245, 124, 31, 0.42);
+  --line-bright: rgba(245, 124, 31, 0.65);
+
+  --text: #fff1e4;
+  --text-2: #f2d4b8;
+  --muted: #c49a7a;
+  --faint: #8a6a55;
+
+  --accent-deep: #4a2208;
+  --accent-strong: #e0640f;
+  --accent: #ff7f1f;
+  --accent-soft: #ffb067;
+  --on-accent: #1a0b04;
+
+  --success-deep: #18290f;
+  --success-strong: #4a8a1f;
+  --success: #62a82a;
+  --success-soft: #b4e48a;
+
+  /* Remove Hint and friends: a deeper amber-orange, so the biggest button on
+     the console joins in rather than staying gold. */
+  --warning-deep: #45200a;
+  --warning-strong: #d0560d;
+  --warning: #f2711a;
+  --warning-soft: #ffb067;
+
+  --info-deep: #221636;
+  --info-strong: #6a43a8;
+  --info: #8a5fd0;
+  --info-soft: #cdb5f5;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 10px rgba(245, 124, 31, 0.06);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 18px rgba(245, 124, 31, 0.1);
+  --highlight: inset 0 1px 0 rgba(255, 170, 90, 0.12);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(255, 127, 31, 0.8);
+}
+
+/* A purple night sky from the top, a strong pumpkin glow up from the floor. */
+:root[data-theme="halloween"] body {
+  background-image:
+    radial-gradient(1200px 500px at 50% -180px, rgba(138, 95, 208, 0.16), transparent 70%),
+    radial-gradient(1400px 520px at 50% calc(100% + 140px), rgba(255, 127, 31, 0.22), transparent 70%);
+}
+
+/* The dock: an ember bar with a glowing orange underline. */
+:root[data-theme="halloween"] .console-dock {
+  background: linear-gradient(180deg, rgba(40, 16, 8, 0.92), rgba(70, 26, 6, 0.9));
+  border-bottom: 2px solid var(--accent);
+  box-shadow: 0 2px 18px rgba(255, 127, 31, 0.25);
+}
+
+/* The clock glows like a lantern. Overtime keeps its red (.timer-display.red
+   is more specific than this, so it still wins). */
+:root[data-theme="halloween"] .timer-display:not(.red) {
+  color: #ff9a3c;
+  text-shadow: 0 0 22px rgba(255, 127, 31, 0.55);
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 127, 31, 0.22), transparent 65%),
+    var(--surface-1);
+}
+
+/* The clue sections carry a faint orange glow inside their orange edge. */
+:root[data-theme="halloween"] .clue-container {
+  box-shadow: var(--shadow-1), var(--highlight), inset 0 0 24px rgba(255, 127, 31, 0.06);
+}
+
+:root[data-theme="halloween"] ::selection {
+  background: rgba(255, 127, 31, 0.4);
+}
+
+/* --- Halloween decorations ------------------------------------------------
+   Every one is click-through and placed where the console has spare room, so
+   none of them ever sits on a control:
+     - a cobweb in the top-right corner
+     - pumpkins, a skull and bats in the empty middle of the dock
+     - a pumpkin patch after the last relay chip
+     - a waving skeleton behind the Game History list */
+
+:root[data-theme="halloween"] body::after {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 150px;
+  height: 150px;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.18;
+  background: no-repeat top right / contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23fff1e4' stroke-width='0.8'%3E%3Cpath d='M100 0 L0 0 M100 0 L20 60 M100 0 L55 85 M100 0 L100 100 M100 0 L5 25'/%3E%3Cpath d='M80 0 Q86 8 84 15 Q90 15 96 20 Q93 24 100 30'/%3E%3Cpath d='M60 0 Q70 15 68 28 Q80 30 88 40 Q90 50 100 55'/%3E%3Cpath d='M38 0 Q52 22 50 40 Q66 46 75 63 Q84 70 100 78'/%3E%3Cpath d='M15 0 Q34 30 32 56 Q52 66 62 90'/%3E%3C/svg%3E");
+}
+
+/* The dock's middle, between the language picker and the page buttons. An
+   item in the dock's own flex row (moved there with `order`), not an overlay:
+   it centres itself in whatever gap there is and is the first thing to shrink
+   - down to nothing - when the dock runs short of room, so it can never sit
+   on a button at any screen width. */
+:root[data-theme="halloween"] .console-dock::after {
+  content: "";
+  order: 1;
+  flex: 0 10 250px;
+  min-width: 0;
+  height: 36px;
+  margin: 0 auto;
+  pointer-events: none;
+  background:
+    url("halloween/pumpkin.svg") no-repeat 0 50% / 34px 34px,
+    url("halloween/bat.svg") no-repeat 48px 20% / 34px 17px,
+    url("halloween/skull.svg") no-repeat 50% 50% / 32px 32px,
+    url("halloween/bat.svg") no-repeat 168px 75% / 28px 14px,
+    url("halloween/pumpkin.svg") no-repeat 100% 50% / 34px 34px;
+  filter: drop-shadow(0 0 6px rgba(255, 127, 31, 0.45));
+}
+
+:root[data-theme="halloween"] .console-dock-actions {
+  order: 2;
+  margin-left: 0;
+}
+
+/* After the last relay chip, in the strip's own flow, so it can never land on
+   one. */
+:root[data-theme="halloween"] .relay-strip-items::after {
+  content: "";
+  /* Shrinks (to nothing) rather than pushing the chips into a scroll. */
+  flex: 0 10 120px;
+  min-width: 0;
+  margin-left: auto;
+  min-height: 30px;
+  pointer-events: none;
+  background:
+    url("halloween/pumpkin.svg") no-repeat 0 100% / 30px 30px,
+    url("halloween/skull.svg") no-repeat 50% 100% / 26px 26px,
+    url("halloween/pumpkin.svg") no-repeat 100% 100% / 30px 30px;
+  filter: drop-shadow(0 0 5px rgba(255, 127, 31, 0.4));
+}
+
+/* Behind the list, bottom-right. Drawn at low opacity in the SVG itself (a
+   background cannot be faded on its own), so a game listed over it still
+   reads first. */
+:root[data-theme="halloween"] .game-history {
+  background:
+    url("halloween/skeleton.svg") no-repeat right 10px bottom 6px / auto 82%,
+    var(--surface-3);
+}
+
+/* --- Halloween on the Rooms page -------------------------------------------
+   Only the themed room's card, so the overview still reads at a glance which
+   room is running its seasonal look. */
+.room[data-theme="halloween"] {
+  position: relative;
+  border-color: var(--line-strong);
+  background:
+    radial-gradient(420px 220px at 50% calc(100% + 80px), rgba(255, 127, 31, 0.16), transparent 70%),
+    radial-gradient(420px 200px at 50% -100px, rgba(138, 95, 208, 0.14), transparent 70%),
+    var(--surface-2);
+  box-shadow: var(--shadow-2), var(--highlight), 0 0 22px rgba(255, 127, 31, 0.18);
+}
+
+.room[data-theme="halloween"]:hover {
+  border-color: var(--line-bright);
+}
+
+/* Pumpkins and a skull perched on the card's top edge, clear of the name line
+   and the enter arrow (both sit inside the padding below it). */
+.room[data-theme="halloween"]::before {
+  content: "";
+  position: absolute;
+  top: -17px;
+  right: 64px;
+  width: 92px;
+  height: 30px;
+  pointer-events: none;
+  background:
+    url("halloween/pumpkin.svg") no-repeat 0 100% / 28px 28px,
+    url("halloween/skull.svg") no-repeat 50% 100% / 24px 24px,
+    url("halloween/pumpkin.svg") no-repeat 100% 100% / 28px 28px;
+  filter: drop-shadow(0 0 5px rgba(255, 127, 31, 0.5));
+}
+
+/* A small cobweb in the card's top-left corner. */
+.room[data-theme="halloween"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 70px;
+  height: 70px;
+  pointer-events: none;
+  opacity: 0.22;
+  border-top-left-radius: var(--radius-lg);
+  background: no-repeat top left / contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23fff1e4' stroke-width='1.2'%3E%3Cg transform='translate(100 0) scale(-1 1)'%3E%3Cpath d='M100 0 L0 0 M100 0 L20 60 M100 0 L55 85 M100 0 L100 100 M100 0 L5 25'/%3E%3Cpath d='M80 0 Q86 8 84 15 Q90 15 96 20 Q93 24 100 30'/%3E%3Cpath d='M60 0 Q70 15 68 28 Q80 30 88 40 Q90 50 100 55'/%3E%3Cpath d='M38 0 Q52 22 50 40 Q66 46 75 63 Q84 70 100 78'/%3E%3Cpath d='M15 0 Q34 30 32 56 Q52 66 62 90'/%3E%3C/g%3E%3C/svg%3E");
+}

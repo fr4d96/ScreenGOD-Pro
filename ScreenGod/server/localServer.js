@@ -26,7 +26,7 @@ const backupScheduler = require("../backup/backupScheduler.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
-const { DOCUMENT_CATEGORIES } = require("./room.js");
+const { DOCUMENT_CATEGORIES, ROOM_THEMES } = require("./room.js");
 const languages = require("./languages.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
@@ -256,11 +256,24 @@ const MEDIA_KIND_EXTENSIONS = {
   video: new Set([".mp4"]),
 };
 
+// The media a seasonal theme swaps (Room.setTheme). Sound is here but not in
+// MEDIA_KIND_EXTENSIONS, because nothing in the browser assigns it by hand -
+// only the native File menu does. Music and sound share extensions, so the
+// name decides: a file called "...Sound..." or "...SFX..." is a sound effect,
+// anything else is music.
+const SOUND_NAME = /sound|sfx/i;
+const THEME_MEDIA_SLOTS = {
+  video: { extensions: MEDIA_KIND_EXTENSIONS.video },
+  music: { extensions: MEDIA_KIND_EXTENSIONS.music, exclude: SOUND_NAME },
+  sound: { extensions: MEDIA_KIND_EXTENSIONS.music, require: SOUND_NAME },
+};
+
 // The event each slot broadcasts when it changes. The display client plays the
 // file; control panels update their label.
 const MEDIA_KIND_CHANNEL = {
   music: "music-selected",
   video: "video-selected",
+  sound: "sound-selected",
 };
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -307,6 +320,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
+  "set-room-theme",
   "add-language",
   "assign-room-media",
   // save-camera is deliberately NOT here: adding and editing a room's cameras
@@ -1485,6 +1499,41 @@ function buildInvokeHandlers({
         return safeFailure(target, "Saving the description", error);
       }
       return { success: true, room: target.toJSON() };
+    },
+
+    // The console's seasonal look, plus any seasonal media. Broadcast to the room so a console that is
+    // already open repaints without a reload - the switch is usually made from
+    // the Rooms page while a GM has the console up on another screen.
+    "set-room-theme": async (room, roomId, theme) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      const next = theme || null;
+      if (next !== null && !ROOM_THEMES.includes(next)) {
+        return { success: false, error: `Unknown theme: ${theme}` };
+      }
+
+      // The intro video, the sound effect and the music follow the theme when
+      // the room folder has a seasonal file for them - see Room.setTheme.
+      let changed;
+      try {
+        changed = target.setTheme(next, THEME_MEDIA_SLOTS);
+      } catch (error) {
+        return safeFailure(target, "Setting the theme", error);
+      }
+      for (const [kind, fileName] of Object.entries(changed)) {
+        // The same sends assign-room-media makes, so the console's dropdown and
+        // the players' screen follow exactly as if it had been picked by hand.
+        if (fileName) {
+          displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], fileName, target);
+          displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], fileName, target);
+        } else {
+          displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, target);
+          displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, target);
+        }
+        console.log(`[room:${target.id}] ${kind} set to ${fileName} by the ${next || "default"} theme`);
+      }
+      displayHub.toControl("theme-changed", { theme: next }, target);
+      return { success: true, room: target.toJSON(), changed };
     },
 
     "set-active-room": async (room, roomId) => {

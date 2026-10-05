@@ -18,11 +18,20 @@
     roomsLink.classList.add("hidden");
   }
 
+  // The room's seasonal look (styles/seasonal.css keys off this attribute).
+  // Set on <html> so every stylesheet's :root tokens can be swapped in one go.
+  const applyTheme = (theme) => {
+    if (theme) document.documentElement.dataset.theme = theme;
+    else delete document.documentElement.dataset.theme;
+  };
+  if (window.electronAPI && typeof window.electronAPI.onThemeChanged === "function") {
+    window.electronAPI.onThemeChanged((payload) => applyTheme(payload && payload.theme));
+  }
+
   const label = document.getElementById("console-dock-room");
-  if (!label) return;
 
   // Ask the server for the room's display name; fall back to the raw id.
-  label.textContent = roomId || "Active room";
+  if (label) label.textContent = roomId || "Active room";
 
   // The venue's logo in the dock is replaced by THIS room's poster once the
   // server says there is one. It starts as the Escape Quest logo in the markup
@@ -36,6 +45,8 @@
       .then(({ rooms, activeRoomId }) => {
         const match = rooms.find((r) => r.id === (roomId || activeRoomId));
         if (!match) return;
+        applyTheme(match.theme);
+        if (!label) return;
         label.textContent = match.name;
         if (logo && match.posterUrl) {
           logo.src = match.posterUrl;

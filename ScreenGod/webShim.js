@@ -621,6 +621,8 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     // Fired for EVERY console on the room, including the one that made the
     // change, so two GMs on one room never disagree about the language.
     onLanguageChanged: (callback) => on("language-changed", callback),
+    // The room's seasonal console theme changed (set on the Rooms page).
+    onThemeChanged: (callback) => on("theme-changed", callback),
 
     loadHALinks: () => invoke("load-ha-links"),
     saveHALinks: (links) => invoke("save-ha-links", links),

@@ -274,6 +274,12 @@
       .meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
       .meta strong { color: var(--text); font-weight: normal; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      /* Pumpkin when the room's console is in its Halloween look. */
+      .theme-toggle[aria-pressed="true"] {
+        background: #f57c1f;
+        border-color: #f57c1f;
+        color: #1a0f14;
+      }
       select {
         background: var(--surface-1);
         border: 1px solid var(--line-strong);
@@ -1455,6 +1461,7 @@
 
     </style>
     <link rel="stylesheet" href="/styles/brand.css" />
+    <link rel="stylesheet" href="/styles/seasonal.css" />
   </head>
   <body>
     <!-- Title row: the page name, then its two actions as icons beside it.
@@ -3316,6 +3323,9 @@
 
         for (const room of rooms) {
           const card = el("div", "room");
+          // A seasonal room wears its theme here too (styles/seasonal.css), so
+          // the overview shows at a glance which room is running it.
+          if (room.theme) card.dataset.theme = room.theme;
 
           const head = el("div", "room-head");
           // The room's poster, when its folder has one (Room.posterUrl). Small
@@ -3522,6 +3532,31 @@
               : setStatus(result.error, "error");
           });
           row.append(createFile);
+
+          // The console's seasonal look for this room. Separate from the clue
+          // file on purpose: a seasonal run swaps both, but the clue set is
+          // assigned above and either can be switched back on its own.
+          const halloween = room.theme === "halloween";
+          const themeBtn = el("button", "theme-toggle", "Halloween theme");
+          themeBtn.type = "button";
+          themeBtn.setAttribute("aria-pressed", String(halloween));
+          themeBtn.title = halloween
+            ? "This room's console is in its Halloween look - click to go back to normal"
+            : "Give this room's console its Halloween look, and switch to any Halloween video, music or sound in the room folder";
+          themeBtn.onclick = guard(async () => {
+            const result = await invoke("set-room-theme", room.id, halloween ? null : "halloween");
+            result.success
+              ? (setStatus(
+                  `Halloween theme ${halloween ? "off" : "on"} for ${room.name}` +
+                    Object.entries(result.changed || {})
+                      .map(([kind, file]) => ` - ${kind}: ${file || "none"}`)
+                      .join(""),
+                  "ok"
+                ),
+                render())
+              : setStatus(result.error, "error");
+          });
+          row.append(themeBtn);
 
           setupBody.append(row);
           container.append(card);
