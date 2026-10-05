@@ -91,6 +91,19 @@
   transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
 }
 
+/* A hint's text sits in the middle of its box, whatever its length: the box is
+   a flex container rather than relying on padding. */
+.clue-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.clue-box p {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .btn-plus {
   font-size: 22px;
   font-weight: 400;

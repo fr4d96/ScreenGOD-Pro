@@ -881,6 +881,9 @@ body {
 .cc-hint-clue {
   min-width: 0;
   min-height: 30px;
+  /* Content centred vertically in the button, not left to padding. */
+  display: flex;
+  align-items: center;
   padding: 4px 6px;
   background: var(--surface-3);
   border: 1px solid var(--line-strong);
@@ -895,6 +898,8 @@ body {
   border-color: var(--accent);
 }
 .cc-hint-clue-text {
+  min-width: 0;
+  flex: 1 1 auto;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -902,6 +907,8 @@ body {
   overflow-wrap: anywhere;
 }
 .cc-hint-clue img {
+  flex: 1 1 auto;
+  min-width: 0;
   display: block;
   width: 100%;
   max-height: 64px;
