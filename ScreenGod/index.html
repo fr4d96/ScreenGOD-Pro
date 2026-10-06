@@ -820,8 +820,13 @@
         >
           Relays
         </button>
+        <!-- Lights and AI Assist are hidden while the venue isn't using them
+             (2026-10-06). Their panels and handlers are untouched; delete the
+             style="display: none" on each button to bring one back. Inline,
+             because .camera-btn sets its own display and beats [hidden]. -->
         <button
           class="camera-btn is-small console-dock-action"
+          style="display: none"
           id="lights-open"
           type="button"
           title="Switch and dim this room's lights"
@@ -835,6 +840,7 @@
              shipped at all - see control_section/aiAssist.js. -->
         <button
           class="camera-btn is-small console-dock-action"
+          style="display: none"
           id="ai-assist-open"
           type="button"
           title="Ask the assistant about this room"
