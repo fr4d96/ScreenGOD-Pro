@@ -19,7 +19,7 @@ same protocol.
 
 | | |
 |---|---|
-| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.7.5) |
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.9.0) |
 | **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
 | **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
 | **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
@@ -27,8 +27,9 @@ same protocol.
 
 > **Running a room?** The Game Master manual is
 > [`manual/ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf): running a game, hints,
-> cameras, locks and doors, lights, inventory and backups, with screenshots. This README is for the
-> people who build and maintain ScreenGOD.
+> cameras, locks and doors, inventory and backups, with screenshots. New game masters start
+> with the shorter [`manual/ScreenGOD-New-Starter-Guide.pdf`](manual/ScreenGOD-New-Starter-Guide.pdf).
+> This README is for the people who build and maintain ScreenGOD.
 
 ---
 
@@ -65,8 +66,10 @@ or on an iPad — and from that one page can:
   reached the players — as a durable session record, a leaderboard, and an `.xlsx` workbook.
 - **Watch every room at once** from the command centre: a camera grid plus a live guest-display
   preview per room, click any room to drop into its real console.
+- **Run seasonal versions of a room**: assign a clue file such as `Jackpot Halloween.json` and the
+  room switches its hints, intro video, sound, music, console theme and colour in one step.
 - **Keep the venue running**: report and resolve room faults, count each room's spare parts,
-  switch a room's Home Assistant lights, and back everything up nightly.
+  and back everything up nightly.
 
 ## Design constraints
 
@@ -161,6 +164,32 @@ One machine's local Electron windows follow an **active room** (`ACTIVE_ROOM`, o
 one chosen on the Rooms admin page) while the server continues to serve every other room to
 the network.
 
+### Clue files, seasons and themes
+A room can hold several clue files — `Jackpot.json` and `Jackpot Halloween.json` — and plays
+the one assigned on the Rooms page. A clue file may carry a **settings record** beside its
+hints:
+
+```json
+{
+  "settings": { "theme": "halloween", "accent": "#ff7f1f",
+                "video": "...Halloween...Video.mp4", "sound": "HalloweenSound.mp3" },
+  "containers": [ "...the hints..." ]
+}
+```
+
+Assigning the file applies the record — console theme, theme colour, intro video, sound effect
+and music — and assigning a file without one puts back what the room had. A plain list of
+hints is still a valid clue file; only `server/room.js` opens clue files, and it reads both
+shapes. The Rooms page edits all of it without touching JSON: **Settings** picks the record's
+values from the files actually in the room folder, **New file** can start as a copy of another
+clue file's hints, and **Edit hints** opens `hints.html` — the console's own clue board, not
+live, on any clue file of the room.
+
+**Themes** (`styles/seasonal.css`, decorations in `styles/<theme>/`) are code: a name in
+`ROOM_THEMES` in `server/room.js` plus a block of token overrides. **The theme colour** is
+data: one `#rrggbb` from which `control_section/accentColor.js` derives the accent shades,
+button text, panel backgrounds, borders and hint cards, with contrast tested for every preset.
+
 ### Cameras
 Up to four Foscams per room. Identity (name, address, ports) lives in the room folder with
 no secrets, so a room copies cleanly; **passwords live separately**, encrypted with
@@ -211,6 +240,10 @@ A room's Home Assistant bulbs can be switched and dimmed from its console. The *
 drawer asks the Base44 support agent about operations and equipment; with no
 `BASE44_AGENT_API_KEY` the button is simply greyed out.
 
+**Hidden since 2.9.0** — neither is in use at the venue. Panels, handlers and saved settings
+are untouched; each comes back by removing its `style="display: none"` (console buttons in
+`index.html`) or `hidden` (the AI Assist settings group in `rooms.html`).
+
 ### Backups
 A **daily** local backup of room state at 03:00, with restore from the Rooms admin area
 (`backup/`). Media is not backed up by ScreenGOD - the venue syncs the whole ScreenGOD folder to
@@ -247,15 +280,16 @@ token also gates the media upload endpoint, which is a remote file write if left
 
 Admin actions split into two kinds:
 
-- **Asks for the password, then proceeds** — create a room, set its music or video, add
-  cameras, save Home Assistant links. The server refuses, the UI turns that refusal into a
+- **Asks for the password, then proceeds** — create a room, set its music or video, assign a
+  clue file or edit its settings, save Home Assistant links. The server refuses, the UI turns that refusal into a
   prompt and retries the same call. Small immediate decisions ("play this video tonight")
   gain nothing from a queue.
 - **Goes through approval** — saving an edited clue board, and every deletion. An operator's
   work is saved as a **proposal** in the room's `pending/` folder for an admin to approve or
   reject. A GM fixing a typo mid-shift keeps their work; it just doesn't become the room's
   reality unreviewed. This holds even for someone already unlocked, so the queue stays a
-  complete record of what changed.
+  complete record of what changed. A queued clue board records **which clue file** it was made
+  for, and approving it writes there — not to whatever file the room is playing by then.
 
 Everything that *runs* a game — timer, hints, clue state, cameras, PTZ, history, documents,
 volumes — is unaffected by admin.
@@ -325,7 +359,8 @@ ScreenGod/
 ├── tray.js                  Tray icon: Open Console / Quit ScreenGOD
 ├── webShim.js               Client-side API over the WebSocket (the only transport)
 ├── index.html               Game master console
-├── rooms.html               Rooms admin: create, activate, approve, update, issues
+├── rooms.html               Rooms admin: create, activate, approve, update, issues, clue files
+├── hints.html               Edit hints: one clue file's board, not live
 ├── command.html             Command centre: every room at once
 ├── secondWindow.html        Guest-facing display
 ├── inventory.html           Per-room props, spares and equipment
@@ -335,6 +370,7 @@ ScreenGod/
 ├── backup/                  Daily local and weekly Drive backups, restore
 ├── control_section/         Console UI modules (timer, cameras, relay, leaderboard, …)
 ├── clues_section/           Clue board model and rendering
+├── styles/                  theme.css tokens, seasonal.css themes, per-theme decorations
 ├── camera/                  Foscam PTZ, MediaMTX config and process supervision
 ├── relay/                   LonHand protocol, TCP + HTTP drivers, config, startup assert
 ├── ipc/                     Request handlers shared by every transport
@@ -346,7 +382,7 @@ ScreenGod/
 ├── test/                    Cross-cutting tests (unit tests sit beside their modules)
 └── data/rooms/<id>/         Per-room state: clues, config, cameras, relay, history
 
-manual/                      Game Master manual: manual.html → ScreenGOD-Manual.pdf
+manual/                      Game Master manual and New Starter Guide (HTML → PDF)
 ```
 
 ## Testing
@@ -355,7 +391,7 @@ manual/                      Game Master manual: manual.html → ScreenGOD-Manua
 cd ScreenGod && npm test
 ```
 
-67 test files run under `node --test`, most sitting directly beside the module they cover.
+81 test files run under `node --test`, most sitting directly beside the module they cover.
 
 > **Test on Windows.** CI runs the suite on `windows-latest`, and the venue is a Windows
 > venue. A green run on macOS is encouraging, not proof — path handling, `safeStorage` and
@@ -397,7 +433,8 @@ decision was taken and what was measured. Read the relevant one before changing 
 | [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
 | [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
 | [`ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf) | **The Game Master manual** — how to run a room, for staff |
-| [`manual/README.md`](manual/README.md) | How the manual is built and how to rebuild the PDF |
+| [`ScreenGOD-New-Starter-Guide.pdf`](manual/ScreenGOD-New-Starter-Guide.pdf) | The cut-down manual for a new game master's first shifts |
+| [`manual/README.md`](manual/README.md) | How both manuals are built and how to rebuild the PDFs |
 | [`kiosk/README.md`](ScreenGod/kiosk/README.md) | Room-PC app: install, setup, shortcuts, logs |
 | [`ScreenGod/README.md`](ScreenGod/README.md) | Dev setup and the Windows firewall / portable-path story |
 
