@@ -156,7 +156,7 @@
 
 .tooltip {
   position: absolute;
-  background-color: rgba(34, 30, 25, 0.96);
+  background-color: color-mix(in srgb, var(--surface-3) 96%, transparent);
   color: var(--text);
   padding: 6px 10px;
   font-size: 12px;
@@ -198,12 +198,12 @@
 }
 .clue-box.drop-left {
   border-left: 4px solid var(--accent);
-  background-color: rgba(214, 168, 76, 0.14);
+  background-color: rgba(var(--accent-rgb), 0.14);
 }
 
 .clue-box.drop-right {
   border-right: 4px solid var(--accent);
-  background-color: rgba(214, 168, 76, 0.14);
+  background-color: rgba(var(--accent-rgb), 0.14);
 }
 
 .btn-new-clue-container {
@@ -225,12 +225,12 @@
 }
 .clue-container.drop-above {
   border-top: 4px solid var(--accent);
-  background-color: rgba(214, 168, 76, 0.14);
+  background-color: rgba(var(--accent-rgb), 0.14);
 }
 
 .clue-container.drop-below {
   border-bottom: 4px solid var(--accent);
-  background-color: rgba(214, 168, 76, 0.14);
+  background-color: rgba(var(--accent-rgb), 0.14);
 }
 
 .translated-blue {

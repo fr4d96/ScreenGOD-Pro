@@ -225,7 +225,7 @@
    relay board this one earns a solid, non-hedged fill. */
 .lights-state.is-on {
   background: var(--accent-deep);
-  border-color: rgba(214, 168, 76, 0.35);
+  border-color: rgba(var(--accent-rgb), 0.35);
   color: var(--accent-soft);
 }
 

@@ -181,7 +181,7 @@
    thin gold hairline, not the full accent colour the primary buttons use. */
 .ai-assist-row.is-user .ai-assist-bubble {
   background: var(--accent-deep);
-  border: 1px solid rgba(214, 168, 76, 0.35);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
   color: var(--text);
   border-bottom-right-radius: 2px;
 }

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+  <!-- Edit hints: one clue file's board, opened from the Rooms page.
+
+       The same clue board the console has (clues_section/), run in edit mode
+       on a named clue file of the room - ?room=<id>&file=<clue file>. It is
+       for writing hints, not running a game: there is no clock, no Start,
+       and nothing on this page can reach the players' screen. The file need
+       not be the one the room is playing, so a seasonal set can be written
+       while the room plays its usual one. See EDIT_FILE in clues.js. -->
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/assets/icons/favicon.ico" sizes="any" />
+    <title>Edit hints</title>
+    <link rel="stylesheet" href="styles/theme.css" />
+    <link rel="stylesheet" href="styles/global.css" />
+    <link rel="stylesheet" href="styles/clues.css" />
+    <link rel="stylesheet" href="styles/popup.css" />
+    <link rel="stylesheet" href="/styles/brand.css" />
+    <link rel="stylesheet" href="styles/seasonal.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        color: var(--text);
+      }
+      .hints-head {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line-strong);
+        background: var(--surface-1);
+        flex: 0 0 auto;
+      }
+      .hints-title {
+        display: grid;
+        gap: 2px;
+        min-width: 0;
+      }
+      .hints-file {
+        font-family: var(--font-display);
+        font-size: 20px;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hints-room { font-size: 13px; color: var(--muted); }
+      .hints-back {
+        margin-left: auto;
+        flex: 0 0 auto;
+        color: var(--text-2);
+        text-decoration: none;
+        font-size: 14px;
+        padding: 8px 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
+      }
+      .hints-back:hover { color: var(--text); background: var(--surface-4); }
+
+      /* What this page is, said once and plainly: editing, not live. Amber
+         like the console's "waiting for approval" - attention, not alarm. */
+      .hints-banner {
+        flex: 0 0 auto;
+        margin: 10px 14px 0;
+        padding: 10px 14px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--warning);
+        background: var(--warning-deep);
+        color: var(--warning-soft);
+        font-size: 14px;
+        line-height: 1.45;
+      }
+      .hints-banner strong { color: var(--text); }
+      .hints-banner.is-live { border-color: var(--info); background: var(--info-deep); color: var(--info-soft); }
+
+      .hints-help {
+        flex: 0 0 auto;
+        margin: 8px 14px 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      /* The board takes the rest of the window and scrolls on its own. */
+      .hints-board {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        padding: 10px 14px 14px;
+      }
+      .hints-error {
+        margin: 40px auto;
+        max-width: 520px;
+        text-align: center;
+        color: var(--danger-soft);
+        font-size: 15px;
+      }
+    </style>
+    <script>
+      // Read by clues.js as it loads - it has to be set before that script
+      // runs, which is why this is inline and in the head.
+      window.hintEditFile = new URLSearchParams(location.search).get("file") || null;
+    </script>
+  </head>
+  <body>
+    <header class="hints-head">
+      <img class="brand-logo" src="/assets/icons/escape-quest-logo.png" alt="Escape Quest" width="46" height="36" />
+      <div class="hints-title">
+        <span class="hints-file" id="hints-file">Edit hints</span>
+        <span class="hints-room" id="hints-room"></span>
+      </div>
+      <a class="hints-back" href="/rooms.html">Back to Rooms</a>
+    </header>
+
+    <div class="hints-banner" id="hints-banner">Loading</div>
+    <p class="hints-help">
+      Click a hint to edit it, + to add one, and New Section for a new group. Drag hints to reorder
+      them. Nothing is kept until you press Save clues.
+    </p>
+
+    <main class="hints-board">
+      <div class="clue-section" id="clue-section-id">
+        <button class="btn-new-clue-container">New Section</button>
+        <button class="btn-save-clues" id="save-clues-btn" type="button">Save clues</button>
+      </div>
+    </main>
+
+    <!-- The clue board's dialogs, as on the console (index.html). -->
+    <div class="popup-container hidden">
+      <div class="popup-content">
+        <h3>Enter Clue Text</h3>
+        <textarea class="clueText" placeholder="Enter clue..."></textarea>
+        <h3 class="or-text">OR</h3>
+        <div class="image-select">
+          <button class="imageSelectBtn">Browse Image</button>
+          <small class="imagePathDisplay"></small>
+        </div>
+        <h3>AND</h3>
+        <label for="clueLevel">Select Value:</label>
+        <select class="clueLevel">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5">5</option>
+        </select>
+        <div class="popup-buttons">
+          <button class="cancelBtn">Cancel</button>
+          <button class="confirmBtn">Confirm</button>
+        </div>
+      </div>
+    </div>
+    <div class="confirm-popup-container hidden">
+      <div class="popup-content">
+        <p class="confirm-message">Are you sure?</p>
+        <div class="popup-buttons">
+          <button class="cancelBtn">Cancel</button>
+          <button class="confirmBtn">Confirm</button>
+        </div>
+      </div>
+    </div>
+    <div class="name-popup-container hidden">
+      <div class="popup-content">
+        <input type="text" class="name-input" />
+        <div class="popup-buttons">
+          <button class="cancelBtn">Cancel</button>
+          <button class="confirmBtn">Save</button>
+        </div>
+      </div>
+    </div>
+    <div class="clue-context-menu hidden">
+      <div class="context-item edit">Edit</div>
+      <div class="context-item delete">Delete</div>
+    </div>
+    <div id="tooltip" class="tooltip hidden"></div>
+
+    <script src="webShim.js"></script>
+    <script src="control_section/accentColor.js"></script>
+    <script>
+      // Header and banner: which file, which room, and whether it is live.
+      (async function () {
+        const params = new URLSearchParams(location.search);
+        const roomId = params.get("room");
+        const file = window.hintEditFile;
+        const banner = document.getElementById("hints-banner");
+
+        if (!roomId || !file) {
+          document.querySelector(".hints-board").innerHTML =
+            '<p class="hints-error">Open this page from a room’s Clue file line on the Rooms page.</p>';
+          banner.hidden = true;
+          return;
+        }
+
+        document.getElementById("hints-file").textContent = file;
+        document.title = `Edit hints - ${file}`;
+
+        try {
+          const { rooms } = await window.electronAPI.listRooms();
+          const room = rooms.find((r) => r.id === roomId);
+          document.getElementById("hints-room").textContent = room ? room.name : roomId;
+
+          if (room && room.clueFile === file) {
+            banner.classList.add("is-live");
+            banner.innerHTML =
+              "<strong>This is the clue file the room is playing.</strong> Saved changes reach the room’s console once it reloads its clues.";
+          } else {
+            banner.textContent = "";
+            const lead = document.createElement("strong");
+            lead.textContent = "Not live.";
+            banner.append(
+              lead,
+              ` The room is playing ${room && room.clueFile ? room.clueFile : "another clue file"}. ` +
+                "Hints can be edited and saved here, but nothing on this page reaches the players."
+            );
+          }
+        } catch {
+          banner.textContent = "Editing - nothing on this page reaches the players.";
+        }
+
+        // Dress the page in the file's own theme and colour, so the Halloween
+        // hints are written on the Halloween board.
+        try {
+          const result = await window.clueAPI.getFileSettings(roomId, file);
+          const settings = (result && result.settings) || {};
+          if (settings.theme) document.documentElement.dataset.theme = settings.theme;
+          if (settings.accent && window.applyAccent) window.applyAccent(document.documentElement, settings.accent);
+        } catch {
+          /* the look is a nicety; the editor works without it */
+        }
+      })();
+    </script>
+    <script src="clues_section/clues.js"></script>
+    <script src="clues_section/popup.js"></script>
+    <script src="clues_section/clue-class.js"></script>
+    <script src="clues_section/clue-container-class.js"></script>
+  </body>
+</html>

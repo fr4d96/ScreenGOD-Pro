@@ -38,9 +38,9 @@
 
   /* Every panel edge is orange - the single biggest "more orange" lever, as
      nearly every box on the console draws its border from these. */
-  --line: rgba(245, 124, 31, 0.22);
-  --line-strong: rgba(245, 124, 31, 0.42);
-  --line-bright: rgba(245, 124, 31, 0.65);
+  --line: rgba(var(--accent-rgb), 0.22);
+  --line-strong: rgba(var(--accent-rgb), 0.42);
+  --line-bright: rgba(var(--accent-rgb), 0.65);
 
   --text: #fff1e4;
   --text-2: #f2d4b8;
@@ -52,6 +52,7 @@
   --accent: #ff7f1f;
   --accent-soft: #ffb067;
   --on-accent: #1a0b04;
+  --accent-rgb: 255, 127, 31;
 
   --success-deep: #18290f;
   --success-strong: #4a8a1f;
@@ -70,43 +71,45 @@
   --info: #8a5fd0;
   --info-soft: #cdb5f5;
 
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 10px rgba(245, 124, 31, 0.06);
-  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 18px rgba(245, 124, 31, 0.1);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 10px rgba(var(--accent-rgb), 0.06);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 18px rgba(var(--accent-rgb), 0.1);
   --highlight: inset 0 1px 0 rgba(255, 170, 90, 0.12);
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(255, 127, 31, 0.8);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(var(--accent-rgb), 0.8);
 }
 
 /* A purple night sky from the top, a strong pumpkin glow up from the floor. */
 :root[data-theme="halloween"] body {
   background-image:
     radial-gradient(1200px 500px at 50% -180px, rgba(138, 95, 208, 0.16), transparent 70%),
-    radial-gradient(1400px 520px at 50% calc(100% + 140px), rgba(255, 127, 31, 0.22), transparent 70%);
+    radial-gradient(1400px 520px at 50% calc(100% + 140px), rgba(var(--accent-rgb), 0.22), transparent 70%);
 }
 
-/* The dock: an ember bar with a glowing orange underline. */
+/* The dock: an ember bar with a glowing underline in the theme colour. */
 :root[data-theme="halloween"] .console-dock {
-  background: linear-gradient(180deg, rgba(40, 16, 8, 0.92), rgba(70, 26, 6, 0.9));
+  background:
+    linear-gradient(180deg, rgba(var(--accent-rgb), 0.08), rgba(var(--accent-rgb), 0.2)),
+    var(--surface-1);
   border-bottom: 2px solid var(--accent);
-  box-shadow: 0 2px 18px rgba(255, 127, 31, 0.25);
+  box-shadow: 0 2px 18px rgba(var(--accent-rgb), 0.25);
 }
 
 /* The clock glows like a lantern. Overtime keeps its red (.timer-display.red
    is more specific than this, so it still wins). */
 :root[data-theme="halloween"] .timer-display:not(.red) {
-  color: #ff9a3c;
-  text-shadow: 0 0 22px rgba(255, 127, 31, 0.55);
+  color: var(--accent);
+  text-shadow: 0 0 22px rgba(var(--accent-rgb), 0.55);
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(255, 127, 31, 0.22), transparent 65%),
+    radial-gradient(120% 90% at 50% 0%, rgba(var(--accent-rgb), 0.22), transparent 65%),
     var(--surface-1);
 }
 
 /* The clue sections carry a faint orange glow inside their orange edge. */
 :root[data-theme="halloween"] .clue-container {
-  box-shadow: var(--shadow-1), var(--highlight), inset 0 0 24px rgba(255, 127, 31, 0.06);
+  box-shadow: var(--shadow-1), var(--highlight), inset 0 0 24px rgba(var(--accent-rgb), 0.06);
 }
 
 :root[data-theme="halloween"] ::selection {
-  background: rgba(255, 127, 31, 0.4);
+  background: rgba(var(--accent-rgb), 0.4);
 }
 
 /* --- Halloween decorations ------------------------------------------------
@@ -150,7 +153,7 @@
     url("halloween/skull.svg") no-repeat 50% 50% / 32px 32px,
     url("halloween/bat.svg") no-repeat 168px 75% / 28px 14px,
     url("halloween/pumpkin.svg") no-repeat 100% 50% / 34px 34px;
-  filter: drop-shadow(0 0 6px rgba(255, 127, 31, 0.45));
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.45));
 }
 
 :root[data-theme="halloween"] .console-dock-actions {
@@ -172,7 +175,7 @@
     url("halloween/pumpkin.svg") no-repeat 0 100% / 30px 30px,
     url("halloween/skull.svg") no-repeat 50% 100% / 26px 26px,
     url("halloween/pumpkin.svg") no-repeat 100% 100% / 30px 30px;
-  filter: drop-shadow(0 0 5px rgba(255, 127, 31, 0.4));
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.4));
 }
 
 /* Behind the list, bottom-right. Drawn at low opacity in the SVG itself (a
@@ -191,10 +194,10 @@
   position: relative;
   border-color: var(--line-strong);
   background:
-    radial-gradient(420px 220px at 50% calc(100% + 80px), rgba(255, 127, 31, 0.16), transparent 70%),
+    radial-gradient(420px 220px at 50% calc(100% + 80px), rgba(var(--accent-rgb), 0.16), transparent 70%),
     radial-gradient(420px 200px at 50% -100px, rgba(138, 95, 208, 0.14), transparent 70%),
     var(--surface-2);
-  box-shadow: var(--shadow-2), var(--highlight), 0 0 22px rgba(255, 127, 31, 0.18);
+  box-shadow: var(--shadow-2), var(--highlight), 0 0 22px rgba(var(--accent-rgb), 0.18);
 }
 
 .room[data-theme="halloween"]:hover {
@@ -215,7 +218,7 @@
     url("halloween/pumpkin.svg") no-repeat 0 100% / 28px 28px,
     url("halloween/skull.svg") no-repeat 50% 100% / 24px 24px,
     url("halloween/pumpkin.svg") no-repeat 100% 100% / 28px 28px;
-  filter: drop-shadow(0 0 5px rgba(255, 127, 31, 0.5));
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.5));
 }
 
 /* A small cobweb in the card's top-left corner. */

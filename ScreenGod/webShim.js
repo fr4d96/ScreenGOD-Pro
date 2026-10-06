@@ -578,8 +578,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
   window.uploadRoomMedia = uploadFile;
 
   window.clueAPI = {
-    saveClues: (collection) => send("save-clues", collection),
-    readClues: () => invoke("get-clues"),
+    // `fileName` is for hints.html, the Rooms page's "Edit hints": it reads and
+    // saves one named clue file of the room instead of the assigned one. A
+    // save carries it in the payload because an event has a single argument.
+    saveClues: (collection, fileName) =>
+      send("save-clues", fileName ? { containers: collection, fileName } : collection),
+    readClues: (fileName) => invoke("get-clues", fileName || null),
+    // A clue file's settings record (theme, media) - hints.html uses the
+    // theme so editing the Halloween hints looks like the Halloween console.
+    getFileSettings: (roomId, fileName) => invoke("get-clue-file-settings", roomId, fileName),
     onSaveClues: (callback) => on("save-clues-request", callback),
     onClueSaved: (callback) => on("clues-saved", callback),
     // Another console saved the clue file. Carries no clues - see the server's

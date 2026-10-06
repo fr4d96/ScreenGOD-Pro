@@ -57,7 +57,7 @@
   min-width: 0;
   max-width: 260px;
   padding: 5px 8px;
-  background: rgba(26, 23, 19, 0.92);
+  background: color-mix(in srgb, var(--surface-2) 92%, transparent);
   color: var(--text-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
@@ -149,7 +149,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
-  background: rgba(17, 15, 12, 0.9);
+  background: color-mix(in srgb, var(--surface-1) 90%, transparent);
   color: var(--text);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);

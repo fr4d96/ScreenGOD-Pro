@@ -43,7 +43,10 @@ function newId() {
 // one shared operator passphrase, so the honest answer is an address, not a
 // name. Recorded anyway - "which machine proposed this" is the question an
 // admin actually asks.
-function propose(room, { kind, summary, payload, requestedBy }) {
+// `fileName` is for kind "clues": the clue file the board belongs to, so an
+// approval writes to that file even if the room has been given another one in
+// the meantime (it used to write to whichever was assigned at approval time).
+function propose(room, { kind, summary, payload, requestedBy, fileName }) {
   if (!KINDS.has(kind)) throw new Error(`Unknown pending change kind: ${kind}`);
 
   const folder = pendingFolder(room);
@@ -58,6 +61,7 @@ function propose(room, { kind, summary, payload, requestedBy }) {
     requestedAt: Date.now(),
     payload: payload === undefined ? null : payload,
   };
+  if (fileName) entry.fileName = String(fileName);
 
   fs.writeFileSync(path.join(folder, `${entry.id}.json`), JSON.stringify(entry, null, 2));
   return entry;

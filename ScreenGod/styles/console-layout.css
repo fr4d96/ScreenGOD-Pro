@@ -552,7 +552,7 @@ body.dock-hidden {
     0 10px;
   height: calc(var(--dock-height) + env(safe-area-inset-top, 0px));
 
-  background: rgba(18, 15, 12, 0.86);
+  background: color-mix(in srgb, var(--surface-1) 86%, transparent);
   border-bottom: 1px solid var(--line-strong);
   /* Progressive: browsers without it get the flat translucent colour above,
      which is legible on its own. */
@@ -599,7 +599,7 @@ body.dock-hidden {
   max-width: 190px;
   padding: 3px 6px;
 
-  background: rgba(26, 23, 19, 0.92);
+  background: color-mix(in srgb, var(--surface-2) 92%, transparent);
   color: var(--text-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xs);
@@ -706,7 +706,7 @@ body.dock-hidden {
   align-items: center;
   justify-content: center;
 
-  background: rgba(26, 23, 19, 0.92);
+  background: color-mix(in srgb, var(--surface-2) 92%, transparent);
   color: var(--text-2);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-round);

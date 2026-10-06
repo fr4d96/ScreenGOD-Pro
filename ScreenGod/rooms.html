@@ -490,7 +490,8 @@
       .clue-file-line .setup-label { padding-top: 9px; }
       .clue-file-controls { display: grid; gap: 8px; min-width: 0; }
       .clue-file-controls select { width: 100%; min-width: 0; }
-      .setup-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      /* Two by two: four actions in one row would be 50px each on a narrow card. */
+      .setup-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
       .setup-buttons button { padding-left: 6px; padding-right: 6px; white-space: nowrap; }
       .media-item {
         display: flex;
@@ -546,6 +547,8 @@
       .ask-field-hint { font-size: 12px; color: var(--muted); }
       #ask-fields select,
       #ask-fields input { width: 100%; margin: 0; }
+      #ask-fields input[type="color"] { height: 38px; padding: 2px; cursor: pointer; }
+      .ask-field[hidden] { display: none; }
       /* Long text: a room description runs to several paragraphs. */
       dialog#ask:has(#ask-textarea:not([hidden])) { width: min(720px, 92vw); max-width: none; }
       dialog#ask textarea {
@@ -1496,6 +1499,7 @@
     </style>
     <link rel="stylesheet" href="/styles/brand.css" />
     <link rel="stylesheet" href="/styles/seasonal.css" />
+    <script src="/control_section/accentColor.js"></script>
   </head>
   <body>
     <!-- Title row: the page name, then its two actions as icons beside it.
@@ -2343,9 +2347,10 @@
       // Promise-based replacement for confirm()/prompt(). Resolves to false /
       // null on cancel, true / the entered text on confirm.
       // `fields` turns the dialog into a small form: an array of
-      // `{ key, label, type: "text" | "select", value, placeholder, options:
-      // [{ value, label }] }`. OK resolves to `{ [key]: value }` (Cancel to
-      // null). Used for a clue file's settings, where an admin picks from what
+      // `{ key, label, type: "text" | "select" | "color", value, placeholder,
+      // options: [{ value, label, color }], showWhen: { key, value } }`. A
+      // field with `showWhen` is shown only while that other field holds that
+      // value. OK resolves to `{ [key]: value }` (Cancel to null). Used for a clue file's settings, where an admin picks from what
       // the room folder actually holds instead of typing file names into JSON.
       function ask({ title, paragraphs = [], okLabel = "Confirm", input, fields }) {
         return new Promise((resolve) => {
@@ -2382,8 +2387,12 @@
                 const opt = document.createElement("option");
                 opt.value = option.value;
                 opt.textContent = option.label;
+                if (option.color) opt.style.color = option.color;
                 control.append(opt);
               }
+            } else if (spec.type === "color") {
+              control = document.createElement("input");
+              control.type = "color";
             } else {
               control = document.createElement("input");
               control.type = "text";
@@ -2395,7 +2404,17 @@
             if (spec.hint) label.append(el("span", "ask-field-hint", spec.hint));
             form.append(label);
             controls[spec.key] = control;
+            if (spec.showWhen) label.dataset.showWhen = JSON.stringify(spec.showWhen);
           }
+          // Show or hide the dependent fields as their controlling one changes.
+          const syncShown = () => {
+            for (const label of form.querySelectorAll("[data-show-when]")) {
+              const { key, value } = JSON.parse(label.dataset.showWhen);
+              label.hidden = !controls[key] || controls[key].value !== value;
+            }
+          };
+          for (const control of Object.values(controls)) control.addEventListener("change", syncShown);
+          syncShown();
           const formValues = () =>
             Object.fromEntries(Object.entries(controls).map(([key, c]) => [key, c.value.trim()]));
 
@@ -2454,7 +2473,19 @@
           const cancelled = input || fields ? null : false;
           cancel.onclick = () => finish(cancelled);
           // Esc closes the dialog without going through the buttons.
-          dlg.onclose = () => resolve(cancelled);
+          //
+          // The browser fires `close` a moment AFTER close() - as a queued
+          // task, not at once. When one ask() follows straight on from another
+          // (a form, then the admin password prompt), the FIRST dialog's late
+          // close event lands after the second has installed this handler,
+          // and used to resolve the password prompt as cancelled while it was
+          // still on screen: the admin typed into a prompt nobody was waiting
+          // for, and the save was dropped. An event that arrives while the
+          // dialog is open again belongs to the one before, so it is ignored.
+          dlg.onclose = () => {
+            if (dlg.open) return;
+            resolve(cancelled);
+          };
 
           // Enter submits the one-line field. There is no <form> in this
           // dialog, so the browser gives Enter no meaning by itself - you had
@@ -2541,8 +2572,32 @@
       // The dropdowns of a clue file's settings record, filled from what the
       // room folder holds (get-clue-file-settings). Blank means "leave the
       // room's own choice alone", so a record only lists what it changes.
+      // The theme colour presets. Gold is the everyday console's own; the
+      // rest are picked to read well on the dark console as a button fill.
+      const THEME_COLOURS = [
+        ["Gold", "#d6a84c"],
+        ["Orange", "#ff7f1f"],
+        ["Red", "#e04848"],
+        ["Green", "#4caf50"],
+        ["Teal", "#2bb5a8"],
+        ["Blue", "#3d8fe0"],
+        ["Purple", "#9b6be0"],
+        ["Pink", "#e05aa0"],
+        ["Silver", "#b8c0cc"],
+      ];
+
+      // The form's two colour fields back into the record's one `accent`.
+      // Everything else in the form is already a record key.
+      function settingsFromForm(values) {
+        const { accentChoice, accentCustom, ...rest } = values;
+        const accent = accentChoice === "custom" ? accentCustom : accentChoice;
+        return { ...rest, accent: accent || "" };
+      }
+
       function clueSettingsFields(choices, settings) {
         const current = settings || {};
+        const preset = THEME_COLOURS.find(([, hex]) => hex === current.accent);
+        const accentChoice = !current.accent ? "" : preset ? preset[1] : "custom";
         const themeLabel = (theme) => theme.charAt(0).toUpperCase() + theme.slice(1);
         const mediaField = (key, label, blank) => ({
           key,
@@ -2564,6 +2619,25 @@
               { value: "", label: "Normal" },
               ...choices.themes.map((theme) => ({ value: theme, label: themeLabel(theme) })),
             ],
+          },
+          {
+            key: "accentChoice",
+            label: "Theme colour",
+            type: "select",
+            value: accentChoice,
+            options: [
+              { value: "", label: "The theme's own colour" },
+              ...THEME_COLOURS.map(([name, hex]) => ({ value: hex, label: `\u25CF ${name}`, color: hex })),
+              { value: "custom", label: "Custom colour" },
+            ],
+            hint: "Buttons, borders and glows on the console. Halloween's own is orange, the normal theme's is gold.",
+          },
+          {
+            key: "accentCustom",
+            label: "Custom colour",
+            type: "color",
+            value: current.accent || "#d6a84c",
+            showWhen: { key: "accentChoice", value: "custom" },
           },
           mediaField("video", "Intro video", "Keep the room's usual video"),
           mediaField("sound", "Sound effect", "Keep the room's usual sound"),
@@ -3455,6 +3529,7 @@
           // A seasonal room wears its theme here too (styles/seasonal.css), so
           // the overview shows at a glance which room is running it.
           if (room.theme) card.dataset.theme = room.theme;
+          if (room.accent && window.applyAccent) window.applyAccent(card, room.accent);
 
           const head = el("div", "room-head");
           // The room's poster, when its folder has one (Room.posterUrl). Small
@@ -3615,9 +3690,9 @@
           card.dataset.roomId = room.id;
           dynamic.set(room.id, { meta, progress, flags });
 
-          // The clue file: which one the room plays, and the three things done
-          // to clue files - assign the one picked, edit its settings, make a
-          // new one.
+          // The clue file: which one the room plays, and the four things done
+          // to clue files - assign the one picked, edit its hints, edit its
+          // settings, make a new one.
           const row = el("div", "setup-line clue-file-line");
           row.append(el("span", "setup-label", "Clue file"));
           const clueControls = el("div", "clue-file-controls");
@@ -3654,6 +3729,20 @@
           });
           clueButtons.append(assign);
 
+          // The picked file's hints, on their own page (hints.html) - not live,
+          // so a seasonal set can be written while the room plays its usual
+          // one. Saves go through the approval queue like any clue board.
+          const editHints = el("button", null, "Edit hints");
+          editHints.title = "Add and edit the hints of the file picked above, without assigning it";
+          editHints.disabled = files.length === 0;
+          editHints.onclick = () => {
+            const url =
+              `/hints.html?room=${encodeURIComponent(room.id)}` +
+              `&file=${encodeURIComponent(select.value)}`;
+            window.open(url, "_blank");
+          };
+          clueButtons.append(editHints);
+
           // The record of the file picked in the dropdown - which need not be
           // the assigned one, so a Halloween file can be set up in advance.
           const editSettings = el("button", null, "Settings");
@@ -3674,7 +3763,7 @@
             });
             if (!values) return;
 
-            const result = await invoke("save-clue-file-settings", room.id, fileName, values);
+            const result = await invoke("save-clue-file-settings", room.id, fileName, settingsFromForm(values));
             if (!result.success) return setStatus(result.error, "error");
             reportSwitch(`Saved the settings for ${fileName}`, result);
             render();
@@ -3712,7 +3801,10 @@
             if (!values.name) return setStatus("Give the new clue file a name", "error");
 
             const { name, copyFrom, ...settings } = values;
-            const result = await invoke("create-clue-file", room.id, name, { copyFrom, settings });
+            const result = await invoke("create-clue-file", room.id, name, {
+              copyFrom,
+              settings: settingsFromForm(settings),
+            });
             if (!result.success) return setStatus(result.error, "error");
             reportSwitch(`Created ${result.fileName} in ${room.name}`, result);
             render();

@@ -167,7 +167,7 @@ select:focus {
   /* Same gold focus as every other page (theme.css) - this used to be green,
      which made a focused field look like a completed one. */
   border: 1px solid var(--accent);
-  box-shadow: 0 0 0 3px rgba(214, 168, 76, 0.18);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
 }
 
 .name-input {

@@ -722,12 +722,12 @@
    It is the state a GM should be able to read across the room. */
 .relay-chip.is-locked .relay-chip-icon {
   color: var(--accent-soft);
-  filter: drop-shadow(0 0 4px rgba(214, 168, 76, 0.55));
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.55));
 }
 
 .relay-chip.is-locked {
   background: var(--accent-deep);
-  border-color: rgba(214, 168, 76, 0.45);
+  border-color: rgba(var(--accent-rgb), 0.45);
   color: var(--text);
 }
 

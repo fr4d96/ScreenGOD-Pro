@@ -209,3 +209,79 @@ test("normaliseSettings drops blanks and refuses unknown themes or files", () =>
   assert.ok(roomTheme.normaliseSettings(room, { video: "Not There.mp4" }).error);
   assert.ok(roomTheme.normaliseSettings(room, { video: "HalloweenSound.mp3" }).error);
 });
+
+// ---- the theme colour ------------------------------------------------------------
+
+test("a record's theme colour goes onto the room, and the next plain file clears it", () => {
+  const room = makeRoom();
+  writeClueFile(room, "Green Halloween.json", {
+    settings: { theme: "halloween", accent: "#4CAF50" },
+    containers: CONTAINERS,
+  });
+
+  const on = assign(room, "Green Halloween.json");
+  assert.equal(on.accent, "#4caf50");
+  assert.equal(room.toJSON().accent, "#4caf50");
+  assert.equal(room.toJSON().theme, "halloween");
+
+  const off = assign(room, "Normal.json");
+  assert.equal(off.accent, null);
+  assert.equal(room.toJSON().accent, null);
+});
+
+test("a colour on its own, with no theme, is a record too", () => {
+  const room = makeRoom();
+  writeClueFile(room, "Blue.json", { settings: { accent: "#3d8fe0" }, containers: CONTAINERS });
+  const result = assign(room, "Blue.json");
+  assert.equal(result.theme, null);
+  assert.equal(result.accent, "#3d8fe0");
+});
+
+test("a malformed colour in a record reads as none", () => {
+  const room = makeRoom();
+  writeClueFile(room, "Odd.json", { settings: { accent: "orange" }, containers: CONTAINERS });
+  assert.equal(assign(room, "Odd.json").accent, null);
+  room.updateConfig("accent", "red; background: url(x)");
+  assert.equal(room.toJSON().accent, null);
+});
+
+test("normaliseSettings keeps a #rrggbb colour and refuses anything else", () => {
+  const room = makeRoom();
+  assert.deepEqual(roomTheme.normaliseSettings(room, { accent: "#FF7F1F" }), { settings: { accent: "#ff7f1f" } });
+  assert.deepEqual(roomTheme.normaliseSettings(room, { accent: "" }), { settings: null });
+  assert.ok(roomTheme.normaliseSettings(room, { accent: "orange" }).error);
+  assert.ok(roomTheme.normaliseSettings(room, { accent: "#fff" }).error);
+});
+
+test("the console derives a readable family - accent and backgrounds - from one colour", () => {
+  global.window = {};
+  require("../control_section/accentColor.js");
+  const gold = window.accentPalette("#d6a84c");
+  assert.equal(gold["--accent"], "#d6a84c");
+  assert.equal(gold["--accent-rgb"], "214, 168, 76");
+  // Dark ink on a light fill, white on a dark one.
+  assert.equal(gold["--on-accent"], "#1a1208");
+  assert.equal(window.accentPalette("#3d8fe0")["--on-accent"], "#ffffff");
+
+  // The backgrounds take the colour too, and stay readable: the console's
+  // light text on every panel surface, and dark ink on the hint cards, keep
+  // well above WCAG AA (4.5:1) for every preset.
+  const luminance = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+    return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  };
+  const contrast = (a, b) => {
+    const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  for (const preset of ["#d6a84c", "#ff7f1f", "#e04848", "#4caf50", "#2bb5a8", "#3d8fe0", "#9b6be0", "#e05aa0", "#b8c0cc"]) {
+    const palette = window.accentPalette(preset);
+    for (const surface of ["--bg", "--surface-1", "--surface-2", "--surface-3", "--surface-4", "--surface-5"]) {
+      assert.ok(contrast("#f3ebdb", palette[surface]) >= 4.5, `${preset} ${surface}`);
+    }
+    assert.ok(contrast("#1d170f", palette["--paper"]) >= 4.5, `${preset} --paper`);
+  }
+  assert.notEqual(window.accentPalette("#3d8fe0")["--surface-2"], window.accentPalette("#e04848")["--surface-2"]);
+  delete global.window;
+});

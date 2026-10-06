@@ -85,6 +85,11 @@
   --accent: #d6a84c;
   --accent-soft: #ecc97f;
   --on-accent: #1d170f;
+  /* The accent as bare channels, for the translucent glows and tints that
+     have to be rgba(): rgba(var(--accent-rgb), 0.2). A clue file's theme
+     colour (control_section/accentColor.js) replaces this, the five above,
+     and the surfaces, lines and paper, so the whole console follows it. */
+  --accent-rgb: 214, 168, 76;
 
   /* Go - Start, connected, unlocked. */
   --success-deep: #16291e;
@@ -115,7 +120,7 @@
   --shadow-3: 0 18px 50px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35);
   /* The top edge of a raised control catches the light. */
   --highlight: inset 0 1px 0 rgba(255, 240, 210, 0.07);
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(214, 168, 76, 0.7);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(var(--accent-rgb), 0.7);
 
   /* --- Old names ----------------------------------------------------- */
 
@@ -175,7 +180,7 @@ body {
   color: var(--text);
   background-color: var(--bg);
   background-image:
-    radial-gradient(1200px 500px at 50% -180px, rgba(214, 168, 76, 0.07), transparent 70%);
+    radial-gradient(1200px 500px at 50% -180px, rgba(var(--accent-rgb), 0.07), transparent 70%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -184,7 +189,7 @@ body {
 }
 
 ::selection {
-  background: rgba(214, 168, 76, 0.35);
+  background: rgba(var(--accent-rgb), 0.35);
   color: var(--text);
 }
 
@@ -229,7 +234,7 @@ select:focus,
 textarea:focus {
   outline: none;
   border-color: var(--accent) !important;
-  box-shadow: 0 0 0 3px rgba(214, 168, 76, 0.18);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
 }
 ::placeholder {
   color: var(--faint);

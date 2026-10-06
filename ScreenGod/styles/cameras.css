@@ -67,7 +67,7 @@
    hover already uses a plain blue border and the two must not be confusable. */
 .camera-tile.is-selected {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 2px var(--accent), 0 0 10px rgba(214, 168, 76, 0.5);
+  box-shadow: inset 0 0 0 2px var(--accent), 0 0 10px rgba(var(--accent-rgb), 0.5);
 }
 
 /* Corner affordance for "make this one full screen". Sits above the picture but

@@ -73,10 +73,10 @@
   justify-content: center;
   transition: color 0.3s ease, text-shadow 0.3s ease;
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(214, 168, 76, 0.12), transparent 65%),
+    radial-gradient(120% 90% at 50% 0%, rgba(var(--accent-rgb), 0.12), transparent 65%),
     var(--surface-1);
   color: var(--text);
-  text-shadow: 0 0 24px rgba(214, 168, 76, 0.18);
+  text-shadow: 0 0 24px rgba(var(--accent-rgb), 0.18);
 }
 
 /* Overtime / last minutes (set by the timer code). */

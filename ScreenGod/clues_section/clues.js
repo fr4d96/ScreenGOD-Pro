@@ -1,3 +1,11 @@
+// Edit mode: hints.html (the Rooms page's "Edit hints") runs this board on a
+// named clue file of the room that need not be the one it is playing. Set by
+// that page before this script loads. In edit mode the board only edits and
+// saves that file: nothing is sent to the players' screen, volumes are not
+// touched, and the room's live clue-state, translation and reload events are
+// ignored - they describe the clue file the room is playing, not this one.
+const EDIT_FILE = window.hintEditFile || null;
+
 // Select the "clue-section"
 const clueSection = document.getElementById("clue-section-id");
 // Select the "custom hint"
@@ -57,6 +65,10 @@ let translatedClues = null;
 // with no native menu involved.
 function saveEverything(source) {
   console.log(`Save request received from ${source}.`);
+  if (EDIT_FILE) {
+    saveClues(cluesCollection);
+    return;
+  }
   // Get current volume values
   const volumes = {
     volume_music: parseInt(musicSlider.value, 10),
@@ -204,7 +216,11 @@ window.clueAPI.onClueSaved((result) => {
 // kiosk contexts, which is exactly where these pages run, and a swallowed
 // confirm() returns false silently - the operator would never see the prompt
 // and we would never know.
-window.clueAPI.onCluesChanged(() => {
+window.clueAPI.onCluesChanged((payload) => {
+  // An edit tab only cares about saves to the file it has open; a console only
+  // about the file the room is playing (`live`, absent from older servers).
+  if (EDIT_FILE && !(payload && payload.fileName === EDIT_FILE)) return;
+  if (!EDIT_FILE && payload && payload.live === false) return;
   let bar = document.getElementById("clues-changed-bar");
   if (bar) return; // already asking - a second save does not stack a second bar
 
@@ -239,12 +255,14 @@ window.clueAPI.onCluesChanged(() => {
 });
 
 window.electronAPI.onLoadFileAfterReload(async () => {
+  if (EDIT_FILE) return;
   console.log("I can see this in the console");
   await loadClues(); //this is loading
   renderClueSection(); //why not happening ?
 });
 
 window.electronAPI.onTranslationLoaded((data) => {
+  if (EDIT_FILE) return;
   translatedClues = data;
   renderClueSection();
 });
@@ -255,7 +273,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   confirmPopup = new ConfirmPopup();
   contextMenu = new ClueContextMenu();
   await loadClues();
-  await loadMedia();
+  if (!EDIT_FILE) await loadMedia();
   renderClueSection();
 });
 
@@ -274,8 +292,10 @@ clueSection.addEventListener("click", (event) => {
       // Handle the "+" button click
       popup.openPopup(null, clueContainerBox);
     } else if (target.classList.contains("clue-box")) {
-      // Handle normal clue box click (could change color, etc.)
-      clueBoxClicked(target);
+      // Handle normal clue box click (could change color, etc.). Editing, a
+      // click opens the hint instead - there is no game to send it to.
+      if (EDIT_FILE) clueBoxDoubleClicked(target);
+      else clueBoxClicked(target);
     } else if (target.id == "btn-arrow-up") {
       moveContainer(clueContainerBox, "up");
     } else if (target.id == "btn-arrow-down") {
@@ -310,7 +330,9 @@ clueSection.addEventListener("contextmenu", (event) => {
   }
 });
 
-customClueSection.addEventListener("click", (event) => {
+// The custom hint, Start/Stop and Remove Hint are console-only: hints.html has
+// none of them.
+customClueSection?.addEventListener("click", (event) => {
   const target = event.target;
   const input = customClueSection.querySelector("#custom-clue-input");
 
@@ -327,7 +349,7 @@ customClueSection.addEventListener("click", (event) => {
   }
 });
 
-startAndStop.addEventListener("click", (event) => {
+startAndStop?.addEventListener("click", (event) => {
   const target = event.target;
 
   if (target.classList.contains("btn-start")) {
@@ -378,14 +400,14 @@ startAndStop.addEventListener("click", (event) => {
 // the room, including one that was opened after the game ended or never had a
 // game at all - stopGame() on such a page would write a history line for a
 // game it never ran.
-if (window.gameSession && window.gameSession.onForceEndGame) {
+if (!EDIT_FILE && window.gameSession && window.gameSession.onForceEndGame) {
   window.gameSession.onForceEndGame(() => {
     if (!startTime) return;
     stopGame();
   });
 }
 
-removeHint.addEventListener("click", (event) => {
+removeHint?.addEventListener("click", (event) => {
   if (clickedClueID) {
     const clickedBox = document.querySelector(
       `[data-clue-id="${clickedClueID}"]`
@@ -552,7 +574,7 @@ function moveContainer(clueContainerBox, direction) {
 // Function to load clues and organize them into ClueContainer objects
 async function loadClues() {
   try {
-    const cluesData = await window.clueAPI.readClues(); // Fetch data from the API
+    const cluesData = await window.clueAPI.readClues(EDIT_FILE); // Fetch data from the API
     const dataFolder = await window.clueAPI.getDataFolderPath();
 
     // Create a collection of ClueContainer objects
@@ -633,7 +655,7 @@ function removeClue(clue) {
 function saveClues(clues) {
   try {
     const cleanedClues = cleanCluesForSave(clues);
-    window.clueAPI.saveClues(cleanedClues); // Call an API to save the file
+    window.clueAPI.saveClues(cleanedClues, EDIT_FILE); // Call an API to save the file
     console.log("All clues saved successfully.");
   } catch (err) {
     console.error("Error saving clues to file:", err);
@@ -703,6 +725,8 @@ function getNextUniqueClueID() {
  * @param {{system?: boolean}} [options]
  */
 function sendCurrentClue(options) {
+  // Never from an edit tab: its hints may be a clue set the room is not playing.
+  if (EDIT_FILE) return;
   let clueToSend = currentClueObject;
 
   if (
@@ -797,7 +821,7 @@ function applyClueState(state) {
   updateClueBoxesColor();
 }
 
-window.electronAPI.onFromMain("clue-state", applyClueState);
+if (!EDIT_FILE) window.electronAPI.onFromMain("clue-state", applyClueState);
 
 function cleanCluesForSave(clues) {
   return clues.map((container) => {

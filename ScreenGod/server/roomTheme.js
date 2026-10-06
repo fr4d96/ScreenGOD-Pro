@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const displayHub = require("./displayHub.js");
-const { ROOM_THEMES } = require("./room.js");
+const { ROOM_THEMES, ACCENT_COLOUR } = require("./room.js");
 
 const AUDIO = new Set([".mp3", ".wav", ".ogg", ".m4a"]);
 const VIDEO = new Set([".mp4"]);
@@ -44,7 +44,7 @@ function broadcast(room, result) {
     }
     console.log(`[room:${room.id}] ${kind} set to ${fileName} by its clue file`);
   }
-  displayHub.toControl("theme-changed", { theme: result.theme }, room);
+  displayHub.toControl("theme-changed", { theme: result.theme, accent: result.accent || null }, room);
 }
 
 // After a clue file is assigned: whatever its record asks for, or back to
@@ -75,10 +75,10 @@ function settingsChoices(room) {
 }
 
 // A record as the Rooms page sent it, checked and trimmed to what is allowed:
-// a known theme or none, and media that is in the room folder. Blank entries
-// are dropped, so "no change" is simply absent. Returns `{ settings }`, or
-// `{ error }` naming the first thing that is wrong - a record is refused
-// rather than saved half-right.
+// a known theme or none, a "#rrggbb" theme colour or none, and media that is
+// in the room folder. Blank entries are dropped, so "no change" is simply
+// absent. Returns `{ settings }`, or `{ error }` naming the first thing that
+// is wrong - a record is refused rather than saved half-right.
 function normaliseSettings(room, input) {
   if (input == null) return { settings: null };
   if (typeof input !== "object" || Array.isArray(input)) return { error: "Settings must be an object" };
@@ -89,6 +89,12 @@ function normaliseSettings(room, input) {
   if (input.theme) {
     if (!ROOM_THEMES.includes(input.theme)) return { error: `Unknown theme: ${input.theme}` };
     settings.theme = input.theme;
+  }
+  if (input.accent) {
+    if (typeof input.accent !== "string" || !ACCENT_COLOUR.test(input.accent)) {
+      return { error: `Not a colour: ${input.accent}` };
+    }
+    settings.accent = input.accent.toLowerCase();
   }
   for (const kind of Object.keys(THEME_MEDIA_SLOTS)) {
     const name = input[kind];

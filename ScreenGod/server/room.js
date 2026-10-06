@@ -37,6 +37,12 @@ const DEFAULT_CLUES_FILE = "clues.json";
 // weeks. Only the console changes; the players' screen keeps its own artwork.
 const ROOM_THEMES = ["halloween"];
 
+// A record's theme colour: "#rrggbb", anything else reads as none.
+const ACCENT_COLOUR = /^#[0-9a-f]{6}$/i;
+function accentColour(value) {
+  return typeof value === "string" && ACCENT_COLOUR.test(value) ? value.toLowerCase() : null;
+}
+
 // A clue file is either the plain list of containers it always was, or an
 // object carrying a settings record beside them - `{ settings, containers }` -
 // for a clue set that brings its own theme, video, sound or music (see
@@ -338,13 +344,16 @@ class Room {
   // is skipped and reported in `missing` rather than written into config,
   // where it would play nothing.
   //
-  // Returns `{ theme, changed, missing }` - the slots that changed, for the
+  // `accent` is the record's theme colour ("#rrggbb"), kept on the room as
+  // config.accent for every console to paint with; none means the theme's own.
+  //
+  // Returns `{ theme, accent, changed, missing }` - the slots that changed, for the
   // caller to broadcast - or null when nothing changed.
   applyClueFileSettings(slots) {
     const settings = this.clueFileSettings();
     const config = this.loadConfig();
     const restore = config.themeRestore || {};
-    if (!settings && !config.theme && Object.keys(restore).length === 0) return null;
+    if (!settings && !config.theme && !config.accent && Object.keys(restore).length === 0) return null;
 
     const changed = {};
     const missing = [];
@@ -381,9 +390,11 @@ class Room {
     }
 
     const theme = ROOM_THEMES.includes(media.theme) ? media.theme : null;
+    const accent = accentColour(media.accent);
     config.theme = theme;
+    config.accent = accent;
     this.saveConfig(config);
-    return { theme, changed, missing };
+    return { theme, accent, changed, missing };
   }
 
   // Any clue file in the room folder, not only the assigned one - the Rooms
@@ -508,7 +519,18 @@ class Room {
   // A file with a settings record keeps it: the consoles only ever see and
   // send the containers, so writing their list back bare would silently drop
   // the record the next time anyone edited a hint.
-  saveClues(clues) {
+  //
+  // `fileName` saves to that clue file of the room instead of the assigned one
+  // (the Rooms page's "Edit hints"). It must already exist - an edit never
+  // creates a file, so a mistyped name fails instead of leaving a stray one.
+  saveClues(clues, fileName = null) {
+    if (fileName) {
+      const { settings } = this.readClueFileAt(fileName);
+      const content = settings ? { settings, containers: clues } : clues;
+      fs.writeFileSync(this.getAbsolutePath(fileName), JSON.stringify(content, null, 2));
+      console.log(`[room:${this.id}] All clues saved successfully to ${fileName}.`);
+      return fileName;
+    }
     const relativePath = this.ensureCluesFile();
     const settings = this.clueFileSettings();
     const content = settings ? { settings, containers: clues } : clues;
@@ -1024,6 +1046,8 @@ class Room {
       // The console's look for this room - null for the everyday Gold Rush
       // theme, or one of ROOM_THEMES for a seasonal run.
       theme: ROOM_THEMES.includes(config.theme) ? config.theme : null,
+      // The console's theme colour, "#rrggbb" or null for the theme's own.
+      accent: accentColour(config.accent),
       haLinksFile: config.haLinksFile || "ha-links.json",
       controlClients: this.controlClients.size,
       displayClients: this.displayClients.size,
@@ -1049,6 +1073,7 @@ class Room {
 module.exports = {
   Room,
   ROOM_THEMES,
+  ACCENT_COLOUR,
   parseClueFile,
   DOCUMENT_CATEGORIES,
   documentTitle,

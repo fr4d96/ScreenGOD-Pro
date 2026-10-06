@@ -85,6 +85,8 @@ const STATIC_ROOT_FILES = [
   "secondWindow.html",
   "haAutomiser.html",
   "rooms.html",
+  // The Rooms page's "Edit hints" - one clue file's board, not live.
+  "hints.html",
   "login.html",
   "command.html",
   "inventory.html",
@@ -419,12 +421,45 @@ const MAX_ROOM_DESCRIPTION_CHARS = 10000;
 // these become proposals (server/pendingChanges.js) rather than refusals: a
 // Game Master who spots a typo mid-shift should be able to fix it and have the
 // work kept, just not have it become the room's reality unreviewed.
+// A save-clues payload: the plain board a console sends, or `{ containers,
+// fileName }` from hints.html editing a named clue file (webShim saveClues).
+function clueSavePayload(data) {
+  if (Array.isArray(data)) return { containers: data, fileName: null };
+  if (data && typeof data === "object" && Array.isArray(data.containers)) {
+    return { containers: data.containers, fileName: data.fileName || null };
+  }
+  return { containers: data, fileName: null };
+}
+
+// A clue file name a client asked for, checked: a .json in the room's own
+// folder that exists. Null for anything else.
+function resolveClueFile(room, fileName) {
+  const safe = sanitiseClueFileName(fileName, room);
+  if (!safe) return null;
+  const full = containedRealPath(room.folderPath, path.join(room.folderPath, safe));
+  return full && fs.existsSync(full) ? safe : null;
+}
+
+// The "clues-changed" notice. `live` says whether the saved file is the one
+// the room is playing: a console only cares about that one, while an edit tab
+// (hints.html) cares about its own file whatever the room is playing.
+function cluesChangedNotice(room, fileName) {
+  return { fileName, live: fileName === room.loadConfig().lastOpenedFile };
+}
+
 const PROPOSAL_CHANNELS = {
-  "save-clues": (room, args) => ({
-    kind: "clues",
-    summary: `Clue board for ${room.name}`,
-    payload: args[0],
-  }),
+  // The file is pinned NOW - the one being edited, or the one the room is
+  // playing - so approving later writes the board where it was made.
+  "save-clues": (room, args) => {
+    const { containers, fileName } = clueSavePayload(args[0]);
+    const target = (fileName && resolveClueFile(room, fileName)) || room.loadConfig().lastOpenedFile || null;
+    return {
+      kind: "clues",
+      summary: target ? `Clue board for ${room.name} (${target})` : `Clue board for ${room.name}`,
+      payload: containers,
+      fileName: target,
+    };
+  },
   "delete-media": (room, args) => ({
     kind: "delete-media",
     summary: `Delete media "${args[1]}"`,
@@ -944,10 +979,15 @@ function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
 async function applyPendingChange(room, entry) {
   switch (entry.kind) {
     case "clues": {
-      room.saveClues(entry.payload);
-      // Every console in the room now has a stale board - same notice they get
-      // when an admin saves directly.
-      displayHub.toControl("clues-changed", { fileName: room.loadConfig().lastOpenedFile }, room);
+      // Older entries have no fileName and go to the assigned file, as before.
+      const fileName = entry.fileName ? resolveClueFile(room, entry.fileName) : null;
+      if (entry.fileName && !fileName) {
+        return { success: false, error: `${entry.fileName} is no longer in the room folder` };
+      }
+      const saved = room.saveClues(entry.payload, fileName);
+      // Every console showing that file now has a stale board - same notice
+      // they get when an admin saves directly.
+      displayHub.toControl("clues-changed", cluesChangedNotice(room, saved), room);
       return { success: true };
     }
     case "delete-media": {
@@ -1066,7 +1106,14 @@ function buildInvokeHandlers({
     // ipc/agentHandlers.js and are never sent to a console page.
     ...agentHandlers.invokeHandlers,
 
-    "get-clues": async (room) => room.readClues(),
+    // `fileName`: one named clue file of the room (hints.html), not the
+    // assigned one.
+    "get-clues": async (room, fileName) => {
+      if (!fileName) return room.readClues();
+      const safe = resolveClueFile(room, fileName);
+      if (!safe) throw new Error(`No such clue file: ${fileName}`);
+      return room.readClueFileAt(safe).containers;
+    },
 
     // Room-scoped media base. Renderer code that joins this with a relative
     // path keeps working unchanged - it just resolves into the room now.
@@ -1799,7 +1846,10 @@ function buildInvokeHandlers({
       const entry = pendingChanges.readEntry(target, id);
       if (!entry) return { success: false, error: "That change is no longer waiting" };
 
-      const current = entry.kind === "clues" ? target.readClues() : null;
+      // Compared against the file the board was made for, when it says.
+      const entryFile = entry.kind === "clues" && entry.fileName ? resolveClueFile(target, entry.fileName) : null;
+      const current =
+        entry.kind === "clues" ? (entryFile ? target.readClueFileAt(entryFile).containers : target.readClues()) : null;
 
       // Thumbnails, not the originals. A room's clue images are full-size
       // photographs - one here is 11.8 MB at 6000px - and the review panel
@@ -1994,16 +2044,19 @@ function buildEventHandlers() {
     // unconditionally while Room.saveClues() swallowed its own errors, so a
     // room with no clue file bound flashed the board green and threw the work
     // away. Never acknowledge a write you did not make.
-    "save-clues": (collection, ctx) => {
+    "save-clues": (data, ctx) => {
       try {
-        const fileName = ctx.room.saveClues(collection);
+        const { containers, fileName: requested } = clueSavePayload(data);
+        const named = requested ? resolveClueFile(ctx.room, requested) : null;
+        if (requested && !named) throw new Error(`No such clue file: ${requested}`);
+        const fileName = ctx.room.saveClues(containers, named);
         ctx.reply("clues-saved", { ok: true, message: `Clues saved to ${fileName}`, fileName });
 
         // Tell the OTHER consoles the board on disk has moved on. Deliberately
         // a notice, not the new clues: a console with unsaved edits of its own
         // must not have them overwritten by someone else's save, so it asks
         // rather than reloading. The saver is excluded - it has the new board.
-        displayHub.toControlExcept("clues-changed", { fileName }, ctx.room, ctx.ws);
+        displayHub.toControlExcept("clues-changed", cluesChangedNotice(ctx.room, fileName), ctx.room, ctx.ws);
       } catch (err) {
         console.error(`[room:${ctx.room.id}] Saving clues failed:`, err);
         ctx.reply("clues-saved", { ok: false, message: `Could not save clues: ${err.message}` });
@@ -2759,4 +2812,8 @@ module.exports = {
   buildEventHandlers,
   ADMIN_ONLY_CHANNELS,
   ROOM_LOCKED_CHANNELS,
+  // For tests: which file a queued clue board belongs to, and what approving
+  // it writes (test/hintEdit.test.js).
+  PROPOSAL_CHANNELS,
+  applyPendingChange,
 };
