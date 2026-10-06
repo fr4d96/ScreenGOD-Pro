@@ -37,6 +37,25 @@ const DEFAULT_CLUES_FILE = "clues.json";
 // weeks. Only the console changes; the players' screen keeps its own artwork.
 const ROOM_THEMES = ["halloween"];
 
+// A clue file is either the plain list of containers it always was, or an
+// object carrying a settings record beside them - `{ settings, containers }` -
+// for a clue set that brings its own theme, video, sound or music (see
+// Room.applyClueFileSettings). Both are read everywhere, through here; only
+// Room ever opens a clue file, so nothing else needs to know there are two.
+function parseClueFile(text) {
+  if (text.trim() === "") return { containers: [], settings: null };
+  const data = JSON.parse(text);
+  if (Array.isArray(data)) return { containers: data, settings: null };
+  if (data && typeof data === "object" && Array.isArray(data.containers)) {
+    const settings =
+      data.settings && typeof data.settings === "object" && !Array.isArray(data.settings)
+        ? data.settings
+        : null;
+    return { containers: data.containers, settings };
+  }
+  throw new Error("Not a clue file: expected a list of containers or { settings, containers }");
+}
+
 const ROOM_DURATION_SECONDS = 60 * 60;
 
 // Staff-facing documents live in the room folder, one folder per category:
@@ -288,28 +307,49 @@ class Room {
     this.saveConfig(config);
   }
 
-  // ---- seasonal theme ----------------------------------------------------
+  // ---- clue file settings ------------------------------------------------
+  //
+  // A clue file can carry a settings record beside its hints (see
+  // parseClueFile): a theme for the console and the video, sound and music
+  // that go with that clue set. Assigning the file applies the record;
+  // assigning one without a record puts the room back how it was.
 
-  // Switches the room's theme and, with it, any media slot the room folder has
-  // a seasonal file for: turning Halloween on in Jackpot picks
-  // "_NEW Halloween Jackpot ... Video.mp4" as the intro, because that file has
-  // "halloween" in its name. `slots` maps a config slot to the files it takes:
-  // `{ extensions, require?, exclude? }`, the last two regexes on the file
-  // name (localServer's THEME_MEDIA_SLOTS). They are what keeps music and
-  // sound apart - both are .mp3, so without them "HalloweenSound.mp3" would be
-  // picked as the Halloween music as well.
+  // Applies the settings record of the room's clue file, if it has one. Called
+  // whenever a clue file is assigned, so assigning "Jackpot Halloween.json"
+  // switches the room to everything Halloween in one step:
   //
-  // What a slot held before is kept in config.themeRestore, so turning the
-  // theme off puts it back - but only if the slot still holds the seasonal
-  // file. An operator who picked something else in the meantime meant it.
+  //   {
+  //     "settings": {
+  //       "theme": "halloween",
+  //       "video": "_NEW Halloween Jackpot in the Miners Cottage Video.mp4",
+  //       "sound": "HalloweenSound.mp3"
+  //     },
+  //     "containers": [ ...the clues, exactly as before... ]
+  //   }
   //
-  // Returns the slots that changed, for the caller to broadcast.
-  setTheme(theme, slots) {
+  // What each slot held before is kept in config.themeRestore, so the next
+  // clue file puts it back - but only if the slot still holds the file the
+  // record chose. An operator who picked something else in the meantime meant
+  // it. A clue file without a record undoes the last one's swaps; a room that
+  // never had a record is left exactly as it is.
+  //
+  // `slots` maps a config slot to the extensions it takes (roomTheme.js's
+  // THEME_MEDIA_SLOTS). A file the record names that is not in the room folder
+  // is skipped and reported in `missing` rather than written into config,
+  // where it would play nothing.
+  //
+  // Returns `{ theme, changed, missing }` - the slots that changed, for the
+  // caller to broadcast - or null when nothing changed.
+  applyClueFileSettings(slots) {
+    const settings = this.clueFileSettings();
     const config = this.loadConfig();
     const restore = config.themeRestore || {};
-    const changed = {};
+    if (!settings && !config.theme && Object.keys(restore).length === 0) return null;
 
-    // Undo the previous theme's swaps first, so going from one theme to
+    const changed = {};
+    const missing = [];
+
+    // Undo the previous record's swaps first, so going from one record to
     // another never stacks them.
     for (const [kind, { from, to }] of Object.entries(restore)) {
       if (config[kind] === to) {
@@ -319,31 +359,57 @@ class Room {
     }
     config.themeRestore = {};
 
-    if (theme) {
-      let files = [];
-      try {
-        files = fs.readdirSync(this.folderPath).sort();
-      } catch {
-        /* no folder - nothing to swap */
+    const media = settings || {};
+    let files = [];
+    try {
+      files = fs.readdirSync(this.folderPath);
+    } catch {
+      /* no folder - nothing to swap */
+    }
+    for (const [kind, slot] of Object.entries(slots)) {
+      const named = media[kind];
+      if (typeof named !== "string" || !named) continue;
+      if (!files.includes(named) || !slot.extensions.has(path.extname(named).toLowerCase())) {
+        missing.push(named);
+        console.warn(`[room:${this.id}] Clue file names ${kind} "${named}", which is not in the room folder.`);
+        continue;
       }
-      for (const [kind, slot] of Object.entries(slots)) {
-        const seasonal = files.find(
-          (name) =>
-            name.toLowerCase().includes(theme) &&
-            slot.extensions.has(path.extname(name).toLowerCase()) &&
-            (!slot.require || slot.require.test(name)) &&
-            (!slot.exclude || !slot.exclude.test(name))
-        );
-        if (!seasonal || config[kind] === seasonal) continue;
-        config.themeRestore[kind] = { from: config[kind] || null, to: seasonal };
-        config[kind] = seasonal;
-        changed[kind] = seasonal;
-      }
+      if (config[kind] === named) continue;
+      config.themeRestore[kind] = { from: config[kind] || null, to: named };
+      config[kind] = named;
+      changed[kind] = named;
     }
 
-    config.theme = theme || null;
+    const theme = ROOM_THEMES.includes(media.theme) ? media.theme : null;
+    config.theme = theme;
     this.saveConfig(config);
-    return changed;
+    return { theme, changed, missing };
+  }
+
+  // Any clue file in the room folder, not only the assigned one - the Rooms
+  // page edits a file's record before (or without) assigning it.
+  readClueFileAt(fileName) {
+    return parseClueFile(fs.readFileSync(this.getAbsolutePath(fileName), "utf-8"));
+  }
+
+  // Writes a clue file's record, leaving its hints untouched. A null or empty
+  // record turns the file back into the plain list it always was.
+  setClueFileSettings(fileName, settings) {
+    const { containers } = this.readClueFileAt(fileName);
+    const hasRecord = settings && Object.keys(settings).length > 0;
+    const content = hasRecord ? { settings, containers } : containers;
+    fs.writeFileSync(this.getAbsolutePath(fileName), JSON.stringify(content, null, 2));
+  }
+
+  // A new clue file, its hints copied from `containers` (empty for a blank
+  // file). Refuses to overwrite.
+  createClueFile(fileName, containers = [], settings = null) {
+    const absolute = this.getAbsolutePath(fileName);
+    if (fs.existsSync(absolute)) throw new Error(`${fileName} already exists`);
+    this.ensureFolder();
+    const hasRecord = settings && Object.keys(settings).length > 0;
+    const content = hasRecord ? { settings, containers } : containers;
+    fs.writeFileSync(absolute, JSON.stringify(content, null, 2), { flag: "wx" });
   }
 
   // ---- clues -------------------------------------------------------------
@@ -378,11 +444,23 @@ class Room {
         return [];
       }
 
-      const data = fs.readFileSync(absolutePath, "utf-8");
-      return data.trim() === "" ? [] : JSON.parse(data);
+      return parseClueFile(fs.readFileSync(absolutePath, "utf-8")).containers;
     } catch (err) {
       console.error(`[room:${this.id}] Error reading or parsing clues file:`, err);
       return [];
+    }
+  }
+
+  // The clue file's settings record, or null for a plain clue file (or none).
+  clueFileSettings() {
+    try {
+      const relativePath = this.loadConfig().lastOpenedFile;
+      if (!relativePath) return null;
+      if (!fs.existsSync(this.getAbsolutePath(relativePath))) return null;
+      return this.readClueFileAt(relativePath).settings;
+    } catch (err) {
+      console.error(`[room:${this.id}] Could not read the clue file's settings:`, err);
+      return null;
     }
   }
 
@@ -426,9 +504,15 @@ class Room {
   // the caller reported success to the operator over a write that never
   // happened - the single worst way this could fail, because the board flashed
   // green and the work was gone.
+  //
+  // A file with a settings record keeps it: the consoles only ever see and
+  // send the containers, so writing their list back bare would silently drop
+  // the record the next time anyone edited a hint.
   saveClues(clues) {
     const relativePath = this.ensureCluesFile();
-    fs.writeFileSync(this.getAbsolutePath(relativePath), JSON.stringify(clues, null, 2));
+    const settings = this.clueFileSettings();
+    const content = settings ? { settings, containers: clues } : clues;
+    fs.writeFileSync(this.getAbsolutePath(relativePath), JSON.stringify(content, null, 2));
     console.log(`[room:${this.id}] All clues saved successfully to ${relativePath}.`);
     return relativePath;
   }
@@ -965,6 +1049,7 @@ class Room {
 module.exports = {
   Room,
   ROOM_THEMES,
+  parseClueFile,
   DOCUMENT_CATEGORIES,
   documentTitle,
   isValidRoomId,

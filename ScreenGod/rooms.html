@@ -274,12 +274,6 @@
       .meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
       .meta strong { color: var(--text); font-weight: normal; }
       .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-      /* Pumpkin when the room's console is in its Halloween look. */
-      .theme-toggle[aria-pressed="true"] {
-        background: #f57c1f;
-        border-color: #f57c1f;
-        color: #1a0f14;
-      }
       select {
         background: var(--surface-1);
         border: 1px solid var(--line-strong);
@@ -410,11 +404,12 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 26px;
-        height: 26px;
-        padding: 0;
+        gap: 6px;
+        height: 30px;
+        padding: 0 12px;
         flex: 0 0 auto;
-        color: var(--muted);
+        font-size: 13px;
+        color: var(--text-2);
       }
       .kiosk button.kiosk-copy:hover { color: var(--text); }
       .kiosk button.kiosk-copy.copied {
@@ -466,6 +461,37 @@
         border-left: 1px solid var(--line);
       }
       .room-setup-body[hidden] { display: none; }
+
+      /* Room setup reads as a small form: every line is a label in a fixed
+         left column and its controls on the right, so the copy buttons, the
+         media controls and the clue file all start at the same edge however
+         wide the card is. Declared after .kiosk and .media-head so it wins
+         their older flex layout. */
+      .setup-line {
+        display: grid;
+        grid-template-columns: 76px minmax(0, 1fr);
+        align-items: center;
+        column-gap: 12px;
+        row-gap: 8px;
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .setup-label { color: var(--muted); font-size: 13px; }
+      .setup-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      /* A copy that failed shows the address itself, under the button. */
+      .setup-line .kiosk-url { grid-column: 2; }
+      /* The upload button sits at the right edge, across from the file count. */
+      .setup-controls .push-right { margin-left: auto; }
+      /* The clue file: the dropdown across the whole column, its three actions
+         in equal columns under it. The label lines up with the dropdown, not
+         with the middle of the pair. */
+      .clue-file-line { align-items: start; }
+      .clue-file-line .setup-label { padding-top: 9px; }
+      .clue-file-controls { display: grid; gap: 8px; min-width: 0; }
+      .clue-file-controls select { width: 100%; min-width: 0; }
+      .setup-buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .setup-buttons button { padding-left: 6px; padding-right: 6px; white-space: nowrap; }
       .media-item {
         display: flex;
         align-items: center;
@@ -512,6 +538,14 @@
         width: 100%;
         margin: 4px 0 12px;
       }
+      /* A small form - a clue file's settings. Label above each control. */
+      dialog#ask:has(#ask-fields:not([hidden])) { width: min(520px, 92vw); max-width: none; }
+      #ask-fields { display: grid; gap: 12px; margin: 4px 0 16px; }
+      .ask-field { display: grid; gap: 4px; }
+      .ask-field-label { font-size: 13px; font-weight: 600; color: var(--text-2); }
+      .ask-field-hint { font-size: 12px; color: var(--muted); }
+      #ask-fields select,
+      #ask-fields input { width: 100%; margin: 0; }
       /* Long text: a room description runs to several paragraphs. */
       dialog#ask:has(#ask-textarea:not([hidden])) { width: min(720px, 92vw); max-width: none; }
       dialog#ask textarea {
@@ -1826,6 +1860,7 @@
     <dialog id="ask">
       <h2 id="ask-title"></h2>
       <div id="ask-body"></div>
+      <div id="ask-fields" hidden></div>
       <input type="text" id="ask-input" hidden />
       <textarea id="ask-textarea" hidden></textarea>
       <div class="ask-actions">
@@ -2307,7 +2342,12 @@
 
       // Promise-based replacement for confirm()/prompt(). Resolves to false /
       // null on cancel, true / the entered text on confirm.
-      function ask({ title, paragraphs = [], okLabel = "Confirm", input }) {
+      // `fields` turns the dialog into a small form: an array of
+      // `{ key, label, type: "text" | "select", value, placeholder, options:
+      // [{ value, label }] }`. OK resolves to `{ [key]: value }` (Cancel to
+      // null). Used for a clue file's settings, where an admin picks from what
+      // the room folder actually holds instead of typing file names into JSON.
+      function ask({ title, paragraphs = [], okLabel = "Confirm", input, fields }) {
         return new Promise((resolve) => {
           const dlg = document.getElementById("ask");
           const body = document.getElementById("ask-body");
@@ -2327,6 +2367,37 @@
             }
             body.append(node);
           }
+
+          const form = document.getElementById("ask-fields");
+          form.textContent = "";
+          form.hidden = !fields;
+          const controls = {};
+          for (const spec of fields || []) {
+            const label = el("label", "ask-field");
+            label.append(el("span", "ask-field-label", spec.label));
+            let control;
+            if (spec.type === "select") {
+              control = document.createElement("select");
+              for (const option of spec.options) {
+                const opt = document.createElement("option");
+                opt.value = option.value;
+                opt.textContent = option.label;
+                control.append(opt);
+              }
+            } else {
+              control = document.createElement("input");
+              control.type = "text";
+              control.autocomplete = "off";
+              control.placeholder = spec.placeholder || "";
+            }
+            control.value = spec.value || "";
+            label.append(control);
+            if (spec.hint) label.append(el("span", "ask-field-hint", spec.hint));
+            form.append(label);
+            controls[spec.key] = control;
+          }
+          const formValues = () =>
+            Object.fromEntries(Object.entries(controls).map(([key, c]) => [key, c.value.trim()]));
 
           // `input.multiline` swaps the one-line field for a textarea.
           const textarea = document.getElementById("ask-textarea");
@@ -2350,6 +2421,8 @@
           }
 
           ok.textContent = okLabel;
+          // Red is for confirming something drastic; filling in a form is not.
+          ok.classList.toggle("danger", !fields);
 
           const finish = (value) => {
             ok.onclick = null;
@@ -2370,11 +2443,18 @@
           // description is a real answer, distinct from Cancel's null.
           ok.onclick = () =>
             finish(
-              multiline ? textarea.value : input ? oneLine.value.trim() || null : true
+              fields
+                ? formValues()
+                : multiline
+                  ? textarea.value
+                  : input
+                    ? oneLine.value.trim() || null
+                    : true
             );
-          cancel.onclick = () => finish(input ? null : false);
+          const cancelled = input || fields ? null : false;
+          cancel.onclick = () => finish(cancelled);
           // Esc closes the dialog without going through the buttons.
-          dlg.onclose = () => resolve(input ? null : false);
+          dlg.onclose = () => resolve(cancelled);
 
           // Enter submits the one-line field. There is no <form> in this
           // dialog, so the browser gives Enter no meaning by itself - you had
@@ -2396,6 +2476,7 @@
           dlg.showModal();
           if (multiline) textarea.focus();
           else if (input) field.focus();
+          else if (fields && fields.length) controls[fields[0].key].focus();
         });
       }
 
@@ -2455,6 +2536,51 @@
         } catch {
           return false;
         }
+      }
+
+      // The dropdowns of a clue file's settings record, filled from what the
+      // room folder holds (get-clue-file-settings). Blank means "leave the
+      // room's own choice alone", so a record only lists what it changes.
+      function clueSettingsFields(choices, settings) {
+        const current = settings || {};
+        const themeLabel = (theme) => theme.charAt(0).toUpperCase() + theme.slice(1);
+        const mediaField = (key, label, blank) => ({
+          key,
+          label,
+          type: "select",
+          value: current[key] || "",
+          options: [
+            { value: "", label: blank },
+            ...choices.media[key].map((file) => ({ value: file, label: file })),
+          ],
+        });
+        return [
+          {
+            key: "theme",
+            label: "Console theme",
+            type: "select",
+            value: current.theme || "",
+            options: [
+              { value: "", label: "Normal" },
+              ...choices.themes.map((theme) => ({ value: theme, label: themeLabel(theme) })),
+            ],
+          },
+          mediaField("video", "Intro video", "Keep the room's usual video"),
+          mediaField("sound", "Sound effect", "Keep the room's usual sound"),
+          mediaField("music", "Music", "Keep the room's usual music"),
+        ];
+      }
+
+      // The status line after a clue file is assigned or its record saved:
+      // what switched, and any file the record names that is not there.
+      function reportSwitch(message, result) {
+        const switched = Object.entries(result.changed || {})
+          .map(([kind, file]) => ` - ${kind}: ${file || "none"}`)
+          .join("");
+        const missing = (result.missing || []).length
+          ? ` - not in the room folder: ${result.missing.join(", ")}`
+          : "";
+        setStatus(`${message}${switched}${missing}`, missing ? "error" : "ok");
       }
 
       function el(tag, className, text) {
@@ -2601,25 +2727,28 @@
 
         slot.textContent = "";
 
-        const head = el("div", "media-head");
+        const head = el("div", "media-head setup-line");
+        head.append(el("span", "setup-label", "Media"));
+        const headControls = el("div", "setup-controls");
         const open = openMediaRooms.has(room.id) && files.length > 0;
         const toggle = el("button", "media-toggle");
         toggle.type = "button";
         toggle.setAttribute("aria-expanded", String(open));
         toggle.disabled = !files.length;
         toggle.append(el("span", "arrow", "\u25B6"));
-        toggle.append(el("span", null, `Media: ${files.length} file(s)`));
-        head.append(toggle);
+        toggle.append(el("span", null, `${files.length} ${files.length === 1 ? "file" : "files"}`));
+        headControls.append(toggle);
 
         const picker = document.createElement("input");
         picker.type = "file";
         picker.multiple = true;
         picker.hidden = true;
 
-        const uploadBtn = el("button", null, "Upload media");
+        const uploadBtn = el("button", "push-right", "Upload");
+        uploadBtn.title = "Upload media files into this room's folder";
         uploadBtn.onclick = () => picker.click();
-        head.append(uploadBtn);
-        head.append(picker);
+        headControls.append(uploadBtn, picker);
+        head.append(headControls);
         slot.append(head);
 
         const bar = el("div", "progress-track");
@@ -3427,34 +3556,35 @@
           // machine yields the server's LAN address rather than localhost.
           const urls = [
             [
-              "Control PC URL",
+              "Control PC",
               `${location.origin}/index.html?room=${encodeURIComponent(room.id)}`,
             ],
             [
-              "Display PC URL",
+              "Display PC",
               `${location.origin}/secondWindow.html?room=${encodeURIComponent(room.id)}`,
             ],
           ];
 
           for (const [label, url] of urls) {
-            const line = el("div", "kiosk");
-            line.append(el("span", "kiosk-label", label));
+            const line = el("div", "kiosk setup-line");
+            line.append(el("span", "setup-label", label));
 
             const copy = el("button", "kiosk-copy");
             copy.type = "button";
             // The URL is off the card now, so the button carries it: hovering
             // still answers "which address is this?" without costing any room.
             copy.title = url;
-            copy.setAttribute("aria-label", `Copy the ${label.toLowerCase()} for ${room.name}`);
+            copy.setAttribute("aria-label", `Copy the ${label} URL for ${room.name}`);
             copy.innerHTML =
               '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
               'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
               '<rect x="9" y="9" width="13" height="13" rx="2"></rect>' +
-              '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+              '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>' +
+              "<span>Copy link</span>";
 
             copy.onclick = async () => {
               if (await copyText(url)) {
-                setStatus(`Copied the ${label.toLowerCase()} for ${room.name}`, "ok");
+                setStatus(`Copied the ${label} URL for ${room.name}`, "ok");
                 // Confirm at the button, not only in the status line at the
                 // foot of the page: with rooms three across, the click and the
                 // message can be most of a screen apart.
@@ -3472,7 +3602,9 @@
               setStatus("Could not copy - the address is shown, copy it by hand", "error");
             };
 
-            line.append(copy);
+            const controls = el("div", "setup-controls");
+            controls.append(copy);
+            line.append(controls);
             setupBody.append(line);
           }
 
@@ -3483,7 +3615,13 @@
           card.dataset.roomId = room.id;
           dynamic.set(room.id, { meta, progress, flags });
 
-          const row = el("div", "row");
+          // The clue file: which one the room plays, and the three things done
+          // to clue files - assign the one picked, edit its settings, make a
+          // new one.
+          const row = el("div", "setup-line clue-file-line");
+          row.append(el("span", "setup-label", "Clue file"));
+          const clueControls = el("div", "clue-file-controls");
+          const clueButtons = el("div", "setup-buttons");
 
           // Assign an existing clue file from the room's own folder.
           const select = document.createElement("select");
@@ -3503,60 +3641,85 @@
               select.append(opt);
             }
           }
-          row.append(select);
+          clueControls.append(select);
 
           const assign = el("button", null, "Assign");
+          assign.title = "Make the file picked above this room's clue file";
           assign.disabled = files.length === 0;
           assign.onclick = guard(async () => {
             const result = await invoke("assign-clue-file", room.id, select.value);
-            result.success
-              ? (setStatus(`Assigned ${select.value} to ${room.name}`, "ok"), render())
-              : setStatus(result.error, "error");
+            if (!result.success) return setStatus(result.error, "error");
+            reportSwitch(`Assigned ${select.value} to ${room.name}`, result);
+            render();
           });
-          row.append(assign);
+          clueButtons.append(assign);
 
-          const createFile = el("button", null, "New clue file");
+          // The record of the file picked in the dropdown - which need not be
+          // the assigned one, so a Halloween file can be set up in advance.
+          const editSettings = el("button", null, "Settings");
+          editSettings.title = "The theme, video, sound and music that come with the file picked above";
+          editSettings.disabled = files.length === 0;
+          editSettings.onclick = guard(async () => {
+            const fileName = select.value;
+            const current = await invoke("get-clue-file-settings", room.id, fileName);
+            if (!current.success) return setStatus(current.error, "error");
+
+            const values = await ask({
+              title: `Settings for ${fileName}`,
+              paragraphs: [
+                "These switch on whenever this clue file is assigned to the room, and switch back when another clue file is assigned.",
+              ],
+              okLabel: "Save",
+              fields: clueSettingsFields(current, current.settings),
+            });
+            if (!values) return;
+
+            const result = await invoke("save-clue-file-settings", room.id, fileName, values);
+            if (!result.success) return setStatus(result.error, "error");
+            reportSwitch(`Saved the settings for ${fileName}`, result);
+            render();
+          });
+          clueButtons.append(editSettings);
+
+          const createFile = el("button", null, "New file");
+          createFile.title = "Create a new clue file for this room";
           createFile.onclick = guard(async () => {
-            const name = await ask({
+            const choices = await invoke("get-clue-file-settings", room.id, null);
+            if (!choices.success) return setStatus(choices.error, "error");
+
+            const values = await ask({
               title: `New clue file for "${room.name}"`,
               paragraphs: [
-                "Creates an empty clue file in this room's folder and assigns it.",
+                "Creates a clue file in this room's folder and assigns it. Copy the hints from an existing file to start a seasonal version - the hints can then be edited in the room's console.",
               ],
               okLabel: "Create",
-              input: { value: "clues.json", placeholder: "clues.json" },
+              fields: [
+                { key: "name", label: "File name", type: "text", value: "", placeholder: "e.g. Halloween clues" },
+                {
+                  key: "copyFrom",
+                  label: "Start with",
+                  type: "select",
+                  value: "",
+                  options: [
+                    { value: "", label: "No hints (empty)" },
+                    ...files.map((file) => ({ value: file, label: `A copy of ${file}` })),
+                  ],
+                },
+                ...clueSettingsFields(choices, null),
+              ],
             });
-            if (!name) return;
-            const result = await invoke("create-clue-file", room.id, name);
-            result.success
-              ? (setStatus(`Created ${result.fileName} in ${room.name}`, "ok"), render())
-              : setStatus(result.error, "error");
-          });
-          row.append(createFile);
+            if (!values) return;
+            if (!values.name) return setStatus("Give the new clue file a name", "error");
 
-          // The console's seasonal look for this room. Separate from the clue
-          // file on purpose: a seasonal run swaps both, but the clue set is
-          // assigned above and either can be switched back on its own.
-          const halloween = room.theme === "halloween";
-          const themeBtn = el("button", "theme-toggle", "Halloween theme");
-          themeBtn.type = "button";
-          themeBtn.setAttribute("aria-pressed", String(halloween));
-          themeBtn.title = halloween
-            ? "This room's console is in its Halloween look - click to go back to normal"
-            : "Give this room's console its Halloween look, and switch to any Halloween video, music or sound in the room folder";
-          themeBtn.onclick = guard(async () => {
-            const result = await invoke("set-room-theme", room.id, halloween ? null : "halloween");
-            result.success
-              ? (setStatus(
-                  `Halloween theme ${halloween ? "off" : "on"} for ${room.name}` +
-                    Object.entries(result.changed || {})
-                      .map(([kind, file]) => ` - ${kind}: ${file || "none"}`)
-                      .join(""),
-                  "ok"
-                ),
-                render())
-              : setStatus(result.error, "error");
+            const { name, copyFrom, ...settings } = values;
+            const result = await invoke("create-clue-file", room.id, name, { copyFrom, settings });
+            if (!result.success) return setStatus(result.error, "error");
+            reportSwitch(`Created ${result.fileName} in ${room.name}`, result);
+            render();
           });
-          row.append(themeBtn);
+          clueButtons.append(createFile);
+          clueControls.append(clueButtons);
+          row.append(clueControls);
 
           setupBody.append(row);
           container.append(card);

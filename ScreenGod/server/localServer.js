@@ -26,7 +26,8 @@ const backupScheduler = require("../backup/backupScheduler.js");
 const displayHub = require("./displayHub.js");
 const roomRegistry = require("./roomRegistry.js");
 const { mediaUrl } = require("./mediaUrl.js");
-const { DOCUMENT_CATEGORIES, ROOM_THEMES } = require("./room.js");
+const { DOCUMENT_CATEGORIES } = require("./room.js");
+const roomTheme = require("./roomTheme.js");
 const languages = require("./languages.js");
 const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
@@ -256,24 +257,11 @@ const MEDIA_KIND_EXTENSIONS = {
   video: new Set([".mp4"]),
 };
 
-// The media a seasonal theme swaps (Room.setTheme). Sound is here but not in
-// MEDIA_KIND_EXTENSIONS, because nothing in the browser assigns it by hand -
-// only the native File menu does. Music and sound share extensions, so the
-// name decides: a file called "...Sound..." or "...SFX..." is a sound effect,
-// anything else is music.
-const SOUND_NAME = /sound|sfx/i;
-const THEME_MEDIA_SLOTS = {
-  video: { extensions: MEDIA_KIND_EXTENSIONS.video },
-  music: { extensions: MEDIA_KIND_EXTENSIONS.music, exclude: SOUND_NAME },
-  sound: { extensions: MEDIA_KIND_EXTENSIONS.music, require: SOUND_NAME },
-};
-
 // The event each slot broadcasts when it changes. The display client plays the
 // file; control panels update their label.
 const MEDIA_KIND_CHANNEL = {
   music: "music-selected",
   video: "video-selected",
-  sound: "sound-selected",
 };
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -320,7 +308,7 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "set-active-room",
   "create-clue-file",
   "assign-clue-file",
-  "set-room-theme",
+  "save-clue-file-settings",
   "add-language",
   "assign-room-media",
   // save-camera is deliberately NOT here: adding and editing a room's cameras
@@ -1501,41 +1489,6 @@ function buildInvokeHandlers({
       return { success: true, room: target.toJSON() };
     },
 
-    // The console's seasonal look, plus any seasonal media. Broadcast to the room so a console that is
-    // already open repaints without a reload - the switch is usually made from
-    // the Rooms page while a GM has the console up on another screen.
-    "set-room-theme": async (room, roomId, theme) => {
-      const target = roomRegistry.getRoom(roomId);
-      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
-      const next = theme || null;
-      if (next !== null && !ROOM_THEMES.includes(next)) {
-        return { success: false, error: `Unknown theme: ${theme}` };
-      }
-
-      // The intro video, the sound effect and the music follow the theme when
-      // the room folder has a seasonal file for them - see Room.setTheme.
-      let changed;
-      try {
-        changed = target.setTheme(next, THEME_MEDIA_SLOTS);
-      } catch (error) {
-        return safeFailure(target, "Setting the theme", error);
-      }
-      for (const [kind, fileName] of Object.entries(changed)) {
-        // The same sends assign-room-media makes, so the console's dropdown and
-        // the players' screen follow exactly as if it had been picked by hand.
-        if (fileName) {
-          displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], fileName, target);
-          displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], fileName, target);
-        } else {
-          displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, target);
-          displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, target);
-        }
-        console.log(`[room:${target.id}] ${kind} set to ${fileName} by the ${next || "default"} theme`);
-      }
-      displayHub.toControl("theme-changed", { theme: next }, target);
-      return { success: true, room: target.toJSON(), changed };
-    },
-
     "set-active-room": async (room, roomId) => {
       const activated = roomRegistry.setActiveRoom(roomId);
       if (!activated) return { success: false, error: `Unknown room: ${roomId}` };
@@ -1566,6 +1519,56 @@ function buildInvokeHandlers({
         console.error(`[room:${target.id}] Error listing clue files:`, error);
         return [];
       }
+    },
+
+    // A clue file's settings record and what its dropdowns may offer, for the
+    // Rooms page's "Clue file settings" form. `fileName` may be any clue file
+    // in the room, not only the assigned one.
+    "get-clue-file-settings": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      const choices = roomTheme.settingsChoices(target);
+      if (!fileName) return { success: true, settings: null, ...choices };
+
+      const safe = sanitiseClueFileName(fileName, target);
+      if (!safe || !containedRealPath(target.folderPath, path.join(target.folderPath, safe))) {
+        return { success: false, error: `No such clue file: ${fileName}` };
+      }
+      try {
+        return { success: true, settings: target.readClueFileAt(safe).settings, ...choices };
+      } catch (error) {
+        return safeFailure(target, "Reading the clue file", error);
+      }
+    },
+
+    // Writes a clue file's record, hints untouched. When it is the room's
+    // assigned file the room switches straight away, the same as assigning it.
+    "save-clue-file-settings": async (room, roomId, fileName, input) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+
+      const safe = sanitiseClueFileName(fileName, target);
+      if (!safe || !containedRealPath(target.folderPath, path.join(target.folderPath, safe))) {
+        return { success: false, error: `No such clue file: ${fileName}` };
+      }
+      const { settings, error } = roomTheme.normaliseSettings(target, input);
+      if (error) return { success: false, error };
+
+      let applied = null;
+      try {
+        target.setClueFileSettings(safe, settings);
+        if (target.loadConfig().lastOpenedFile === safe) {
+          applied = roomTheme.applyClueFileSettings(target);
+        }
+      } catch (err) {
+        return safeFailure(target, "Saving the clue file settings", err);
+      }
+      return {
+        success: true,
+        settings,
+        changed: applied ? applied.changed : {},
+        missing: applied ? applied.missing : [],
+      };
     },
 
     // ---- languages -------------------------------------------------------
@@ -1680,12 +1683,24 @@ function buildInvokeHandlers({
         return { success: false, error: `No such file in room folder: ${safe}` };
       }
 
+      let applied;
       try {
         target.updateConfig("lastOpenedFile", safe);
+        // A clue file can carry a settings record - theme, video, sound,
+        // music - that comes with it. See Room.applyClueFileSettings.
+        applied = roomTheme.applyClueFileSettings(target);
       } catch (error) {
         return safeFailure(target, "Assigning the clue file", error);
       }
-      return { success: true, room: target.toJSON() };
+      // Open consoles are asked to reload the board (a bar, not a redraw -
+      // see clues.js), since the hints they are showing are now the old set.
+      displayHub.toControl("clues-changed", { fileName: safe }, target);
+      return {
+        success: true,
+        room: target.toJSON(),
+        changed: applied ? applied.changed : {},
+        missing: applied ? applied.missing : [],
+      };
     },
 
     // The browser's route to the Media menu's Music and Video items.
@@ -1909,7 +1924,10 @@ function buildInvokeHandlers({
     // discloses only a count.
     "pending-count": async (room) => ({ success: true, count: pendingChanges.count(room) }),
 
-    "create-clue-file": async (room, roomId, fileName) => {
+    // `options` (all optional): `copyFrom` - another clue file in the room
+    // whose hints start the new one, so a seasonal copy of a room's clues is
+    // one step - and `settings`, the new file's record.
+    "create-clue-file": async (room, roomId, fileName, options = {}) => {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
 
@@ -1928,15 +1946,41 @@ function buildInvokeHandlers({
         return { success: false, error: `${safeName} already exists` };
       }
 
+      const { copyFrom, settings: settingsInput } = options || {};
+      let containers = [];
+      if (copyFrom) {
+        const source = sanitiseClueFileName(copyFrom, target);
+        if (!source || !containedRealPath(target.folderPath, path.join(target.folderPath, source))) {
+          return { success: false, error: `No such clue file to copy: ${copyFrom}` };
+        }
+        try {
+          containers = target.readClueFileAt(source).containers;
+        } catch (error) {
+          return safeFailure(target, "Reading the clue file to copy", error);
+        }
+      }
+      const { settings, error: settingsError } = roomTheme.normaliseSettings(target, settingsInput);
+      if (settingsError) return { success: false, error: settingsError };
+
+      // Assigned straight away, as it always was - and so its record (or the
+      // lack of one) applies, the same as assigning it from the dropdown.
+      let applied;
       try {
-        target.ensureFolder();
-        fs.writeFileSync(fullPath, "[]", "utf8");
+        target.createClueFile(safeName, containers, settings);
         target.updateConfig("lastOpenedFile", safeName);
+        applied = roomTheme.applyClueFileSettings(target);
       } catch (error) {
         return safeFailure(target, "Creating the clue file", error);
       }
+      displayHub.toControl("clues-changed", { fileName: safeName }, target);
 
-      return { success: true, fileName: safeName, room: target.toJSON() };
+      return {
+        success: true,
+        fileName: safeName,
+        room: target.toJSON(),
+        changed: applied ? applied.changed : {},
+        missing: applied ? applied.missing : [],
+      };
     },
   };
 }

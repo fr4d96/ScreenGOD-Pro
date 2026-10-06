@@ -2,6 +2,7 @@ const { Menu, dialog, shell, BrowserWindow } = require("electron");
 const fileManager = require("./fileManager"); // Import your file manager
 const { ensureInDataFolder, pickAndImportFile } = require("./fileHelpers.js");
 const displayHub = require("./server/displayHub.js");
+const roomTheme = require("./server/roomTheme.js");
 const path = require("path");
 const fs = require("fs");
 
@@ -134,6 +135,9 @@ const createMenu = (mainWindow, secondWindow, origin) => {
           if (relativePath) {
             // ✅ Update the file path in fileManager
             fileManager.updateConfig("lastOpenedFile", relativePath);
+            // The clue file's settings record, if it has one (theme, video,
+            // sound, music) - the same as assigning it on the Rooms page.
+            roomTheme.applyClueFileSettings(activeRoom());
 
             mainWindow.setTitle(
               `ScreenGOD - ${activeRoom().name} - ${path.parse(relativePath).name}`

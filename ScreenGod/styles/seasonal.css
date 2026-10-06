@@ -1,5 +1,6 @@
-/* Seasonal looks for a room's console, switched per room on the Rooms page
-   (config.theme, see ROOM_THEMES in server/room.js) and applied by
+/* Seasonal looks for a room's console, switched on by the assigned clue file's
+   settings record (config.theme - see Room.applyClueFileSettings in
+   server/room.js) and applied by
    control_section/roomBar.js as <html data-theme="...">.
 
    Mostly token overrides on top of theme.css: every console stylesheet already
