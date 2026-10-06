@@ -697,8 +697,31 @@ class CameraService {
   // the generated config is byte-identical whatever order the list is in. That
   // is what makes reordering cheap enough to do on a drag - no stream anywhere
   // is interrupted.
+  //
+  // But getStatus() answers from the in-memory `this.cameras`, not the store,
+  // so that list is put into the new order here. Without it every console's
+  // next poll reported the OLD order and applyCameraOrder() dragged the tile
+  // straight back - for good in any room but the active one, whose folder is
+  // the only one the store watcher reloads from.
   reorderCameras(room, ids) {
-    return this.storeFor(room).reorderCameras(ids);
+    const result = this.storeFor(room).reorderCameras(ids);
+    if (!result.ok) return result;
+
+    // Our own write; the watcher would only reload an identical config.
+    this._suppressStoreWatch();
+
+    const roomId = room && room.id;
+    const position = new Map(result.order.map((id, index) => [id, index]));
+    const inRoom = (camera) => camera.roomId === roomId && position.has(camera.id);
+    const reordered = this.cameras
+      .filter(inRoom)
+      .sort((a, b) => position.get(a.id) - position.get(b.id));
+    // Other rooms' cameras keep their slots; this room's fill its own slots in
+    // the new order.
+    let next = 0;
+    this.cameras = this.cameras.map((camera) => (inRoom(camera) ? reordered[next++] : camera));
+
+    return result;
   }
 
   async setCameraEnabled(room, id, enabled) {
