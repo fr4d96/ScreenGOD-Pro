@@ -6,6 +6,8 @@ const path = require('path');
 
 const SRC = process.env.MANUAL_SRC;
 const OUT = process.env.MANUAL_OUT;
+// Footer label; the admin manual is the default.
+const FOOTER = process.env.MANUAL_FOOTER || 'Game Master Manual';
 
 app.disableHardwareAcceleration();
 
@@ -29,7 +31,7 @@ app.whenReady().then(async () => {
     generateDocumentOutline: true,
     displayHeaderFooter: true,
     headerTemplate: '<span></span>',
-    footerTemplate: '<div style="width:100%;font:7.5pt Helvetica,Arial,sans-serif;color:#9c9382;padding:0 15mm;display:flex;justify-content:space-between"><span>ScreenGOD · Game Master Manual</span><span><span class="pageNumber"></span></span></div>',
+    footerTemplate: '<div style="width:100%;font:7.5pt Helvetica,Arial,sans-serif;color:#9c9382;padding:0 15mm;display:flex;justify-content:space-between"><span>ScreenGOD · ' + FOOTER + '</span><span><span class="pageNumber"></span></span></div>',
     generateTaggedPDF: true,
   });
 

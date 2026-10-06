@@ -6,6 +6,16 @@ Rebuild the PDF (run from `ScreenGod/`):
 
     MANUAL_SRC=../manual/manual.html MANUAL_OUT=../manual/ScreenGOD-Manual.pdf npx electron ../manual/build-pdf.js
 
+## New Starter Guide
+
+`ScreenGOD-New-Starter-Guide.pdf` is a cut-down version for new game masters, built from `new-starter.html`. It covers the features and how to run and end games, and leaves out admin settings and room setup. It shares the screenshots in `img/`. Its CSS is a copy of `manual.html`'s, so restyle both together.
+
+    MANUAL_SRC=../manual/new-starter.html MANUAL_OUT=../manual/ScreenGOD-New-Starter-Guide.pdf MANUAL_FOOTER='New Starter Guide' npx electron ../manual/build-pdf.js
+
+Written for ScreenGOD 2.8.2 (October 2026). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
+
+## Screenshots
+
 Refresh the screenshots in `img/` with `capture.js`. It needs a local server on 127.0.0.1:4173 with `REQUIRE_AUTH_ON_LOOPBACK=false` set in that process's environment only, and it only opens panels, so it changes no data. Convert its PNGs to 1600px JPEGs in `img/`.
 
 Written for ScreenGOD 2.2.4 (September 2026); updated for 2.7.2 (October 2026) - the 3-day learning plan and its quizzes were removed, as the manual now showcases ScreenGOD and how to set it up for a new venue. Button labels and messages are quoted from the source, so re-check them after UI changes.
