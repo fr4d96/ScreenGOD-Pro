@@ -1,0 +1,201 @@
+/* Game Master to-do panel: the dialog control_section/todoPanel.js builds at
+ * runtime. The overlay/panel/head/body chrome is the shared .room-inv-* set
+ * from room-inventory.css; this file covers the bigger .todo-panel size, the scope section, the
+ * add row and the item rows. todoRender.js draws them for both the console
+ * panel and the rooms page's all-rooms panel. Row look follows styles/issues.css. */
+
+/* The bigger dialog: scoped to .todo-panel (set by todoRender's shell) so the
+ * shared .room-inv-panel that Inventory and the others use is left alone. The
+ * min-height keeps the dialog from jumping size as the rooms page's tabs swap
+ * between short and long lists; .room-inv-body scrolls the list inside it. */
+.room-inv-panel.todo-panel {
+  width: min(860px, 94vw);
+  max-height: 85vh;
+  min-height: min(520px, 85vh);
+}
+
+.todo-panel .todo-text {
+  font-size: 15px;
+}
+
+.todo-panel .todo-check {
+  width: 18px;
+  height: 18px;
+}
+
+.todo-panel .todo-add-input {
+  height: 34px;
+  font-size: 0.95rem;
+}
+
+/* The rooms page's tab bar reuses rooms.html's .issues-tabs / .issues-tab
+ * rules; only the spacing under it is set here. */
+.todo-tabs {
+  margin-bottom: 14px;
+}
+
+.todo-section {
+  margin-bottom: 18px;
+}
+
+.todo-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.todo-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.todo-add {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.todo-add-input {
+  box-sizing: border-box;
+  height: 30px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  padding: 0 8px;
+}
+
+.todo-add-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-add-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-xs);
+  margin-bottom: 6px;
+}
+
+.todo-check {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.todo-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.todo-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-main .todo-text {
+  display: block;
+}
+
+.todo-dates {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.todo-row button {
+  flex: 0 0 auto;
+}
+
+/* Done rows step back, like a resolved issue. */
+.todo-row.is-done {
+  opacity: 0.62;
+  border-left-color: var(--success-strong);
+}
+
+.todo-row.is-done .todo-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-bright);
+}
+
+/* Deleted rows are history: greyed, struck through, nothing clickable. */
+.todo-row.is-deleted {
+  opacity: 0.5;
+  border-left-color: var(--line-bright);
+}
+
+.todo-row.is-deleted .todo-text {
+  cursor: default;
+  text-decoration: line-through;
+  text-decoration-color: var(--line-bright);
+}
+
+.todo-done,
+.todo-deleted {
+  margin-top: 8px;
+}
+
+.todo-done summary,
+.todo-deleted summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.todo-empty {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* rooms.html loads no cameras.css, so .camera-btn is unpainted there; give the
+ * panel's buttons the same skin that page uses for its own plain buttons. */
+.todo-plain-buttons .camera-btn {
+  background: var(--surface-4);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+.todo-plain-buttons .camera-btn:hover {
+  background: var(--surface-5);
+  color: var(--text);
+}
+
+.todo-plain-buttons .camera-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.todo-plain-buttons .camera-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

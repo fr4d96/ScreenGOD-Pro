@@ -19,6 +19,7 @@ const relayHandlers = require("../ipc/relayHandlers.js");
 const sessionHandlers = require("../ipc/sessionHandlers.js");
 const inventoryHandlers = require("../ipc/inventoryHandlers.js");
 const issueHandlers = require("../ipc/issueHandlers.js");
+const todoHandlers = require("../ipc/todoHandlers.js");
 const backupHandlers = require("../ipc/backupHandlers.js");
 const { buildSettingsHandlers } = require("../ipc/settingsHandlers.js");
 const agentHandlers = require("../ipc/agentHandlers.js");
@@ -1096,6 +1097,16 @@ function buildInvokeHandlers({
     // dropped rather than passed and ignored.
     ...Object.fromEntries(
       Object.entries(issueHandlers.invokeHandlers).map(([channel, fn]) => [
+        channel,
+        (_room, ...args) => fn(...args),
+      ])
+    ),
+
+    // Game Master to-do list. Cross-room like issues: an item's room is a
+    // field on the record (null = venue-wide), not the socket's room. No
+    // channel is admin-gated - any GM at a console may add, tick and delete.
+    ...Object.fromEntries(
+      Object.entries(todoHandlers.invokeHandlers).map(([channel, fn]) => [
         channel,
         (_room, ...args) => fn(...args),
       ])

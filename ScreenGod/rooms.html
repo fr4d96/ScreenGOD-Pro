@@ -23,6 +23,10 @@
          carries what is genuinely specific to this dialog - the per-room
          tabs and the plain-<button> skin issues.css does not paint. -->
     <link rel="stylesheet" href="/styles/issues.css" />
+    <!-- The To-do view: .room-inv-* is the modal chrome shared with the room
+         console's panels, todo.css the sections and rows. -->
+    <link rel="stylesheet" href="/styles/room-inventory.css" />
+    <link rel="stylesheet" href="/styles/todo.css" />
     <style>
       * { box-sizing: border-box; }
       body {
@@ -1608,6 +1612,21 @@
         </button>
         <span class="issues-badge" id="issues-badge" hidden></span>
       </span>
+      <!-- Every room's to-do list (and the venue-wide one) in one panel, for
+           the same reason as Issues: the person covering the venue is
+           standing here. A button opening a panel on THIS page. The open count
+           rides on it like the Issues count - see .issues-entry. -->
+      <span class="issues-entry">
+        <button class="cc-entry" id="todo-open" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <path d="m8 12 3 3 5-6"></path>
+          </svg>
+          To-do
+        </button>
+        <span class="issues-badge" id="todo-badge" hidden></span>
+      </span>
       <!-- One screen, every room at once - for an operator covering a shift
            from somewhere else. See command.html. -->
       <a class="cc-entry" href="/command.html">
@@ -1918,6 +1937,8 @@
     <script src="vendor/mediamtx/reader.js"></script>
     <script src="control_section/cameraStream.js"></script>
     <script src="control_section/updateButton.js"></script>
+    <script src="control_section/todoRender.js"></script>
+    <script src="control_section/todoRoomsPanel.js"></script>
     <script>
       // Minimal WebSocket client speaking the same envelope as webShim.js.
       // Kept separate from webShim on purpose: this page administers rooms
@@ -5526,6 +5547,16 @@
       });
       document.getElementById("issues-close").onclick = () =>
         document.getElementById("issues-dialog").close();
+
+      // The To-do view (control_section/todoRoomsPanel.js). rawInvoke, not
+      // invoke: it polls, and no to-do channel is admin-gated, so there is
+      // never a password prompt to offer.
+      todoRoomsPanel.mount({
+        invoke: rawInvoke,
+        getRooms: () => latestRooms,
+        button: document.getElementById("todo-open"),
+        badge: document.getElementById("todo-badge"),
+      });
 
       // The gear asks for the admin password BEFORE the window opens, and the
       // window then opens already unlocked. It used to open locked and offer

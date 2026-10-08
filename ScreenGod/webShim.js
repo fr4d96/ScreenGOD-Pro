@@ -857,6 +857,17 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     deleteIssue: (id) => invoke("delete-issue", { id }),
   };
 
+  // The Game Master to-do list (ipc/todoHandlers.js). getTodos(roomId) hands
+  // back that room's items AND the venue-wide ones (roomId null) in one list;
+  // the panel splits them. Never cached - two consoles may be open at once.
+  window.todosAPI = {
+    getTodos: (roomId) => invoke("get-todos", roomId),
+    getAllTodos: () => invoke("get-all-todos"),
+    createTodo: (todo) => invoke("create-todo", todo),
+    setTodoDone: (id, done) => invoke("set-todo-done", { id, done }),
+    deleteTodo: (id) => invoke("delete-todo", { id }),
+  };
+
   window.cameraAPI = {
     getCameras: () => invoke("get-cameras"),
     getCameraStatus: () => invoke("get-camera-status"),

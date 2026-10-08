@@ -21,7 +21,7 @@ test("init() creates the journals and the backups folder when missing", async ()
   const dir = freshDataFolder();
   const result = await sessionStore.init();
 
-  for (const name of ["sessions.json", "hint-events.json", "staff.json", "inventory-events.json", "issues.json"]) {
+  for (const name of ["sessions.json", "hint-events.json", "staff.json", "inventory-events.json", "issues.json", "todos.json"]) {
     const file = path.join(dir, name);
     assert.ok(fs.existsSync(file), `${name} should have been created`);
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -29,9 +29,9 @@ test("init() creates the journals and the backups folder when missing", async ()
   }
 
   assert.ok(fs.existsSync(path.join(dir, "backups")));
-  // 5 named journals + the backups folder. No per-room (or venue) inventory
+  // 6 named journals + the backups folder. No per-room (or venue) inventory
   // file is pre-created — see init()'s doc comment for why.
-  assert.equal(result.created.length, 6);
+  assert.equal(result.created.length, 7);
   assert.equal(fs.existsSync(path.join(dir, "inventory-_venue.json")), false);
 
   assert.deepEqual(await sessionStore.readSessions(), []);

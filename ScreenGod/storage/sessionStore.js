@@ -54,6 +54,7 @@ const JOURNALS = {
   staff: { fileName: "staff.json", key: "staff" },
   inventoryEvents: { fileName: "inventory-events.json", key: "inventoryEvents" },
   issues: { fileName: "issues.json", key: "issues" },
+  todos: { fileName: "todos.json", key: "todos" },
 };
 
 const BACKUPS_FOLDER_NAME = "backups";
@@ -279,7 +280,7 @@ function mutateKeyedJsonFile(targetPath, key, mutate) {
 
 /**
  * Read-modify-write one named journal inside the write queue.
- * @param {"sessions"|"hintEvents"|"staff"|"inventoryEvents"|"issues"} name
+ * @param {"sessions"|"hintEvents"|"staff"|"inventoryEvents"|"issues"|"todos"} name
  * @param {(records: object[]) => object[]|void} mutate receives the record
  *   array; may mutate it in place or return a replacement.
  */
@@ -1216,6 +1217,72 @@ async function nextIssueId() {
   return `ISS${String(highest + 1).padStart(3, "0")}`;
 }
 
+// ---------------------------------------------------------------------------
+// Game Master to-do list
+// ---------------------------------------------------------------------------
+//
+// Record shape: { id, roomId | null, text, done, doneAt, createdAt, deletedAt? }
+// `deletedAt` (ISO) is set by a delete: records are never removed, so the
+// panels can show when an item was added, ticked and deleted.
+// (records written by an earlier build may still carry a `kind`; ignored.)
+//
+// ONE FILE, CROSS-ROOM, like `issues`: `roomId` is a FIELD, and null means
+// venue-wide (shared by every room's console). Anyone at a console may add, tick and delete (no admin gate), so every
+// write here is a read-modify-write inside the journal queue.
+
+/** @returns {Promise<object[]>} every to-do item, in insertion order. */
+async function readTodos() {
+  const journal = await readJournalFile("todos");
+  return journal.todos;
+}
+
+/**
+ * One console's view: that room's items plus the venue-wide (roomId null) ones.
+ * @returns {Promise<object[]>}
+ */
+async function readTodosForRoom(roomId) {
+  const todos = await readTodos();
+  return todos.filter((t) => t.roomId === null || t.roomId === roomId);
+}
+
+/** @returns {Promise<object>} the stored record. */
+function appendTodo(todo) {
+  if (!todo || !todo.id) {
+    return Promise.reject(new Error("appendTodo requires an id"));
+  }
+  return mutateJournal("todos", (records) => {
+    if (records.some((r) => r.id === todo.id)) {
+      throw new Error(`To-do ${todo.id} already exists`);
+    }
+    records.push(todo);
+  }).then(() => todo);
+}
+
+/** Shallow-merge `patch` into an item (tick / untick / soft-delete). @returns {Promise<object>} */
+function updateTodo(id, patch) {
+  let updated = null;
+  return mutateJournal("todos", (records) => {
+    const index = records.findIndex((r) => r.id === id);
+    if (index === -1) throw new Error(`Unknown to-do ${id}`);
+    updated = { ...records[index], ...patch };
+    records[index] = updated;
+  }).then(() => updated);
+}
+
+/** Next sequential id in the `TODO001` format. @returns {Promise<string>} */
+async function nextTodoId() {
+  const todos = await readTodos();
+  let highest = 0;
+  for (const todo of todos) {
+    if (typeof todo.id !== "string") continue;
+    const match = /^TODO(\d+)$/.exec(todo.id);
+    if (!match) continue;
+    const value = parseInt(match[1], 10);
+    if (Number.isFinite(value) && value > highest) highest = value;
+  }
+  return `TODO${String(highest + 1).padStart(3, "0")}`;
+}
+
 module.exports = {
   SCHEMA_VERSION,
   BACKUPS_FOLDER_NAME,
@@ -1265,4 +1332,10 @@ module.exports = {
   updateIssue,
   deleteIssue,
   nextIssueId,
+
+  readTodos,
+  readTodosForRoom,
+  appendTodo,
+  updateTodo,
+  nextTodoId,
 };
