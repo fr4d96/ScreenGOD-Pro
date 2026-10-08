@@ -135,3 +135,42 @@ test("appendTodo rejects a missing or duplicate id", async () => {
   await sessionStore.appendTodo({ id: "TODO001", roomId: null });
   await assert.rejects(() => sessionStore.appendTodo({ id: "TODO001" }), /already exists/);
 });
+
+test("create-todo takes an optional deadline: stored as a plain YYYY-MM-DD date, empty is null, bad dates are rejected", async () => {
+  await freshStore();
+  const none = await h["create-todo"]({ roomId: "a", text: "no deadline" });
+  assert.equal(none.dueAt, null);
+  assert.equal((await h["create-todo"]({ roomId: "a", text: "blank", dueAt: "" })).dueAt, null);
+  const due = await h["create-todo"]({ roomId: "a", text: "with", dueAt: "2026-10-16" });
+  assert.equal(due.dueAt, "2026-10-16");
+  await assert.rejects(() => h["create-todo"]({ roomId: "a", text: "bad", dueAt: "not a date" }), /valid date/);
+  await assert.rejects(() => h["create-todo"]({ roomId: "a", text: "bad", dueAt: "2026-02-30" }), /valid date/);
+  await assert.rejects(() => h["create-todo"]({ roomId: "a", text: "bad", dueAt: "2026-13-01" }), /valid date/);
+  // An old full timestamp becomes its server-local calendar date.
+  const iso = "2026-10-10T05:00:00.000Z";
+  const t = new Date(iso);
+  const local = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+  assert.equal((await h["create-todo"]({ roomId: "a", text: "old", dueAt: iso })).dueAt, local);
+});
+
+test("set-todo-due sets, changes and clears a deadline, and rejects a bad one", async () => {
+  await freshStore();
+  const t = await h["create-todo"]({ roomId: "a", text: "X" });
+  const set = await h["set-todo-due"]({ id: t.id, dueAt: "2026-10-10" });
+  assert.equal(set.dueAt, "2026-10-10");
+  assert.equal((await h["get-all-todos"]())[0].dueAt, "2026-10-10");
+  assert.equal((await h["set-todo-due"]({ id: t.id, dueAt: null })).dueAt, null);
+  await assert.rejects(() => h["set-todo-due"]({ id: t.id, dueAt: "nope" }), /valid date/);
+  await assert.rejects(() => h["set-todo-due"]({ id: t.id, dueAt: "2026-02-30" }), /valid date/);
+  await assert.rejects(() => h["set-todo-due"]({ id: "TODO999", dueAt: null }), /Unknown to-do/);
+  await assert.rejects(() => h["set-todo-due"]({}), /id is required/);
+});
+
+test("open items sort soonest deadline first, then undated by creation", async () => {
+  await freshStore();
+  await h["create-todo"]({ roomId: "a", text: "plain1" });
+  await h["create-todo"]({ roomId: "a", text: "late", dueAt: "2026-12-01" });
+  await h["create-todo"]({ roomId: "a", text: "plain2" });
+  await h["create-todo"]({ roomId: "a", text: "soon", dueAt: "2026-11-01" });
+  assert.deepEqual((await h["get-all-todos"]()).map((t) => t.text), ["soon", "late", "plain1", "plain2"]);
+});

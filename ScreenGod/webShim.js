@@ -865,6 +865,7 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getAllTodos: () => invoke("get-all-todos"),
     createTodo: (todo) => invoke("create-todo", todo),
     setTodoDone: (id, done) => invoke("set-todo-done", { id, done }),
+    setTodoDue: (id, dueAt) => invoke("set-todo-due", { id, dueAt }),
     deleteTodo: (id) => invoke("delete-todo", { id }),
   };
 

@@ -19,14 +19,56 @@ function requiredId(payload) {
   return id;
 }
 
-// Open before done; deleted items last, newest-deleted first; open items oldest first (a list reads in the order it was
-// written), done items newest-ticked first.
+// A deadline is a calendar DATE, "YYYY-MM-DD" - no time and no zone, so it can
+// never shift a day through UTC. Empty/null clears it; a string that is not a
+// real calendar date (2026-02-30) is rejected rather than silently dropped, so
+// a typo does not look like "no deadline". A full ISO timestamp (the earlier
+// date-time format) is converted to its server-local calendar date.
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+function normaliseDue(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const bad = () => new Error("Deadline is not a valid date");
+  if (typeof value !== "string") throw bad();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (m) {
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const check = new Date(y, mo - 1, d);
+    if (check.getFullYear() !== y || check.getMonth() !== mo - 1 || check.getDate() !== d) throw bad();
+    return value;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const t = new Date(value);
+    if (!Number.isNaN(t.getTime())) return t.getFullYear() + "-" + pad2(t.getMonth() + 1) + "-" + pad2(t.getDate());
+  }
+  throw bad();
+}
+
+// Sort key for a stored dueAt: records written before the date-only change may
+// still hold an ISO timestamp, so reduce either shape to "YYYY-MM-DD".
+function dueKey(dueAt) {
+  if (!dueAt) return "";
+  try {
+    return normaliseDue(dueAt) || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// Open before done; deleted items last, newest-deleted first; open items with a
+// deadline first (soonest first), then those without, oldest first (a list
+// reads in the order it was written); done items newest-ticked first.
 function sortTodos(todos) {
   return [...todos].sort((a, b) => {
     if (!!a.deletedAt !== !!b.deletedAt) return a.deletedAt ? 1 : -1;
     if (a.deletedAt) return new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0);
     if (a.done !== b.done) return a.done ? 1 : -1;
     if (a.done) return new Date(b.doneAt || 0) - new Date(a.doneAt || 0);
+    const da = dueKey(a.dueAt);
+    const db = dueKey(b.dueAt);
+    if (!!da !== !!db) return da ? -1 : 1;
+    if (da && da !== db) return da < db ? -1 : 1;
     return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
   });
 }
@@ -60,6 +102,7 @@ const invokeHandlers = {
       const text = (typeof (payload && payload.text) === "string" ? payload.text.trim() : "").slice(0, MAX_TEXT_LENGTH);
       if (!text) throw new Error("Text is required");
       const roomId = (payload && payload.roomId) || null;
+      const dueAt = normaliseDue(payload && payload.dueAt);
 
       const todo = {
         id: await sessionStore.nextTodoId(),
@@ -67,10 +110,17 @@ const invokeHandlers = {
         text,
         done: false,
         doneAt: null,
+        dueAt,
         createdAt: new Date().toISOString(),
       };
       return sessionStore.appendTodo(todo);
     }),
+
+  // Set, change or clear (null/empty) an item's deadline.
+  "set-todo-due": async (payload) => {
+    const id = requiredId(payload);
+    return sessionStore.updateTodo(id, { dueAt: normaliseDue(payload.dueAt) });
+  },
 
   // One handler for tick and untick; the panel sends the wanted state.
   "set-todo-done": async (payload) => {

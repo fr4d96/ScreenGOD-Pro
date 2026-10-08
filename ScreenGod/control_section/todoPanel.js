@@ -130,6 +130,11 @@
     const count = openCount(state.todos);
     badge.textContent = count > 99 ? "99+" : String(count);
     badge.hidden = count === 0;
+    // Red while anything is overdue: the badge is the one part of the list a
+    // GM sees without opening the panel.
+    const overdue = state.todos.some(window.todoRender.isOverdue);
+    badge.classList.toggle("is-overdue-badge", overdue);
+    badge.title = overdue ? "Something is overdue" : "";
   }
 
   async function fetchTodos() {
@@ -145,8 +150,9 @@
       return; // Transient - the next tick tries again.
     }
     renderBadge();
-    // Do not rebuild the list under a GM who is typing a new item.
-    if (state.open && !window.todoRender.isTyping()) renderBody();
+    // Do not rebuild the list under a GM who is typing an item or deadline,
+    // or reading a history popover.
+    if (state.open && !window.todoRender.isBusy()) renderBody();
   }
 
   // ---- the panel ------------------------------------------------------------
@@ -184,6 +190,7 @@
     api: {
       createTodo: (todo) => window.todosAPI.createTodo(todo),
       setTodoDone: (id, done) => window.todosAPI.setTodoDone(id, done),
+      setTodoDue: (id, dueAt) => window.todosAPI.setTodoDue(id, dueAt),
       deleteTodo: (id) => window.todosAPI.deleteTodo(id),
     },
     act,
@@ -231,6 +238,7 @@
   }
 
   function closePanel() {
+    window.todoRender.closeHistory();
     state.open = false;
     state.els.overlay.classList.add("hidden");
   }

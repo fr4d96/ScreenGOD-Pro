@@ -16,8 +16,8 @@
 // The selected tab is kept in state (not the DOM) so it survives the refresh
 // and closing/reopening the panel; it defaults to the first room. Nothing else
 // is cached across openings; an open panel re-reads every 8s, keeping
-// drafts and open Done groups (keyed by room id, see todoRender.js), and skips the redraw while an add box is
-// focused (the same rule as the console panel).
+// drafts and open Done groups (keyed by room id, see todoRender.js), and skips the redraw while an add box, deadline field or open history popover is
+// in use (the same rule as the console panel).
 (function () {
   "use strict";
 
@@ -36,6 +36,10 @@
     const count = openCount();
     badge.textContent = count > 99 ? "99+" : String(count);
     badge.hidden = count === 0;
+    // Red while any room (or the venue-wide list) has something overdue.
+    const overdue = state.todos.some(R().isOverdue);
+    badge.classList.toggle("is-overdue-badge", overdue);
+    badge.title = overdue ? "Something is overdue" : "";
   }
 
   async function fetchTodos() {
@@ -52,6 +56,7 @@
     api: {
       createTodo: (todo) => state.opts.invoke("create-todo", todo),
       setTodoDone: (id, done) => state.opts.invoke("set-todo-done", { id, done }),
+      setTodoDue: (id, dueAt) => state.opts.invoke("set-todo-due", { id, dueAt }),
       deleteTodo: (id) => state.opts.invoke("delete-todo", { id }),
     },
     // Runs one call, then re-reads and redraws; a failure shows in the panel.
@@ -101,6 +106,11 @@
       button.append(R().el("span", "issues-tab-name", tab.short));
       const open = itemsFor(tab.roomId).filter(R().isOpen).length;
       if (open > 0) button.append(R().el("span", "issues-tab-count", String(open)));
+      if (itemsFor(tab.roomId).some(R().isOverdue)) {
+        const dot = R().el("span", "todo-overdue-dot");
+        dot.title = "Has overdue items";
+        button.append(dot);
+      }
       button.addEventListener("click", () => {
         state.tab = tab.key;
         renderBody();
@@ -129,7 +139,7 @@
       return; // Transient - the next tick tries again.
     }
     renderBadge();
-    if (state.open && !R().isTyping()) renderBody();
+    if (state.open && !R().isBusy()) renderBody();
   }
 
   async function open() {
@@ -140,6 +150,7 @@
   }
 
   function closePanel() {
+    R().closeHistory();
     state.open = false;
     state.els.overlay.classList.add("hidden");
   }
