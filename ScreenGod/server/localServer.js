@@ -2,6 +2,8 @@ const http = require("http");
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
+const { promisify } = require("util");
 const { WebSocketServer, WebSocket } = require("ws");
 
 const { getOrCreateThumbnail } = require("../thumbnailLoader.js");
@@ -848,8 +850,33 @@ function handleRecordingChunk(req, res, url, cameraService) {
   });
 }
 
-function serveFile(res, absolutePath) {
-  fs.stat(absolutePath, (err, stats) => {
+const gzipAsync = promisify(zlib.gzip);
+
+// Text types worth compressing. Images, audio, video, fonts and PDFs are
+// already compressed, so gzip would only burn CPU for nothing.
+const GZIP_EXTENSIONS = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".webmanifest", ".txt"]);
+const GZIP_MIN_BYTES = 1024;
+const GZIP_MAX_BYTES = 5 * 1024 * 1024;
+
+// absolutePath -> { etag, buffer }. Static files are few and small, so this
+// stays bounded in practice; an entry is recomputed whenever the ETag moves.
+const gzipCache = new Map();
+
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String((req && req.headers && req.headers["accept-encoding"]) || ""));
+}
+
+function etagMatches(req, etag) {
+  const header = req && req.headers && req.headers["if-none-match"];
+  if (!header) return false;
+  if (header.trim() === "*") return true;
+  // Weak comparison: ignore a W/ prefix on either side.
+  const bare = (tag) => tag.trim().replace(/^W\//, "");
+  return header.split(",").some((tag) => bare(tag) === bare(etag));
+}
+
+function serveFile(req, res, absolutePath) {
+  fs.stat(absolutePath, async (err, stats) => {
     if (err || !stats.isFile()) {
       res.writeHead(404);
       res.end("Not found");
@@ -859,12 +886,55 @@ function serveFile(res, absolutePath) {
     const ext = path.extname(absolutePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
+    // no-cache (not max-age): the browser may keep a copy but must revalidate
+    // every time, so after an app update clients get the new code at once and
+    // otherwise pay only for a 304.
+    const etag = `W/"${stats.size}-${Math.floor(stats.mtimeMs)}"`;
+    const cacheHeaders = { ETag: etag, "Cache-Control": "no-cache" };
+
     // nosniff: MIME_TYPES is authoritative here, so never let a browser second-
     // guess it. Room folders hold operator-uploaded files and are served from
     // the same origin as the control page - content sniffing is exactly how a
     // file that passed an extension allowlist gets re-interpreted as something
     // executable.
+    if (etagMatches(req, etag)) {
+      res.writeHead(304, { ...cacheHeaders, "X-Content-Type-Options": "nosniff" });
+      res.end();
+      return;
+    }
+
+    const compressible =
+      GZIP_EXTENSIONS.has(ext) && stats.size >= GZIP_MIN_BYTES && stats.size <= GZIP_MAX_BYTES;
+    if (compressible) {
+      // Vary on every response for this file, so a cache never hands a gzip
+      // body to a client that did not ask for one.
+      cacheHeaders.Vary = "Accept-Encoding";
+    }
+
+    if (compressible && acceptsGzip(req)) {
+      try {
+        let entry = gzipCache.get(absolutePath);
+        if (!entry || entry.etag !== etag) {
+          entry = { etag, buffer: await gzipAsync(await fs.promises.readFile(absolutePath)) };
+          gzipCache.set(absolutePath, entry);
+        }
+        res.writeHead(200, {
+          ...cacheHeaders,
+          "Content-Type": contentType,
+          "Content-Encoding": "gzip",
+          "Content-Length": entry.buffer.length,
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(entry.buffer);
+        return;
+      } catch {
+        // Unreadable or vanished mid-request: fall through to the plain path,
+        // which reports the failure the way it always has.
+      }
+    }
+
     res.writeHead(200, {
+      ...cacheHeaders,
       "Content-Type": contentType,
       "Content-Length": stats.size,
       "X-Content-Type-Options": "nosniff",
@@ -962,10 +1032,10 @@ function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
   }
 
   const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
-  if (mediaPath) return serveFile(res, mediaPath);
+  if (mediaPath) return serveFile(req, res, mediaPath);
 
   const staticPath = resolveStaticFile(appRootPath, urlPath);
-  if (staticPath) return serveFile(res, staticPath);
+  if (staticPath) return serveFile(req, res, staticPath);
 
   res.writeHead(404);
   res.end("Not found");
@@ -2827,4 +2897,6 @@ module.exports = {
   // it writes (test/hintEdit.test.js).
   PROPOSAL_CHANNELS,
   applyPendingChange,
+  // For tests: static file serving (server/staticCache.test.js).
+  serveFile,
 };

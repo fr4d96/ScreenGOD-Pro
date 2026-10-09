@@ -291,20 +291,46 @@ class Room {
 
   // ---- config ------------------------------------------------------------
 
+  // The parsed config is cached on the room, keyed on the path (configPath is
+  // a getter, so it moves with the room's folder) and the file's mtime. A stat
+  // is far cheaper than read + parse, and still notices a hand edit to
+  // config.json. Callers always get a CLONE: updateConfig and friends mutate
+  // what they load before saving, and the shared copy must not see that.
   loadConfig() {
+    const configPath = this.configPath;
     try {
-      if (fs.existsSync(this.configPath)) {
-        return JSON.parse(fs.readFileSync(this.configPath, "utf-8"));
+      const mtimeMs = fs.statSync(configPath).mtimeMs;
+      const cached = this._configCache;
+      if (cached && cached.path === configPath && cached.mtimeMs === mtimeMs) {
+        return structuredClone(cached.config);
       }
+      const config = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+      this._configCache = { path: configPath, mtimeMs, config: structuredClone(config) };
+      return config;
     } catch (err) {
-      console.error(`[room:${this.id}] Error parsing config file:`, err);
+      // A missing file is normal (a new room); only a real failure is logged.
+      // Nothing is cached on error, so a file created later is picked up.
+      this._configCache = null;
+      if (err.code !== "ENOENT") {
+        console.error(`[room:${this.id}] Error parsing config file:`, err);
+      }
     }
     return {};
   }
 
   saveConfig(config) {
     this.ensureFolder();
-    fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2));
+    const configPath = this.configPath;
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    try {
+      this._configCache = {
+        path: configPath,
+        mtimeMs: fs.statSync(configPath).mtimeMs,
+        config: structuredClone(config),
+      };
+    } catch {
+      this._configCache = null;
+    }
   }
 
   updateConfig(type, value) {
