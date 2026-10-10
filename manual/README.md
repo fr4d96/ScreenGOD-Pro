@@ -12,10 +12,10 @@ Rebuild the PDF (run from `ScreenGod/`):
 
     MANUAL_SRC=../manual/new-starter.html MANUAL_OUT=../manual/ScreenGOD-New-Starter-Guide.pdf MANUAL_FOOTER='New Starter Guide' npx electron ../manual/build-pdf.js
 
-Written for ScreenGOD 2.8.2 (October 2026); updated for 2.11.0 (the to-do list and the Rules button). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
+Written for ScreenGOD 2.8.2 (October 2026); updated for 3.0.0 (the to-do list, the Rules briefing, a shorter start-of-shift checklist, and the relay strip only). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
 
 ## Screenshots
 
 Refresh the screenshots in `img/` with `capture.js`. It needs a local server on 127.0.0.1:4173 with `REQUIRE_AUTH_ON_LOOPBACK=false` set in that process's environment only, and it only opens panels, so it changes no data. Convert its PNGs to 1600px JPEGs in `img/`.
 
-Written for ScreenGOD 2.2.4 (September 2026); updated for 2.7.2 (October 2026) - the 3-day learning plan and its quizzes were removed, as the manual now showcases ScreenGOD and how to set it up for a new venue. Button labels and messages are quoted from the source, so re-check them after UI changes.
+Written for ScreenGOD 2.2.4 (September 2026); updated for 2.7.2 (October 2026) - the 3-day learning plan and its quizzes were removed, as the manual now showcases ScreenGOD and how to set it up for a new venue. Updated for 3.0.0 (October 2026): camera recording and the Recordings panel, issues, the to-do list, the Rules briefing, the current Command centre and Rooms page, clue files with their themes and media, installing updates, and the server living in the tray. The Game Master manual no longer uses `rooms.jpg` or `command.jpg` either. Button labels and messages are quoted from the source, so re-check them after UI changes.

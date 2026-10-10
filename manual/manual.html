@@ -278,9 +278,8 @@ figure.half { width: 70%; }
   <div class="kicker">Game Master Manual</div>
   <h1>ScreenGOD</h1>
   <p class="sub">Everything you need to run a room: from your first shift to handling a stuck door on a Saturday night.</p>
-  <p class="fill">This copy belongs to <span>&nbsp;</span></p>
   <div class="meta">
-    <div>For ScreenGOD <b>2.2.4</b><br>Written September 2026</div>
+    <div>For ScreenGOD <b>3.0.0</b><br>Updated October 2026</div>
     <div style="text-align:right">Tap any <b>underlined</b> link to jump there.<br>Use your PDF viewer's bookmarks to move between chapters.</div>
   </div>
 </div>
@@ -299,14 +298,14 @@ figure.half { width: 70%; }
     <a href="#hints"><span class="n">5</span>Hints and clues</a>
     <a href="#timer"><span class="n">6</span>The clock</a>
     <a href="#media"><span class="n">7</span>Music, sound and video</a>
-    <a href="#cameras"><span class="n">8</span>Cameras</a>
+    <a href="#cameras"><span class="n">8</span>Cameras and recordings</a>
     <a href="#relays"><span class="n">9</span>Locks and doors</a>
     <a href="#lights"><span class="n">10</span>Home Assistant</a>
     <a href="#command"><span class="n">11</span>Watching several rooms</a>
 
     <div class="grp">After the game</div>
     <a href="#records"><span class="n">12</span>Leaderboard, history and fixing results</a>
-    <a href="#inventory"><span class="n">13</span>Inventory and documents</a>
+    <a href="#inventory"><span class="n">13</span>Inventory, documents, issues and to-dos</a>
 
     <div class="grp">Behind the scenes</div>
     <a href="#admin"><span class="n">14</span>Admin tasks and the admin password</a>
@@ -372,7 +371,7 @@ figure.half { width: 70%; }
       <rect x="510" y="20" width="190" height="78" rx="6" fill="#fff" stroke="#2b5f9e" stroke-width="1.5"/>
       <text x="605" y="44" text-anchor="middle" fill="#2b5f9e" font-size="10" font-weight="700" letter-spacing="1.5">CAMERAS</text>
       <text x="605" y="64" text-anchor="middle" fill="#1e1e1e" font-size="11.5">Foscam cameras, live view</text>
-      <text x="605" y="82" text-anchor="middle" fill="#1e1e1e" font-size="11.5">(no recording)</text>
+      <text x="605" y="82" text-anchor="middle" fill="#1e1e1e" font-size="11.5">and recording on demand</text>
 
       <rect x="510" y="130" width="190" height="70" rx="6" fill="#fff" stroke="#2b5f9e" stroke-width="1.5"/>
       <text x="605" y="156" text-anchor="middle" fill="#2b5f9e" font-size="10" font-weight="700" letter-spacing="1.5">RELAY BOARD</text>
@@ -421,10 +420,10 @@ figure.half { width: 70%; }
   <h2>The pages you'll use</h2>
   <table>
     <tr><th>Page</th><th>What it's for</th><th>Who uses it</th></tr>
-    <tr><td>Rooms</td><td>The home page. A card for each room, plus links to Inventory, Leaderboard and Command centre. The admin gear <span class="ui">⚙</span> lives here.</td><td>Everyone</td></tr>
+    <tr><td>Rooms</td><td>The home page. A card for each room with its cameras, plus Inventory, Leaderboard, Issues, To-do and Command centre. The admin gear <span class="ui">⚙</span> and each room's setup live here.</td><td>Everyone</td></tr>
     <tr><td>Room console</td><td>Where you run a game: clock, hints, cameras, locks, music. <a href="#console">Tour →</a></td><td>Game masters</td></tr>
     <tr><td>Players' screen</td><td>What the team sees on the TV in the room. It has no buttons; it only shows things.</td><td>Players</td></tr>
-    <tr><td>Command centre</td><td>Every room's cameras at once, for watching several games. <a href="#command">More →</a></td><td>Floor lead</td></tr>
+    <tr><td>Command centre</td><td>Every room on one screen, for watching and running several games at once. <a href="#command">More →</a></td><td>Floor lead</td></tr>
     <tr><td>Leaderboard</td><td>Rankings, analytics and the game history. <a href="#records">More →</a></td><td>Everyone</td></tr>
     <tr><td>Inventory</td><td>Spare parts and consumables, with low-stock alerts. <a href="#inventory">More →</a></td><td>Everyone</td></tr>
     <tr><td>HA Linker</td><td>Connects room sensors to clue sections. <a href="#halinker">More →</a></td><td>Admin</td></tr>
@@ -443,9 +442,9 @@ figure.half { width: 70%; }
     <li>If a room PC says <span class="msg">ScreenGOD is not answering</span>, <strong>do nothing</strong>. It retries every 5 seconds and connects as soon as the server is up. <a href="#fx-offline">More →</a></li>
     <li><strong>Check each console:</strong> the clock shows the room's full time (e.g. <span class="msg">60:00</span>), <span class="ui go">Start</span> is green, and the camera tiles say <span class="msg">● Live</span>.</li>
     <li><strong>Check each players' TV</strong> shows the room's wallpaper and the full-time clock, not a desktop or an error.</li>
-    <li><strong>Test sound:</strong> press the <span class="ui">📢</span> ping button on the console and listen in the room.</li>
-    <li><strong>Walk the locks:</strong> open the Relays panel and check each channel says <span class="msg">Locked</span> or <span class="msg">Released</span> as you expect for a fresh room. <span class="msg">Unknown</span> is normal first thing in the morning. See <a href="#relays">chapter 9</a>.</li>
+    <li><strong>Every relay is on:</strong> each button on the relay strip at the bottom of the console is bright (locked). If one is amber, press it once. See <a href="#relays">chapter 9</a>.</li>
     <li><strong>Reset the room physically</strong> using its reset document (console → <span class="ui">Documents</span>).</li>
+    <li><strong>Check the to-do list</strong> (<span class="ui">To-do</span> on the console or the Rooms page) for anything overdue or due today. <a href="#todo">Chapter 13</a>.</li>
   </ul>
 
   <div class="box info">
@@ -460,10 +459,14 @@ figure.half { width: 70%; }
   </figure>
 
   <h2>The Rooms page</h2>
-  <figure>
-    <div class="shot"><img src="img/rooms.jpg" alt="Rooms page"></div>
-    <figcaption>The Rooms page: one card per room, with Inventory, Leaderboard, Issues and Command centre along the top, and the admin gear. A room's camera starts only when you press the grey ScreenGOD tile on its card, and stops by itself after 5 minutes.</figcaption>
-  </figure>
+  <p>The Rooms page is the home page on office screens. Along the top are <span class="ui">+</span> (create a room, admin), <span class="ui">↻</span> refresh, the admin gear <span class="ui">⚙</span>, then <span class="ui">Inventory</span>, <span class="ui">Leaderboard</span>, <span class="ui">Issues</span>, <span class="ui">To-do</span> and <span class="ui">Command centre</span>. A number badge on any of them means something needs attention.</p>
+  <p>Each room has a card showing:</p>
+  <ul>
+    <li>The room's poster and name, and the <strong>enter arrow</strong> at the top right that opens its console.</li>
+    <li>Its <strong>cameras</strong>: one big camera with the others as small pictures underneath. They all stream as soon as the card appears. Click a small one to make it the big one; each screen remembers its choice.</li>
+    <li>The clue file it's playing and how many screens are connected (<span class="msg">Clue file: … · 1 control / 1 display client connected</span>), the game's progress, and any team flags.</li>
+    <li><strong>Room setup</strong>, folded away: the links for the room's control and display PCs, its media, and its <a href="#cluefiles">clue file</a>. Changing any of it needs the admin password.</li>
+  </ul>
 </section>
 
 <!-- ================================================================ 3 CONSOLE -->
@@ -490,17 +493,17 @@ figure.half { width: 70%; }
       <span class="pin" style="left:1.6%;top:80%">14</span>
       <span class="pin" style="left:88%;top:96%">15</span>
     </div>
-    <figcaption>The Jackpot console. The camera wall (3) is dark here only because this screenshot was taken away from the venue.</figcaption>
+    <figcaption>The Jackpot console. The camera wall (3) is dark here only because this screenshot was taken away from the venue. Newer versions also have <span class="ui">Rules</span> and <span class="ui">Recordings</span> in the top bar, and <span class="ui">To-do</span> beside Report Issues (15).</figcaption>
   </figure>
 
   <table class="plain">
     <tr><td style="width:50%"><span class="pinlabel">1</span><strong>Room name and Language.</strong> The Language menu only appears for rooms that have translated hints. <a href="#language">→</a></td>
         <td><span class="pinlabel">8</span><strong>The clock</strong> with <span class="ui">+1</span> <span class="ui">-1</span> minute, pause/play and reset. <a href="#timer">→</a></td></tr>
-    <tr><td><span class="pinlabel">2</span><strong>Tool buttons:</strong> <span class="ui">↻</span> clear room now, <span class="ui">Cameras</span> <span class="ui">Inventory</span> <span class="ui">Documents</span> <span class="ui">Relays</span> <span class="ui">← Rooms</span>. The <span class="ui">▲</span> at the far right hides this bar.</td>
+    <tr><td><span class="pinlabel">2</span><strong>Tool buttons:</strong> <span class="ui">↻</span> clear room now, <span class="ui">Rules</span> the briefing <a href="#briefing">→</a>, <span class="ui">Cameras</span> <span class="ui">Recordings</span> <span class="ui">Inventory</span> <span class="ui">Documents</span> <span class="ui">Relays</span> <span class="ui">← Rooms</span>. The <span class="ui">▲</span> at the far right hides this bar.</td>
         <td><span class="pinlabel">9</span><span class="ui go">Start</span> and <span class="ui stop">Stop</span>: begin and end the game. Only one is ever active. <a href="#game">→</a></td></tr>
     <tr><td><span class="pinlabel">3</span><strong>Camera wall:</strong> live views of the room. <a href="#cameras">→</a></td>
         <td><span class="pinlabel">10</span><strong>Custom hint:</strong> type a hint, then <span class="ui send">Send</span>. <a href="#customhint">→</a></td></tr>
-    <tr><td><span class="pinlabel">4</span><strong>Pan/tilt pad</strong> for the selected camera. The <span class="ui">⚙</span> opens presets and cruise. <a href="#ptz">→</a></td>
+    <tr><td><span class="pinlabel">4</span><strong>Pan/tilt pad</strong> for the selected camera. The <span class="ui">⚙</span> opens Camera Controls: cruise, picture and night vision. <a href="#ptz">→</a></td>
         <td><span class="pinlabel">11</span><span class="ui hint">Remove Hint</span>: takes the current hint off the players' screen.</td></tr>
     <tr><td><span class="pinlabel">5</span><strong>Game history:</strong> this console's recent games, plus <span class="ui">🏆 Leaderboard</span> and <span class="ui">🕐 History</span>. <a href="#records">→</a></td>
         <td><span class="pinlabel">12</span><strong>Clue board:</strong> ready-made hints grouped by puzzle. Click one to show it to the players. <a href="#hints">→</a></td></tr>
@@ -508,7 +511,7 @@ figure.half { width: 70%; }
         <td><span class="pinlabel">13</span><strong>Relay strip:</strong> one button per lock or door, for quick use. <a href="#relays">→</a></td></tr>
     <tr><td><span class="pinlabel">7</span><strong>Ping</strong> <span class="ui">📢</span> plays the room's sound effect. The sliders button with <span class="ui">▼</span> beside it opens music, sound and video. <a href="#media">→</a></td>
         <td><span class="pinlabel">14</span><strong>Team flags:</strong> <span class="ui">Fire</span> for a team that's flying, <span class="ui">Slow</span> for one that's struggling, <span class="ui">No hints</span> when the team asked for none. Fire and Slow can't both be on. They're saved with the game and show on the Rooms page.</td></tr>
-    <tr><td><span class="pinlabel">15</span><strong>Report Issues:</strong> log a fault the moment you spot it, such as a lock that sticks or a camera that won't focus. The badge counts the room's open issues.</td><td></td></tr>
+    <tr><td><span class="pinlabel">15</span><strong>Report Issues</strong> and <strong>To-do</strong>, at the right end of the relay strip. Report Issues logs a fault the moment you spot it <a href="#issues">→</a>; To-do holds jobs still to be done <a href="#todo">→</a>. Each badge counts what's open.</td><td></td></tr>
   </table>
 
   <div class="box tip">
@@ -529,6 +532,19 @@ figure.half { width: 70%; }
     <li>No leftover hint is on the players' screen (check the preview).</li>
   </ul>
 
+  <h2 id="briefing">Brief the team</h2>
+  <p>Press <span class="ui">Rules</span> in the console's top bar, just after the faint <span class="ui">↻</span>. It opens <strong>Escape room rules</strong>: the script a game master reads to the players. It's the same in every room.</p>
+  <ol class="steps">
+    <li><strong>Before they go in</strong>, read the first part out. It covers the round red button by the door that releases it, the emergency release buttons (only for a real emergency: they open every door and puzzle until a game master resets the room), the walkie-talkie beeps and the TV, keeping both feet on the ground with no force, the locks marked "not a part of the game", and the 60 minutes they have.</li>
+    <li>Take the players to their room and show them the buttons again. Lines in <em>faded italics</em> are notes for you, not words to read out.</li>
+    <li><strong>Once they're in the room</strong>, read the short last part: the intro video plays on the TV first, and the clock starts when it ends. Then press <span class="ui go">Start</span>.</li>
+  </ol>
+  <p>Close the rules with <span class="ui">✕</span>, <kbd>Esc</kbd>, or by clicking outside them.</p>
+  <div class="box info">
+    <span class="tag">Changing the wording</span>
+    <p style="margin-bottom:0">The script is written into the console itself (the <code>#rules-panel</code> block in <code>index.html</code>), not stored in a room's settings, so every room shows the same text. Changing it means a new ScreenGOD release.</p>
+  </div>
+
   <h2 id="startgame">1. Start</h2>
   <ol class="steps">
     <li>Press <span class="ui go">Start</span>. <strong>The game begins immediately</strong>; nothing asks you to confirm.</li>
@@ -545,6 +561,8 @@ figure.half { width: 70%; }
   <ul>
     <li><strong>Watch</strong> on the camera wall. Click a camera to make it bigger or listen to it. <a href="#cameras">Chapter 8</a>.</li>
     <li><strong>Give hints</strong> from the clue board or type your own. <a href="#hints">Chapter 5</a>.</li>
+    <li><strong>Set a team flag</strong> if the team is flying (<span class="ui">Fire</span>), struggling (<span class="ui">Slow</span>) or asked for <span class="ui">No hints</span>.</li>
+    <li><strong>Record a camera</strong> if something happens you may need to show later. <a href="#recording">Chapter 8</a>.</li>
     <li><strong>Pause</strong> if you need to (a player feels unwell, a prop breaks): press play/pause on the clock. <a href="#timer">Chapter 6</a>.</li>
     <li><strong>Open a lock</strong> if a prop fails and the team has earned it. <a href="#relays">Chapter 9</a>.</li>
   </ul>
@@ -705,8 +723,8 @@ figure.half { width: 70%; }
 
 <!-- ================================================================ 8 CAMERAS -->
 <section class="chapter" id="cameras">
-  <h1><span class="num">Chapter 8</span>Cameras</h1>
-  <p class="lede">The camera wall on the left of the console shows the room live. It's for watching only; ScreenGOD <strong>doesn't record</strong>.</p>
+  <h1><span class="num">Chapter 8</span>Cameras and recordings</h1>
+  <p class="lede">The camera wall on the left of the console shows the room live, so you can see when a team is stuck, when they solve something, and that everyone is safe. Any camera can also be <strong>recorded</strong> on demand.</p>
 
   <h2>Each camera tile</h2>
   <table>
@@ -715,7 +733,10 @@ figure.half { width: 70%; }
     <tr><td>🔇 / 🔊</td><td>Listen to that camera. Only one camera plays sound at a time, and all start muted.</td></tr>
     <tr><td><span class="ui">⛶</span></td><td>Shows the camera full screen. <span class="ui">‹ Back</span> returns to the wall.</td></tr>
     <tr><td>Mouse wheel</td><td>Zooms in on the picture (1× to 6×).</td></tr>
-    <tr><td><span class="ui">SD</span>/<span class="ui">HD</span></td><td>Picture quality. At the moment every camera always shows HD, so this button is greyed out.</td></tr>
+    <tr><td>Bookmark icon (top right)</td><td><strong>Presets</strong>: saved camera positions, such as a particular puzzle. Click one to jump there. Point the camera and press <span class="ui">Save</span> to add the current view; <span class="ui">✕</span> then <span class="ui">Delete?</span> removes one. Cameras that can't move say <span class="msg">This camera does not have presets.</span></td></tr>
+    <tr><td><span class="ui">⚙</span> on the tile</td><td>Camera controls: <strong>Audio</strong>, <strong>Rotate</strong> and <span class="ui">SD</span>/<span class="ui">HD</span>. SD/HD is always greyed out, because every camera streams its main (HD) stream.</td></tr>
+    <tr><td><span class="ui">Record</span></td><td>Records that camera. See <a href="#recording">below</a>.</td></tr>
+    <tr><td>Drag a tile onto another</td><td>Swaps the two. The order is saved on the server for that room, so every console shows it and it survives a restart. Only that room's own console can do it.</td></tr>
   </table>
 
   <h3>What the label on a tile means</h3>
@@ -728,13 +749,29 @@ figure.half { width: 70%; }
   </table>
 
   <h2 id="ptz">Moving a camera (pan and tilt)</h2>
-  <p>Select a camera, then use the arrow pad under the wall. The middle button recentres the camera. The <span class="ui">⚙</span> above the pad opens extra controls:</p>
+  <p>Select a camera, then use the arrow pad under the wall. The middle button recentres the camera. The <span class="ui">⚙</span> above the pad opens <strong>Camera Controls</strong> for the selected camera:</p>
   <ul>
-    <li><strong>Presets</strong>: save a camera position with <span class="ui">Add</span>, jump to it with <span class="ui">Go to</span>, remove it with <span class="ui">Delete</span>. Good for a quick look at a particular puzzle.</li>
     <li><strong>Cruise</strong>: choose a cruise mode and the camera sweeps the room on its own. Use the start and stop cruising buttons next to it.</li>
-    <li><strong>Picture</strong>: WDR (helps in dark rooms), Mirror, Flip.</li>
+    <li><strong>Display</strong>: WDR (helps in dark rooms), Mirror, Flip.</li>
+    <li><strong>Night vision</strong>: Auto, On, Off or Schedule.</li>
     <li><strong>Device prompt tone volume</strong>: how loud the camera's own beeps are.</li>
   </ul>
+  <p>Presets are on each tile's bookmark icon, not here.</p>
+
+  <h2 id="recording">Recording a camera</h2>
+  <ol class="steps">
+    <li>Press <span class="ui">Record</span> on the camera's tile (or in its full-screen view). The button changes to <span class="ui">Stop 00:12</span>, counting up.</li>
+    <li><strong>Keep that console open</strong> while it records. Press the button again to stop. The video is saved on the server PC.</li>
+    <li>To watch it, press <span class="ui">Recordings</span> in the top bar. The room's recordings are listed newest first, with the camera, date, time and size; one still being made is tagged <span class="msg">Recording</span>. Click one to play it on the console. It never appears on the players' screen.</li>
+  </ol>
+  <ul>
+    <li><span class="ui">Delete</span> removes a recording after asking <span class="msg">Delete the … recording from …? This can't be undone.</span> It doesn't need the admin password, and it's greyed out while that recording is still running.</li>
+    <li>Files are kept on the server in <code>data/recordings/&lt;room&gt;/</code>, one <code>.mp4</code> per recording, named after the camera and the time it started. Home Assistant cameras are recorded by the browser, so theirs may be <code>.webm</code>.</li>
+  </ul>
+  <div class="box tip">
+    <span class="tag">When to record</span>
+    <p style="margin-bottom:0">Record when something happens you may need to show your manager later: a broken prop, a player getting hurt, or a team damaging the room. Recordings aren't in the daily backup, so copy off anything you need to keep.</p>
+  </div>
 
   <h2>Camera settings</h2>
   <p>The <span class="ui">Cameras</span> button in the top bar lists the room's cameras. Adding or changing one needs the admin password. <span class="ui">Test Connection</span> checks whether ScreenGOD can reach a camera and tells you in plain words why not. <a href="#msg-camera">What its answers mean →</a></p>
@@ -801,21 +838,25 @@ figure.half { width: 70%; }
 <!-- ================================================================ 11 COMMAND -->
 <section class="chapter" id="command">
   <h1><span class="num">Chapter 11</span>Watching several rooms: the Command centre</h1>
-  <p class="lede">When one person is watching more than one game, the <strong>Command centre</strong> shows every room's cameras on one screen. Open it from the Rooms page.</p>
-  <figure>
-    <div class="shot"><img src="img/command.jpg" alt="Command centre"></div>
-    <figcaption>The Command centre: every room's cameras, clock and players' screen side by side. Most camera tiles are dark here only because this screenshot was taken away from the venue.</figcaption>
-  </figure>
+  <p class="lede">When one person is looking after more than one game, the <strong>Command centre</strong> shows every room side by side, and lets you run the basics of each without opening its console. Open it from the Rooms page.</p>
 
+  <h2>Each room's panel</h2>
   <ul>
-    <li><span class="ui">Rooms shown ▾</span> chooses which rooms appear.</li>
-    <li><strong>Click a room</strong> to <em>focus</em> on it: its full console opens, with every control from <a href="#console">chapter 3</a>, while a strip down the side keeps the other rooms' cameras in view.</li>
-    <li><span class="ui">← Command centre</span> takes you back to the grid.</li>
-    <li><span class="ui">Refresh</span> reloads; <span class="ui">Rooms</span> goes back to the Rooms page.</li>
+    <li><strong>Header:</strong> the room's name, clock and state, and <span class="ui">Open room</span>.</li>
+    <li><strong>Cameras:</strong> one big camera with the others as small pictures. Click a small one to make it the big one.</li>
+    <li><strong>Controls:</strong> <span class="ui go">Start</span>, <span class="ui stop">Stop</span> (it asks <span class="msg">Stop the game in …?</span> first), <span class="ui">Ping</span>, and <span class="ui">-1</span> / <span class="ui">+1</span> minute.</li>
+    <li><strong>Hints:</strong> type in <em>Type a hint</em> and send it. Below it, <em>Choose a section</em> lists that clue section's ready-made hints to send. While a hint is on screen, a <span class="ui">Remove hint</span> bar appears.</li>
   </ul>
+
+  <h2>Focus on one room</h2>
+  <p><span class="ui">Open room</span> opens that room's <strong>full console</strong>, with every control from <a href="#console">chapter 3</a> (locks, documents, editing a result), while a strip down the side keeps the other rooms in view. Click a room in the strip to switch to it. <span class="ui">← Command centre</span> goes back to the grid.</p>
+
+  <h2>The top bar</h2>
+  <p><span class="ui">Rooms shown ▾</span> chooses which rooms appear (<strong>All</strong> or <strong>In play only</strong>), <span class="ui">Refresh</span> reloads and <span class="ui">Rooms</span> goes back to the Rooms page.</p>
+
   <div class="box tip">
-    <span class="tag">Tip</span>
-    <p style="margin-bottom:0">Focus mode is a real console. Anything you press there, such as Start, Stop, hints and locks, happens in that room.</p>
+    <span class="tag">It's the real thing</span>
+    <p style="margin-bottom:0">Anything you press in the Command centre happens in that room, exactly as if you'd pressed it on the room's console.</p>
   </div>
   <p>If the Command centre says <span class="msg">Not connected to ScreenGod.</span>, press <span class="ui">reload</span>. If that doesn't help, see <a href="#fx-offline">the server isn't answering</a>.</p>
 </section>
@@ -854,7 +895,7 @@ figure.half { width: 70%; }
 
 <!-- ================================================================ 13 INVENTORY -->
 <section class="chapter" id="inventory">
-  <h1><span class="num">Chapter 13</span>Inventory and documents</h1>
+  <h1><span class="num">Chapter 13</span>Inventory, documents, issues and to-dos</h1>
 
   <h2 style="margin-top:0">Inventory</h2>
   <p>The <strong>Inventory</strong> page tracks every spare part and consumable in the venue, such as batteries, padlocks and printed clues, with a tab per room. Open it from the Rooms page. A badge on the link means something needs attention.</p>
@@ -878,6 +919,63 @@ figure.half { width: 70%; }
     <div class="shot"><img src="img/documents.jpg" alt="Documents"></div>
     <figcaption>A room's Documents, sorted into tabs such as Training and Room reset. <span class="ui">Add document</span> puts a new PDF here.</figcaption>
   </figure>
+
+  <h2 id="issues">Reporting issues</h2>
+  <p>Spotted a lock that sticks, a prop that's loose or a camera that won't focus? Press <span class="ui">Report Issues</span> at the right end of the relay strip and write it down <strong>straight away</strong>, while you remember the details.</p>
+  <ol class="steps">
+    <li>Fill in <strong>Title</strong> (<em>What's wrong</em>, required) and <strong>Description</strong> (the details someone fixing it later would want). <strong>Reported by</strong> is optional.</li>
+    <li>Press <span class="ui">Report issue</span>. It's listed as <strong>Open</strong>, and the badge on the button goes up.</li>
+  </ol>
+  <p>Once it's fixed, press <span class="ui">Resolve</span> on the issue, write <strong>What was fixed</strong> (required) and optionally <strong>Resolved by</strong>, then <span class="ui">Confirm</span>. A resolved issue keeps its note and can be reopened with <span class="ui">Reopen</span>. Open issues are listed first, newest first.</p>
+  <p>The <span class="ui">Issues</span> button on the Rooms page opens <strong>Troubleshooting issues</strong>: every room's issues, a tab per room with its open count. You can resolve and reopen there, but new issues are reported from a console.</p>
+  <ul>
+    <li>Reporting, resolving and reopening don't need the admin password.</li>
+    <li><span class="ui">Delete</span> removes a report <strong>for good</strong> and needs the admin password. To keep the record, resolve it instead.</li>
+  </ul>
+  <div class="box gold">
+    <span class="tag">Reporting a problem well</span>
+    <p style="margin-bottom:0">Say <strong>which room</strong>, <strong>what time</strong>, <strong>what you pressed</strong> and the <strong>exact message</strong>; a phone photo of the screen is perfect. "The door thing broke" can't be fixed. "Jackpot, 19:40, pressed Safe Room Door, red message saying 'did not answer within 3000ms'" can.</p>
+  </div>
+
+  <h2 id="todo">The to-do list</h2>
+  <p>The to-do list holds jobs that someone still has to do, such as <em>"Order more AA batteries"</em> or <em>"Re-glue the map in POW before Saturday"</em>, so they're passed from one shift to the next instead of being forgotten. Any game master can add, tick and delete items. It <strong>doesn't</strong> need the admin password.</p>
+
+  <div class="nobreak">
+  <h3>Where to find it</h3>
+  <table>
+    <tr><th>Button</th><th>Shows</th></tr>
+    <tr><td><span class="ui">To-do</span> on a console, beside <span class="ui">Report Issues</span></td><td>Two lists: <strong>This room</strong> and <strong>Venue-wide</strong>. The venue-wide list is the same one on every room's console.</td></tr>
+    <tr><td><span class="ui">To-do</span> on the Rooms page</td><td>Every list at once: a tab for each room (<strong>GH</strong>, <strong>JP</strong>, <strong>POW</strong>) and a last tab for <strong>Venue-wide</strong>.</td></tr>
+  </table>
+  </div>
+  <p>The number on the button counts the items still open, and turns <strong>red</strong> while any of them is overdue (hover it for <span class="msg">Something is overdue</span>). On the Rooms page a tab with an overdue item gets a red dot.</p>
+
+  <h3>Using it</h3>
+  <table>
+    <tr><th>To…</th><th>Do this</th></tr>
+    <tr><td>Add an item</td><td>Type it in the <em>New item</em> box (up to 200 characters), choose a deadline if it has one, then press <span class="ui">Add</span> or <kbd>Enter</kbd>.</td></tr>
+    <tr><td>Set or change a deadline</td><td>Press <span class="ui">Set deadline</span> on the item, or press its date chip, and pick a date. <kbd>Esc</kbd> cancels.</td></tr>
+    <tr><td>Tick it off</td><td>Tick its <strong>checkbox</strong>. Only the box ticks an item; clicking the text does nothing, so brushing the list can't tick something by accident. Ticked items move, greyed, into <strong>Done (n)</strong> at the bottom. Untick to bring one back.</td></tr>
+    <tr><td>Remove it</td><td><span class="ui">Delete</span>. Nothing is lost: the item is kept, greyed, under <strong>Deleted (n)</strong>.</td></tr>
+    <tr><td>See when things happened</td><td>Hover over the item's clock icon, or tap it on a touch screen. It lists when the item was added, done and deleted, and its deadline.</td></tr>
+  </table>
+
+  <h3>Deadline chips</h3>
+  <table class="plain">
+    <tr><td style="width:38%"><span class="msg">Overdue · Fri 16 Oct</span> (red)</td><td>The date has passed.</td></tr>
+    <tr><td><span class="msg">Due today</span> (amber)</td><td>Due before the end of today.</td></tr>
+    <tr><td><span class="msg">Due tomorrow</span>, <span class="msg">Due Fri 16 Oct</span></td><td>Still to come.</td></tr>
+  </table>
+  <p>Open items are listed soonest deadline first, with undated items after them. Nothing clears itself: done and deleted items stay until someone looks.</p>
+
+  <div class="box info">
+    <span class="tag">How it stays in step</span>
+    <p style="margin-bottom:0">The lists live on the <strong>server</strong> (<code>data/todos.json</code>), not on the PC you're using, and every open list refreshes every 8 seconds, so all consoles agree. An item ticked in the office shows as done on the room PC a few seconds later.</p>
+  </div>
+  <div class="box tip">
+    <span class="tag">To-do or Report Issues?</span>
+    <p style="margin-bottom:0">A <strong>fault</strong>, something broken or not working, goes in <span class="ui">Report Issues</span>. A <strong>job</strong> someone needs to do goes on the <span class="ui">To-do</span> list.</p>
+  </div>
 </section>
 
 <!-- ================================================================ 14 ADMIN -->
@@ -891,13 +989,16 @@ figure.half { width: 70%; }
       <h3 style="margin-top:0">Needs it</h3>
       <ul>
         <li>Approving or rejecting clue-board changes</li>
+        <li>Assigning, creating or changing the settings of a <a href="#cluefiles">clue file</a></li>
+        <li>Creating a room, or changing its description</li>
         <li>Setting a room's music or video</li>
         <li>Adding or changing cameras</li>
         <li>Saving HA Linker rules</li>
         <li>Ending a game <strong>in another room</strong></li>
         <li>Deleting a game from the records</li>
+        <li>Deleting an issue</li>
         <li>Backups: running, settings, restoring</li>
-        <li>Checking for updates</li>
+        <li>Checking for and installing updates</li>
         <li>Anything on the Settings tab</li>
       </ul>
     </div>
@@ -906,9 +1007,12 @@ figure.half { width: 70%; }
       <ul>
         <li>Running a game: Start, Stop, clock, hints</li>
         <li>Locks and doors (switching them)</li>
+        <li>Recording cameras, deleting recordings, rearranging camera tiles</li>
+        <li>Reporting and resolving issues</li>
         <li>Volumes and speaker delay</li>
         <li>Editing a game's result</li>
         <li>Inventory</li>
+        <li>The to-do list</li>
         <li>Leaderboard, History</li>
       </ul>
     </div>
@@ -921,9 +1025,9 @@ figure.half { width: 70%; }
     <tr><th>Tab</th><th>What you do there</th></tr>
     <tr><td>Changes</td><td>Clue-board saves waiting for approval. <span class="ui">Review</span> to see the change, <span class="ui go">Approve</span> to make it live, <span class="ui">Reject</span> to throw it away.</td></tr>
     <tr><td>Rooms</td><td>Every room's live status, and the one place to <strong>end a game in another room</strong>.</td></tr>
-    <tr><td>Update</td><td><span class="ui">Check now</span> shows which version you're running and whether a newer one exists. <span class="ui">Update settings</span> is where the release repo, its token and how often to check are set.</td></tr>
+    <tr><td>Update</td><td><span class="ui">Check now</span> shows which version you're running (<span class="msg">Running 3.0.0</span>) and whether a newer one exists. When one does, a download button appears beside Check now: it asks <span class="msg">Install ScreenGod …?</span>, and <span class="ui">Install and restart</span> downloads it, keeps the current exe in <code>data/backup</code> and restarts into the new one. Every console disconnects while it restarts, so only do it with every room clear. <span class="ui">Update settings</span> is where the release repo, its token and how often to check are set.</td></tr>
     <tr><td>Backups</td><td>See below.</td></tr>
-    <tr><td>Settings</td><td>Connection details that used to mean editing <code>.env</code> by hand: <strong>Home Assistant</strong>, <strong>camera streaming</strong> to other PCs, and how ScreenGOD <strong>starts</strong> on this PC. <span class="ui">Test</span> checks details before saving; anything not saved there still comes from <code>.env</code>.</td></tr>
+    <tr><td>Settings</td><td>Connection details that used to mean editing <code>.env</code> by hand: <strong>Home Assistant</strong>, <strong>camera streaming</strong> to other PCs, and <strong>Startup</strong>: <em>Start in the tray</em>, <em>Read the locks and doors at startup</em>, and <em>Open the guest screen even with one monitor</em>. <span class="ui">Test</span> checks details before saving; anything not saved there still comes from <code>.env</code>.</td></tr>
   </table>
 
   <h2 id="backups">Backups</h2>
@@ -937,6 +1041,21 @@ figure.half { width: 70%; }
     <span class="tag">Restoring a backup</span>
     <p style="margin-bottom:0">A restore <strong>replaces all of ScreenGOD's data</strong> with the older copy and <strong>restarts ScreenGOD</strong>. Every console disconnects and reconnects. <strong>Never restore while a game is running.</strong> A fresh backup is taken first, so a restore can be undone.</p>
   </div>
+
+  <h2 id="cluefiles">Clue files, seasons and themes</h2>
+  <p>A room's hints live in a <strong>clue file</strong> in the room's folder. A room can have several, such as its everyday hints and a Halloween version, and plays one at a time. Each card on the Rooms page has a <strong>Clue file</strong> line under <strong>Room setup</strong>:</p>
+  <table>
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td><span class="ui">Assign</span></td><td>Makes the file picked in the dropdown the one the room plays. Open consoles reload their hints. Admin password.</td></tr>
+    <tr><td><span class="ui">Edit hints</span></td><td>Opens the picked file's clue board in a new tab, for editing only: no clock, Start or players' screen. A banner says whether it's live: <span class="msg">This is the clue file the room is playing.</span> or <span class="msg">Not live.</span> Click a hint to edit it, <span class="ui">+</span> to add one, drag to reorder, then <span class="ui">Save clues</span>. Saves from here always go to an admin for approval (<span class="msg">Sent to an admin for approval - it is saved, but not live yet.</span>).</td></tr>
+    <tr><td><span class="ui">Settings</span></td><td>What switches on whenever this file is assigned, and back when another is: <strong>Console theme</strong> (Normal or Halloween), <strong>Theme colour</strong>, <strong>Intro video</strong>, <strong>Sound effect</strong> and <strong>Music</strong>. Each media choice can keep the room's usual one. Admin password.</td></tr>
+    <tr><td><span class="ui">New file</span></td><td>Creates a clue file and assigns it. <strong>Start with</strong> either no hints or a copy of an existing file, which is the quick way to start a seasonal version. It takes the same settings. Admin password.</td></tr>
+  </table>
+  <ul>
+    <li><strong>Halloween</strong> dresses the room's console and its Rooms card in orange and night-purple, with pumpkins, bats and a skeleton in the spare space. None of them covers a control.</li>
+    <li><strong>Theme colour</strong> sets the buttons, borders and glows: the theme's own (gold for Normal, orange for Halloween), a preset (Gold, Orange, Red, Green, Teal, Blue, Purple, Pink, Silver) or a custom colour.</li>
+    <li>To go back to normal after a season, assign the everyday clue file again; its settings put the room's usual look and media back.</li>
+  </ul>
 
   <h2>A brand-new install</h2>
   <p>The first time ScreenGOD runs on a new server, it creates an admin password and shows it <strong>once only</strong>, on the server PC itself. Press <span class="ui">Copy</span>, store it somewhere safe such as the venue's password manager, then press <span class="ui">I have saved this</span>. It's not shown again.</p>
@@ -1020,8 +1139,8 @@ figure.half { width: 70%; }
     <h3>Fix 1: The server isn't answering</h3>
     <div class="row"><b>You see</b><div><p>A room PC shows <span class="msg">ScreenGOD is not answering</span>, or every console froze at once.</p></div></div>
     <div class="row"><b>Do</b><div><ol>
-      <li>Go to the <strong>server PC</strong>. Is ScreenGOD open? If not, start it.</li>
-      <li>If it's open but frozen, close it, wait <strong>10 seconds</strong>, and start it again.</li>
+      <li>Go to the <strong>server PC</strong>. Is ScreenGOD running? Look for its icon in the system tray by the clock: closing the window with <span class="ui">✕</span> only hides it there. If it isn't running, start it.</li>
+      <li>If it's running but frozen, right-click the tray icon, choose <span class="ui">Quit ScreenGOD</span>, wait <strong>10 seconds</strong>, and start it again.</li>
       <li>Leave the room PCs alone. They reconnect by themselves within 5 seconds.</li>
       <li>Still not answering? Check the network: can the room PC reach anything else on the network? Is the server PC on the network?</li>
     </ol></div></div>
@@ -1032,7 +1151,7 @@ figure.half { width: 70%; }
     <h3>Fix 2: "Port 4173 is already in use"</h3>
     <div class="row"><b>You see</b><div><p><span class="msg">Port 4173 is already in use - ScreenGod is probably already running.</span></p></div></div>
     <div class="row"><b>Do</b><div><ol>
-      <li>ScreenGOD is already open, maybe minimised or on another screen. Use that copy.</li>
+      <li>ScreenGOD is already running, probably hidden in the tray. Click its tray icon (or choose <span class="ui">Open Console</span>) to use that copy.</li>
       <li>If you just closed it, wait about <strong>10 seconds</strong> and try again. Windows takes a moment to release the port.</li>
       <li>Still stuck? Restart the server PC.</li>
     </ol></div></div>
@@ -1166,6 +1285,7 @@ figure.half { width: 70%; }
   <table>
     <tr><th>Message</th><th>Meaning</th></tr>
     <tr><td><span class="msg">Saved, and sent to an admin for approval. Players do not see it yet.</span></td><td>Your clue-board change is waiting for an admin. <a href="#saveclues">More</a></td></tr>
+    <tr><td><span class="msg">Sent to an admin for approval - it is saved, but not live yet.</span></td><td>A save from Edit hints. It waits in the admin's Changes tab. <a href="#cluefiles">More</a></td></tr>
     <tr><td><span class="msg">An aborted game needs a reason.</span></td><td>Write why before saving an Aborted result.</td></tr>
     <tr><td><span class="msg">Wrong admin password - the game was not deleted.</span></td><td>Nothing was deleted. Try again or ask an admin.</td></tr>
     <tr><td><span class="msg">Not connected to ScreenGod.</span></td><td>The Command centre lost the server. Press reload. <a href="#fx-offline">Fix 1</a></td></tr>
@@ -1181,15 +1301,12 @@ figure.half { width: 70%; }
     <li>Every game has a team name and a game master. Use <span class="ui">Edit</span> for any that are missing.</li>
     <li>The room is reset for the morning: props, papers, locks.</li>
     <li>Anything used up or broken is updated in <strong>Inventory</strong>.</li>
-    <li>Any problems today are written down for your manager: which room, what happened, the exact message.</li>
+    <li>Any problems today are logged with <span class="ui">Report Issues</span>: which room, what happened, the exact message.</li>
+    <li>Jobs you finished are ticked on the <span class="ui">To-do</span> list, and anything left for tomorrow is added to it.</li>
     <li>Clue-board changes you made are saved (green flash) or waiting for approval (amber).</li>
     <li><strong>Leave the server PC running</strong> overnight. The daily backup runs at 03:00.</li>
   </ul>
 
-  <div class="box gold">
-    <span class="tag">Reporting a problem well</span>
-    <p style="margin-bottom:0">Say <strong>which room</strong>, <strong>what time</strong>, <strong>what you pressed</strong> and the <strong>exact message</strong>; a phone photo of the screen is perfect. "The door thing broke" can't be fixed. "Jackpot, 19:40, pressed Safe Room Door, red message saying 'did not answer within 3000ms'" can.</p>
-  </div>
 </section>
 
 <!-- ================================================================ 20 QUICK REF -->
@@ -1200,6 +1317,7 @@ figure.half { width: 70%; }
     <div class="card">
       <h3>Run a game</h3>
       <ul>
+        <li><span class="ui">Rules</span>: read the briefing to the team</li>
         <li><span class="ui go">Start</span>: intro plays, then the clock counts down</li>
         <li>Fill in <strong>Game Details</strong> → <span class="ui">Save Details</span></li>
         <li><span class="ui stop">Stop</span>: freezes the clock, saves as Escaped, shows <em>ESCAPED!</em></li>
@@ -1275,6 +1393,7 @@ figure.half { width: 70%; }
   <table class="plain">
     <tr><td style="width:30%"><strong>Admin password</strong></td><td>The second password, needed to change how rooms are set up. <a href="#admin">Ch. 14</a></td></tr>
     <tr><td><strong>Clue board</strong></td><td>The grid of ready-made hints on a console. <a href="#hints">Ch. 5</a></td></tr>
+    <tr><td><strong>Clue file</strong></td><td>One set of hints for a room, with its own theme and media. A room plays one at a time. <a href="#cluefiles">Ch. 14</a></td></tr>
     <tr><td><strong>Clue section</strong></td><td>One group of hint tiles on the clue board, usually one puzzle.</td></tr>
     <tr><td><strong>Command centre</strong></td><td>The page showing every room's cameras at once. <a href="#command">Ch. 11</a></td></tr>
     <tr><td><strong>Console</strong></td><td>The screen you run a room from. <a href="#console">Ch. 3</a></td></tr>
@@ -1288,6 +1407,7 @@ figure.half { width: 70%; }
     <tr><td><strong>Players' screen</strong></td><td>The TV in the room showing the clock and hints.</td></tr>
     <tr><td><strong>Relay / relay board</strong></td><td>The box that switches a room's maglocks and doors. <a href="#relays">Ch. 9</a></td></tr>
     <tr><td><strong>Server</strong></td><td>The one PC running ScreenGOD that every other screen connects to.</td></tr>
+    <tr><td><strong>Tray</strong></td><td>The icons by the Windows clock. The server hides there when its window is closed.</td></tr>
     <tr><td><strong>SOP</strong></td><td>Standard operating procedure: the venue's approved way to do something.</td></tr>
   </table>
 </section>
@@ -1295,7 +1415,7 @@ figure.half { width: 70%; }
 <div class="backcover">
   <img src="img/logo.png" alt="Escape Quest">
   <p class="serif" style="font-size:14pt;color:var(--brown);margin-top:6mm">Have a great game.</p>
-  <p class="small">ScreenGOD 2.2.4 · Game Master Manual · September 2026</p>
+  <p class="small">ScreenGOD 3.0.0 · Game Master Manual · October 2026</p>
 </div>
 
 </body>
