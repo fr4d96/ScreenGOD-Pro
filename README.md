@@ -19,7 +19,7 @@ same protocol.
 
 | | |
 |---|---|
-| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v2.9.0) |
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v3.0.0) |
 | **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
 | **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
 | **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
@@ -27,7 +27,7 @@ same protocol.
 
 > **Running a room?** The Game Master manual is
 > [`manual/ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf): running a game, hints,
-> cameras, locks and doors, inventory and backups, with screenshots. New game masters start
+> cameras and recordings, locks and doors, issues and to-dos, inventory, clue files and backups, with screenshots. New game masters start
 > with the shorter [`manual/ScreenGOD-New-Starter-Guide.pdf`](manual/ScreenGOD-New-Starter-Guide.pdf).
 > This README is for the people who build and maintain ScreenGOD.
 
@@ -56,9 +56,11 @@ same protocol.
 A game master sits at a console — on the server PC, on a room PC, on a laptop across town,
 or on an iPad — and from that one page can:
 
+- **Brief the team** from the console's **Rules** button: the escape room rules, read out before they go in.
 - **Run the clock** for a room: start, pause, add or remove time, and finish a game.
 - **Send hints** to the players' screen, from a per-room clue board with images, text and audio.
-- **Watch and steer the cameras**, up to four per room, with pan/tilt/zoom.
+- **Watch and steer the cameras**, up to four per room, with pan/tilt/zoom, and record any of
+  them to the server PC on demand.
 - **Fire the relays**: release a maglock, open an egress door, with the safety rules that
   distinguish the two.
 - **Drive the guest display**: intro video, background music, volumes, the escaped/failed screen.
@@ -68,8 +70,8 @@ or on an iPad — and from that one page can:
   preview per room, click any room to drop into its real console.
 - **Run seasonal versions of a room**: assign a clue file such as `Jackpot Halloween.json` and the
   room switches its hints, intro video, sound, music, console theme and colour in one step.
-- **Keep the venue running**: report and resolve room faults, count each room's spare parts,
-  and back everything up nightly.
+- **Keep the venue running**: report and resolve room faults, keep a to-do list per room and
+  venue-wide, count each room's spare parts, and back everything up nightly.
 
 ## Design constraints
 
@@ -229,9 +231,11 @@ A room's translation is a **code** (`nl`), not a file path — so the console ca
 mid-shift without browsing a folder of photos and MP3s. **+ Add** beside the language dropdown
 adds one, either from a translation file or typed hint by hint in an editor that keeps a draft.
 
-### Issues and inventory
+### Issues, to-dos and inventory
 Game masters **report room faults** from the console and resolve them with a note of what was
-fixed; the Rooms page shows each room's open count. **Inventory** (`inventory.html`) tracks
+fixed; the Rooms page shows each room's open count. A **to-do list** (`todoPanel.js`,
+`todoRoomsPanel.js`) holds jobs per room and venue-wide, with optional deadlines; any GM can
+add, tick and delete, deleted items are kept, and the lists live in `data/todos.json`. **Inventory** (`inventory.html`) tracks
 props, spares and equipment per room, with low-stock alerts and a venue-wide "last reviewed"
 date that reminds when the next review is due.
 
