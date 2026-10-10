@@ -12,7 +12,7 @@ Rebuild the PDF (run from `ScreenGod/`):
 
     MANUAL_SRC=../manual/new-starter.html MANUAL_OUT=../manual/ScreenGOD-New-Starter-Guide.pdf MANUAL_FOOTER='New Starter Guide' npx electron ../manual/build-pdf.js
 
-Written for ScreenGOD 2.8.2 (October 2026). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
+Written for ScreenGOD 2.8.2 (October 2026); updated for 2.11.0 (the to-do list and the Rules button). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
 
 ## Screenshots
 

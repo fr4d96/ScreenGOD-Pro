@@ -277,9 +277,8 @@ figure.half { width: 70%; }
   <div class="kicker">New Starter Guide</div>
   <h1>ScreenGOD</h1>
   <p class="sub">What ScreenGOD can do, and how to run a game from the moment the team walks in to the moment they leave.</p>
-  <p class="fill">This copy belongs to <span>&nbsp;</span></p>
   <div class="meta">
-    <div>For ScreenGOD <b>2.8.2</b><br>Written October 2026</div>
+    <div>For ScreenGOD <b>2.11.0</b><br>Written October 2026</div>
     <div style="text-align:right">Tap any <b>underlined</b> link to jump there.<br>Use your PDF viewer's bookmarks to move between chapters.</div>
   </div>
 </div>
@@ -306,7 +305,7 @@ figure.half { width: 70%; }
 
     <div class="grp">After the game</div>
     <a href="#records"><span class="n">11</span>Leaderboard and fixing results</a>
-    <a href="#inventory"><span class="n">12</span>Inventory, documents and issues</a>
+    <a href="#inventory"><span class="n">12</span>Inventory, documents, issues and to-dos</a>
 
     <div class="grp">Keep handy</div>
     <a href="#trouble"><span class="n">13</span>When something goes wrong</a>
@@ -353,9 +352,9 @@ figure.half { width: 70%; }
       <h3>Each room is separate</h3>
       <p>Each room has its own console, hints, cameras, locks and music:</p>
       <ul>
-        <li><strong>Jackpot</strong>: in the Miner's Cottage</li>
-        <li><strong>Gold Heist</strong>: in the Gold Rush</li>
-        <li><strong>POW</strong>: Murder in the Prince of Wales Hotel</li>
+        <li><strong>JP</strong>: Jackpot in the Miner's Cottage</li>
+        <li><strong>GH</strong>: Gold Heist in the Gold Rush</li>
+        <li><strong>POW</strong>: Murder in the Prince of Wales Hotel 2</li>
       </ul>
       <p class="small">A room's console only ever controls that room.</p>
     </div>
@@ -364,7 +363,7 @@ figure.half { width: 70%; }
   <h2>The pages you'll use</h2>
   <table>
     <tr><th>Page</th><th>What it's for</th></tr>
-    <tr><td>Rooms</td><td>The home page. A card for each room with its cameras, plus links to Inventory, Leaderboard, Issues and Command centre.</td></tr>
+    <tr><td>Rooms</td><td>The home page. A card for each room with its cameras, plus links to Inventory, Leaderboard, Issues, To-do and Command centre.</td></tr>
     <tr><td>Room console</td><td>Where you run a game: clock, hints, cameras, locks, music. <a href="#console">Tour →</a></td></tr>
     <tr><td>Players' screen</td><td>What the team sees on the TV in the room: the clock, your hints, the intro video and <span class="msg">ESCAPED!</span> at the end. It has no buttons.</td></tr>
     <tr><td>Command centre</td><td>Every room on one screen, for watching and running several games at once. <a href="#command">More →</a></td></tr>
@@ -385,15 +384,10 @@ figure.half { width: 70%; }
     <li><strong>The clock</strong> shows the room's full time (e.g. <span class="msg">60:00</span>) and <span class="ui go">Start</span> is green.</li>
     <li><strong>The cameras</strong> say <span class="msg">● Live</span>.</li>
     <li><strong>The players' TV</strong> shows the room's wallpaper and the full-time clock, not a desktop or an error.</li>
-    <li><strong>Sound works:</strong> press the <span class="ui">📢</span> ping button and listen in the room.</li>
-    <li><strong>The locks look right:</strong> open <span class="ui">Relays</span> and check each lock and door. <span class="msg">Unknown</span> is normal first thing in the morning. <a href="#relays">Chapter 9</a>.</li>
+    <li><strong>Every relay is on:</strong> each button on the relay strip at the bottom of the console is bright. If one is amber, press it once. <a href="#relays">Chapter 9</a>.</li>
     <li><strong>The room is reset</strong> using its reset sheet (console → <span class="ui">Documents</span>).</li>
+    <li><strong>Check the to-do list</strong> (<span class="ui">To-do</span> on the console) for anything overdue or due today. <a href="#todo">Chapter 12</a>.</li>
   </ul>
-
-  <div class="box info">
-    <span class="tag">Signing in</span>
-    <p style="margin-bottom:0">A screen you haven't used before (a laptop or iPad, for example) asks for the venue <strong>passphrase</strong> once. Your manager will give it to you, and the screen remembers it. A wrong passphrase shows <span class="msg">That passphrase was not accepted.</span></p>
-  </div>
 
   <h2>The Rooms page</h2>
   <p>The Rooms page is the home page on office screens. Each room has a card showing:</p>
@@ -402,7 +396,7 @@ figure.half { width: 70%; }
     <li>Whether a game is <strong>running</strong>, and any team flags (<a href="#console">chapter 3</a>).</li>
     <li>The <strong>open</strong> arrow at the top right of the card, which takes you to that room's console.</li>
   </ul>
-  <p>Along the top are <span class="ui">Inventory</span>, <span class="ui">Leaderboard</span>, <span class="ui">Issues</span> and <span class="ui">Command centre</span>. A number badge on Inventory or Issues means something needs attention. Leave the other buttons on this page (the <span class="ui">+</span>, the gear, and <strong>Room setup</strong>) to your manager.</p>
+  <p>Along the top are <span class="ui">Inventory</span>, <span class="ui">Leaderboard</span>, <span class="ui">Issues</span>, <span class="ui">To-do</span> and <span class="ui">Command centre</span>. A number badge on Inventory, Issues or To-do means something needs attention. Leave the other buttons on this page (the <span class="ui">+</span>, the gear, and <strong>Room setup</strong>) to your manager.</p>
 </section>
 
 <!-- ================================================================ 3 CONSOLE -->
@@ -429,13 +423,13 @@ figure.half { width: 70%; }
       <span class="pin" style="left:1.6%;top:80%">14</span>
       <span class="pin" style="left:88%;top:96%">15</span>
     </div>
-    <figcaption>The Jackpot console. The camera wall (3) is dark here only because this screenshot was taken away from the venue. Newer versions also have a <span class="ui">Recordings</span> button in the top bar.</figcaption>
+    <figcaption>The Jackpot console. The camera wall (3) is dark here only because this screenshot was taken away from the venue. Newer versions also have <span class="ui">Rules</span> and <span class="ui">Recordings</span> buttons in the top bar.</figcaption>
   </figure>
 
   <table class="plain">
     <tr><td style="width:50%"><span class="pinlabel">1</span><strong>Room name and Language.</strong> The Language menu only appears for rooms with translated hints. <a href="#language">→</a></td>
         <td><span class="pinlabel">8</span><strong>The clock</strong> with <span class="ui">+1</span> <span class="ui">-1</span> minute, pause/play and reset. <a href="#timer">→</a></td></tr>
-    <tr><td><span class="pinlabel">2</span><strong>Tool buttons:</strong> <span class="ui">↻</span> clear room now, <span class="ui">Cameras</span> <span class="ui">Recordings</span> <span class="ui">Inventory</span> <span class="ui">Documents</span> <span class="ui">Relays</span> <span class="ui">← Rooms</span>. The <span class="ui">▲</span> at the far right hides this bar.</td>
+    <tr><td><span class="pinlabel">2</span><strong>Tool buttons:</strong> <span class="ui">Rules</span> the briefing to read to the team <a href="#briefing">→</a>, <span class="ui">↻</span> clear room now, <span class="ui">Cameras</span> <span class="ui">Recordings</span> <span class="ui">Inventory</span> <span class="ui">Documents</span> <span class="ui">Relays</span> <span class="ui">← Rooms</span>. The <span class="ui">▲</span> at the far right hides this bar.</td>
         <td><span class="pinlabel">9</span><span class="ui go">Start</span> and <span class="ui stop">Stop</span>: begin and end the game. Only one is ever active. <a href="#game">→</a></td></tr>
     <tr><td><span class="pinlabel">3</span><strong>Camera wall:</strong> live views of the room. <a href="#cameras">→</a></td>
         <td><span class="pinlabel">10</span><strong>Custom hint:</strong> type a hint, then <span class="ui send">Send</span>. <a href="#customhint">→</a></td></tr>
@@ -447,7 +441,7 @@ figure.half { width: 70%; }
         <td><span class="pinlabel">13</span><strong>Relay strip:</strong> one button per lock or door. <a href="#relays">→</a></td></tr>
     <tr><td><span class="pinlabel">7</span><strong>Ping</strong> <span class="ui">📢</span> plays the room's sound effect. The button with <span class="ui">▼</span> beside it opens music, sound and video. <a href="#media">→</a></td>
         <td><span class="pinlabel">14</span><strong>Team flags:</strong> <span class="ui">Fire</span> for a team that's flying, <span class="ui">Slow</span> for one that's struggling, <span class="ui">No hints</span> when the team asked for none. They show as badges on the clock and on the Rooms page, and are saved with the game.</td></tr>
-    <tr><td><span class="pinlabel">15</span><strong>Report Issues:</strong> log a fault the moment you spot it. <a href="#issues">→</a></td><td></td></tr>
+    <tr><td><span class="pinlabel">15</span><strong>Report Issues:</strong> log a fault the moment you spot it. <a href="#issues">→</a> The <span class="ui">To-do</span> button beside it holds jobs still to be done. <a href="#todo">→</a></td><td></td></tr>
   </table>
 
   <div class="box tip">
@@ -496,6 +490,15 @@ figure.half { width: 70%; }
     <li>The clock shows the full time and <span class="ui go">Start</span> is green.</li>
     <li>No leftover hint is on the players' screen (check the preview).</li>
   </ul>
+
+  <h2 id="briefing">Brief the team</h2>
+  <p>Press <span class="ui">Rules</span>, the first button in the top bar. It opens <strong>Escape room rules</strong>: the script to read to the team, the same in every room.</p>
+  <ol class="steps">
+    <li><strong>Before they go in</strong>, read the first part out. It covers the red button by the door, the emergency release buttons, the walkie-talkie, keeping feet on the ground, and the locks marked "not a part of the game".</li>
+    <li>Take the team to their room and show them the buttons again. Lines in <em>faded italics</em> are notes for you, not words to read out.</li>
+    <li><strong>Once they're in the room</strong>, read the short last part about the intro video, then press <span class="ui go">Start</span>.</li>
+  </ol>
+  <p>Close the rules with <span class="ui">✕</span>, Escape, or by clicking outside them.</p>
 
   <h2 id="startgame">1. Start the game</h2>
   <ol class="steps">
@@ -694,7 +697,7 @@ figure.half { width: 70%; }
     <p style="margin-bottom:0">There is <strong>no "release everything" button</strong> in ScreenGOD. Learn the venue's emergency procedure for getting people out, and don't rely on this screen for it.</p>
   </div>
 
-  <h2>The quick way: the relay strip</h2>
+  <h2>The relay strip</h2>
   <p>Along the bottom of the console is one button per lock or door, named after what it controls (e.g. <span class="ui">⏻ Safe Room Door</span>). Press one to switch it.</p>
   <table class="plain">
     <tr><td style="width:28%"><strong>Bright</strong></td><td>Locked</td></tr>
@@ -703,13 +706,6 @@ figure.half { width: 70%; }
   </table>
   <p>The <span class="ui">↻</span> at the start of the strip asks the board for its real state again.</p>
 
-  <h2>The full panel</h2>
-  <p>Press <span class="ui">Relays</span> in the top bar. <strong>Doors</strong> are listed first, then <strong>Locks</strong>. Each has a two-part switch: <span class="ui">Lock</span> | <span class="ui">Release</span>. There's no "are you sure?" step, so press carefully. Each line says what it last did, for example <span class="msg">Locked, sent 19:42</span>.</p>
-  <figure>
-    <div class="shot"><img src="img/relays.jpg" alt="Relays panel"></div>
-    <figcaption>The Relays panel: doors, then locks, each with its last state and when it was sent. (The red line is there only because this screenshot was taken away from the venue.)</figcaption>
-  </figure>
-  <p>A greyed-out lock or door has been switched off on purpose. Ask your manager before relying on it.</p>
 </section>
 
 <!-- ================================================================ 10 COMMAND -->
@@ -762,7 +758,7 @@ figure.half { width: 70%; }
 
 <!-- ================================================================ 12 INVENTORY -->
 <section class="chapter" id="inventory">
-  <h1><span class="num">Chapter 12</span>Inventory, documents and issues</h1>
+  <h1><span class="num">Chapter 12</span>Inventory, documents, issues and to-dos</h1>
 
   <h2 style="margin-top:0">Documents</h2>
   <p><span class="ui">Documents</span> on a console opens the room's own paperwork: <strong>reset sheets</strong>, training notes and puzzle walkthroughs. This is the first place to look when you're unsure how a puzzle works or resets.</p>
@@ -788,6 +784,37 @@ figure.half { width: 70%; }
   <div class="box gold">
     <span class="tag">Reporting a problem well</span>
     <p style="margin-bottom:0">Say <strong>which room</strong>, <strong>what time</strong>, <strong>what you pressed</strong> and the <strong>exact message</strong>; a phone photo of the screen is perfect. "The door thing broke" can't be fixed. "Jackpot, 19:40, pressed Safe Room Door, red message saying 'did not answer'" can.</p>
+  </div>
+
+  <h2 id="todo">The to-do list</h2>
+  <p>The to-do list is for jobs the next person on shift needs to know about, such as <em>"Order more AA batteries"</em> or <em>"Re-glue the map in POW before Saturday"</em>. Every game master can add, tick and delete items. You don't need a password.</p>
+  <p>There are two lists:</p>
+  <ul>
+    <li><strong>This room</strong>: jobs for one room only.</li>
+    <li><strong>Venue-wide</strong>: jobs for the whole venue. Every room's console shows the same list.</li>
+  </ul>
+  <p>To open it, press <span class="ui">To-do</span> beside <span class="ui">Report Issues</span> at the bottom right of a console. You'll see that room's list and the venue-wide one. The <span class="ui">To-do</span> button on the Rooms page shows every list at once, with a tab for each room (<strong>GH</strong>, <strong>JP</strong>, <strong>POW</strong>) and one for <strong>Venue-wide</strong>.</p>
+
+  <table class="nobreak">
+    <tr><th>To…</th><th>Do this</th></tr>
+    <tr><td>Add a job</td><td>Type it in the <em>New item</em> box, pick a deadline if there is one, then press <span class="ui">Add</span> or Enter.</td></tr>
+    <tr><td>Set or change a deadline</td><td>Press <span class="ui">Set deadline</span> on the item, or press its date chip.</td></tr>
+    <tr><td>Mark a job done</td><td>Tick its <strong>checkbox</strong>. Clicking the text does nothing, so you can't tick an item by accident. Done items move to <strong>Done</strong> at the bottom.</td></tr>
+    <tr><td>Remove a job</td><td><span class="ui">Delete</span>. The item isn't lost: it stays, greyed out, under <strong>Deleted</strong>.</td></tr>
+    <tr><td>See when it happened</td><td>Hover over the clock icon on the item, or tap it on a touch screen. It shows when the item was added, done and deleted.</td></tr>
+  </table>
+
+  <h3>Deadlines</h3>
+  <table class="plain">
+    <tr><td style="width:38%"><span class="msg">Overdue</span> (red)</td><td>The deadline has passed. Do it, or tell your manager.</td></tr>
+    <tr><td><span class="msg">Due today</span> (amber)</td><td>Do it before the end of the day.</td></tr>
+    <tr><td><span class="msg">Due tomorrow</span>, <span class="msg">Due Fri 16 Oct</span></td><td>Still to come.</td></tr>
+  </table>
+  <p>Jobs with the soonest deadline are at the top. The number on the <span class="ui">To-do</span> button is how many jobs are still open, and it turns <strong>red</strong> when one is overdue. On the Rooms page, a room's tab gets a red dot when it has an overdue job.</p>
+
+  <div class="box tip">
+    <span class="tag">To-do or Report Issues?</span>
+    <p style="margin-bottom:0">A <strong>fault</strong> (something broken or not working) goes in <span class="ui">Report Issues</span>. A <strong>job</strong> someone needs to do goes on the <span class="ui">To-do</span> list. Check the list at the start of your shift, and tick off what you finish.</p>
   </div>
 </section>
 
@@ -824,6 +851,7 @@ figure.half { width: 70%; }
     <li>The room is reset for the morning: props, papers, locks.</li>
     <li>Anything used up or broken is updated in <strong>Inventory</strong>.</li>
     <li>Any problems today are logged with <span class="ui">Report Issues</span>.</li>
+    <li>Jobs you finished are ticked on the <span class="ui">To-do</span> list, and anything left for tomorrow is added to it.</li>
     <li><strong>Leave the server PC running.</strong> Don't switch it off.</li>
   </ul>
 </section>
@@ -836,6 +864,7 @@ figure.half { width: 70%; }
     <div class="card">
       <h3>Run a game</h3>
       <ul>
+        <li><span class="ui">Rules</span>: read the briefing to the team</li>
         <li><span class="ui go">Start</span>: intro plays, then the clock counts down</li>
         <li>Fill in <strong>Game Details</strong> → <span class="ui">Save Details</span></li>
         <li><span class="ui stop">Stop</span>: freezes the clock, saves as Escaped, shows <em>ESCAPED!</em></li>
@@ -900,6 +929,7 @@ figure.half { width: 70%; }
       <ul>
         <li>How a puzzle resets: <span class="ui">Documents</span></li>
         <li>Something broke: <span class="ui">Report Issues</span></li>
+        <li>A job for later: <span class="ui">To-do</span></li>
         <li>Asked for a password: your manager</li>
       </ul>
     </div>
@@ -919,7 +949,6 @@ figure.half { width: 70%; }
     <tr><td><strong>Kiosk</strong></td><td>The app on each room PC that shows the console and the players' screen.</td></tr>
     <tr><td><strong>Maglock</strong></td><td>A magnetic lock on a door, cupboard or prop. <a href="#relays">Ch. 9</a></td></tr>
     <tr><td><strong>Overtime</strong></td><td>Time played after the clock reached zero.</td></tr>
-    <tr><td><strong>Passphrase</strong></td><td>The venue password that lets a device run rooms.</td></tr>
     <tr><td><strong>Ping</strong></td><td>The room's sound effect, played with <span class="ui">📢</span>.</td></tr>
     <tr><td><strong>Players' screen</strong></td><td>The TV in the room showing the clock and hints.</td></tr>
     <tr><td><strong>Relay / relay board</strong></td><td>The box that switches a room's maglocks and doors.</td></tr>
@@ -930,7 +959,7 @@ figure.half { width: 70%; }
 <div class="backcover">
   <img src="img/logo.png" alt="Escape Quest">
   <p class="serif" style="font-size:14pt;color:var(--brown);margin-top:6mm">Welcome to the team. Have a great game.</p>
-  <p class="small">ScreenGOD 2.8.2 · New Starter Guide · October 2026</p>
+  <p class="small">ScreenGOD 2.11.0 · New Starter Guide · October 2026</p>
 </div>
 
 </body>
