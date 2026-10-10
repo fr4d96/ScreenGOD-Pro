@@ -80,3 +80,41 @@ test("a changed folder path is not served from the old cache", () => {
     second.cleanup();
   }
 });
+
+test("a rewrite in the same mtime tick is not served from the cache", () => {
+  // What a fast machine does: write, load, rewrite before the clock moves.
+  // Same size and the same mtime, so only the settle rule tells them apart.
+  const { room, folderPath, cleanup } = makeRoom();
+  try {
+    const file = path.join(folderPath, "config.json");
+    // Both writes pinned to one whole second (recent, so not yet settled):
+    // restoring a stat's Date would round mtimeMs and differ by itself.
+    const tick = Math.floor(Date.now() / 1000);
+    fs.writeFileSync(file, JSON.stringify({ a: 1 }));
+    fs.utimesSync(file, tick, tick);
+    assert.deepStrictEqual(room.loadConfig(), { a: 1 });
+    fs.writeFileSync(file, JSON.stringify({ a: 2 }));
+    fs.utimesSync(file, tick, tick);
+    assert.deepStrictEqual(room.loadConfig(), { a: 2 });
+  } finally {
+    cleanup();
+  }
+});
+
+test("a settled file is served from the cache", () => {
+  // The other half of the settle rule: once config.json is old, a stat that
+  // matches is trusted and the file is not read again.
+  const { room, folderPath, cleanup } = makeRoom();
+  try {
+    const file = path.join(folderPath, "config.json");
+    const old = new Date(Date.now() - 60000);
+    fs.writeFileSync(file, JSON.stringify({ a: 1 }));
+    fs.utimesSync(file, old, old);
+    assert.deepStrictEqual(room.loadConfig(), { a: 1 });
+    fs.writeFileSync(file, JSON.stringify({ a: 9 }));
+    fs.utimesSync(file, old, old);
+    assert.deepStrictEqual(room.loadConfig(), { a: 1 });
+  } finally {
+    cleanup();
+  }
+});

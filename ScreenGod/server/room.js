@@ -37,6 +37,10 @@ const DEFAULT_CLUES_FILE = "clues.json";
 // weeks. Only the console changes; the players' screen keeps its own artwork.
 const ROOM_THEMES = ["halloween"];
 
+// How old config.json must be before a cached copy of it is trusted. Covers
+// coarse filesystem timestamps (FAT: 2 s) with room to spare; see loadConfig.
+const CONFIG_SETTLE_MS = 3000;
+
 // A record's theme colour: "#rrggbb", anything else reads as none.
 const ACCENT_COLOUR = /^#[0-9a-f]{6}$/i;
 function accentColour(value) {
@@ -292,20 +296,38 @@ class Room {
   // ---- config ------------------------------------------------------------
 
   // The parsed config is cached on the room, keyed on the path (configPath is
-  // a getter, so it moves with the room's folder) and the file's mtime. A stat
-  // is far cheaper than read + parse, and still notices a hand edit to
-  // config.json. Callers always get a CLONE: updateConfig and friends mutate
-  // what they load before saving, and the shared copy must not see that.
+  // a getter, so it moves with the room's folder) and the file's mtime and
+  // size. A stat is far cheaper than read + parse, and still notices a hand
+  // edit to config.json. Callers always get a CLONE: updateConfig and friends
+  // mutate what they load before saving, and the shared copy must not see that.
+  //
+  // Two writes inside one mtime tick look identical to a stat, so - like git's
+  // "racily clean" rule - a copy read while the file was younger than
+  // CONFIG_SETTLE_MS is never trusted: it is read again next time, until the
+  // file has settled. Without this, a fast machine (CI) could write a config,
+  // rewrite it in the same tick, and be handed the first version.
   loadConfig() {
     const configPath = this.configPath;
     try {
-      const mtimeMs = fs.statSync(configPath).mtimeMs;
+      const stat = fs.statSync(configPath);
       const cached = this._configCache;
-      if (cached && cached.path === configPath && cached.mtimeMs === mtimeMs) {
+      if (
+        cached &&
+        cached.trusted &&
+        cached.path === configPath &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size
+      ) {
         return structuredClone(cached.config);
       }
       const config = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-      this._configCache = { path: configPath, mtimeMs, config: structuredClone(config) };
+      this._configCache = {
+        path: configPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        trusted: Date.now() - stat.mtimeMs > CONFIG_SETTLE_MS,
+        config: structuredClone(config),
+      };
       return config;
     } catch (err) {
       // A missing file is normal (a new room); only a real failure is logged.
@@ -322,10 +344,15 @@ class Room {
     this.ensureFolder();
     const configPath = this.configPath;
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+    // Just written, so not trusted yet (see loadConfig): the next load reads
+    // the file again, which also picks up a hand edit made in the same tick.
     try {
+      const stat = fs.statSync(configPath);
       this._configCache = {
         path: configPath,
-        mtimeMs: fs.statSync(configPath).mtimeMs,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        trusted: false,
         config: structuredClone(config),
       };
     } catch {
