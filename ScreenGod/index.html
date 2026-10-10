@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="styles/room-inventory.css" />
     <link rel="stylesheet" href="styles/issues.css" />
     <link rel="stylesheet" href="styles/todo.css" />
+    <link rel="stylesheet" href="styles/rules.css" />
     <link rel="stylesheet" href="styles/relay.css" />
     <link rel="stylesheet" href="styles/lights.css" />
     <link rel="stylesheet" href="styles/history.css" />
@@ -772,6 +773,17 @@
         >
           &#8635;
         </button>
+        <!-- The briefing a GM reads to the players before the game. First in
+             the bar because it is the first thing used in a game. See
+             control_section/rulesPanel.js. -->
+        <button
+          class="camera-btn is-small console-dock-action"
+          id="rules-open"
+          type="button"
+          title="The rules to read to the players before the game"
+        >
+          Rules
+        </button>
         <!-- The only route a browser tab has to each screen; Electron also has
              Cameras -> Camera Settings and the Documents menu. -->
         <button
@@ -986,6 +998,36 @@
           >
             Delete
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         The briefing script: what the GM says to the players before they go
+         in. The same in every room, so it is plain markup here rather than
+         data on the server - change the wording in this block. Italic lines
+         are notes for the GM, not words to read out. Opened by the Rules
+         button in the dock; behaviour in control_section/rulesPanel.js.
+         ==================================================================== -->
+    <div class="room-inv-overlay hidden" id="rules-panel">
+      <div class="room-inv-panel rules-panel" role="dialog" aria-labelledby="rules-panel-title">
+        <div class="room-inv-head">
+          <h2 id="rules-panel-title">Escape room rules</h2>
+          <button class="room-inv-close" id="rules-panel-close" type="button" title="Close">✕</button>
+        </div>
+        <div class="room-inv-body rules-body">
+          <h3>Before they go in</h3>
+          <p>Before we begin, let's go over the rules. By the door, you'll find a round red button. If you ever need to leave the room or take a break, simply press it to release the door and exit. No need to worry, you're never truly locked in.</p>
+          <p>Inside the room, you may notice emergency release buttons that are there for you in case of an emergency like a fire. Please avoid touching them unless it's an emergency, as they will open all doors and puzzles of the game until I can come in to reset. Let's try to save time by avoiding this if possible.</p>
+          <p>I've provided you with a walkie-talkie. All you need to do is listen closely for its beeps, which indicate important clues. Check the TV screen in the room to uncover your next steps. Remember, clues are normal and don't mean you're doing poorly. Sometimes you might be doing the right thing, just at the wrong time. So stay patient and keep progressing towards your escape.</p>
+          <p>Please keep both feet on the ground at all times. No need for climbing - we've not hidden anything in the ceiling! No excessive force needed either. Everything should move or open smoothly with the correct code. If something doesn't open, double-check the code or it might unlock later in the game.</p>
+          <p>There may be a few locks in the room that say "not a part of the game" on them. These are not a trick! You don't need to worry about them, focus on any other locks in the room instead.</p>
+          <p>You have 60 minutes to complete your escape.</p>
+          <p>Any questions?</p>
+          <p class="rules-gm-note">Take the players to their rooms, and show them the buttons again.</p>
+          <h3>Once the players are in the room</h3>
+          <p>Before we start your timer, we will play you a quick introduction on the TV with the story and background about the room. I recommend listening to it as it might be helpful to solve some puzzles.</p>
+          <p>Once the storyline is over the timer will start. Good luck team!</p>
         </div>
       </div>
     </div>
@@ -2015,6 +2057,7 @@
          it works over Electron IPC and the WS transport alike. -->
     <script src="control_section/cameraSettings.js"></script>
     <script src="control_section/roomInventory.js"></script>
+    <script src="control_section/rulesPanel.js"></script>
     <script src="control_section/relayFormat.js"></script>
     <script src="control_section/relay.js"></script>
     <script src="control_section/relaySettings.js"></script>

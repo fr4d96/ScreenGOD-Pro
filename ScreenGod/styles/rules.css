@@ -1,0 +1,43 @@
+/* The briefing script panel (#rules-panel in index.html). The overlay/panel/
+ * head/body chrome is the shared .room-inv-* set from room-inventory.css; this
+ * file only sizes the dialog and sets the reading text. Scoped to
+ * .rules-panel so Inventory's panel is left alone. */
+.room-inv-panel.rules-panel {
+  width: min(760px, 94vw);
+  max-height: 88vh;
+}
+
+/* Read aloud at arm's length from the console, so bigger than body text. */
+.rules-body {
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.rules-body h3 {
+  margin: 4px 0 10px;
+  padding-bottom: 6px;
+  font-size: 15px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.rules-body p {
+  margin: 0 0 12px;
+}
+
+.rules-body h3 + p {
+  margin-top: 0;
+}
+
+.rules-body p + h3 {
+  margin-top: 22px;
+}
+
+/* A stage direction for the GM, not words to read out. */
+.rules-body .rules-gm-note {
+  font-style: italic;
+  font-size: 15px;
+  color: var(--muted, var(--text));
+  opacity: 0.8;
+}
