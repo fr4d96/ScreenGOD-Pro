@@ -254,7 +254,18 @@ window.mediaAPI.onSoundSelected((url) => {
   audioSound.src = url;
 });
 
-window.electronAPI.onFromMain("update-timer", ({ timeString, isRed }) => {
+// Clue entrances and the clock's heartbeat (control_section/displayEffects.js)
+// are decoration: a fault there must never stop a clue or the clock painting.
+function effect(fn) {
+  try {
+    if (typeof displayEffects !== "undefined") fn(displayEffects);
+  } catch (error) {
+    console.error("Display effect failed:", error);
+  }
+}
+
+window.electronAPI.onFromMain("update-timer", (payload) => {
+  const { timeString, isRed } = payload;
   const timer = document.getElementById("timer");
   timer.textContent = timeString;
 
@@ -263,6 +274,8 @@ window.electronAPI.onFromMain("update-timer", ({ timeString, isRed }) => {
   } else {
     timer.classList.remove("red");
   }
+
+  effect((fx) => fx.timer(payload));
 });
 
 window.electronAPI.onFromMain("display-clue", (clueObject) => {
@@ -281,6 +294,7 @@ window.electronAPI.onFromMain("display-clue", (clueObject) => {
   timerAndText.classList.remove("hidden");
 
   if (!clueObject) {
+    effect((fx) => fx.clue(null));
     return;
   }
 
@@ -294,6 +308,9 @@ window.electronAPI.onFromMain("display-clue", (clueObject) => {
     timerAndText.classList.add("hidden");
     imageDisplay.classList.remove("hidden");
   }
+
+  // The chime plays at the room's sound-effects level.
+  effect((fx) => fx.clue(clueObject, audioSound.volume));
 });
 
 // A PREVIEW MUST NEVER REPORT video-ended.

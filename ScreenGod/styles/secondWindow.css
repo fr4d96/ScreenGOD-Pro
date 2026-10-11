@@ -43,8 +43,39 @@ body {
   align-items: center;
 }
 
+.timer-display {
+  /* Eases white -> amber -> red instead of snapping. */
+  transition: color 1.5s ease;
+}
+
+/* 10 to 5 minutes left; below 5 the server's isRed takes over. */
+.timer-display.amber {
+  color: #ffb347;
+}
+
 .timer-display.red {
   color: red;
+}
+
+/* The heartbeat, replayed once per second by displayEffects.js. */
+.timer-display.beat {
+  animation: timer-beat 600ms ease-out;
+}
+
+.timer-display.beat-strong {
+  animation: timer-beat-strong 700ms cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+@keyframes timer-beat {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+
+@keyframes timer-beat-strong {
+  0% { transform: scale(1); }
+  20% { transform: scale(1.12); }
+  100% { transform: scale(1); }
 }
 
 /* Width resizing doesnt change font size ??? */
@@ -110,4 +141,81 @@ body {
 
 .hidden {
   display: none;
+}
+
+/* ---- Clue entrances (control_section/displayEffects.js) -------------------
+   .hidden is display:none, which transitions cannot animate out of - so these
+   are keyframe animations, which do run when an element appears. */
+
+.clue-display p.clue-in {
+  animation: clue-in 900ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes clue-in {
+  from {
+    opacity: 0;
+    transform: translateY(4vh) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.picture.clue-in {
+  animation: image-in 1100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes image-in {
+  from {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Full-screen overlays. They never take a click, and sit above the clue
+   image (z-index 0) and the intro video (z-index 1). */
+.clue-flash,
+.time-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+}
+
+/* A warm glow round the screen edge so the players look up. */
+.clue-flash {
+  box-shadow: inset 0 0 14vh 3vh rgba(255, 214, 140, 0.6);
+}
+
+.clue-flash.flash {
+  animation: clue-flash 1600ms ease-out;
+}
+
+@keyframes clue-flash {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* The final minute: the screen edge pulses red with each beat. */
+.time-vignette {
+  box-shadow: inset 0 0 18vh 4vh rgba(255, 0, 0, 0.55);
+}
+
+/* Held at its resting glow between beats; displayEffects.js drops the class
+   when the final minute is over (zero, overtime, a pause or a reset). */
+.time-vignette.pulse {
+  animation: time-vignette 1000ms ease-out forwards;
+}
+
+@keyframes time-vignette {
+  0% { opacity: 0.35; }
+  20% { opacity: 1; }
+  100% { opacity: 0.35; }
 }
