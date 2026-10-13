@@ -309,8 +309,7 @@ window.electronAPI.onFromMain("display-clue", (clueObject) => {
     imageDisplay.classList.remove("hidden");
   }
 
-  // The chime plays at the room's sound-effects level.
-  effect((fx) => fx.clue(clueObject, audioSound.volume));
+  effect((fx) => fx.clue(clueObject));
 });
 
 // A PREVIEW MUST NEVER REPORT video-ended.

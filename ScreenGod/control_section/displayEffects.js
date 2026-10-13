@@ -1,6 +1,6 @@
-// Motion on the guest screen: a clue arrives with an entrance, a glow round
-// the edge of the screen and a chime, and the clock starts to pulse as the
-// room's time runs out.
+// Motion on the guest screen: a clue arrives with an entrance and a glow round
+// the edge of the screen, and the clock starts to pulse as the room's time
+// runs out. A clue makes no sound: hints are shown, never heard.
 //
 // All of it is decoration. The page paints clues and the clock without it, so
 // secondWindow.js calls in here through a guard and nothing here may throw on
@@ -9,10 +9,6 @@
 // Only transform and opacity are animated: the room PCs are modest, and those
 // two run on the GPU without laying the page out again.
 const displayEffects = (() => {
-  // A preview is a mirror on the operator's screen - see secondWindow.js. It
-  // gets the motion but never the chime.
-  const IS_PREVIEW = new URLSearchParams(location.search).get("preview") === "1";
-
   // The clock starts its heartbeat at 10 minutes and turns amber with it; at
   // 5 minutes the server's own isRed takes over the colour.
   const HEARTBEAT_FROM_SECONDS = 10 * 60;
@@ -28,55 +24,17 @@ const displayEffects = (() => {
     el.classList.add(cls);
   }
 
-  // ---- the chime ----------------------------------------------------------
-  //
-  // Made with Web Audio rather than shipped as a file, so every room has it
-  // with nothing to install. A room PC's kiosk allows audio without a click
-  // (kiosk/main.js), so the context starts running; resume() covers a
-  // browser that starts it suspended.
-  let audioContext = null;
-
-  function chime(volume) {
-    if (IS_PREVIEW || !(volume > 0)) return;
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    audioContext ||= new AudioContextClass();
-    if (audioContext.state === "suspended") audioContext.resume().catch(() => {});
-
-    const start = audioContext.currentTime + 0.02;
-    const out = audioContext.createGain();
-    out.gain.value = 0.35 * volume;
-    out.connect(audioContext.destination);
-
-    // Two bell notes, B5 then E6, each with a quiet overtone for the shimmer.
-    for (const [frequency, delay] of [[987.77, 0], [1318.51, 0.13]]) {
-      for (const [multiple, level] of [[1, 1], [2.01, 0.25]]) {
-        const at = start + delay;
-        const osc = audioContext.createOscillator();
-        const envelope = audioContext.createGain();
-        osc.type = "sine";
-        osc.frequency.value = frequency * multiple;
-        envelope.gain.setValueAtTime(0.0001, at);
-        envelope.gain.exponentialRampToValueAtTime(level, at + 0.01);
-        envelope.gain.exponentialRampToValueAtTime(0.0001, at + 1.6);
-        osc.connect(envelope).connect(out);
-        osc.start(at);
-        osc.stop(at + 1.7);
-      }
-    }
-  }
-
   // ---- clues --------------------------------------------------------------
   //
   // The server sends display-clue far more often than a clue actually
   // changes: every clue-state from any console, and the current clue again
   // whenever this page connects. Only a clue the players have not just been
   // looking at gets the entrance, so a reconnect or a console click does not
-  // ring the room.
+  // replay the entrance.
   let lastClueKey = null;
   let primed = false;
 
-  function clue(clueObject, volume) {
+  function clue(clueObject) {
     const firstPaint = !primed;
     primed = true;
 
@@ -100,7 +58,6 @@ const displayEffects = (() => {
       return;
     }
     replay(document.getElementById("clue-flash"), "flash");
-    chime(volume);
   }
 
   // ---- the clock ----------------------------------------------------------
