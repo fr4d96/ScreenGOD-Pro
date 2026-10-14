@@ -429,6 +429,7 @@ decision was taken and what was measured. Read the relevant one before changing 
 
 | Document | Covers |
 |---|---|
+| [`SETUP.md`](SETUP.md) | **Setup checklist**: a new server (or moving to one) and every room PC |
 | [`PLAN.md`](ScreenGod/PLAN.md) | **Source of truth.** Multi-room architecture, phases 0–8, progress log |
 | [`CAMERA_PLAN.md`](ScreenGod/CAMERA_PLAN.md) | Camera pipeline, MediaMTX, credential split |
 | [`RELAY_PLAN.md`](ScreenGod/RELAY_PLAN.md) | LonHand boards, protocol, channel safety model |
