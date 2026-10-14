@@ -34,6 +34,15 @@ if (IS_PREVIEW) {
 // ---------------------------------------------------------------------------
 const audioMusic = new Audio();
 const audioSound = new Audio();
+// The Thunder light effect's recording (ipc/lightHandlers.js). Its own element
+// so it neither cuts off nor is cut off by the room's sound effect, and it
+// loops because the server's flash schedule laps with it until a GM stops it.
+// Made on first use, not here: most rooms never play it, and the page's other
+// Audio elements are created in a fixed order (test/introFallback.test.js).
+let audioLightEffect = null;
+// The Sounds panel's effects, one element each (made on first play, for the
+// same reason) so they overlap and never cut each other or the room's sound off.
+const audioSfx = {};
 audioMusic.loop = true; // ambient bed, not a one-shot
 
 // ---------------------------------------------------------------------------
@@ -248,6 +257,47 @@ for (const [name, el] of [["music", audioMusic], ["sound", audioSound]]) {
 window.mediaAPI.onMusicSelected((url) => {
   audioMusic.src = url;
   reportAudioState("music");
+});
+
+window.electronAPI.onFromMain("light-effect-sound", ({ action, url } = {}) => {
+  if (action === "play" && typeof url === "string") {
+    if (!audioLightEffect) {
+      audioLightEffect = new Audio();
+      audioLightEffect.loop = true;
+    }
+    audioLightEffect.src = url;
+    audioLightEffect.currentTime = 0;
+    // Same level the room's sound effects are set to.
+    audioLightEffect.volume = audioSound.volume;
+    // A preview is a muted mirror (see the IS_PREVIEW block above).
+    audioLightEffect.muted = IS_PREVIEW;
+    if (IS_PREVIEW) return;
+    audioLightEffect.play().catch((err) => console.warn("Thunder sound failed to play:", err));
+  } else if (action === "stop" && audioLightEffect) {
+    audioLightEffect.pause();
+    audioLightEffect.removeAttribute("src");
+    audioLightEffect.load();
+  }
+});
+
+window.electronAPI.onFromMain("sfx", ({ action, name, url } = {}) => {
+  if (typeof name !== "string") return;
+  if (action === "play" && typeof url === "string") {
+    const el = audioSfx[name] || (audioSfx[name] = new Audio());
+    // Plays until the GM stops it.
+    el.loop = true;
+    el.src = url;
+    el.currentTime = 0;
+    el.volume = audioSound.volume;
+    // A preview is a muted mirror (see the IS_PREVIEW block above).
+    el.muted = IS_PREVIEW;
+    if (IS_PREVIEW) return;
+    el.play().catch((err) => console.warn("Sound effect failed to play:", err));
+  } else if (action === "stop" && audioSfx[name]) {
+    audioSfx[name].pause();
+    audioSfx[name].removeAttribute("src");
+    audioSfx[name].load();
+  }
 });
 
 window.mediaAPI.onSoundSelected((url) => {

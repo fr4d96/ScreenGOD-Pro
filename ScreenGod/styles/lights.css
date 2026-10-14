@@ -208,6 +208,55 @@
   font-family: var(--font-mono);
 }
 
+/* ---- colour picker ---------------------------------------------------------- */
+
+.lights-color {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.lights-color:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- effect button --------------------------------------------------------- */
+
+.lights-effect {
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.lights-effect:hover:not(:disabled) {
+  background: var(--surface-5);
+}
+
+/* Playing - the same gold as an On pill, so a running effect cannot be
+   missed: it keeps going until someone presses Stop. */
+.lights-effect.is-playing {
+  background: var(--accent-deep);
+  border-color: rgba(var(--accent-rgb), 0.35);
+  color: var(--accent-soft);
+}
+
+.lights-effect:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* ---- state pill ------------------------------------------------------------ */
 
 .lights-state {
@@ -311,6 +360,7 @@
 
 .lights-config-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 6px 8px;
@@ -347,6 +397,44 @@
 .lights-config-row input[type="text"]:focus {
   outline: none;
   border-color: var(--line-bright);
+}
+
+.lights-config-effect {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.lights-config-effect select,
+.lights-config-effect input[type="number"],
+.lights-config-effect input.lights-config-sound {
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 5px 6px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.lights-config-effect label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lights-config-effect input[type="number"] {
+  width: 60px;
+}
+
+.lights-config-effect input.lights-config-sound {
+  width: 120px;
+}
+
+.lights-config-effect label[hidden] {
+  display: none;
 }
 
 .lights-config-empty {

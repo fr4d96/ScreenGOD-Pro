@@ -18,6 +18,9 @@
   // Long enough for a real bulb to report back through HA before the first
   // repaint; 300ms painted the OLD state and left the poll to catch up.
   const AFTER_COMMAND_DELAY_MS = 800;
+  // The Configure dropdown's value for ScreenGOD's own Thunder effect. Not a
+  // name HA could ever use for one of its effects.
+  const THUNDER_VALUE = "__thunder__";
 
   const state = {
     els: null,
@@ -29,6 +32,8 @@
     // off but has a remembered level shows that level on its slider instead
     // of snapping to some arbitrary default.
     lastBrightness: {},
+    // Same idea for colour: an off bulb's picker shows the colour it last had.
+    lastColor: {},
   };
 
   function els() {
@@ -139,7 +144,9 @@
     // Only an ACTIVE drag blocks a repaint. A slider keeps keyboard focus after
     // it is released, and treating focus as "busy" froze the row - the state
     // pill never caught up with the command the slider had just sent.
-    return !!document.querySelector(".lights-slider[data-dragging]");
+    // An open colour picker counts too: rebuilding the row would remove the
+    // input the picker belongs to and close it under the GM.
+    return !!document.querySelector(".lights-slider[data-dragging], .lights-color[data-picking]");
   }
 
   function rowFor(l, connected) {
@@ -164,7 +171,11 @@
 
     row.appendChild(segmentControl(l, disabled));
 
+    if (l.supportsColor) row.appendChild(colorControl(l, disabled));
+
     if (l.supportsBrightness) row.appendChild(brightnessControl(l, disabled));
+
+    if (l.effect) row.appendChild(effectButton(l, disabled));
 
     row.appendChild(statePill(l));
 
@@ -194,6 +205,35 @@
     wrap.appendChild(onButton);
     wrap.appendChild(offButton);
     return wrap;
+  }
+
+  function toHex(rgb) {
+    return "#" + rgb.map((n) => n.toString(16).padStart(2, "0")).join("");
+  }
+
+  function fromHex(hex) {
+    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  }
+
+  // The browser's own colour picker. Like the slider, it sends on change (the
+  // picker closing on a choice), not on every input while the GM browses.
+  function colorControl(l, disabled) {
+    const input = document.createElement("input");
+    input.type = "color";
+    input.className = "lights-color";
+    input.title = "Change this light's colour";
+    if (l.rgbColor) state.lastColor[l.entityId] = l.rgbColor;
+    input.value = toHex(l.rgbColor || state.lastColor[l.entityId] || [255, 255, 255]);
+    input.disabled = disabled;
+    input.addEventListener("click", () => input.setAttribute("data-picking", "1"));
+    input.addEventListener("blur", () => input.removeAttribute("data-picking"));
+    input.addEventListener("change", () => {
+      input.removeAttribute("data-picking");
+      const rgb = fromHex(input.value);
+      state.lastColor[l.entityId] = rgb;
+      runCommand(l.entityId, { state: "on", rgbColor: rgb });
+    });
+    return input;
   }
 
   function brightnessControl(l, disabled) {
@@ -242,6 +282,53 @@
     wrap.appendChild(slider);
     wrap.appendChild(readout);
     return wrap;
+  }
+
+  // One tap starts the effect an admin chose for this light (e.g. Lightning
+  // with the thunder sound); a second tap stops it and puts the light back.
+  // The server runs the loop, so the button only mirrors what it reports.
+  function effectButton(l, disabled) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "lights-effect";
+    paintEffectButton(button, l.effect, l.effectPlaying);
+    button.disabled = disabled;
+    button.addEventListener("click", () => toggleEffect(l, button));
+    return button;
+  }
+
+  function paintEffectButton(button, effect, playing) {
+    button.classList.toggle("is-playing", playing);
+    button.textContent = playing ? `Stop ${effect.name}` : effect.name;
+    const rhythm =
+      effect.kind === "thunder"
+        ? `${effect.sound} on the room display, the light flashing on each clap`
+        : effect.pauseSeconds > 0
+        ? `a strike every ${effect.pauseSeconds}s or so`
+        : "without a break";
+    button.title = playing
+      ? `Stop ${effect.name} and put the light back`
+      : `Play ${effect.name}, ${rhythm}, until stopped`;
+  }
+
+  async function toggleEffect(l, button) {
+    const light = api();
+    if (!light || typeof light.startEffect !== "function") return;
+    const starting = !button.classList.contains("is-playing");
+    paintEffectButton(button, l.effect, starting);
+    try {
+      const result = starting ? await light.startEffect(l.entityId) : await light.stopEffect(l.entityId);
+      if (result && result.success === false) {
+        showError(result.error || "The effect did not respond.");
+        refresh();
+        return;
+      }
+      hideError();
+      setTimeout(refresh, AFTER_COMMAND_DELAY_MS);
+    } catch (error) {
+      showError(error && error.message ? error.message : "The effect did not respond.");
+      refresh();
+    }
   }
 
   function statePill(l) {
@@ -337,6 +424,7 @@
     const currentByEntity = new Map(
       (current || []).map((l) => [l.entityId, l.label === l.name ? "" : l.label])
     );
+    const effectByEntity = new Map((current || []).map((l) => [l.entityId, l.effect || null]));
 
     for (const item of available) {
       const row = document.createElement("div");
@@ -363,6 +451,95 @@
       labelInput.value = currentByEntity.get(item.entityId) || "";
       row.appendChild(labelInput);
 
+      const effects = item.effects || [];
+      const saved = effectByEntity.get(item.entityId);
+      const savedThunder = saved && saved.kind === "thunder";
+      const effectWrap = document.createElement("span");
+      effectWrap.className = "lights-config-effect";
+
+      const select = document.createElement("select");
+      select.title = "Effect the light's button plays";
+      const addOption = (value, text) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        select.appendChild(option);
+      };
+      addOption("", "No effect button");
+      // ScreenGOD's own: the room display plays the thunder recording and the
+      // light flashes on its claps. Works with any light, so always offered.
+      addOption(THUNDER_VALUE, "Thunder (sound + flashes)");
+      // A saved effect HA no longer lists stays selectable, so opening and
+      // saving Configure while HA is offline does not silently drop it.
+      const names =
+        saved && !savedThunder && !effects.includes(saved.name) ? [saved.name, ...effects] : effects;
+      for (const name of names) addOption(name, name);
+      select.value = savedThunder ? THUNDER_VALUE : saved ? saved.name : "";
+
+      const field = (caption, input, unit, title) => {
+        const label = document.createElement("label");
+        label.textContent = caption;
+        label.title = title;
+        label.appendChild(input);
+        if (unit) label.appendChild(document.createTextNode(unit));
+        effectWrap.appendChild(label);
+        return label;
+      };
+      const numberInput = (value, min, max, step) => {
+        const input = document.createElement("input");
+        input.type = "number";
+        input.min = String(min);
+        input.max = String(max);
+        input.step = String(step);
+        input.value = String(value);
+        return input;
+      };
+
+      effectWrap.appendChild(select);
+      const haSaved = saved && !savedThunder ? saved : null;
+      row._effectStrike = numberInput(haSaved ? haSaved.strikeSeconds : 2, 0.5, 60, 0.5);
+      row._effectPause = numberInput(haSaved ? haSaved.pauseSeconds : 4, 0, 60, 0.5);
+      const strikeLabel = field("strike", row._effectStrike, "s", "How long each strike plays");
+      const pauseLabel = field(
+        "pause",
+        row._effectPause,
+        "s",
+        "Rest between strikes, varied a little each time. 0 runs the effect without a break."
+      );
+
+      row._effectSound = document.createElement("input");
+      row._effectSound.type = "text";
+      row._effectSound.className = "lights-config-sound";
+      row._effectSound.value = savedThunder ? saved.sound : "Thunder.mp3";
+      row._effectLead = numberInput(savedThunder ? saved.leadMs : 400, -3000, 3000, 50);
+      const soundLabel = field(
+        "sound",
+        row._effectSound,
+        "",
+        "Audio file in this room's media, played on the room display"
+      );
+      const leadLabel = field(
+        "early",
+        row._effectLead,
+        "ms",
+        "Flash this long before each clap. Raise it if the light lags the sound; lower it if it flashes first."
+      );
+
+      // Only the boxes that mean something for the chosen effect.
+      const showFields = () => {
+        const thunder = select.value === THUNDER_VALUE;
+        const ha = select.value !== "" && !thunder;
+        strikeLabel.hidden = !ha;
+        pauseLabel.hidden = !ha;
+        soundLabel.hidden = !thunder;
+        leadLabel.hidden = !thunder;
+      };
+      select.addEventListener("change", showFields);
+      showFields();
+
+      row.appendChild(effectWrap);
+      row._effectSelect = select;
+
       row._checkbox = checkbox;
       row._labelInput = labelInput;
       row._entityId = item.entityId;
@@ -379,11 +556,27 @@
     const rows = Array.from(e.configList.children).filter((row) => row._checkbox);
     const lights = rows
       .filter((row) => row._checkbox.checked)
-      .map((row) => ({
-        entityId: row._entityId,
-        // Blank means "use HA's name" - the server fills it in on every read.
-        label: row._labelInput.value.trim(),
-      }));
+      .map((row) => {
+        const entry = {
+          entityId: row._entityId,
+          // Blank means "use HA's name" - the server fills it in on every read.
+          label: row._labelInput.value.trim(),
+        };
+        if (row._effectSelect && row._effectSelect.value === THUNDER_VALUE) {
+          entry.effect = {
+            kind: "thunder",
+            sound: row._effectSound.value.trim(),
+            leadMs: Number(row._effectLead.value),
+          };
+        } else if (row._effectSelect && row._effectSelect.value) {
+          entry.effect = {
+            name: row._effectSelect.value,
+            strikeSeconds: Number(row._effectStrike.value),
+            pauseSeconds: Number(row._effectPause.value),
+          };
+        }
+        return entry;
+      });
 
     try {
       const result = await light.save(lights);

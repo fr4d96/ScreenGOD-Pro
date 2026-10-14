@@ -506,6 +506,16 @@ const ROOM_LOCKED_CHANNELS = new Set([
   // Switches a real bulb in front of the players. Same reasoning as camera-ptz:
   // an operator changes the room they are standing in, not one down the hall.
   "light-set",
+  // Starts or stops a bulb's saved effect (the thunder button). Same pin as
+  // light-set.
+  "light-effect",
+  // The Sounds panel: starts and stops a looping sound on the connected room's
+  // display, and reads which are playing. Same pin as light-effect.
+  "sfx-toggle",
+  "sfx-state",
+  // The Cleaning button: every light in the room to 100% and back. Same pin
+  // as light-set.
+  "light-cleaning",
   // Rearranges a room's camera wall. Not a live-game channel, but it stopped
   // being admin-only (see ADMIN_ONLY_CHANNELS), and the room override was only
   // ever safe there because an admin was holding it. Any operator can send this
@@ -536,6 +546,76 @@ const ROOM_SYSTEM_FILES = new Set([
   // The room's Home Assistant bulbs, and light-set's allow-list.
   "lights.json",
 ]);
+
+// The Thunder light effect's sound, played on the room display
+// (control_section/secondWindow.js, "light-effect-sound"). `fileName` is
+// already a bare name (ipc/lightHandlers.js sanitiseThunder); the checks here
+// are the ones only the server can make, worded for the GM who pressed it.
+function thunderSoundFor(room) {
+  return {
+    play(fileName) {
+      if (room.displayClients.size === 0) {
+        throw new Error("The room display is not connected, so the thunder cannot play.");
+      }
+      if (!fs.existsSync(path.join(room.folderPath, fileName))) {
+        throw new Error(`${fileName} is not in this room's media. Upload it to the room first.`);
+      }
+      displayHub.toDisplay("light-effect-sound", { action: "play", url: mediaUrl(room, fileName) }, room);
+    },
+    stop() {
+      displayHub.toDisplay("light-effect-sound", { action: "stop" }, room);
+    },
+  };
+}
+
+// The Sounds panel's effects. The client sends a key, never a path: the file
+// is looked up here, so only these four shipped files can ever be played.
+// They live in assets/sfx (shipped with the app, served under /assets/).
+const SOUND_EFFECTS = {
+  creepyLaugh: "CreepyLaugh.mp3",
+  ghostMoan: "GhostMoan.mp3",
+  knocking: "Knocking.mp3",
+  scratching: "Scratching.mp3",
+};
+
+// Which effects each room is playing, so the panel can show it. In memory
+// only; a display that reconnects starts silent, which sfxPlaying() accounts for.
+const playingSoundEffects = new WeakMap();
+
+function sfxPlaying(room) {
+  // No display, nothing is playing, whatever was last sent.
+  if (room.displayClients.size === 0) playingSoundEffects.delete(room);
+  return playingSoundEffects.get(room) || new Set();
+}
+
+function sfxState(room) {
+  return { success: true, playing: Object.keys(SOUND_EFFECTS).filter((k) => sfxPlaying(room).has(k)) };
+}
+
+function sfxToggle(room, name, action) {
+  if (!Object.prototype.hasOwnProperty.call(SOUND_EFFECTS, name)) {
+    throw new Error("That sound is not one of the room's sound effects.");
+  }
+  const playing = sfxPlaying(room);
+  if (action === "play") {
+    if (room.displayClients.size === 0) {
+      throw new Error("The room display is not connected, so the sound cannot play.");
+    }
+    playing.add(name);
+    displayHub.toDisplay(
+      "sfx",
+      { action: "play", name, url: `/assets/sfx/${SOUND_EFFECTS[name]}` },
+      room
+    );
+  } else if (action === "stop") {
+    playing.delete(name);
+    displayHub.toDisplay("sfx", { action: "stop", name }, room);
+  } else {
+    throw new Error("Unknown sound action.");
+  }
+  playingSoundEffects.set(room, playing);
+  return sfxState(room);
+}
 
 function isRoomSystemFile(name, room) {
   const lower = String(name).toLowerCase();
@@ -1259,6 +1339,34 @@ function buildInvokeHandlers({
         return { success: false, error: error.message };
       }
     },
+    "light-effect": async (room, entityId, action) => {
+      try {
+        return action === "stop"
+          ? await lightHandlers.stopRoomLightEffect(getHaClient(), room, entityId)
+          : await lightHandlers.startRoomLightEffect(getHaClient(), room, entityId, {
+              sound: thunderSoundFor(room),
+            });
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
+    "light-cleaning": async (room, action) => {
+      try {
+        return action === "stop"
+          ? await lightHandlers.stopRoomCleaning(getHaClient(), room)
+          : await lightHandlers.startRoomCleaning(getHaClient(), room);
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
+    "sfx-toggle": async (room, name, action) => {
+      try {
+        return sfxToggle(room, name, action);
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
+    "sfx-state": async (room) => sfxState(room),
 
     // ---- relay: reads and configuration (RELAY_PLAN.md R5) ---------------
     //
@@ -2893,6 +3001,10 @@ module.exports = {
   buildEventHandlers,
   ADMIN_ONLY_CHANNELS,
   ROOM_LOCKED_CHANNELS,
+  // For tests: the Sounds panel (test/soundEffects.test.js).
+  SOUND_EFFECTS,
+  sfxToggle,
+  sfxState,
   // For tests: which file a queued clue board belongs to, and what approving
   // it writes (test/hintEdit.test.js).
   PROPOSAL_CHANNELS,

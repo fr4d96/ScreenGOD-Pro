@@ -169,6 +169,10 @@ test("lights: choosing the room's bulbs is gated, switching them is pinned to th
   assert.equal(ADMIN_ONLY_CHANNELS.has("save-room-lights"), true);
   assert.equal(ADMIN_ONLY_CHANNELS.has("light-set"), false);
   assert.equal(ROOM_LOCKED_CHANNELS.has("light-set"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("light-effect"), false);
+  assert.equal(ROOM_LOCKED_CHANNELS.has("light-effect"), true);
+  assert.equal(ADMIN_ONLY_CHANNELS.has("light-cleaning"), false);
+  assert.equal(ROOM_LOCKED_CHANNELS.has("light-cleaning"), true);
   assert.equal(ADMIN_ONLY_CHANNELS.has("get-room-lights"), false);
   assert.equal(ADMIN_ONLY_CHANNELS.has("get-available-lights"), false);
 });

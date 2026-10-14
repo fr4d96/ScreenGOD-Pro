@@ -174,8 +174,8 @@ test("getAvailableLights", async (t) => {
     });
     const result = await lightHandlers.getAvailableLights(client);
     assert.deepEqual(result, [
-      { entityId: "light.aaa", name: "Aaa Lamp", state: "on" },
-      { entityId: "light.zzz", name: "Zzz Lamp", state: "off" },
+      { entityId: "light.aaa", name: "Aaa Lamp", state: "on", effects: [] },
+      { entityId: "light.zzz", name: "Zzz Lamp", state: "off", effects: [] },
     ]);
   });
 
@@ -195,4 +195,408 @@ test("setRoomLight refuses a command that is neither on nor off", async () => {
   );
   await assert.rejects(() => lightHandlers.setRoomLight(client, room, "light.a", undefined), /on or off/);
   assert.equal(calls.length, 0);
+});
+
+test("saveRoomLights keeps a sanitised effect", () => {
+  const room = fakeRoom();
+  const result = lightHandlers.saveRoomLights(room, [
+    { entityId: "light.strip", label: "", effect: { name: " Lightning ", strikeSeconds: "500", pauseSeconds: -2 } },
+    { entityId: "light.a", label: "", effect: { name: "Off" } },
+    { entityId: "light.b", label: "", effect: { name: "Ocean" } },
+  ]);
+  assert.deepEqual(result, [
+    { entityId: "light.strip", label: "", effect: { name: "Lightning", strikeSeconds: 60, pauseSeconds: 0 } },
+    { entityId: "light.a", label: "" },
+    { entityId: "light.b", label: "", effect: { name: "Ocean", strikeSeconds: 2, pauseSeconds: 4 } },
+  ]);
+});
+
+test("getAvailableLights lists each light's effects without Off", async () => {
+  const client = fakeClient({
+    states: [
+      { entity_id: "light.strip", state: "off", attributes: { effect_list: ["Off", "Lightning", "Ocean"] } },
+    ],
+  });
+  const [strip] = await lightHandlers.getAvailableLights(client);
+  assert.deepEqual(strip.effects, ["Lightning", "Ocean"]);
+});
+
+test("light effect loop", async (t) => {
+  // A hand-cranked clock: each timer waits in `pending` until the test runs it.
+  function clock() {
+    const pending = [];
+    return {
+      setTimer: (fn, ms) => {
+        const timer = { fn, ms, cleared: false };
+        pending.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => {
+        if (timer) timer.cleared = true;
+      },
+      random: () => 0.5,
+      pending,
+      async tick() {
+        const timer = pending.shift();
+        if (!timer.cleared) await timer.fn();
+        return timer;
+      },
+    };
+  }
+  const strip = (effect) => ({
+    entityId: "light.strip",
+    label: "",
+    effect: { name: "Lightning", strikeSeconds: 2, pauseSeconds: 4, ...effect },
+  });
+  const offStates = () => [{ entity_id: "light.strip", state: "off", attributes: {} }];
+  const strike = ["light", "turn_on", { entity_id: "light.strip", effect: "Lightning" }];
+  const off = ["light", "turn_off", { entity_id: "light.strip" }];
+  const clearEffect = ["light", "turn_on", { entity_id: "light.strip", effect: "Off" }];
+
+  await t.test("refuses a light with no saved effect, never calling HA", async () => {
+    const client = fakeClient();
+    const room = fakeRoom([{ entityId: "light.strip", label: "" }]);
+    await assert.rejects(() => lightHandlers.startRoomLightEffect(client, room, "light.strip"), /no effect/);
+    assert.equal(client.calls.length, 0);
+  });
+
+  await t.test("refuses a light not on the allow-list", async () => {
+    const client = fakeClient();
+    await assert.rejects(
+      () => lightHandlers.startRoomLightEffect(client, fakeRoom([strip()]), "light.other"),
+      /not configured/
+    );
+    assert.equal(client.calls.length, 0);
+  });
+
+  await t.test("strikes, rests dark, strikes again, and restores on stop", async () => {
+    const client = fakeClient({ states: offStates() });
+    const room = fakeRoom([strip()]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    assert.equal(c.pending[0].ms, 2000);
+    await c.tick(); // strike over -> rest
+    assert.equal(c.pending[0].ms, 4000); // 75%-125% jitter, random() = 0.5
+    await c.tick(); // rest over -> strike
+    assert.deepEqual(client.calls, [strike, off, strike]);
+
+    const { lights } = await lightHandlers.getRoomLights(client, room);
+    assert.equal(lights[0].effectPlaying, true);
+
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    assert.equal(c.pending[0].cleared, true);
+    assert.deepEqual(client.calls.slice(3), [clearEffect, off]);
+    const after = await lightHandlers.getRoomLights(client, room);
+    assert.equal(after.lights[0].effectPlaying, false);
+  });
+
+  await t.test("a pause of 0 keeps the effect running with no timer", async () => {
+    const client = fakeClient({ states: offStates() });
+    const room = fakeRoom([strip({ pauseSeconds: 0 })]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    assert.equal(c.pending.length, 0);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+  });
+
+  await t.test("a second start while running does not re-snapshot", async () => {
+    const states = offStates();
+    const client = fakeClient({ states });
+    const room = fakeRoom([strip()]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    states[0] = { entity_id: "light.strip", state: "on", attributes: { effect: "Lightning" } };
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    assert.deepEqual(client.calls, [strike]);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    assert.deepEqual(client.calls.slice(1), [clearEffect, off]);
+  });
+
+  await t.test("an on light rests and ends on its own colour", async () => {
+    const client = fakeClient({
+      states: [
+        {
+          entity_id: "light.strip",
+          state: "on",
+          attributes: { brightness: 128, color_mode: "hs", hs_color: [30, 80], effect: null },
+        },
+      ],
+    });
+    const room = fakeRoom([strip()]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    await c.tick();
+    const base = ["light", "turn_on", { entity_id: "light.strip", brightness: 128, hs_color: [30, 80] }];
+    assert.deepEqual(client.calls, [strike, base]);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    assert.deepEqual(client.calls.slice(2), [base]);
+  });
+
+  await t.test("the GM's Off button takes the light over from the loop", async () => {
+    const client = fakeClient({ states: offStates() });
+    const room = fakeRoom([strip()]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", c);
+    await lightHandlers.setRoomLight(client, room, "light.strip", { state: "off" });
+    assert.equal(c.pending[0].cleared, true);
+    assert.deepEqual(client.calls, [strike, clearEffect, off]);
+  });
+});
+
+test("setRoomLight sends a clamped rgb colour", async () => {
+  const client = fakeClient();
+  const room = fakeRoom([{ entityId: "light.strip", label: "" }]);
+  await lightHandlers.setRoomLight(client, room, "light.strip", { state: "on", rgbColor: [300, -4, 12.6] });
+  assert.deepEqual(client.calls[0], ["light", "turn_on", { entity_id: "light.strip", rgb_color: [255, 0, 13] }]);
+  await assert.rejects(
+    () => lightHandlers.setRoomLight(client, room, "light.strip", { state: "on", rgbColor: "red" }),
+    /three numbers/
+  );
+});
+
+test("getRoomLights reports colour support and the current colour", async () => {
+  const client = fakeClient({
+    states: [
+      {
+        entity_id: "light.strip",
+        state: "on",
+        attributes: { supported_color_modes: ["color_temp", "hs"], rgb_color: [255, 0, 0] },
+      },
+    ],
+  });
+  const { lights } = await lightHandlers.getRoomLights(client, fakeRoom([{ entityId: "light.strip", label: "" }]));
+  assert.equal(lights[0].supportsColor, true);
+  assert.deepEqual(lights[0].rgbColor, [255, 0, 0]);
+});
+
+test("thunder effect", async (t) => {
+  const { THUNDER_CLAP_SECONDS, THUNDER_DURATION_SECONDS } = require("./thunderCues.js");
+  const thunder = { entityId: "light.strip", label: "", effect: { kind: "thunder", sound: "Thunder.mp3", leadMs: 400 } };
+  function fakeSound() {
+    const log = [];
+    return { play: (file) => log.push(["play", file]), stop: () => log.push(["stop"]), log };
+  }
+  function clock(start = 1000) {
+    let time = start;
+    const pending = [];
+    return {
+      setTimer: (fn, ms) => {
+        const timer = { fn, ms, cleared: false };
+        pending.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => {
+        if (timer) timer.cleared = true;
+      },
+      random: () => 0,
+      now: () => time,
+      sleep: async () => {},
+      pending,
+      async fireNext() {
+        const timer = pending.shift();
+        time += timer.ms;
+        if (!timer.cleared) await timer.fn();
+        // let the un-awaited flash finish
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      },
+    };
+  }
+
+  await t.test("saves with defaults and refuses a sound outside the room folder", () => {
+    const room = fakeRoom();
+    const [saved] = lightHandlers.saveRoomLights(room, [{ entityId: "light.strip", label: "", effect: { kind: "thunder" } }]);
+    assert.deepEqual(saved.effect, { kind: "thunder", name: "Thunder", sound: "Thunder.mp3", leadMs: 400 });
+    for (const sound of ["../secret.mp3", "sub/Thunder.mp3", "notes.txt", ".hidden.mp3"]) {
+      assert.throws(
+        () => lightHandlers.saveRoomLights(room, [{ entityId: "light.strip", label: "", effect: { kind: "thunder", sound } }]),
+        /audio file/
+      );
+    }
+  });
+
+  await t.test("plays the sound and flashes white on each clap, early by leadMs", async () => {
+    const client = fakeClient({
+      states: [
+        { entity_id: "light.strip", state: "off", attributes: { supported_color_modes: ["color_temp", "hs"] } },
+      ],
+    });
+    const room = fakeRoom([thunder]);
+    const sound = fakeSound();
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...c, sound });
+    assert.deepEqual(sound.log, [["play", "Thunder.mp3"]]);
+    // The flash's own HA call (starting guess 450 ms) is allowed for, so the
+    // flash itself lands leadMs ahead of the clap.
+    assert.equal(c.pending[0].ms, THUNDER_CLAP_SECONDS[0] * 1000 - 400 - 450);
+    await c.fireNext();
+    const white = ["light", "turn_on", { entity_id: "light.strip", brightness: 255, transition: 0, color_temp_kelvin: 6500 }];
+    const blue = (transition) => [
+      "light",
+      "turn_on",
+      { entity_id: "light.strip", brightness: 115, transition, hs_color: [217, 54] },
+    ];
+    // Storm-blue at once, then on the clap: white, blue, white, blue.
+    assert.deepEqual(client.calls, [blue(0.4), white, blue(0), white, blue(0.4)]);
+
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    assert.deepEqual(sound.log.at(-1), ["stop"]);
+    assert.equal(c.pending[0].cleared, true);
+    // No HA effect was ever set, so no effect "Off" (and no flash of old colour).
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+    assert.equal(client.calls.filter((call) => call[2].effect).length, 0);
+  });
+
+  await t.test("an on strip rests in its own colour between the flashes", async () => {
+    const client = fakeClient({
+      states: [
+        {
+          entity_id: "light.strip",
+          state: "on",
+          attributes: {
+            supported_color_modes: ["color_temp", "hs"],
+            color_mode: "hs",
+            hs_color: [183, 25],
+            brightness: 255,
+          },
+        },
+      ],
+    });
+    const room = fakeRoom([thunder]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...c, sound: fakeSound() });
+    await c.fireNext();
+    const white = ["light", "turn_on", { entity_id: "light.strip", brightness: 255, transition: 0, color_temp_kelvin: 6500 }];
+    const own = (transition) => [
+      "light",
+      "turn_on",
+      { entity_id: "light.strip", transition, brightness: 115, hs_color: [183, 25] },
+    ];
+    // Held down to 45% at the start so the 100% white flash is a real jump.
+    assert.deepEqual(client.calls, [own(0.4), white, own(0), white, own(0.4)]);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    // Stop turns the light off, even though it was on before Thunder.
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+  });
+
+  await t.test("laps back to the first clap when the track loops", async () => {
+    const client = fakeClient({ states: [{ entity_id: "light.strip", state: "off", attributes: {} }] });
+    const room = fakeRoom([thunder]);
+    const c = clock(0);
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...c, sound: fakeSound() });
+    for (let i = 0; i < THUNDER_CLAP_SECONDS.length; i += 1) await c.fireNext();
+    // Lap 2's first clap is one track length after lap 1's. The build-up
+    // shrinks as the (instant) fake HA calls are measured, so only the gap
+    // between the claps themselves is checked.
+    const gap = (THUNDER_DURATION_SECONDS - THUNDER_CLAP_SECONDS.at(-1) + THUNDER_CLAP_SECONDS[0]) * 1000;
+    assert.ok(c.pending[0].ms > gap && c.pending[0].ms < gap + 2000);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+  });
+
+  await t.test("a sound that cannot play stops it before the light is touched", async () => {
+    const client = fakeClient({ states: [{ entity_id: "light.strip", state: "off", attributes: {} }] });
+    const room = fakeRoom([thunder]);
+    const sound = { play: () => { throw new Error("The room display is not connected"); }, stop() {} };
+    await assert.rejects(
+      () => lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...clock(), sound }),
+      /display is not connected/
+    );
+    assert.equal(client.calls.length, 0);
+    const { lights } = await lightHandlers.getRoomLights(client, room);
+    assert.equal(lights[0].effectPlaying, false);
+  });
+
+  await t.test("the GM's Off button stops the sound too", async () => {
+    const client = fakeClient({ states: [{ entity_id: "light.strip", state: "off", attributes: {} }] });
+    const room = fakeRoom([thunder]);
+    const sound = fakeSound();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...clock(), sound });
+    await lightHandlers.setRoomLight(client, room, "light.strip", { state: "off" });
+    assert.deepEqual(sound.log.at(-1), ["stop"]);
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+  });
+});
+
+test("room cleaning", async (t) => {
+  const lights = [{ entityId: "light.strip", label: "Strip" }, { entityId: "light.lamp", label: "Lamp" }];
+  const states = [
+    {
+      entity_id: "light.strip",
+      state: "on",
+      attributes: { brightness: 40, color_mode: "hs", hs_color: [217, 54] },
+    },
+    { entity_id: "light.lamp", state: "off", attributes: {} },
+  ];
+
+  await t.test("turns every light to 100% and reports it on", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-a" };
+    const client = fakeClient({ states });
+    assert.deepEqual(await lightHandlers.startRoomCleaning(client, room), { success: true, cleaning: true });
+    assert.deepEqual(client.calls, [
+      ["light", "turn_on", { entity_id: "light.strip", brightness_pct: 100 }],
+      ["light", "turn_on", { entity_id: "light.lamp", brightness_pct: 100 }],
+    ]);
+    assert.equal((await lightHandlers.getRoomLights(client, room)).cleaning, true);
+    await lightHandlers.stopRoomCleaning(client, room);
+  });
+
+  await t.test("a second start sends nothing, so the snapshot is not overwritten", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-b" };
+    const client = fakeClient({ states });
+    await lightHandlers.startRoomCleaning(client, room);
+    client.calls.length = 0;
+    await lightHandlers.startRoomCleaning(client, room);
+    assert.deepEqual(client.calls, []);
+    await lightHandlers.stopRoomCleaning(client, room);
+  });
+
+  await t.test("stop puts each light back how it was and reports it off", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-c" };
+    const client = fakeClient({ states });
+    await lightHandlers.startRoomCleaning(client, room);
+    client.calls.length = 0;
+    assert.deepEqual(await lightHandlers.stopRoomCleaning(client, room), { success: true, cleaning: false });
+    assert.deepEqual(client.calls, [
+      ["light", "turn_on", { entity_id: "light.strip", brightness: 40, hs_color: [217, 54] }],
+      ["light", "turn_off", { entity_id: "light.lamp" }],
+    ]);
+    assert.equal((await lightHandlers.getRoomLights(client, room)).cleaning, false);
+  });
+
+  await t.test("a light taken from Thunder ends off, even if it was on before the storm", async () => {
+    const thunderLights = [
+      { entityId: "light.strip", label: "Strip", effect: { kind: "thunder", sound: "Thunder.mp3", leadMs: 400 } },
+    ];
+    const room = { ...fakeRoom(thunderLights), id: "cleaning-thunder" };
+    const client = fakeClient({ states: [states[0]] });
+    const sound = { log: [], play(file) { this.log.push(["play", file]); }, stop() { this.log.push(["stop"]); } };
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", {
+      sound,
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    await lightHandlers.startRoomCleaning(client, room);
+    assert.deepEqual(sound.log.at(-1), ["stop"]);
+    client.calls.length = 0;
+    await lightHandlers.stopRoomCleaning(client, room);
+    assert.deepEqual(client.calls, [["light", "turn_off", { entity_id: "light.strip" }]]);
+  });
+
+  await t.test("stop when not cleaning does nothing", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-d" };
+    const client = fakeClient({ states });
+    assert.deepEqual(await lightHandlers.stopRoomCleaning(client, room), { success: true, cleaning: false });
+    assert.deepEqual(client.calls, []);
+  });
+
+  await t.test("refuses without Home Assistant or without lights", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-e" };
+    await assert.rejects(
+      lightHandlers.startRoomCleaning(fakeClient({ authenticated: false }), room),
+      /Home Assistant is not connected/
+    );
+    await assert.rejects(
+      lightHandlers.startRoomCleaning(fakeClient(), { ...fakeRoom([]), id: "cleaning-f" }),
+      /no lights set up/
+    );
+  });
 });

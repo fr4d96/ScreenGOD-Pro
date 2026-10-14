@@ -29,6 +29,7 @@
     <link rel="stylesheet" href="styles/rules.css" />
     <link rel="stylesheet" href="styles/relay.css" />
     <link rel="stylesheet" href="styles/lights.css" />
+    <link rel="stylesheet" href="styles/soundEffects.css" />
     <link rel="stylesheet" href="styles/history.css" />
     <link rel="stylesheet" href="styles/documents.css" />
     <link rel="stylesheet" href="styles/recordings.css" />
@@ -279,7 +280,7 @@
 
           <div class="game-history" id="game-history">
             <div class="game-history-head">
-              <span class="game-history-title">Game history</span>
+              <span class="game-history-title" id="game-history-title">Game history</span>
               <!-- Hints sent this game, live. The session's own hintCount -
                    the number saved on the game's record and shown on the
                    leaderboard - not a count of the entries below, so the two
@@ -301,8 +302,9 @@
                 id="leaderboard-open"
                 type="button"
                 title="Leaderboard and analytics"
+                aria-label="Leaderboard"
               >
-                🏆 Leaderboard
+                🏆
               </button>
               <!-- Same modal, opened straight onto its History tab. The list
                    below only shows THIS console's recent games; the full
@@ -314,15 +316,51 @@
                 id="history-open"
                 type="button"
                 title="Every finished game in this room"
+                aria-label="History"
               >
-                🕐 History
+                🕐
               </button>
               <button class="game-history-clear" id="game-history-clear">
                 Clear
               </button>
+              <!-- Special Effects page only (hidden on page 1 by
+                   styles/soundEffects.css); soundEffects.js stopAll(). -->
+              <button class="sfx-stop-all" id="sfx-stop-all" type="button" title="Stop every sound and light effect on this page">
+                <span class="sfx-icon" aria-hidden="true">⏹️</span>Stop all
+              </button>
+              <!-- Flips the card to its second page, the room's sounds, and
+                   back. Page switching: control_section/soundEffects.js. -->
+              <button
+                class="game-history-pager"
+                id="game-history-pager"
+                type="button"
+                title="Next page: Special Effects"
+                aria-label="Next page: Special Effects"
+              >
+                &#8250;
+              </button>
             </div>
             <!-- Entries are prepended by control_section/history.js -->
             <ol class="game-history-list" id="game-history-list"></ol>
+            <!-- Page 2: four toggles that loop a sound on the room display
+                 until pressed again, plus the room's light effects. Behaviour: control_section/soundEffects.js -->
+            <div class="sfx-page" id="sfx-panel" hidden>
+              <div class="sfx-body">
+                <button class="sfx-btn" type="button" data-sfx="creepyLaugh"><span class="sfx-icon" aria-hidden="true">😈</span>Creepy laugh</button>
+                <button class="sfx-btn" type="button" data-sfx="ghostMoan"><span class="sfx-icon" aria-hidden="true">👻</span>Ghost moan</button>
+                <button class="sfx-btn" type="button" data-sfx="knocking"><span class="sfx-icon" aria-hidden="true">🚪</span>Knocking</button>
+                <button class="sfx-btn" type="button" data-sfx="scratching"><span class="sfx-icon" aria-hidden="true">🐾</span>Scratching</button>
+                <!-- The room's light effects (e.g. Thunder), the same toggle
+                     as in the Lights panel; filled by soundEffects.js. -->
+                <div class="sfx-effects" id="sfx-effects"></div>
+                <!-- Room reset between games: every light up to 100%;
+                     a second press puts them back. soundEffects.js toggleCleaning(). -->
+                <button class="sfx-btn sfx-cleaning" id="sfx-cleaning" type="button" title="Turn every light in this room on at 100% for cleaning and resetting the room">
+                  <span class="sfx-icon" aria-hidden="true">🧹</span>Cleaning
+                </button>
+              </div>
+              <p class="sfx-error hidden" id="sfx-error"></p>
+            </div>
           </div>
         </div>
       </div>
@@ -833,13 +871,13 @@
         >
           Relays
         </button>
-        <!-- Lights and AI Assist are hidden while the venue isn't using them
-             (2026-10-06). Their panels and handlers are untouched; delete the
-             style="display: none" on each button to bring one back. Inline,
-             because .camera-btn sets its own display and beats [hidden]. -->
+        <!-- AI Assist is hidden while the venue isn't using it (2026-10-06).
+             Its panel and handlers are untouched; delete the
+             style="display: none" on its button to bring it back. Inline,
+             because .camera-btn sets its own display and beats [hidden].
+             Lights came back 2026-10-14 for the JP thunder effect button. -->
         <button
           class="camera-btn is-small console-dock-action"
-          style="display: none"
           id="lights-open"
           type="button"
           title="Switch and dim this room's lights"
@@ -2066,6 +2104,7 @@
     <script src="control_section/todoRender.js"></script>
     <script src="control_section/todoPanel.js"></script>
     <script src="control_section/lights.js"></script>
+    <script src="control_section/soundEffects.js"></script>
     <!-- Stage 3: the Game Details dialog and the staff manager. Loaded AFTER
          clues.js, which is what lets Start open it from there. -->
     <script src="control_section/gameSetup.js"></script>

@@ -1,0 +1,133 @@
+/* The Sounds page: the Game history card's second page (styles/history.css),
+ * reached with the › button in its header. control_section/soundEffects.js
+ * flips the card with .is-sounds-page. */
+
+/* Page 1's header buttons belong to the history list, not to the sounds. */
+.game-history.is-sounds-page .game-history-leaderboard,
+.game-history.is-sounds-page .game-history-clear,
+.game-history.is-sounds-page .game-history-hints {
+  display: none;
+}
+
+/* With page 1's buttons gone the title pushes the pager to the far end. */
+.game-history.is-sounds-page .game-history-title {
+  flex: 1;
+}
+
+.game-history-pager {
+  flex: 0 0 auto;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 3px 10px 5px;
+  cursor: pointer;
+}
+
+.game-history-pager:hover {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+
+/* Fills the row the list scrolls in; scrolls itself if the card is short. */
+.sfx-page {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sfx-page[hidden] {
+  display: none;
+}
+
+/* Three across and compact, so the four sounds and the room's light effects
+   fit the card's short list row without scrolling. */
+.sfx-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Its buttons sit in .sfx-body's grid as if they were its own children. */
+.sfx-effects {
+  display: contents;
+}
+
+.sfx-btn {
+  min-width: 0;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
+  padding: 6px 4px;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.sfx-icon {
+  margin-right: 5px;
+  font-size: 0.95rem;
+  line-height: 1;
+  vertical-align: -1px;
+}
+
+.sfx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sfx-btn:hover:not(:disabled) {
+  background: var(--surface-5);
+  color: var(--text);
+}
+
+/* Playing: stays lit until the GM presses it again. */
+.sfx-btn.is-active {
+  background: var(--accent, #c8892b);
+  border-color: var(--accent, #c8892b);
+  color: #1a1208;
+  font-weight: 600;
+}
+
+/* Sits in the card's header beside the ‹ back button, on the Special Effects
+   page only. Red so it reads as the panic button it is. */
+.sfx-stop-all {
+  display: none;
+  flex: 0 0 auto;
+  background: var(--danger);
+  border: 1px solid var(--danger-strong);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  padding: 3px 9px;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.game-history.is-sounds-page .sfx-stop-all {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sfx-stop-all:hover {
+  background: var(--danger-strong);
+}
+
+.sfx-error {
+  margin: 6px 0 0;
+  color: #e88;
+  font-size: 0.78rem;
+}
+
+.sfx-error.hidden {
+  display: none;
+}

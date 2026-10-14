@@ -1001,5 +1001,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     listAvailable: () => invoke("get-available-lights"),
     save: (lights) => invoke("save-room-lights", lights),
     set: (entityId, command) => invoke("light-set", entityId, command),
+    startEffect: (entityId) => invoke("light-effect", entityId, "start"),
+    stopEffect: (entityId) => invoke("light-effect", entityId, "stop"),
+    startCleaning: () => invoke("light-cleaning", "start"),
+    stopCleaning: () => invoke("light-cleaning", "stop"),
+  };
+
+  window.soundEffectsAPI = {
+    getState: () => invoke("sfx-state"),
+    play: (name) => invoke("sfx-toggle", name, "play"),
+    stop: (name) => invoke("sfx-toggle", name, "stop"),
   };
 })();
