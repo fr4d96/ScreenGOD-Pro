@@ -13,7 +13,10 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  /* z-index: 1000; */
+  /* Above everything on the console: the camera tiles' buttons (z-index 1-30)
+     and the dock otherwise showed through the backdrop, and the side panels
+     (2000-2100) can open a confirm of their own. */
+  z-index: 2200;
 }
 
 .popup-content {
