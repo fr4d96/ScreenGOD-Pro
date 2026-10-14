@@ -101,7 +101,42 @@ jobs:
       # kiosk) with no dependencies of its own, so the npm ci above is all it
       # needs. `prebuild` deliberately does not run for it: check-vendor.js
       # guards the server's bundled MediaMTX, and the kiosk bundles nothing.
+      # Most releases leave kiosk/ alone (see WHY THE KIOSK CARRIES ITS OWN
+      # VERSION), and then the last release's ScreenGOD-room.exe is the same
+      # app, so it is carried forward instead of rebuilt. Every release still
+      # publishes one, so the latest release is always where a new room PC's
+      # exe comes from. The kiosk build reads nothing outside kiosk/ (its
+      # "files" list), so a diff of that folder is the whole test. Only the
+      # last tag's tree is fetched: a diff needs the two trees, not history.
+      - name: Reuse the last kiosk exe if kiosk/ is unchanged
+        id: kiosk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -z "$prev" ]; then
+            echo "No previous release - building the kiosk"
+            exit 0
+          fi
+          if ! git fetch --depth=1 --no-tags origin "refs/tags/$prev:refs/tags/$prev"; then
+            echo "Could not fetch $prev - building the kiosk"
+            exit 0
+          fi
+          if ! git diff --quiet "$prev" HEAD -- .; then
+            echo "kiosk/ changed since $prev - building the kiosk"
+            exit 0
+          fi
+          mkdir -p dist
+          if gh release download "$prev" --repo "$GITHUB_REPOSITORY" --pattern ScreenGOD-room.exe --dir dist; then
+            echo "kiosk/ unchanged since $prev - reusing its ScreenGOD-room.exe"
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$prev has no ScreenGOD-room.exe - building the kiosk"
+          fi
+        working-directory: ScreenGod/kiosk
+
       - name: Build the room PC's kiosk exe
+        if: steps.kiosk.outputs.reused != 'true'
         run: |
           echo "Kiosk version: $(node -p "require('./kiosk/package.json').version")"
           npm run build:kiosk -- --win --x64
