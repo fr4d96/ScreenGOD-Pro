@@ -25,6 +25,7 @@
       "**/*",
       "assets/font/**/*",
       "assets/icons/**/*",
+      "assets/sfx/**/*",
       "!data",
       "!.env",
       "!**/*.pem",

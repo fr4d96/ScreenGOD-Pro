@@ -74,6 +74,23 @@ test("the server app ships the icons its pages load", () => {
   );
 });
 
+// The same trap took assets/sfx/ (3.1.0): the Sounds panel's effects were
+// missing from every exe, so the venue's display played nothing. Any folder
+// under assets/ is there for a page to load, so each one must be put back.
+test("the server app ships every folder under assets/", () => {
+  const dirs = fs
+    .readdirSync(path.join(__dirname, "..", "assets"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  assert.ok(dirs.includes("sfx"));
+  for (const dir of dirs) {
+    assert.ok(
+      build.files.includes(`assets/${dir}/**/*`),
+      `package.json build.files must re-include assets/${dir}/`
+    );
+  }
+});
+
 // The puzzle solutions are seeded from a file in the exe (server/seedSolutions.js),
 // because data/ never ships. "**/*" has to pick it up and no exclusion may take
 // it out, or every venue boots with the seed missing and no solutions.
