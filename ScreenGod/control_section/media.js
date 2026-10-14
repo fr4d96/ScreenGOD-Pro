@@ -304,6 +304,11 @@ window.mediaAPI.onMusicSelected((fullPath) => {
   playBtnMusic.textContent = "▶️";
 });
 
+// The delay is per theme: show the one the room is wearing now.
+window.electronAPI.onFromMain("speaker-delay-changed", (ms) => {
+  if (speakerDelayInput) speakerDelayInput.value = ms || 0;
+});
+
 window.mediaAPI.onSoundSelected((fullPath) => {
   document.getElementById("file-label-sound").textContent =
     getFileName(fullPath);

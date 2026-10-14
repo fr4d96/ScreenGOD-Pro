@@ -3537,7 +3537,34 @@
       // room outranked the others. The server still keeps an active room as the
       // fallback for a page opened without ?room=; a fixed install that needs a
       // particular one sets ACTIVE_ROOM in .env.
-      async function render() {
+      // One render at a time. A render awaits (list-rooms, then each card's
+      // media) between clearing the container and appending its cards, so a
+      // second render started in that gap - an Assign finishing while the
+      // room-list poll fires, as when a Halloween file switches the room -
+      // cleared nothing the first had yet added, and both then appended: every
+      // room showed twice. A call that arrives mid-render waits for it, then
+      // runs once more so it still sees the latest state.
+      let renderRunning = null;
+      let renderAgain = false;
+      function render() {
+        if (renderRunning) {
+          renderAgain = true;
+          return renderRunning;
+        }
+        renderRunning = (async () => {
+          try {
+            do {
+              renderAgain = false;
+              await renderOnce();
+            } while (renderAgain);
+          } finally {
+            renderRunning = null;
+          }
+        })();
+        return renderRunning;
+      }
+
+      async function renderOnce() {
         const { rooms } = await invoke("list-rooms");
         latestRooms = rooms;
         roomNamesById = new Map(rooms.map((r) => [r.id, r.name]));

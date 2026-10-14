@@ -12,6 +12,7 @@ const fs = require("fs");
 const path = require("path");
 const displayHub = require("./displayHub.js");
 const { ROOM_THEMES, ACCENT_COLOUR } = require("./room.js");
+const { speakerDelayMsFor } = require("../ipc/mediaHandlers.js");
 
 const AUDIO = new Set([".mp3", ".wav", ".ogg", ".m4a"]);
 const VIDEO = new Set([".mp4"]);
@@ -45,6 +46,20 @@ function broadcast(room, result) {
     console.log(`[room:${room.id}] ${kind} set to ${fileName} by its clue file`);
   }
   displayHub.toControl("theme-changed", { theme: result.theme, accent: result.accent || null }, room);
+
+  // The speaker delay is per theme, so the room's consoles and display follow
+  // the theme they just switched to.
+  const config = room.loadConfig();
+  const delay = speakerDelayMsFor(config);
+  displayHub.toDisplay("speaker-delay-changed", delay, room);
+  displayHub.toControl("speaker-delay-changed", delay, room);
+
+  // Music starts by itself on a display that has just loaded it (the display
+  // autoplays on music-selected). A theme that leaves the music alone would
+  // otherwise leave a paused room silent, so resend the current track.
+  if (!("music" in result.changed) && config.music) {
+    displayHub.sendMediaToDisplay(MEDIA_CHANNEL.music, config.music, room);
+  }
 }
 
 // After a clue file is assigned: whatever its record asks for, or back to

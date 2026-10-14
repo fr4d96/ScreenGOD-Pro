@@ -14,6 +14,17 @@ function clampSpeakerDelayMs(value) {
   return Math.round(Math.min(10000, Math.max(0, value)));
 }
 
+// The delay belongs to the room's theme (config.theme, set by its clue file),
+// since a theme can bring its own intro video and so its own timing. The
+// original theme keeps the long-standing config.speaker_delay_ms, so a room
+// saved before this existed reads back exactly as it was; any other theme has
+// its own entry in config.speaker_delay_by_theme, defaulting to 0.
+function speakerDelayMsFor(config) {
+  if (!config.theme) return clampSpeakerDelayMs(config.speaker_delay_ms);
+  const byTheme = config.speaker_delay_by_theme;
+  return clampSpeakerDelayMs(byTheme && typeof byTheme === "object" ? byTheme[config.theme] : undefined);
+}
+
 // Extracted so the WS server can build the same config shape with a different
 // path resolver (an absolute filesystem path for Electron, a
 // "/media/<roomId>/..." URL for WS clients) instead of duplicating this logic.
@@ -31,8 +42,8 @@ function resolveMediaConfig(resolvePath, room) {
       typeof config.volume_sound === "number" ? config.volume_sound : 50,
     volume_video:
       typeof config.volume_video === "number" ? config.volume_video : 50,
-    speaker_delay_ms: clampSpeakerDelayMs(config.speaker_delay_ms),
+    speaker_delay_ms: speakerDelayMsFor(config),
   };
 }
 
-module.exports = { resolveMediaConfig };
+module.exports = { resolveMediaConfig, speakerDelayMsFor };

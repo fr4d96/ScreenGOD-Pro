@@ -1013,6 +1013,13 @@ function serveFile(req, res, absolutePath) {
       }
     }
 
+    // Audio and video elements seek with Range requests. Without them a long
+    // file (a Halloween bed runs over an hour) cannot be rewound, so an element
+    // told to start again from 0 - the ping button - never plays.
+    if (req.headers.range && (ext === ".mp3" || ext === ".mp4" || ext === ".wav" || ext === ".ogg" || ext === ".m4a")) {
+      return serveRangeFile(req, res, absolutePath, contentType);
+    }
+
     res.writeHead(200, {
       ...cacheHeaders,
       "Content-Type": contentType,
@@ -2385,7 +2392,14 @@ function buildEventHandlers() {
       // delay untouched rather than silently resetting it to 0.
       if (typeof volumes.speaker_delay_ms === "number" && Number.isFinite(volumes.speaker_delay_ms)) {
         const speakerDelayMs = Math.round(Math.min(10000, Math.max(0, volumes.speaker_delay_ms)));
-        ctx.room.updateConfig("speaker_delay_ms", speakerDelayMs);
+        // Stored for the theme the room is wearing; see speakerDelayMsFor.
+        const config = ctx.room.loadConfig();
+        if (config.theme) {
+          config.speaker_delay_by_theme = { ...config.speaker_delay_by_theme, [config.theme]: speakerDelayMs };
+        } else {
+          config.speaker_delay_ms = speakerDelayMs;
+        }
+        ctx.room.saveConfig(config);
       }
       console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },

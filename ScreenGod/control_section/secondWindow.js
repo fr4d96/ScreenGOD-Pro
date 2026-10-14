@@ -200,7 +200,11 @@ window.electronAPI.onFromMain("audio-control", ({ track, action, value } = {}) =
       break;
     case "play":
       // Sound effects always restart; music resumes where it was.
-      if (track === "sound") el.currentTime = 0;
+      if (track === "sound") {
+        // A sound set while the element was idle may not have loaded yet.
+        if (el.error || el.networkState === HTMLMediaElement.NETWORK_NO_SOURCE) el.load();
+        el.currentTime = 0;
+      }
       el.play().catch((err) => console.warn("Audio play failed:", err));
       break;
     case "pause":
@@ -255,8 +259,25 @@ for (const [name, el] of [["music", audioMusic], ["sound", audioSound]]) {
 }
 
 window.mediaAPI.onMusicSelected((url) => {
+  // A cleared slot arrives as null; assigning that would load "null".
+  if (!url) {
+    audioMusic.pause();
+    audioMusic.removeAttribute("src");
+    audioMusic.load();
+    reportAudioState("music");
+    return;
+  }
   audioMusic.src = url;
+  // Choosing music, or switching the room to a theme, starts it the same way
+  // the room's first load does - not only the first time the page opens.
+  autoplayMusic();
   reportAudioState("music");
+});
+
+// A theme has its own speaker delay; the server tells the display which one
+// the room is wearing now.
+window.electronAPI.onFromMain("speaker-delay-changed", (ms) => {
+  speakerDelayMs = Math.round(Math.min(10000, Math.max(0, Number(ms) || 0)));
 });
 
 window.electronAPI.onFromMain("light-effect-sound", ({ action, url } = {}) => {
@@ -301,7 +322,9 @@ window.electronAPI.onFromMain("sfx", ({ action, name, url } = {}) => {
 });
 
 window.mediaAPI.onSoundSelected((url) => {
-  audioSound.src = url;
+  audioSound.src = url || "";
+  if (!url) audioSound.removeAttribute("src");
+  audioSound.load();
 });
 
 // Clue entrances and the clock's heartbeat (control_section/displayEffects.js)
