@@ -127,6 +127,7 @@ const { RelayService } = require("./relay/relayService.js");
 const relayStartup = require("./relay/startupAssert.js");
 const mediamtxConfig = require("./camera/mediamtxConfig.js");
 const roomRegistry = require("./server/roomRegistry.js");
+const { seedSolutions } = require("./server/seedSolutions.js");
 const displayHub = require("./server/displayHub.js");
 const lifecycleLogger = require("./lifecycleLogger.js");
 const auth = require("./server/auth.js");
@@ -691,6 +692,14 @@ app.whenReady().then(async () => {
         tlsConfig.matchesCertificate(serverTls, request.certificate && request.certificate.data);
       callback(ours ? 0 : -3);
     });
+  }
+
+  // Add the shipped puzzle solutions to the clue files once, BEFORE the first
+  // roomRegistry call below loads them. A failure here must never stop boot.
+  try {
+    seedSolutions({ dataDir: getDataFolderPath() });
+  } catch (err) {
+    console.error("[solutions] seeding failed:", err);
   }
 
   // Initialize Home Assistant client

@@ -74,6 +74,21 @@ test("the server app ships the icons its pages load", () => {
   );
 });
 
+// The puzzle solutions are seeded from a file in the exe (server/seedSolutions.js),
+// because data/ never ships. "**/*" has to pick it up and no exclusion may take
+// it out, or every venue boots with the seed missing and no solutions.
+test("the server app ships the puzzle-solutions seed", () => {
+  assert.ok(build.files.includes("**/*"));
+  assert.ok(
+    !build.files.some((f) => f.startsWith("!") && /^!(\*\*\/)?(seed|\*)/.test(f) && f !== "!.env" && !/\.(pem|key)$/.test(f)),
+    "no build.files exclusion may cover seed/"
+  );
+  const seed = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "seed", "puzzle-solutions.json"), "utf8")
+  );
+  assert.ok(Object.keys(seed).length > 0);
+});
+
 // The kiosk's firewall prompt and startup shortcut, pinned - the same two
 // hazards as above, for the same reasons.
 //
