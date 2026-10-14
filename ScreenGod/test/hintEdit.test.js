@@ -149,3 +149,18 @@ test("an old queue entry with no file name still goes to the assigned file", asy
   assert.equal(result.success, true);
   assert.deepEqual(onDisk(room, "Jackpot Halloween.json"), { settings: RECORD, containers: NORMAL });
 });
+
+// A section's staff-only `solution` is just another field on the container:
+// it must come back from a save exactly as written, and a file without one
+// must still load and save without gaining one.
+test("a container's solution survives a save and a reload", () => {
+  const room = makeRoom();
+  const withSolution = [
+    { uniqueID: 1, name: "A", solution: "Step 1\nCode 458", clues: [] },
+    { uniqueID: 2, name: "B", clues: [] },
+  ];
+  room.saveClues(withSolution, "Jackpot.json");
+  const back = onDisk(room, "Jackpot.json");
+  assert.equal(back[0].solution, "Step 1\nCode 458");
+  assert.equal("solution" in back[1], false);
+});

@@ -48,6 +48,7 @@ let clueBeforeStop = null;
 
 let popup;
 let containerNamePopup;
+let solutionPopup;
 let confirmPopup;
 let contextMenu;
 
@@ -270,6 +271,7 @@ window.electronAPI.onTranslationLoaded((data) => {
 document.addEventListener("DOMContentLoaded", async () => {
   popup = new Popup();
   containerNamePopup = new ContainerNameChangePopup();
+  solutionPopup = new SolutionPopup();
   confirmPopup = new ConfirmPopup();
   contextMenu = new ClueContextMenu();
   await loadClues();
@@ -286,6 +288,8 @@ clueSection.addEventListener("click", (event) => {
   if (clueContainerBox) {
     if (target.classList.contains("clue-name")) {
       containerNamePopup.open(clueContainerBox.dataset.containerId);
+    } else if (target.classList.contains("clue-info")) {
+      solutionPopup.open(clueContainerBox.dataset.containerId);
     }
     // Check if the clicked element is a clue box
     else if (target.classList.contains("btn-plus")) {
@@ -580,7 +584,11 @@ async function loadClues() {
     // Create a collection of ClueContainer objects
     cluesCollection = cluesData.map((clueData) => {
       // Create a new ClueContainer instance
-      const container = new ClueContainer(clueData.uniqueID, clueData.name);
+      const container = new ClueContainer(
+        clueData.uniqueID,
+        clueData.name,
+        clueData.solution
+      );
 
       // needs create TexTClue if type = "text" and ImageClue if type = "image"
       container.clues = clueData.clues.map((clue) => {

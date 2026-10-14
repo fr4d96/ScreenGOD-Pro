@@ -1,5 +1,6 @@
 .popup-container,
 .name-popup-container,
+.solution-popup-container,
 .confirm-popup-container {
   position: fixed;
   top: 0;
@@ -36,6 +37,54 @@
 .name-popup-container .popup-content {
   width: 400px;
   padding: 20px;
+}
+
+.solution-popup-container .popup-content {
+  width: 520px;
+  max-width: 90vw;
+  max-height: 80vh;
+  padding: 20px;
+  text-align: left;
+}
+
+.solution-title {
+  margin: 0;
+  color: var(--accent-soft);
+  font-size: 16px;
+}
+
+.solution-text {
+  white-space: pre-wrap;
+  overflow-y: auto;
+  line-height: 1.5;
+  font-size: 15px;
+  user-select: text;
+}
+
+.solution-text.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.solution-input {
+  height: 260px;
+  max-height: 55vh;
+  padding: 8px 10px;
+  resize: vertical;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface-1);
+  color: var(--text);
+}
+
+.solution-close {
+  background-color: var(--surface-4);
+  border-color: var(--line-strong) !important;
+  color: var(--text-2);
 }
 
 .confirm-popup-container .popup-content {

@@ -243,6 +243,72 @@ class ContainerNameChangePopup {
   }
 }
 
+// A section's solution: read-only on the live console, editable on hints.html
+// (EDIT_FILE). Closes on its button, a click outside the box, or Esc. Edits
+// only change the collection; the board's Save writes them, as for a rename.
+class SolutionPopup {
+  constructor() {
+    this.container = null;
+    this.popup = document.querySelector(".solution-popup-container");
+    this.heading = this.popup.querySelector(".solution-title");
+    this.text = this.popup.querySelector(".solution-text");
+    this.input = this.popup.querySelector(".solution-input");
+    this.cancelBtn = this.popup.querySelector(".cancelBtn");
+    this.confirmBtn = this.popup.querySelector(".confirmBtn");
+    this.closeBtn = this.popup.querySelector(".solution-close");
+
+    this._addEventListeners();
+  }
+
+  _addEventListeners() {
+    this.cancelBtn.addEventListener("click", () => this.close());
+    this.closeBtn.addEventListener("click", () => this.close());
+    this.confirmBtn.addEventListener("click", () => this._save());
+    this.popup.addEventListener("click", (event) => {
+      if (event.target === this.popup) this.close();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !this.popup.classList.contains("hidden")) {
+        this.close();
+      }
+    });
+  }
+
+  open(id) {
+    const containerID = Number(id);
+    this.container = cluesCollection.find((c) => c.uniqueID === containerID);
+    if (!this.container) return;
+    const solution = this.container.solution || "";
+    this.heading.textContent = this.container.name;
+
+    const editing = Boolean(EDIT_FILE);
+    this.input.classList.toggle("hidden", !editing);
+    this.confirmBtn.classList.toggle("hidden", !editing);
+    this.cancelBtn.classList.toggle("hidden", !editing);
+    this.text.classList.toggle("hidden", editing);
+    this.closeBtn.classList.toggle("hidden", editing);
+    this.text.classList.toggle("empty", !solution);
+    this.text.textContent = solution || "No solution written yet";
+    this.input.value = solution;
+
+    this.popup.classList.remove("hidden");
+    if (editing) this.input.focus();
+  }
+
+  close() {
+    this.popup.classList.add("hidden");
+  }
+
+  _save() {
+    const solution = this.input.value.trim();
+    // An empty solution is no solution: drop the field rather than save "".
+    if (solution) this.container.solution = solution;
+    else delete this.container.solution;
+    this.close();
+    renderClueSection();
+  }
+}
+
 class ClueContextMenu {
   constructor() {
     this.menu = document.querySelector(".clue-context-menu");

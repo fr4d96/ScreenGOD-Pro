@@ -1,7 +1,10 @@
 class ClueContainer {
-  constructor(uniqueID, name = `New Container`) {
+  constructor(uniqueID, name = `New Container`, solution = "") {
     this.uniqueID = uniqueID;
     this.name = name;
+    // Staff-only note on how the puzzle is solved. Optional: only set when
+    // written, so a section without one saves exactly as it always did.
+    if (solution) this.solution = solution;
     this.clues = []; // Store clues as an array
   }
 
@@ -64,7 +67,23 @@ class ClueContainer {
     minimizeAndDelDiv.appendChild(arrowDown);
     minimizeAndDelDiv.appendChild(minimizeBtn);
     minimizeAndDelDiv.appendChild(delBtn);
-    nameAndBtnDiv.appendChild(clueName);
+    // The info icon sits right beside the title; it opens the solution.
+    const infoBtn = document.createElement("button");
+    infoBtn.classList.add("clue-info");
+    infoBtn.textContent = "i";
+    if (this.solution) {
+      infoBtn.title = "Solution";
+    } else {
+      infoBtn.classList.add("empty");
+      infoBtn.title = "No solution written yet";
+    }
+
+    const nameAndInfo = document.createElement("div");
+    nameAndInfo.classList.add("name-and-info");
+    nameAndInfo.appendChild(clueName);
+    nameAndInfo.appendChild(infoBtn);
+
+    nameAndBtnDiv.appendChild(nameAndInfo);
     nameAndBtnDiv.appendChild(minimizeAndDelDiv);
     newClueContainer.appendChild(nameAndBtnDiv);
 

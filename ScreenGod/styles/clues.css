@@ -39,6 +39,43 @@
   line-height: 1.5rem;
 }
 
+/* The title and its info icon, side by side. */
+.name-and-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clue-info {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-style: italic;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.clue-info:hover {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* No solution written yet: still clickable, but dimmed. */
+.clue-info.empty {
+  opacity: 0.4;
+}
+
 .btn-min-and-del {
   display: flex;
   gap: 10px;
