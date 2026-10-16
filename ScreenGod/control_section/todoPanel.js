@@ -98,7 +98,6 @@
     const button = el("button", "camera-btn is-small console-dock-action");
     button.type = "button";
     button.id = "todo-open";
-    button.title = "What this room and the venue still have to do";
     button.style.display = "inline-flex";
     button.style.alignItems = "center";
     button.style.gap = "6px";
@@ -108,7 +107,11 @@
     if (!document.getElementById("report-issues-open")) button.style.marginLeft = "auto";
 
     button.appendChild(checkIcon());
-    button.appendChild(document.createTextNode("To-do"));
+    // Icon only; the word shows as a tooltip on hover or focus (todo.css
+    // .dock-icon-btn) and stays as the accessible name.
+    button.classList.add("dock-icon-btn");
+    button.dataset.label = "To-do";
+    button.setAttribute("aria-label", "To-do");
 
     const badge = el("span", null, "0");
     badge.id = "todo-badge";

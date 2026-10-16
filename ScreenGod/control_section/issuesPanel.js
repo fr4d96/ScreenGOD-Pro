@@ -201,7 +201,6 @@
     const button = el("button", "camera-btn is-small console-dock-action");
     button.type = "button";
     button.id = "report-issues-open";
-    button.title = "File or resolve this room's troubleshooting issues";
     // A little breathing room from whatever the strip already drew (the
     // relay chips, or nothing at all in a boardless room) - margin-left auto
     // pins it to the strip's right end regardless of how much sits before it.
@@ -212,9 +211,12 @@
     button.style.flex = "0 0 auto";
 
     button.appendChild(warningIcon());
-    // Plain words, no ellipsis, no leading symbol - the project's own rule
-    // for a button that opens a dialog (see the camera status labels).
-    button.appendChild(document.createTextNode("Report Issues"));
+    // Icon only; the words show as a tooltip on hover or focus (todo.css
+    // .dock-icon-btn) and stay as the accessible name. Plain words, no
+    // ellipsis - the project's own rule for a button that opens a dialog.
+    button.classList.add("dock-icon-btn");
+    button.dataset.label = "Report Issues";
+    button.setAttribute("aria-label", "Report Issues");
 
     const badge = el("span", null, "0");
     badge.id = "report-issues-badge";
