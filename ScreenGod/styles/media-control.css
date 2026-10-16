@@ -189,3 +189,25 @@
 .media-upload-btn:hover {
   background-color: var(--surface-6);
 }
+
+/* Video tab: Volume and Speaker delay each get their own full-width row, label on the left on one line and the number input at a
+   fixed width, so the labels no longer wrap beside the slider. The transport
+   buttons drop to a row of their own below. */
+#media-row-video .volume-control {
+  flex: 1 1 100%;
+}
+
+#media-row-video .volume-control label {
+  flex: 0 0 11.5em;
+  white-space: nowrap;
+}
+
+#media-row-video .volume-control input[type="number"] {
+  flex: 0 0 90px;
+  width: 90px;
+  box-sizing: border-box;
+}
+
+#media-row-video .media-buttons {
+  flex: 1 1 100%;
+}
