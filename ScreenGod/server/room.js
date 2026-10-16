@@ -66,6 +66,11 @@ function parseClueFile(text) {
   throw new Error("Not a clue file: expected a list of containers or { settings, containers }");
 }
 
+// The on/off room settings a clue file's record may carry beside its theme and
+// media: Special effects, which brings Mine lights on switch-on with it
+// (ipc/lightHandlers.js).
+const CLUE_FILE_SWITCHES = ["special_effects"];
+
 const ROOM_DURATION_SECONDS = 60 * 60;
 
 // Staff-facing documents live in the room folder, one folder per category:
@@ -381,7 +386,9 @@ class Room {
   //     "settings": {
   //       "theme": "halloween",
   //       "video": "_NEW Halloween Jackpot in the Miners Cottage Video.mp4",
-  //       "sound": "HalloweenSound.mp3"
+  //       "sound": "HalloweenSound.mp3",
+  //       "wallpaper": "Halloween background.jpg",
+  //       "special_effects": true
   //     },
   //     "containers": [ ...the clues, exactly as before... ]
   //   }
@@ -428,6 +435,18 @@ class Room {
     } catch {
       /* no folder - nothing to swap */
     }
+    // On/off switches the record may set (CLUE_FILE_SWITCHES). Absent leaves
+    // the room's own; restored the same way as a media slot.
+    for (const key of CLUE_FILE_SWITCHES) {
+      const wanted = media[key];
+      if (typeof wanted !== "boolean") continue;
+      const current = config[key] === true;
+      if (current === wanted) continue;
+      config.themeRestore[key] = { from: current, to: wanted };
+      config[key] = wanted;
+      changed[key] = wanted;
+    }
+
     for (const [kind, slot] of Object.entries(slots)) {
       const named = media[kind];
       if (typeof named !== "string" || !named) continue;
@@ -1127,6 +1146,7 @@ module.exports = {
   Room,
   ROOM_THEMES,
   ACCENT_COLOUR,
+  CLUE_FILE_SWITCHES,
   parseClueFile,
   DOCUMENT_CATEGORIES,
   documentTitle,

@@ -1005,11 +1005,14 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     stopEffect: (entityId) => invoke("light-effect", entityId, "stop"),
     startCleaning: () => invoke("light-cleaning", "start"),
     stopCleaning: () => invoke("light-cleaning", "stop"),
+    startMine: () => invoke("light-mine", "start"),
+    stopMine: () => invoke("light-mine", "stop"),
   };
 
   window.soundEffectsAPI = {
     getState: () => invoke("sfx-state"),
     play: (name) => invoke("sfx-toggle", name, "play"),
     stop: (name) => invoke("sfx-toggle", name, "stop"),
+    isEnabled: () => invoke("sfx-enabled"),
   };
 })();

@@ -69,3 +69,15 @@ test("a float is rounded to an integer", () => {
   assert.equal(result.speaker_delay_ms, 2000);
   assert.equal(Number.isInteger(result.speaker_delay_ms), true);
 });
+
+test("thunder_delay_ms is clamped to -3000..10000 and never NaN", () => {
+  const read = (v) => resolveMediaConfig(resolvePath, fakeRoom({ thunder_delay_ms: v })).thunder_delay_ms;
+  assert.equal(read(undefined), 0);
+  assert.equal(read(250), 250);
+  assert.equal(read(-500), -500);
+  assert.equal(read(-99999), -3000);
+  assert.equal(read(99999), 10000);
+  assert.equal(read(-Infinity), -3000);
+  assert.equal(read(Infinity), 10000);
+  for (const bad of ["200", null, NaN]) assert.equal(read(bad), 0);
+});

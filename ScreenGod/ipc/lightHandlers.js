@@ -9,6 +9,7 @@
 // at an arbitrary HA entity id a client happens to send.
 
 const path = require("path");
+const { clampThunderDelayMs } = require("./mediaHandlers.js");
 const { THUNDER_CLAP_SECONDS, THUNDER_DURATION_SECONDS } = require("./thunderCues.js");
 
 function clampBrightnessPct(value) {
@@ -200,7 +201,7 @@ async function getRoomLights(haClient, room) {
     };
   });
 
-  return { connected, lights, cleaning: activeCleaning.has(room.id) };
+  return { connected, lights, cleaning: activeCleaning.has(room.id), mine: activeMine.has(room.id) };
 }
 
 async function getAvailableLights(haClient) {
@@ -242,6 +243,8 @@ async function setRoomLight(haClient, room, entityId, command) {
   }
   // A GM switching, dimming or colouring the light takes it over from a
   // running effect; otherwise the next strike would undo what they just did.
+  // Switching a bulb by hand takes it out of Mine lights' flicker.
+  releaseMineLight(room.id, id);
   const stopped = cancelEffect(id);
   const hadEffect = Boolean(stopped && stopped.kind !== "thunder");
   if (wanted === "off") {
@@ -442,12 +445,16 @@ function runThunder(haClient, room, entityId, effect, record) {
       index = 0;
       lap += 1;
     }
+    // The room's thunder delay is read per clap, so a change saved while the
+    // storm is running lands on the next flash.
+    const delayMs = clampThunderDelayMs(room.loadConfig().thunder_delay_ms);
     const due =
       record.startedAt +
       lap * lapMs +
       THUNDER_CLAP_SECONDS[index] * 1000 -
       effect.leadMs -
-      thunderBuildMs(record);
+      thunderBuildMs(record) +
+      delayMs;
     index += 1;
     record.timer = record.setTimer(fire, Math.max(0, due - record.now()));
   };
@@ -517,6 +524,24 @@ function runEffectLoop(haClient, room, entityId, effect, record) {
   return afterStrike;
 }
 
+// Per-room "Special effects" switch (Rooms page, Room setup): config.special_effects.
+// OFF unless it is exactly true, so a room with no saved value is off. Every
+// START of a sound or light effect checks it; stopping never does, and turning
+// the switch off sends nothing to the lights - it only blocks new starts.
+const SPECIAL_EFFECTS_OFF_MESSAGE = "Special effects are turned off for this room in Room setup.";
+
+function specialEffectsEnabled(room) {
+  try {
+    return Boolean(room) && room.loadConfig().special_effects === true;
+  } catch {
+    return false;
+  }
+}
+
+function assertSpecialEffects(room) {
+  if (!specialEffectsEnabled(room)) throw new Error(SPECIAL_EFFECTS_OFF_MESSAGE);
+}
+
 async function startRoomLightEffect(
   haClient,
   room,
@@ -533,6 +558,7 @@ async function startRoomLightEffect(
     sound = null,
   } = {}
 ) {
+  assertSpecialEffects(room);
   const id = typeof entityId === "string" ? entityId : "";
   // Same allow-list as setRoomLight, and the effect itself comes from the
   // room's saved config, never from the client: a console can only replay
@@ -626,15 +652,39 @@ async function stopRoomLightEffect(haClient, room, entityId) {
   return { success: true, playing: false };
 }
 
-// ---- Cleaning -----------------------------------------------------------------
+// ---- Cleaning/Reset -----------------------------------------------------------
 //
-// The Special Effects page's Cleaning button: every light in the room up to
-// 100% so the GM can reset the room, and back to how each one was on the second
-// press. Held here, not in the page, so a reload or a second console still sees
-// it on. Keyed by room id; the value is each light's snapshot from before.
+// The Special Effects page's Cleaning/Reset button (2026-10-16). On: every
+// effect stops - Thunder, any other light effect, Mine lights (and, in
+// localServer, the sounds) - and every light in the room goes to its default
+// white at 100% so the GM can reset the room. Off: the room is ready for the
+// next game - Mine lights starts again on the plain bulbs, and every other
+// light goes back to how it was before, but with no effect running.
+//
+// Held here, not in the page, so a reload or a second console still sees it
+// on. Keyed by room id; the value is each light's snapshot from before.
 const activeCleaning = new Map();
 
+// The default colour: the warm white the venue's bulbs sit at normally.
+const DEFAULT_KELVIN = 2700;
+
+// The colour part of a light's Cleaning call, from what HA says it can do. A
+// white-capable light gets DEFAULT_KELVIN within its range; a colour-only one
+// plain white; a dimmable-only one nothing.
+function defaultColourData(haState) {
+  const attributes = (haState && haState.attributes) || {};
+  const modes = Array.isArray(attributes.supported_color_modes) ? attributes.supported_color_modes : [];
+  if (modes.includes("color_temp")) {
+    const min = typeof attributes.min_color_temp_kelvin === "number" ? attributes.min_color_temp_kelvin : DEFAULT_KELVIN;
+    const max = typeof attributes.max_color_temp_kelvin === "number" ? attributes.max_color_temp_kelvin : DEFAULT_KELVIN;
+    return { color_temp_kelvin: Math.min(max, Math.max(min, DEFAULT_KELVIN)) };
+  }
+  if (supportsColorFrom(attributes)) return { hs_color: [0, 0] };
+  return {};
+}
+
 async function startRoomCleaning(haClient, room) {
+  assertSpecialEffects(room);
   if (!haClient || !haClient.isAuthenticated) {
     throw new Error("Home Assistant is not connected.");
   }
@@ -648,6 +698,9 @@ async function startRoomCleaning(haClient, room) {
   if (ids.length === 0) throw new Error("This room has no lights set up.");
 
   const states = await haClient.getStates();
+  // Mine lights stop here too, and a bulb comes back from Cleaning to how it
+  // was before the flicker, not to whatever flicker step it was caught on.
+  const beforeMine = cancelMine(room.id) || new Map();
   const snapshots = new Map();
   const commands = [];
   for (const id of ids) {
@@ -661,11 +714,13 @@ async function startRoomCleaning(haClient, room) {
         ? { ...record.snapshot, state: "off" }
         : record
         ? record.snapshot
-        : snapshotFrom(states.find((st) => st.entity_id === id));
+        : beforeMine.get(id) || snapshotFrom(states.find((st) => st.entity_id === id));
     snapshots.set(id, snapshot);
-    const data = { entity_id: id, brightness_pct: 100 };
-    // An HA effect keeps running on the strip unless told to stop.
-    if (record && record.kind !== "thunder") data.effect = "Off";
+    const haState = states.find((st) => st.entity_id === id);
+    const data = { entity_id: id, brightness_pct: 100, ...defaultColourData(haState) };
+    // An HA effect keeps running on the strip unless told to stop - one this
+    // server started, or one set from the Tapo app.
+    if ((record && record.kind !== "thunder") || snapshotFrom(haState).effect) data.effect = "Off";
     commands.push(data);
   }
   // Registered before the commands, so a failure part way still lets the
@@ -675,20 +730,313 @@ async function startRoomCleaning(haClient, room) {
   return { success: true, cleaning: true };
 }
 
-async function stopRoomCleaning(haClient, room) {
+// `options` are Mine lights' timers, for the tests.
+async function stopRoomCleaning(haClient, room, options = {}) {
   const snapshots = activeCleaning.get(room.id);
   if (!snapshots) return { success: true, cleaning: false };
   if (!haClient || !haClient.isAuthenticated) {
     throw new Error("Home Assistant is not connected.");
   }
   activeCleaning.delete(room.id);
+
+  // Everything but the plain bulbs back to how it was, minus any effect: the
+  // other effects stay off until a GM starts one. A light taken from Thunder
+  // has an "off" snapshot (startRoomCleaning), so it ends in the dark.
+  const bulbs = new Set(mineLightIds(room));
   await Promise.all(
-    [...snapshots].map(([id, snapshot]) => restoreLight(haClient, id, snapshot, { clearEffect: false }))
+    [...snapshots]
+      .filter(([id]) => !bulbs.has(id))
+      .map(([id, snapshot]) => restoreLight(haClient, id, { ...snapshot, effect: null }, { clearEffect: false }))
   );
-  return { success: true, cleaning: false };
+
+  // The plain bulbs go back to Mine lights. Cleaning is already off, so a
+  // failure here (a bulb off at the wall) is reported, not a reason to stay on.
+  let warning = null;
+  if (bulbs.size > 0 && specialEffectsEnabled(room)) {
+    try {
+      await startRoomMine(haClient, room, options);
+    } catch (error) {
+      warning = `Mine lights did not start again: ${error.message}`;
+      console.warn(`[room:${room.id}] ${warning}`);
+    }
+  }
+  return { success: true, cleaning: false, mine: activeMine.has(room.id), ...(warning ? { warning } : {}) };
+}
+
+// ---- Mine lights --------------------------------------------------------------
+//
+// Mine lights (task #8, 2026-10-15): the room's plain bulbs flicker like old
+// lamps down a mine shaft, each on its own random timing, until stopped (Stop
+// all) and each goes back to how it was. There is no button for it on the
+// console any more (2026-10-16): it starts when the bulbs are switched on (see
+// below) and when Cleaning/Reset is turned off. "Plain" is a light with no effect of its own: in JP that is the four
+// Tapo bulbs, and the L900 strip - which carries Thunder - is left alone.
+//
+// Every step is one HA call, which takes about half a second to reach a Tapo
+// bulb, so this is a lamp's unsteady flicker rather than a strobe. Held here,
+// keyed by room id, like Cleaning, so a reload or a second console sees it.
+const activeMine = new Map();
+
+// Lantern light. A colour bulb gets amber - the JP Tapo bulbs only go down to
+// 2500 K, hardly warmer than the 2700 K they sit at, so a white alone would not
+// read as a lamp. A white-only bulb gets its warmest white, down to MINE_KELVIN.
+const MINE_AMBER = [30, 85];
+const MINE_KELVIN = 2200;
+
+// What a bulb does next. Mostly lit and drifting, with quick dips and, now and
+// then, a near-blackout - the power to the lamps faltering. A dip or blackout
+// is always followed by a snap back up, so the room is never dark for long.
+// Brightness is HA's 0-255; transition is seconds, holdMs is how long the step
+// is left before the next one (on top of HA's own reply time).
+function nextMineStep(random, previous) {
+  const between = (min, max) => min + random() * (max - min);
+  if (previous && previous.dark) {
+    return { brightness: Math.round(between(170, 255)), transition: 0.2, holdMs: Math.round(between(300, 900)) };
+  }
+  const roll = random();
+  if (roll < 0.1) {
+    return { brightness: 3, transition: 0, holdMs: Math.round(between(500, 1500)), dark: true };
+  }
+  if (roll < 0.35) {
+    return { brightness: Math.round(between(35, 110)), transition: 0, holdMs: Math.round(between(100, 350)), dark: true };
+  }
+  return {
+    brightness: Math.round(between(140, 255)),
+    transition: Math.round(between(0.5, 1.5) * 10) / 10,
+    holdMs: Math.round(between(700, 2500)),
+  };
+}
+
+function mineStepData(entityId, step, snapshot) {
+  const data = { entity_id: entityId, brightness: step.brightness, transition: step.transition };
+  if (snapshot.supportsColor) {
+    data.hs_color = MINE_AMBER;
+  } else if (snapshot.supportsColorTemp) {
+    const min = snapshot.minKelvin || MINE_KELVIN;
+    const max = snapshot.maxKelvin || MINE_KELVIN;
+    data.color_temp_kelvin = Math.min(max, Math.max(min, MINE_KELVIN));
+  }
+  return data;
+}
+
+// Stops a room's flicker without touching the bulbs. Returns each bulb's
+// snapshot from before it started, or null if it was not running.
+function cancelMine(roomId) {
+  const record = activeMine.get(roomId);
+  if (!record) return null;
+  record.stopped = true;
+  for (const timer of record.timers.values()) record.clearTimer(timer);
+  activeMine.delete(roomId);
+  return record.snapshots;
+}
+
+// A bulb leaves the flicker - a GM switched it by hand, or (auto) it was
+// switched off - and keeps whatever it was set to. The last one out ends the
+// effect.
+function releaseMineLight(roomId, entityId) {
+  const record = activeMine.get(roomId);
+  if (!record || !record.snapshots.has(entityId)) return;
+  record.released.add(entityId);
+  record.loops.delete(entityId);
+  record.clearTimer(record.timers.get(entityId));
+  record.timers.delete(entityId);
+  if (record.released.size === record.snapshots.size) cancelMine(roomId);
+}
+
+function mineLightIds(room) {
+  return room
+    .loadLights()
+    .filter((entry) => typeof entry.entityId === "string" && entry.entityId.startsWith("light."))
+    .filter((entry) => !savedEffectOf(entry))
+    .map((entry) => entry.entityId);
+}
+
+function mineSnapshot(haState) {
+  const attributes = (haState && haState.attributes) || {};
+  return {
+    ...snapshotFrom(haState),
+    minKelvin: typeof attributes.min_color_temp_kelvin === "number" ? attributes.min_color_temp_kelvin : null,
+    maxKelvin: typeof attributes.max_color_temp_kelvin === "number" ? attributes.max_color_temp_kelvin : null,
+  };
+}
+
+function newMineRecord({ setTimer = setTimeout, clearTimer = clearTimeout, random = Math.random } = {}) {
+  return {
+    snapshots: new Map(),
+    timers: new Map(),
+    // The current loop of each bulb. A bulb that leaves and rejoins gets a new
+    // one, so a step of the old loop still waiting on HA does not carry on
+    // beside it.
+    loops: new Map(),
+    released: new Set(),
+    stopped: false,
+    setTimer,
+    clearTimer,
+    random,
+  };
+}
+
+function runMineLight(haClient, room, entityId, record) {
+  const loop = {};
+  record.loops.set(entityId, loop);
+  const alive = () => !record.stopped && record.loops.get(entityId) === loop;
+  let previous = null;
+  let failures = 0;
+  const step = async () => {
+    if (!alive()) return;
+    const next = nextMineStep(record.random, previous);
+    try {
+      await haClient.callService("light", "turn_on", mineStepData(entityId, next, record.snapshots.get(entityId)));
+      failures = 0;
+      previous = next;
+    } catch (error) {
+      // A bulb that drops off the network for a moment should not end the
+      // effect for the whole room; one that keeps failing is left alone.
+      failures += 1;
+      if (!alive()) return;
+      console.error(`[room:${room.id}] Mine lights on ${entityId} failed:`, error.message);
+      if (failures >= 5) return releaseMineLight(room.id, entityId);
+    }
+    if (!alive()) return;
+    record.timers.set(entityId, record.setTimer(step, failures ? 2000 : next.holdMs));
+  };
+  // A random start, so the bulbs do not move in step from the first second.
+  record.timers.set(entityId, record.setTimer(step, Math.round(record.random() * 600)));
+}
+
+async function startRoomMine(haClient, room, options = {}) {
+  assertSpecialEffects(room);
+  if (!haClient || !haClient.isAuthenticated) {
+    throw new Error("Home Assistant is not connected.");
+  }
+  if (activeMine.has(room.id)) return { success: true, mine: true };
+  if (activeCleaning.has(room.id)) {
+    throw new Error("Cleaning is on - turn it off before starting Mine lights.");
+  }
+  const ids = mineLightIds(room);
+  if (ids.length === 0) {
+    throw new Error("This room has no plain lights for Mine lights (lights with an effect, like Thunder, are left out).");
+  }
+
+  const states = await haClient.getStates();
+  // Only bulbs HA can reach. HA takes a command for an unavailable bulb
+  // without an error, so one switched off at the wall would otherwise be sent
+  // a step every second or two for as long as the effect ran.
+  const reachable = ids.filter((id) => {
+    const haState = states.find((st) => st.entity_id === id);
+    return haState && haState.state !== "unavailable" && haState.state !== "unknown";
+  });
+  if (reachable.length === 0) {
+    throw new Error("None of this room's bulbs are reachable - are they switched on at the wall?");
+  }
+  const record = newMineRecord(options);
+  for (const id of reachable) {
+    record.snapshots.set(id, mineSnapshot(states.find((st) => st.entity_id === id)));
+  }
+  // Registered first, so a double tap sees it rather than taking a snapshot
+  // of the flicker.
+  activeMine.set(room.id, record);
+
+  // Into the lamp light now, awaited so a refusal reaches the GM.
+  try {
+    await Promise.all(
+      reachable.map((id) =>
+        haClient.callService(
+          "light",
+          "turn_on",
+          mineStepData(id, { brightness: 200, transition: 0.5 }, record.snapshots.get(id))
+        )
+      )
+    );
+  } catch (error) {
+    const snapshots = cancelMine(room.id);
+    if (snapshots) {
+      await Promise.allSettled(
+        [...snapshots].map(([id, snapshot]) => restoreLight(haClient, id, snapshot, { clearEffect: false }))
+      );
+    }
+    throw error;
+  }
+  for (const id of reachable) runMineLight(haClient, room, id, record);
+  return { success: true, mine: true };
+}
+
+async function stopRoomMine(haClient, room) {
+  const record = activeMine.get(room.id);
+  if (!record) return { success: true, mine: false };
+  if (!haClient || !haClient.isAuthenticated) {
+    throw new Error("Home Assistant is not connected.");
+  }
+  const released = new Set(record.released);
+  const snapshots = cancelMine(room.id);
+  // Bulbs a GM already switched by hand, or that were switched off, keep that.
+  await Promise.all(
+    [...snapshots]
+      .filter(([id]) => !released.has(id))
+      .map(([id, snapshot]) => restoreLight(haClient, id, snapshot, { clearEffect: false }))
+  );
+  return { success: true, mine: false };
+}
+
+// ---- Mine lights, started by the bulbs ----------------------------------------
+//
+// The rooms keep their bulbs off, and the GMs wanted the flicker to begin when
+// the bulbs are switched on (2026-10-15) - from the console, the Tapo app, an
+// HA automation, or power coming back at the wall - with no button press. It
+// comes with the room's Special effects switch: on, and the bulbs flicker
+// whenever they are switched on (one setting, 2026-10-16). Each
+// plain bulb flickers while it is on: switched on, it joins; switched off, it
+// leaves and stays off.
+//
+// The flicker never switches a bulb off itself (its darkest step is
+// brightness 3), so an "off" here is always someone else. While Cleaning is on
+// its own 100% is left alone.
+function mineAutoEnabled(room) {
+  try {
+    return specialEffectsEnabled(room);
+  } catch {
+    return false;
+  }
+}
+
+function handleMineStateChanged(haClient, room, data, options = {}) {
+  const entityId = data && data.entity_id;
+  if (typeof entityId !== "string" || !entityId.startsWith("light.")) return null;
+  const isOn = Boolean(data.new_state && data.new_state.state === "on");
+  const record = activeMine.get(room.id);
+
+  // A flickering bulb switched off, or gone unavailable (off at the wall),
+  // leaves the flicker - whether it was started by the button or by being
+  // switched on. Nothing is sent to it again until it comes back on.
+  if (!isOn) {
+    if (record && record.loops.has(entityId)) {
+      releaseMineLight(room.id, entityId);
+      console.log(`[room:${room.id}] Mine lights: ${entityId} is ${data.new_state ? data.new_state.state : "gone"}, left alone`);
+      return "left";
+    }
+    return null;
+  }
+
+  const wasOn = Boolean(data.old_state && data.old_state.state === "on");
+  if (wasOn) return null; // a flicker step or a GM's dimmer, not a switch-on
+  if (!mineAutoEnabled(room) || activeCleaning.has(room.id)) return null;
+  if (!mineLightIds(room).includes(entityId)) return null;
+  if (!haClient || !haClient.isAuthenticated) return null;
+
+  // Already flickering it (the button just switched it on): nothing to do.
+  if (record && record.loops.has(entityId)) return "flickering";
+  const target = record || newMineRecord(options);
+  target.released.delete(entityId);
+  target.snapshots.set(entityId, mineSnapshot(data.new_state));
+  activeMine.set(room.id, target);
+  runMineLight(haClient, room, entityId, target);
+  console.log(`[room:${room.id}] Mine lights: ${entityId} switched on, flickering`);
+  return "joined";
 }
 
 module.exports = {
+  SPECIAL_EFFECTS_OFF_MESSAGE,
+  specialEffectsEnabled,
   getRoomLights,
   getAvailableLights,
   saveRoomLights,
@@ -697,4 +1045,9 @@ module.exports = {
   stopRoomLightEffect,
   startRoomCleaning,
   stopRoomCleaning,
+  startRoomMine,
+  stopRoomMine,
+  handleMineStateChanged,
+  nextMineStep,
+  runThunder,
 };

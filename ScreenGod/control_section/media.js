@@ -11,6 +11,7 @@ const musicSlider = document.getElementById("volume-slider-music");
 const soundSlider = document.getElementById("volume-slider-sound");
 const videoSlider = document.getElementById("volume-slider-video");
 const speakerDelayInput = document.getElementById("speaker-delay-video");
+const thunderDelayInput = document.getElementById("thunder-delay");
 
 // === Elements: Buttons ===
 const playBtnMusic = document.getElementById("play-btn-music");
@@ -132,6 +133,15 @@ if (speakerDelayInput) {
     });
   });
 }
+
+// The Thunder light delay is read by the server at each clap, so there is
+// nothing to send live: it takes effect once Save writes it to the room.
+// Here the field only reflects the clamp back to the operator.
+if (thunderDelayInput) {
+  thunderDelayInput.addEventListener("change", (e) => {
+    e.target.value = Math.round(Math.min(10000, Math.max(-3000, Number(e.target.value) || 0)));
+  });
+}
 //#endregion
 
 async function loadMedia() {
@@ -166,6 +176,9 @@ async function loadVolumeLevels(mediaConfig) {
 
   if (speakerDelayInput) {
     speakerDelayInput.value = mediaConfig.speaker_delay_ms || 0;
+  }
+  if (thunderDelayInput) {
+    thunderDelayInput.value = mediaConfig.thunder_delay_ms || 0;
   }
 }
 
@@ -307,6 +320,11 @@ window.mediaAPI.onMusicSelected((fullPath) => {
 // The delay is per theme: show the one the room is wearing now.
 window.electronAPI.onFromMain("speaker-delay-changed", (ms) => {
   if (speakerDelayInput) speakerDelayInput.value = ms || 0;
+});
+
+// Another console saved a new Thunder light delay.
+window.electronAPI.onFromMain("thunder-delay-changed", (ms) => {
+  if (thunderDelayInput) thunderDelayInput.value = ms || 0;
 });
 
 window.mediaAPI.onSoundSelected((fullPath) => {

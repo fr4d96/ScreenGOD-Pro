@@ -255,11 +255,14 @@ const DOCUMENT_EXTENSIONS = new Set([
 // might hold, but offering a .png in the Music picker only invites a silent
 // failure on the display client.
 //
-// Only music and video are here. Wallpaper and sound are still menu-only - see
-// the menu audit in PLAN.md - and adding them is the same shape of work.
+// Sound is still menu-only - see the menu audit in PLAN.md. Wallpaper is the
+// players' display background, set from the Rooms page's "Room setup"
+// (get-room-wallpaper / set-room-wallpaper). Same images the console's
+// "Browse Image" accepts (webShim.js pickAndUploadImage).
 const MEDIA_KIND_EXTENSIONS = {
   music: new Set([".mp3", ".wav", ".ogg", ".m4a"]),
   video: new Set([".mp4"]),
+  wallpaper: new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]),
 };
 
 // The event each slot broadcasts when it changes. The display client plays the
@@ -267,6 +270,7 @@ const MEDIA_KIND_EXTENSIONS = {
 const MEDIA_KIND_CHANNEL = {
   music: "music-selected",
   video: "video-selected",
+  wallpaper: "wallpaper-selected",
 };
 
 const WINDOWS_RESERVED_STEM = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -316,6 +320,11 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "save-clue-file-settings",
   "add-language",
   "assign-room-media",
+  // assign-room-media's wallpaper slot, for the Rooms page, which names the
+  // room rather than being connected to one.
+  "set-room-wallpaper",
+  // The per-room Special effects switch (Rooms page, Room setup).
+  "set-room-special-effects",
   // save-camera is deliberately NOT here: adding and editing a room's cameras
   // is a Game Master job, the same as deleting one (see PROPOSAL_CHANNELS).
   // The password travels in only - nothing in the camera API returns it - so
@@ -513,9 +522,13 @@ const ROOM_LOCKED_CHANNELS = new Set([
   // display, and reads which are playing. Same pin as light-effect.
   "sfx-toggle",
   "sfx-state",
+  "sfx-enabled",
   // The Cleaning button: every light in the room to 100% and back. Same pin
   // as light-set.
   "light-cleaning",
+  // The Mine lights button: the room's plain bulbs flicker until pressed
+  // again. Same pin as light-cleaning.
+  "light-mine",
   // Rearranges a room's camera wall. Not a live-game channel, but it stopped
   // being admin-only (see ADMIN_ONLY_CHANNELS), and the room override was only
   // ever safe there because an admin was holding it. Any operator can send this
@@ -568,15 +581,10 @@ function thunderSoundFor(room) {
   };
 }
 
-// The Sounds panel's effects. The client sends a key, never a path: the file
-// is looked up here, so only these four shipped files can ever be played.
-// They live in assets/sfx (shipped with the app, served under /assets/).
-const SOUND_EFFECTS = {
-  creepyLaugh: "CreepyLaugh.mp3",
-  ghostMoan: "GhostMoan.mp3",
-  knocking: "Knocking.mp3",
-  scratching: "Scratching.mp3",
-};
+// The Sounds panel's effects (ipc/mediaHandlers.js, which also hands the
+// display their URLs to preload). The client sends a key, never a path: the
+// file is looked up there, so only these four shipped files can ever be played.
+const { SOUND_EFFECTS, soundEffectUrl } = mediaHandlers;
 
 // Which effects each room is playing, so the panel can show it. In memory
 // only; a display that reconnects starts silent, which sfxPlaying() accounts for.
@@ -588,11 +596,30 @@ function sfxPlaying(room) {
   return playingSoundEffects.get(room) || new Set();
 }
 
+// Silences every effect the room's display is playing. Sound only - no light
+// is touched. For Special effects being switched off.
+function stopAllSfx(room) {
+  const playing = sfxPlaying(room);
+  for (const name of [...playing]) displayHub.toDisplay("sfx", { action: "stop", name }, room);
+  playing.clear();
+}
+
+// After a clue file's record is applied (roomTheme.applyClueFileSettings):
+// the one consequence roomTheme cannot reach from there.
+function afterClueFileSettings(room, applied) {
+  if (applied && applied.changed.special_effects === false) stopAllSfx(room);
+}
+
 function sfxState(room) {
   return { success: true, playing: Object.keys(SOUND_EFFECTS).filter((k) => sfxPlaying(room).has(k)) };
 }
 
 function sfxToggle(room, name, action) {
+  // Starting is blocked while the room's Special effects switch is off;
+  // stopping is always allowed.
+  if (action === "play" && !lightHandlers.specialEffectsEnabled(room)) {
+    throw new Error(lightHandlers.SPECIAL_EFFECTS_OFF_MESSAGE);
+  }
   if (!Object.prototype.hasOwnProperty.call(SOUND_EFFECTS, name)) {
     throw new Error("That sound is not one of the room's sound effects.");
   }
@@ -601,10 +628,16 @@ function sfxToggle(room, name, action) {
     if (room.displayClients.size === 0) {
       throw new Error("The room display is not connected, so the sound cannot play.");
     }
+    // One effect at a time: starting this one stops any other that is playing,
+    // here and on the display, so the panel repaints with only this one lit.
+    for (const other of playing) {
+      if (other !== name) displayHub.toDisplay("sfx", { action: "stop", name: other }, room);
+    }
+    playing.clear();
     playing.add(name);
     displayHub.toDisplay(
       "sfx",
-      { action: "play", name, url: `/assets/sfx/${SOUND_EFFECTS[name]}` },
+      { action: "play", name, url: soundEffectUrl(name) },
       room
     );
   } else if (action === "stop") {
@@ -1214,6 +1247,75 @@ function adaptSessionInvokes(map) {
   );
 }
 
+// The browser's route to the Media menu's Music, Video and Wallpaper items.
+//
+// Those set config.music / config.video / config.wallpaper through a native
+// file dialog, so a remote operator could upload a file into the room folder
+// and then had no way to tell the room to use it - see the menu audit in
+// PLAN.md. Files land through the existing upload endpoint; these do the part
+// the menu was the only route to. Used by list-room-media and
+// assign-room-media (the console) and by get-room-wallpaper and
+// set-room-wallpaper (the Rooms page).
+function listRoomMedia(room, kind) {
+  const extensions = MEDIA_KIND_EXTENSIONS[kind];
+  if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+  try {
+    const entries = fs.readdirSync(room.folderPath, { withFileTypes: true });
+    const files = entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .filter((name) => extensions.has(path.extname(name).toLowerCase()))
+      .filter((name) => !isRoomSystemFile(name, room))
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+
+    return { success: true, files, current: room.loadConfig()[kind] || null };
+  } catch (error) {
+    return safeFailure(room, "Listing the room's media", error);
+  }
+}
+
+function assignRoomMedia(room, kind, fileName) {
+  const extensions = MEDIA_KIND_EXTENSIONS[kind];
+  if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+
+  // Clearing a slot is a legitimate action, and must not be mistaken for a
+  // traversal attempt below.
+  if (!fileName) {
+    try {
+      room.updateConfig(kind, null);
+    } catch (error) {
+      return safeFailure(room, `Clearing the room's ${kind}`, error);
+    }
+    displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, room);
+    displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, room);
+    return { success: true, fileName: null };
+  }
+
+  const safe = existingRoomFileName(fileName, room, extensions);
+  if (!safe) return { success: false, error: `Not a usable ${kind} file name` };
+
+  const absolute = containedRealPath(room.folderPath, path.join(room.folderPath, safe));
+  if (!absolute || !fs.existsSync(absolute)) {
+    return { success: false, error: `No such file in the room folder: ${safe}` };
+  }
+
+  try {
+    room.updateConfig(kind, safe);
+  } catch (error) {
+    return safeFailure(room, `Setting the room's ${kind}`, error);
+  }
+
+  // Same pair of sends the menu makes: the display plays it, every control
+  // updates its label - including the one that asked, so a second console
+  // sees the change without being told twice.
+  displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], safe, room);
+  displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], safe, room);
+  console.log(`[room:${room.id}] ${kind} set to: ${safe}`);
+
+  return { success: true, fileName: safe };
+}
+
 function buildInvokeHandlers({
   getHaClient,
   getCameraService,
@@ -1357,11 +1459,23 @@ function buildInvokeHandlers({
         return { success: false, error: error.message };
       }
     },
+    // Cleaning/Reset. Starting it also silences the room's sound effects -
+    // every effect stops, not only the lights' (lightHandlers.startRoomCleaning).
     "light-cleaning": async (room, action) => {
       try {
+        if (action === "stop") return await lightHandlers.stopRoomCleaning(getHaClient(), room);
+        const result = await lightHandlers.startRoomCleaning(getHaClient(), room);
+        stopAllSfx(room);
+        return result;
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
+    "light-mine": async (room, action) => {
+      try {
         return action === "stop"
-          ? await lightHandlers.stopRoomCleaning(getHaClient(), room)
-          : await lightHandlers.startRoomCleaning(getHaClient(), room);
+          ? await lightHandlers.stopRoomMine(getHaClient(), room)
+          : await lightHandlers.startRoomMine(getHaClient(), room);
       } catch (error) {
         return { success: false, error: error.message };
       }
@@ -1802,6 +1916,7 @@ function buildInvokeHandlers({
         target.setClueFileSettings(safe, settings);
         if (target.loadConfig().lastOpenedFile === safe) {
           applied = roomTheme.applyClueFileSettings(target);
+          afterClueFileSettings(target, applied);
         }
       } catch (err) {
         return safeFailure(target, "Saving the clue file settings", err);
@@ -1932,6 +2047,7 @@ function buildInvokeHandlers({
         // A clue file can carry a settings record - theme, video, sound,
         // music - that comes with it. See Room.applyClueFileSettings.
         applied = roomTheme.applyClueFileSettings(target);
+        afterClueFileSettings(target, applied);
       } catch (error) {
         return safeFailure(target, "Assigning the clue file", error);
       }
@@ -1946,67 +2062,55 @@ function buildInvokeHandlers({
       };
     },
 
-    // The browser's route to the Media menu's Music and Video items.
-    //
-    // Those set config.music / config.video through a native file dialog, so a
-    // remote operator could upload a file into the room folder and then had no
-    // way to tell the room to use it - see the menu audit in PLAN.md. Files
-    // land through the existing upload endpoint; these two channels do the
-    // part the menu was the only route to.
-    "list-room-media": async (room, kind) => {
-      const extensions = MEDIA_KIND_EXTENSIONS[kind];
-      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+    // The console's media pickers - see listRoomMedia above.
+    "list-room-media": async (room, kind) => listRoomMedia(room, kind),
 
-      try {
-        const entries = fs.readdirSync(room.folderPath, { withFileTypes: true });
-        const files = entries
-          .filter((entry) => entry.isFile())
-          .map((entry) => entry.name)
-          .filter((name) => extensions.has(path.extname(name).toLowerCase()))
-          .filter((name) => !isRoomSystemFile(name, room))
-          .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+    "assign-room-media": async (room, kind, fileName) => assignRoomMedia(room, kind, fileName),
 
-        return { success: true, files, current: room.loadConfig()[kind] || null };
-      } catch (error) {
-        return safeFailure(room, "Listing the room's media", error);
-      }
+    // The same wallpaper slot from the Rooms page's "Room setup". That page's
+    // socket belongs to no room and assign-room-media is pinned to the
+    // sender's room (ROOM_LOCKED_CHANNELS), so these name the room outright -
+    // like assign-clue-file. A null file name goes back to the default
+    // background.
+    "get-room-wallpaper": async (room, roomId) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      return listRoomMedia(target, "wallpaper");
     },
 
-    "assign-room-media": async (room, kind, fileName) => {
-      const extensions = MEDIA_KIND_EXTENSIONS[kind];
-      if (!extensions) return { success: false, error: `Unknown media kind: ${kind}` };
+    // The room's Special effects switch: OFF unless config.special_effects is
+    // true. The Rooms page names the room; the console reads its own through
+    // sfx-enabled (pinned to the connected room). Turning it off only blocks new
+    // starts (lightHandlers.specialEffectsEnabled) - no light is touched.
+    "get-room-special-effects": async (room, roomId) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      return { success: true, enabled: lightHandlers.specialEffectsEnabled(target) };
+    },
 
-      // Clearing a slot is a legitimate action, and must not be mistaken for a
-      // traversal attempt below.
-      if (!fileName) {
-        room.updateConfig(kind, null);
-        displayHub.toDisplay(MEDIA_KIND_CHANNEL[kind], null, room);
-        displayHub.toControl(MEDIA_KIND_CHANNEL[kind], null, room);
-        return { success: true, fileName: null };
-      }
+    "sfx-enabled": async (room) => ({ success: true, enabled: lightHandlers.specialEffectsEnabled(room) }),
 
-      const safe = existingRoomFileName(fileName, room, extensions);
-      if (!safe) return { success: false, error: `Not a usable ${kind} file name` };
-
-      const absolute = containedRealPath(room.folderPath, path.join(room.folderPath, safe));
-      if (!absolute || !fs.existsSync(absolute)) {
-        return { success: false, error: `No such file in the room folder: ${safe}` };
-      }
-
+    "set-room-special-effects": async (room, roomId, enabled) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      if (typeof enabled !== "boolean") return { success: false, error: "Special effects must be on or off" };
       try {
-        room.updateConfig(kind, safe);
+        target.updateConfig("special_effects", enabled);
       } catch (error) {
-        return safeFailure(room, `Setting the room's ${kind}`, error);
+        return safeFailure(target, "Saving the room's Special effects setting", error);
       }
+      console.log(`[room:${target.id}] Special effects: ${enabled ? "on" : "off"}`);
+      // Open consoles hide or show the Effects and Lights buttons at once.
+      displayHub.toControl("special-effects-changed", enabled, target);
+      // Sound only: silence what is playing on the display. No light call.
+      if (!enabled) stopAllSfx(target);
+      return { success: true, enabled };
+    },
 
-      // Same pair of sends the menu makes: the display plays it, every control
-      // updates its label - including the one that asked, so a second console
-      // sees the change without being told twice.
-      displayHub.sendMediaToDisplay(MEDIA_KIND_CHANNEL[kind], safe, room);
-      displayHub.sendMediaToControl(MEDIA_KIND_CHANNEL[kind], safe, room);
-      console.log(`[room:${room.id}] ${kind} set to: ${safe}`);
-
-      return { success: true, fileName: safe };
+    "set-room-wallpaper": async (room, roomId, fileName) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      return assignRoomMedia(target, "wallpaper", fileName);
     },
 
     // --- admin elevation and the approval queue ---------------------------
@@ -2215,6 +2319,7 @@ function buildInvokeHandlers({
         target.createClueFile(safeName, containers, settings);
         target.updateConfig("lastOpenedFile", safeName);
         applied = roomTheme.applyClueFileSettings(target);
+        afterClueFileSettings(target, applied);
       } catch (error) {
         return safeFailure(target, "Creating the clue file", error);
       }
@@ -2383,10 +2488,11 @@ function buildEventHandlers() {
     ...sessionHandlers.eventHandlers,
 
     "save-volumes": (volumes, ctx) => {
-      const { volume_music, volume_sound, volume_video } = volumes;
-      ctx.room.updateConfig("volume_music", volume_music);
-      ctx.room.updateConfig("volume_sound", volume_sound);
-      ctx.room.updateConfig("volume_video", volume_video);
+      // Each level only when sent: the Special Effects page's settings save
+      // the Thunder light delay alone, which must not blank the volumes.
+      for (const key of ["volume_music", "volume_sound", "volume_video"]) {
+        if (volumes[key] !== undefined) ctx.room.updateConfig(key, volumes[key]);
+      }
       // Presence check: older clients (and any other caller of save-volumes)
       // never send this field, so its absence must leave the room's saved
       // delay untouched rather than silently resetting it to 0.
@@ -2400,6 +2506,16 @@ function buildEventHandlers() {
           config.speaker_delay_ms = speakerDelayMs;
         }
         ctx.room.saveConfig(config);
+      }
+      // Same presence check as the speaker delay. Not per theme: the flashes
+      // answer to the room's speakers, not to the intro video.
+      if (typeof volumes.thunder_delay_ms === "number" && Number.isFinite(volumes.thunder_delay_ms)) {
+        const thunderDelayMs = mediaHandlers.clampThunderDelayMs(volumes.thunder_delay_ms);
+        const config = ctx.room.loadConfig();
+        config.thunder_delay_ms = thunderDelayMs;
+        ctx.room.saveConfig(config);
+        // Other GMs' consoles show the new value; runThunder reads it at the next clap.
+        displayHub.toControl("thunder-delay-changed", thunderDelayMs, ctx.room);
       }
       console.log(`[room:${ctx.room.id}] Volume levels updated in config:`, volumes);
     },
@@ -2553,6 +2669,21 @@ function startLocalServer({
     if (event && event.event_type === "state_changed") cameraPresence.handleStateChanged(event.data);
   };
   if (haClientForPresence) haClientForPresence.on("event", onHaEventForPresence);
+
+  // Mine lights that start by themselves: a room's plain bulb switched on
+  // joins the flicker, switched off leaves it (ipc/lightHandlers.js
+  // handleMineStateChanged). Only rooms with Special effects on react.
+  const onHaEventForMine = (event) => {
+    if (!event || event.event_type !== "state_changed") return;
+    for (const room of roomRegistry.listRooms()) {
+      try {
+        lightHandlers.handleMineStateChanged(getHaClient ? getHaClient() : null, room, event.data);
+      } catch (error) {
+        console.error(`[room:${room.id}] Mine lights could not follow ${event.data && event.data.entity_id}:`, error.message);
+      }
+    }
+  };
+  if (haClientForPresence) haClientForPresence.on("event", onHaEventForMine);
 
   const haPtzController = new HomeAssistantPtz({
     callService: (domain, service, serviceData) => {
@@ -3025,4 +3156,8 @@ module.exports = {
   applyPendingChange,
   // For tests: static file serving (server/staticCache.test.js).
   serveFile,
+  // For tests: the media pickers and the display background
+  // (test/roomWallpaper.test.js).
+  listRoomMedia,
+  assignRoomMedia,
 };

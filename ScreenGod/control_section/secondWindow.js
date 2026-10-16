@@ -40,9 +40,41 @@ const audioSound = new Audio();
 // Made on first use, not here: most rooms never play it, and the page's other
 // Audio elements are created in a fixed order (test/introFallback.test.js).
 let audioLightEffect = null;
-// The Sounds panel's effects, one element each (made on first play, for the
-// same reason) so they overlap and never cut each other or the room's sound off.
+// The Sounds panel's effects, one element each. Made once the page has its
+// media config (preloadSoundEffects), after the fixed-order ones above, and
+// kept loaded between presses so a press plays at once. Only one plays at a
+// time - the server sends a stop for the old one before each play - and none
+// cuts the room's sound off.
 const audioSfx = {};
+const sfxUrls = {}; // what each element has loaded
+
+// The element for one effect, loaded with `url`. The file is fetched and
+// decoded once; a press after that only rewinds and plays.
+function sfxElement(name, url) {
+  const el = audioSfx[name] || (audioSfx[name] = new Audio());
+  // Plays until the GM stops it.
+  el.loop = true;
+  el.preload = "auto";
+  if (sfxUrls[name] !== url) {
+    sfxUrls[name] = url;
+    el.src = url;
+    el.load();
+  }
+  return el;
+}
+
+// Stops an effect and rewinds it, keeping it loaded for the next press.
+function stopSfx(el) {
+  el.pause();
+  el.currentTime = 0;
+}
+
+function preloadSoundEffects(urls) {
+  if (!urls || typeof urls !== "object") return;
+  for (const [name, url] of Object.entries(urls)) {
+    if (typeof url === "string") sfxElement(name, url);
+  }
+}
 audioMusic.loop = true; // ambient bed, not a one-shot
 
 // ---------------------------------------------------------------------------
@@ -304,10 +336,11 @@ window.electronAPI.onFromMain("light-effect-sound", ({ action, url } = {}) => {
 window.electronAPI.onFromMain("sfx", ({ action, name, url } = {}) => {
   if (typeof name !== "string") return;
   if (action === "play" && typeof url === "string") {
-    const el = audioSfx[name] || (audioSfx[name] = new Audio());
-    // Plays until the GM stops it.
-    el.loop = true;
-    el.src = url;
+    // Belt and braces for a display that missed the server's stop.
+    for (const [other, otherEl] of Object.entries(audioSfx)) {
+      if (other !== name) stopSfx(otherEl);
+    }
+    const el = sfxElement(name, url);
     el.currentTime = 0;
     el.volume = audioSound.volume;
     // A preview is a muted mirror (see the IS_PREVIEW block above).
@@ -315,9 +348,7 @@ window.electronAPI.onFromMain("sfx", ({ action, name, url } = {}) => {
     if (IS_PREVIEW) return;
     el.play().catch((err) => console.warn("Sound effect failed to play:", err));
   } else if (action === "stop" && audioSfx[name]) {
-    audioSfx[name].pause();
-    audioSfx[name].removeAttribute("src");
-    audioSfx[name].load();
+    stopSfx(audioSfx[name]);
   }
 });
 
@@ -731,12 +762,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     console.error("Could not load this room's media:", error);
   }
 
-  if (mediaPaths.wallpaper) {
-    background.style.backgroundImage = `url("${mediaPaths.wallpaper.replace(
-      /\\/g,
-      "/"
-    )}")`;
-  }
+  applyWallpaper(mediaPaths.wallpaper);
+  // The effect sounds, loaded now so the first press plays without a fetch.
+  preloadSoundEffects(mediaPaths.sfx);
 
   // How far this room's speakers run behind. Read before the video is loaded
   // so that a Start arriving the moment this page is ready already has it.
@@ -823,10 +851,19 @@ introAudio.addEventListener("timeupdate", () => {
   }
 });
 
+// The room's background image, or none (null) for the default dark screen in
+// styles/secondWindow.css. The Rooms page's "Background" sends null on Reset.
+function applyWallpaper(fullPath) {
+  const target = background || document.querySelector(".timer-and-text");
+  if (!target) return;
+  target.style.backgroundImage =
+    typeof fullPath === "string" && fullPath
+      ? `url("${fullPath.replace(/\\/g, "/")}")`
+      : "";
+}
+
 // This must run outside DOMContentLoaded to register immediately
-window.mediaAPI.onWallpaperSelected((fullPath) => {
-  background.style.backgroundImage = `url("${fullPath.replace(/\\/g, "/")}")`;
-});
+window.mediaAPI.onWallpaperSelected(applyWallpaper);
 
 window.mediaAPI.onVideoSelected((fullPath) => {
   // Both, or the room would keep playing the sound of the previous intro.

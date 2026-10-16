@@ -2631,6 +2631,20 @@
             ...choices.media[key].map((file) => ({ value: file, label: file })),
           ],
         });
+        // A room setting that is on or off. The record holds true / false, or
+        // nothing for "leave the room's own" (roomTheme.normaliseSettings).
+        const switchField = (key, label, onLabel, offLabel, hint) => ({
+          key,
+          label,
+          type: "select",
+          value: current[key] === true ? "on" : current[key] === false ? "off" : "",
+          options: [
+            { value: "", label: "Keep the room's own setting" },
+            { value: "on", label: onLabel },
+            { value: "off", label: offLabel },
+          ],
+          hint,
+        });
         return [
           {
             key: "theme",
@@ -2664,14 +2678,33 @@
           mediaField("video", "Intro video", "Keep the room's usual video"),
           mediaField("sound", "Sound effect", "Keep the room's usual sound"),
           mediaField("music", "Music", "Keep the room's usual music"),
+          mediaField("wallpaper", "Display background", "Keep the room's usual background"),
+          switchField(
+            "special_effects",
+            "Special effects",
+            "On - effects, and Mine lights when the bulbs switch on",
+            "Off - no sound or light effects",
+            "The Effects and Lights buttons on the room's console, and Mine lights: the room's plain bulbs flicker like mine lamps whenever they are switched on. Turning it off stops a playing sound; no light is touched."
+          ),
         ];
       }
+
+      // How the status line names what a clue file switched, where the record's
+      // key is not already the word.
+      const SWITCH_NAMES = {
+        wallpaper: "background",
+        special_effects: "special effects",
+      };
 
       // The status line after a clue file is assigned or its record saved:
       // what switched, and any file the record names that is not there.
       function reportSwitch(message, result) {
         const switched = Object.entries(result.changed || {})
-          .map(([kind, file]) => ` - ${kind}: ${file || "none"}`)
+          .map(([kind, value]) => {
+            const name = SWITCH_NAMES[kind] || kind;
+            const shown = typeof value === "boolean" ? (value ? "on" : "off") : value || "none";
+            return ` - ${name}: ${shown}`;
+          })
           .join("");
         const missing = (result.missing || []).length
           ? ` - not in the room folder: ${result.missing.join(", ")}`
@@ -3795,7 +3828,7 @@
           // The record of the file picked in the dropdown - which need not be
           // the assigned one, so a Halloween file can be set up in advance.
           const editSettings = el("button", null, "Settings");
-          editSettings.title = "The theme, video, sound and music that come with the file picked above";
+          editSettings.title = "The theme, video, sound, music, background and special effects (with Mine lights) that come with the file picked above";
           editSettings.disabled = files.length === 0;
           editSettings.onclick = guard(async () => {
             const fileName = select.value;

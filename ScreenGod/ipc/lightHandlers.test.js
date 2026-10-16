@@ -8,6 +8,7 @@ function fakeRoom(lights = []) {
   return {
     id: "test",
     loadLights: () => lights,
+    loadConfig: () => ({ special_effects: true }),
     saveLights: (l) => {
       saved = l;
     },
@@ -188,7 +189,7 @@ test("getAvailableLights", async (t) => {
 test("setRoomLight refuses a command that is neither on nor off", async () => {
   const calls = [];
   const client = { isAuthenticated: true, getStates: async () => [], callService: async (...a) => { calls.push(a); } };
-  const room = { id: "t", loadLights: () => [{ entityId: "light.a", label: "" }] };
+  const room = { id: "t", loadConfig: () => ({}), loadLights: () => [{ entityId: "light.a", label: "" }] };
   await assert.rejects(
     () => lightHandlers.setRoomLight(client, room, "light.a", { state: "dim" }),
     /on or off/
@@ -516,27 +517,54 @@ test("thunder effect", async (t) => {
   });
 });
 
-test("room cleaning", async (t) => {
-  const lights = [{ entityId: "light.strip", label: "Strip" }, { entityId: "light.lamp", label: "Lamp" }];
+test("room Cleaning/Reset", async (t) => {
+  // A plain bulb (Mine lights) and a strip carrying Thunder.
+  const lights = [
+    { entityId: "light.strip", label: "Strip", effect: { kind: "thunder", sound: "Thunder.mp3", leadMs: 400 } },
+    { entityId: "light.lamp", label: "Lamp" },
+  ];
   const states = [
     {
       entity_id: "light.strip",
       state: "on",
-      attributes: { brightness: 40, color_mode: "hs", hs_color: [217, 54] },
+      attributes: {
+        brightness: 40,
+        color_mode: "hs",
+        hs_color: [217, 54],
+        supported_color_modes: ["hs", "color_temp"],
+        min_color_temp_kelvin: 2500,
+        max_color_temp_kelvin: 6500,
+      },
     },
-    { entity_id: "light.lamp", state: "off", attributes: {} },
+    { entity_id: "light.lamp", state: "off", attributes: { supported_color_modes: ["brightness"] } },
   ];
+  // Mine lights' timers, so the flicker Cleaning/Reset starts again never runs.
+  const fakeTimers = () => ({ setTimer: () => 1, clearTimer: () => {}, random: () => 0.5 });
 
-  await t.test("turns every light to 100% and reports it on", async () => {
+  await t.test("turns every light to its default white at 100% and reports it on", async () => {
     const room = { ...fakeRoom(lights), id: "cleaning-a" };
     const client = fakeClient({ states });
     assert.deepEqual(await lightHandlers.startRoomCleaning(client, room), { success: true, cleaning: true });
     assert.deepEqual(client.calls, [
-      ["light", "turn_on", { entity_id: "light.strip", brightness_pct: 100 }],
+      ["light", "turn_on", { entity_id: "light.strip", brightness_pct: 100, color_temp_kelvin: 2700 }],
       ["light", "turn_on", { entity_id: "light.lamp", brightness_pct: 100 }],
     ]);
     assert.equal((await lightHandlers.getRoomLights(client, room)).cleaning, true);
-    await lightHandlers.stopRoomCleaning(client, room);
+    await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    await lightHandlers.stopRoomMine(client, room);
+  });
+
+  await t.test("a colour-only light goes plain white, and an effect from the Tapo app is cleared", async () => {
+    const room = { ...fakeRoom([{ entityId: "light.rgb", label: "" }]), id: "cleaning-colour" };
+    const client = fakeClient({
+      states: [{ entity_id: "light.rgb", state: "on", attributes: { supported_color_modes: ["hs"], effect: "Rainbow" } }],
+    });
+    await lightHandlers.startRoomCleaning(client, room);
+    assert.deepEqual(client.calls, [
+      ["light", "turn_on", { entity_id: "light.rgb", brightness_pct: 100, hs_color: [0, 0], effect: "Off" }],
+    ]);
+    await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    await lightHandlers.stopRoomMine(client, room);
   });
 
   await t.test("a second start sends nothing, so the snapshot is not overwritten", async () => {
@@ -546,28 +574,39 @@ test("room cleaning", async (t) => {
     client.calls.length = 0;
     await lightHandlers.startRoomCleaning(client, room);
     assert.deepEqual(client.calls, []);
-    await lightHandlers.stopRoomCleaning(client, room);
+    await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    await lightHandlers.stopRoomMine(client, room);
   });
 
-  await t.test("stop puts each light back how it was and reports it off", async () => {
+  await t.test("stop starts Mine lights on the bulbs and puts the other lights back with no effect", async () => {
     const room = { ...fakeRoom(lights), id: "cleaning-c" };
     const client = fakeClient({ states });
     await lightHandlers.startRoomCleaning(client, room);
     client.calls.length = 0;
-    assert.deepEqual(await lightHandlers.stopRoomCleaning(client, room), { success: true, cleaning: false });
-    assert.deepEqual(client.calls, [
-      ["light", "turn_on", { entity_id: "light.strip", brightness: 40, hs_color: [217, 54] }],
-      ["light", "turn_off", { entity_id: "light.lamp" }],
+    assert.deepEqual(await lightHandlers.stopRoomCleaning(client, room, fakeTimers()), {
+      success: true,
+      cleaning: false,
+      mine: true,
+    });
+    assert.deepEqual(client.calls[0], [
+      "light",
+      "turn_on",
+      { entity_id: "light.strip", brightness: 40, hs_color: [217, 54] },
     ]);
-    assert.equal((await lightHandlers.getRoomLights(client, room)).cleaning, false);
+    assert.ok(
+      client.calls.slice(1).every(([, , data]) => data.entity_id === "light.lamp"),
+      "only the bulb joins Mine lights"
+    );
+    const status = await lightHandlers.getRoomLights(client, room);
+    assert.equal(status.cleaning, false);
+    assert.equal(status.mine, true);
+    assert.equal(status.lights.find((l) => l.entityId === "light.strip").effectPlaying, false);
+    await lightHandlers.stopRoomMine(client, room);
   });
 
-  await t.test("a light taken from Thunder ends off, even if it was on before the storm", async () => {
-    const thunderLights = [
-      { entityId: "light.strip", label: "Strip", effect: { kind: "thunder", sound: "Thunder.mp3", leadMs: 400 } },
-    ];
-    const room = { ...fakeRoom(thunderLights), id: "cleaning-thunder" };
-    const client = fakeClient({ states: [states[0]] });
+  await t.test("a light taken from Thunder ends off, and Thunder does not start again", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-thunder" };
+    const client = fakeClient({ states });
     const sound = { log: [], play(file) { this.log.push(["play", file]); }, stop() { this.log.push(["stop"]); } };
     await lightHandlers.startRoomLightEffect(client, room, "light.strip", {
       sound,
@@ -577,8 +616,21 @@ test("room cleaning", async (t) => {
     await lightHandlers.startRoomCleaning(client, room);
     assert.deepEqual(sound.log.at(-1), ["stop"]);
     client.calls.length = 0;
-    await lightHandlers.stopRoomCleaning(client, room);
-    assert.deepEqual(client.calls, [["light", "turn_off", { entity_id: "light.strip" }]]);
+    await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    assert.deepEqual(client.calls[0], ["light", "turn_off", { entity_id: "light.strip" }]);
+    assert.equal(sound.log.filter(([what]) => what === "play").length, 1, "the thunder sound is not played again");
+    await lightHandlers.stopRoomMine(client, room);
+  });
+
+  await t.test("a bulb that cannot be reached still ends Cleaning, with a warning", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-unreachable" };
+    const client = fakeClient({ states });
+    await lightHandlers.startRoomCleaning(client, room);
+    client.getStates = async () => [states[0], { entity_id: "light.lamp", state: "unavailable", attributes: {} }];
+    const result = await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    assert.equal(result.cleaning, false);
+    assert.equal(result.mine, false);
+    assert.match(result.warning, /Mine lights did not start again/);
   });
 
   await t.test("stop when not cleaning does nothing", async () => {

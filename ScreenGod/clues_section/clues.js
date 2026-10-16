@@ -89,6 +89,12 @@ function saveEverything(source) {
     const ms = parseInt(speakerDelayInput.value, 10);
     volumes.speaker_delay_ms = Number.isFinite(ms) ? ms : 0;
   }
+  // Same for the Thunder light delay: absent input, absent key.
+  const thunderDelayInput = document.getElementById("thunder-delay");
+  if (thunderDelayInput) {
+    const ms = parseInt(thunderDelayInput.value, 10);
+    volumes.thunder_delay_ms = Number.isFinite(ms) ? ms : 0;
+  }
   saveClues(cluesCollection);
   window.mediaAPI.saveVolumes(volumes); // ✅ Pass cluesCollection to save function
 }

@@ -11,11 +11,13 @@
 const fs = require("fs");
 const path = require("path");
 const displayHub = require("./displayHub.js");
-const { ROOM_THEMES, ACCENT_COLOUR } = require("./room.js");
+const { ROOM_THEMES, ACCENT_COLOUR, CLUE_FILE_SWITCHES } = require("./room.js");
 const { speakerDelayMsFor } = require("../ipc/mediaHandlers.js");
 
 const AUDIO = new Set([".mp3", ".wav", ".ogg", ".m4a"]);
 const VIDEO = new Set([".mp4"]);
+// The players' display background - the same images assign-room-media takes.
+const IMAGE = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 // The media slots a record may set, and what each takes. Sound and music share
 // extensions; the record names its file for each outright, so nothing has to
@@ -24,6 +26,7 @@ const THEME_MEDIA_SLOTS = {
   video: { extensions: VIDEO },
   sound: { extensions: AUDIO },
   music: { extensions: AUDIO },
+  wallpaper: { extensions: IMAGE },
 };
 
 // The event each slot broadcasts - the same ones the menu and the console's
@@ -32,10 +35,12 @@ const MEDIA_CHANNEL = {
   music: "music-selected",
   video: "video-selected",
   sound: "sound-selected",
+  wallpaper: "wallpaper-selected",
 };
 
 function broadcast(room, result) {
   for (const [kind, fileName] of Object.entries(result.changed)) {
+    if (!MEDIA_CHANNEL[kind]) continue; // a switch - below
     if (fileName) {
       displayHub.sendMediaToDisplay(MEDIA_CHANNEL[kind], fileName, room);
       displayHub.sendMediaToControl(MEDIA_CHANNEL[kind], fileName, room);
@@ -44,6 +49,13 @@ function broadcast(room, result) {
       displayHub.toControl(MEDIA_CHANNEL[kind], null, room);
     }
     console.log(`[room:${room.id}] ${kind} set to ${fileName} by its clue file`);
+  }
+  // Open consoles hide or show the Effects and Lights buttons at once, as for
+  // set-room-special-effects. Mine lights on switch-on comes with it and is
+  // read when a bulb switches on, so it needs no message.
+  if ("special_effects" in result.changed) {
+    displayHub.toControl("special-effects-changed", result.changed.special_effects, room);
+    console.log(`[room:${room.id}] Special effects ${result.changed.special_effects ? "on" : "off"} by its clue file`);
   }
   displayHub.toControl("theme-changed", { theme: result.theme, accent: result.accent || null }, room);
 
@@ -90,8 +102,8 @@ function settingsChoices(room) {
 }
 
 // A record as the Rooms page sent it, checked and trimmed to what is allowed:
-// a known theme or none, a "#rrggbb" theme colour or none, and media that is
-// in the room folder. Blank entries are dropped, so "no change" is simply
+// a known theme or none, a "#rrggbb" theme colour or none, media that is in
+// the room folder, and Special effects on, off or unset. Blank entries are dropped, so "no change" is simply
 // absent. Returns `{ settings }`, or `{ error }` naming the first thing that
 // is wrong - a record is refused rather than saved half-right.
 function normaliseSettings(room, input) {
@@ -118,6 +130,14 @@ function normaliseSettings(room, input) {
       return { error: `No ${kind} file called "${name}" in this room's folder` };
     }
     settings[kind] = name;
+  }
+  // On, off, or absent for "leave the room's own". The form sends "on"/"off".
+  for (const key of CLUE_FILE_SWITCHES) {
+    const value = input[key];
+    if (value === "" || value == null) continue;
+    if (value === true || value === "on") settings[key] = true;
+    else if (value === false || value === "off") settings[key] = false;
+    else return { error: `${key} must be on or off` };
   }
   return { settings: Object.keys(settings).length ? settings : null };
 }

@@ -325,11 +325,17 @@
               </button>
               <!-- Special Effects page only (hidden on page 1 by
                    styles/soundEffects.css); soundEffects.js stopAll(). -->
-              <button class="sfx-stop-all" id="sfx-stop-all" type="button" title="Stop every sound and light effect on this page">
-                <span class="sfx-icon" aria-hidden="true">⏹️</span>Stop all
+              <button class="sfx-stop-all" id="sfx-stop-all" type="button" title="Stop all: every sound and light effect on this page" aria-label="Stop all">
+                ⏹️
               </button>
-              <!-- Flips the card to its second page, the room's sounds, and
-                   back. Page switching: control_section/soundEffects.js. -->
+              <!-- The page's settings (the Thunder light delay), in a popup:
+                   #sfx-settings below. soundEffects.js setSettingsOpen(). -->
+              <button class="sfx-settings-btn" id="sfx-settings-btn" type="button" title="Effects settings" aria-label="Effects settings" aria-haspopup="dialog" aria-expanded="false">
+                ⚙️
+              </button>
+              <!-- Flips the card to its second page, the room's effects, and
+                   back. Hidden while the room's Special effects is off.
+                   Page switching: control_section/soundEffects.js. -->
               <button
                 class="game-history-pager"
                 id="game-history-pager"
@@ -343,7 +349,8 @@
             <!-- Entries are prepended by control_section/history.js -->
             <ol class="game-history-list" id="game-history-list"></ol>
             <!-- Page 2: four toggles that loop a sound on the room display
-                 until pressed again, plus the room's light effects. Behaviour: control_section/soundEffects.js -->
+                 until pressed again, the room's light effects, and
+                 Cleaning/Reset. Behaviour: control_section/soundEffects.js -->
             <div class="sfx-page" id="sfx-panel" hidden>
               <div class="sfx-body">
                 <button class="sfx-btn" type="button" data-sfx="creepyLaugh"><span class="sfx-icon" aria-hidden="true">😈</span>Creepy laugh</button>
@@ -353,10 +360,11 @@
                 <!-- The room's light effects (e.g. Thunder), the same toggle
                      as in the Lights panel; filled by soundEffects.js. -->
                 <div class="sfx-effects" id="sfx-effects"></div>
-                <!-- Room reset between games: every light up to 100%;
-                     a second press puts them back. soundEffects.js toggleCleaning(). -->
-                <button class="sfx-btn sfx-cleaning" id="sfx-cleaning" type="button" title="Turn every light in this room on at 100% for cleaning and resetting the room">
-                  <span class="sfx-icon" aria-hidden="true">🧹</span>Cleaning
+                <!-- Between games: every effect stops and every light goes to
+                     white at 100%; the second press starts Mine lights again.
+                     soundEffects.js toggleCleaning(), ipc/lightHandlers.js. -->
+                <button class="sfx-btn sfx-cleaning" id="sfx-cleaning" type="button" title="Stop every effect and turn every light in this room to white at 100% for cleaning and resetting the room">
+                  <span class="sfx-icon" aria-hidden="true">🧹</span>Cleaning/Reset
                 </button>
               </div>
               <p class="sfx-error hidden" id="sfx-error"></p>
@@ -2057,6 +2065,40 @@
             <button class="lights-btn" id="lights-config-save" type="button">Save</button>
             <button class="lights-btn is-secondary" id="lights-config-cancel" type="button">Cancel</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         Effects settings: the popup behind the Special Effects page's gear.
+         The field keeps its id, so media.js loads it and the console's Save
+         (clues.js) still saves it. Behaviour: control_section/soundEffects.js
+         ==================================================================== -->
+    <div class="sfx-settings-overlay" id="sfx-settings" hidden>
+      <div class="sfx-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="sfx-settings-title">
+        <div class="sfx-settings-head">
+          <h2 id="sfx-settings-title">Effects settings</h2>
+          <button class="sfx-settings-close" id="sfx-settings-close" type="button" title="Close" aria-label="Close">✕</button>
+        </div>
+        <label class="sfx-setting" for="thunder-delay">
+          <span>Thunder light delay (ms)</span>
+          <input
+            type="number"
+            id="thunder-delay"
+            min="-3000"
+            max="10000"
+            step="50"
+            value="0"
+            title="Positive holds the Thunder light flashes back (e.g. wireless speakers play the thunder late). Negative fires them earlier. Leave at 0 to flash on the recording as it is."
+          />
+        </label>
+        <p class="sfx-setting-hint">
+          Positive holds the Thunder light flashes back - wireless speakers play the thunder late. Negative fires them earlier. 0 flashes on the recording as it is.
+        </p>
+        <p class="sfx-settings-message hidden" id="sfx-settings-message"></p>
+        <div class="sfx-settings-actions">
+          <button class="sfx-settings-cancel" id="sfx-settings-cancel" type="button">Cancel</button>
+          <button class="sfx-settings-save" id="sfx-settings-save" type="button">Save</button>
         </div>
       </div>
     </div>

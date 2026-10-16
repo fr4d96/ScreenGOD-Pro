@@ -285,3 +285,52 @@ test("the console derives a readable family - accent and backgrounds - from one 
   assert.notEqual(window.accentPalette("#3d8fe0")["--surface-2"], window.accentPalette("#e04848")["--surface-2"]);
   delete global.window;
 });
+
+// ---- background and Special effects (which brings Mine lights) -----------------
+
+test("a record switches the background and Special effects, and a plain file puts them back", () => {
+  const room = makeRoom();
+  fs.writeFileSync(path.join(room.folderPath, "Halloween.jpg"), "");
+  fs.writeFileSync(path.join(room.folderPath, "Normal.jpg"), "");
+  room.updateConfig("wallpaper", "Normal.jpg");
+  writeClueFile(room, "Spooky.json", {
+    settings: { wallpaper: "Halloween.jpg", special_effects: true },
+    containers: CONTAINERS,
+  });
+
+  const applied = assign(room, "Spooky.json");
+  assert.deepEqual(applied.changed, { special_effects: true, wallpaper: "Halloween.jpg" });
+  let config = room.loadConfig();
+  assert.equal(config.wallpaper, "Halloween.jpg");
+  assert.equal(config.special_effects, true);
+
+  assign(room, "Normal.json");
+  config = room.loadConfig();
+  assert.equal(config.wallpaper, "Normal.jpg");
+  assert.equal(config.special_effects, false);
+});
+
+test("a record can switch Special effects off, and the next file turns it back on", () => {
+  const room = makeRoom();
+  room.updateConfig("special_effects", true);
+  writeClueFile(room, "Quiet.json", { settings: { special_effects: false }, containers: CONTAINERS });
+
+  assert.deepEqual(assign(room, "Quiet.json").changed, { special_effects: false });
+  assert.equal(room.loadConfig().special_effects, false);
+  assert.deepEqual(assign(room, "Normal.json").changed, { special_effects: true });
+});
+
+test("the form's on/off/blank switch is checked and kept as true/false", () => {
+  const room = makeRoom();
+  fs.writeFileSync(path.join(room.folderPath, "Halloween.jpg"), "");
+  assert.deepEqual(roomTheme.normaliseSettings(room, { special_effects: "on", wallpaper: "Halloween.jpg" }), {
+    settings: { wallpaper: "Halloween.jpg", special_effects: true },
+  });
+  assert.deepEqual(roomTheme.normaliseSettings(room, { special_effects: "off" }), {
+    settings: { special_effects: false },
+  });
+  assert.deepEqual(roomTheme.normaliseSettings(room, { special_effects: "" }), { settings: null });
+  assert.ok(roomTheme.normaliseSettings(room, { special_effects: "maybe" }).error);
+  assert.ok(roomTheme.normaliseSettings(room, { wallpaper: "Intro.mp4" }).error);
+  assert.deepEqual(roomTheme.settingsChoices(room).media.wallpaper, ["Halloween.jpg"]);
+});
