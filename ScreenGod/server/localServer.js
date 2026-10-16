@@ -605,14 +605,17 @@ function stopAllSfx(room) {
 }
 
 // Special effects switched off - by the Rooms page or by a clue file without
-// them: silence the sounds and end a Mine flicker already running, so a room
-// moved off a Halloween file does not keep flickering. The bulbs go back to
-// how they were when they started (stopRoomMine) and stay on.
+// them: silence the sounds, end every light effect and set the room's lights
+// that are on to normal white at 100% (lightHandlers.normaliseRoomLights), so
+// a room moved off a Halloween file is plainly lit.
 function endSpecialEffects(room, haClient) {
   stopAllSfx(room);
-  lightHandlers.stopRoomMine(haClient, room).catch((error) => {
-    console.error(`[room:${room.id}] Mine lights could not be stopped:`, error.message);
-  });
+  lightHandlers.normaliseRoomLights(haClient, room).then(
+    ({ lights }) => {
+      if (lights.length) console.log(`[room:${room.id}] Special effects off: ${lights.join(", ")} set to normal at 100%`);
+    },
+    (error) => console.error(`[room:${room.id}] Lights could not be set back to normal:`, error.message)
+  );
 }
 
 // After a clue file's record is applied (roomTheme.applyClueFileSettings):

@@ -527,8 +527,8 @@ function runEffectLoop(haClient, room, entityId, effect, record) {
 // Per-room "Special effects" switch (Rooms page, Room setup): config.special_effects.
 // OFF unless it is exactly true, so a room with no saved value is off. Every
 // START of a sound or light effect checks it; stopping never does. Turning the
-// switch off also ends a running Mine flicker (server/localServer.js
-// endSpecialEffects).
+// switch off also ends every running effect and sets the lights to normal at
+// 100% (normaliseRoomLights).
 const SPECIAL_EFFECTS_OFF_MESSAGE = "Special effects are turned off for this room in Room setup.";
 
 function specialEffectsEnabled(room) {
@@ -762,6 +762,36 @@ async function stopRoomCleaning(haClient, room, options = {}) {
     }
   }
   return { success: true, cleaning: false, mine: activeMine.has(room.id), ...(warning ? { warning } : {}) };
+}
+
+// Special effects switched off (server/localServer.js endSpecialEffects): every
+// effect in the room ends - Mine lights, Thunder or any other, Cleaning - and
+// each light that is on goes to its normal white at 100%, as Cleaning sets it.
+// Not back to a snapshot: one taken mid-flicker left JP Room 2 orange
+// (2026-10-16). A light that is off, or off at the wall, is left alone.
+async function normaliseRoomLights(haClient, room) {
+  const ids = room
+    .loadLights()
+    .map((entry) => entry.entityId)
+    .filter((id) => typeof id === "string" && id.startsWith("light."));
+  cancelMine(room.id);
+  activeCleaning.delete(room.id);
+  const hadEffect = new Set(ids.filter((id) => cancelEffect(id)));
+  if (ids.length === 0) return { success: true, lights: [] };
+  if (!haClient || !haClient.isAuthenticated) {
+    throw new Error("Home Assistant is not connected.");
+  }
+  const states = await haClient.getStates();
+  const commands = [];
+  for (const id of ids) {
+    const haState = states.find((st) => st.entity_id === id);
+    if (!haState || haState.state !== "on") continue;
+    const data = { entity_id: id, brightness_pct: 100, ...defaultColourData(haState) };
+    if (hadEffect.has(id) || snapshotFrom(haState).effect) data.effect = "Off";
+    commands.push(data);
+  }
+  await Promise.all(commands.map((data) => haClient.callService("light", "turn_on", data)));
+  return { success: true, lights: commands.map((data) => data.entity_id) };
 }
 
 // ---- Mine lights --------------------------------------------------------------
@@ -1062,6 +1092,7 @@ module.exports = {
   stopRoomMine,
   handleMineStateChanged,
   mineAutoStartAllowed,
+  normaliseRoomLights,
   nextMineStep,
   runThunder,
 };

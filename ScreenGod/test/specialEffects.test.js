@@ -30,14 +30,14 @@ function fakeRoom(config) {
   };
 }
 
-function fakeClient() {
+function fakeClient(states = []) {
   const calls = [];
   return {
     calls,
     isAuthenticated: true,
     getStates: async () => {
       calls.push("getStates");
-      return [];
+      return states;
     },
     callService: async (...args) => {
       calls.push(args);
@@ -113,25 +113,42 @@ test("when on, starts get past the switch (and fail only for their own reasons)"
   await assert.rejects(() => lightHandlers.startRoomMine(client, room), /Home Assistant is not connected/);
 });
 
-test("turning the switch off with nothing running sends no light command", async () => {
+test("turning the switch off leaves lights that are off alone", async () => {
   const room = fakeRoom({ special_effects: true });
-  const client = fakeClient();
+  const client = fakeClient([
+    { entity_id: "light.bulb", state: "off", attributes: {} },
+    { entity_id: "light.strip", state: "unavailable", attributes: {} },
+  ]);
   room.updateConfig("special_effects", false);
   afterClueFileSettings(room, { changed: { special_effects: false } }, client);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(client.calls, []);
+  assert.deepEqual(client.calls, ["getStates"]);
 });
 
-test("a clue file that turns the switch off ends a running Mine flicker", async () => {
-  // The Halloween file left the bulbs flickering; a plain Jackpot file must stop it.
+test("a clue file that turns the switch off ends Mine lights and sets the lights to normal at 100%", async () => {
+  // The Halloween file left the bulbs flickering; a plain Jackpot file must
+  // leave the room plainly lit - not back to a snapshot caught mid-flicker.
   const room = fakeRoom({ special_effects: true });
-  const client = fakeClient();
+  const orange = {
+    entity_id: "light.bulb",
+    state: "on",
+    attributes: {
+      brightness: 196,
+      color_mode: "hs",
+      hs_color: [30, 85],
+      supported_color_modes: ["color_temp", "hs"],
+      min_color_temp_kelvin: 2500,
+      max_color_temp_kelvin: 6500,
+    },
+  };
+  const strip = { entity_id: "light.strip", state: "on", attributes: { supported_color_modes: ["hs"], effect: "Rainbow" } };
+  const client = fakeClient([orange, strip]);
   const timers = [];
   const options = { setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: () => {}, random: () => 0.5 };
   const data = {
     entity_id: "light.bulb",
     old_state: { entity_id: "light.bulb", state: "off", attributes: {} },
-    new_state: { entity_id: "light.bulb", state: "on", attributes: { brightness: 200, color_mode: "brightness" } },
+    new_state: orange,
   };
   assert.equal(lightHandlers.handleMineStateChanged(client, room, data, options), "joined");
 
@@ -145,16 +162,15 @@ test("a clue file that turns the switch off ends a running Mine flicker", async 
   }
   await new Promise((resolve) => setImmediate(resolve));
 
-  // The bulb is put back as it was switched on, and stays on.
-  assert.equal(client.calls.length, 1);
-  const [domain, service, payload] = client.calls[0];
-  assert.equal(domain, "light");
-  assert.equal(service, "turn_on");
-  assert.equal(payload.entity_id, "light.bulb");
+  const commands = client.calls.filter((call) => call !== "getStates");
+  assert.deepEqual(commands, [
+    ["light", "turn_on", { entity_id: "light.strip", brightness_pct: 100, hs_color: [0, 0], effect: "Off" }],
+    ["light", "turn_on", { entity_id: "light.bulb", brightness_pct: 100, color_temp_kelvin: 2700 }],
+  ]);
 
   // The flicker is gone: a pending step does nothing, and the same bulb
   // switched on again is not taken back in.
   for (const step of timers) await step();
-  assert.equal(client.calls.length, 1);
+  assert.equal(client.calls.filter((call) => call !== "getStates").length, 2);
   assert.equal(lightHandlers.handleMineStateChanged(client, room, data, options), null);
 });
