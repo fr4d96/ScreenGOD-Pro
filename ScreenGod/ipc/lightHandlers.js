@@ -526,8 +526,9 @@ function runEffectLoop(haClient, room, entityId, effect, record) {
 
 // Per-room "Special effects" switch (Rooms page, Room setup): config.special_effects.
 // OFF unless it is exactly true, so a room with no saved value is off. Every
-// START of a sound or light effect checks it; stopping never does, and turning
-// the switch off sends nothing to the lights - it only blocks new starts.
+// START of a sound or light effect checks it; stopping never does. Turning the
+// switch off also ends a running Mine flicker (server/localServer.js
+// endSpecialEffects).
 const SPECIAL_EFFECTS_OFF_MESSAGE = "Special effects are turned off for this room in Room setup.";
 
 function specialEffectsEnabled(room) {

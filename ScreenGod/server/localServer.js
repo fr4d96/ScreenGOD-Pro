@@ -604,10 +604,21 @@ function stopAllSfx(room) {
   playing.clear();
 }
 
+// Special effects switched off - by the Rooms page or by a clue file without
+// them: silence the sounds and end a Mine flicker already running, so a room
+// moved off a Halloween file does not keep flickering. The bulbs go back to
+// how they were when they started (stopRoomMine) and stay on.
+function endSpecialEffects(room, haClient) {
+  stopAllSfx(room);
+  lightHandlers.stopRoomMine(haClient, room).catch((error) => {
+    console.error(`[room:${room.id}] Mine lights could not be stopped:`, error.message);
+  });
+}
+
 // After a clue file's record is applied (roomTheme.applyClueFileSettings):
 // the one consequence roomTheme cannot reach from there.
-function afterClueFileSettings(room, applied) {
-  if (applied && applied.changed.special_effects === false) stopAllSfx(room);
+function afterClueFileSettings(room, applied, haClient) {
+  if (applied && applied.changed.special_effects === false) endSpecialEffects(room, haClient);
 }
 
 function sfxState(room) {
@@ -1916,7 +1927,7 @@ function buildInvokeHandlers({
         target.setClueFileSettings(safe, settings);
         if (target.loadConfig().lastOpenedFile === safe) {
           applied = roomTheme.applyClueFileSettings(target);
-          afterClueFileSettings(target, applied);
+          afterClueFileSettings(target, applied, getHaClient());
         }
       } catch (err) {
         return safeFailure(target, "Saving the clue file settings", err);
@@ -2047,7 +2058,7 @@ function buildInvokeHandlers({
         // A clue file can carry a settings record - theme, video, sound,
         // music - that comes with it. See Room.applyClueFileSettings.
         applied = roomTheme.applyClueFileSettings(target);
-        afterClueFileSettings(target, applied);
+        afterClueFileSettings(target, applied, getHaClient());
       } catch (error) {
         return safeFailure(target, "Assigning the clue file", error);
       }
@@ -2080,8 +2091,9 @@ function buildInvokeHandlers({
 
     // The room's Special effects switch: OFF unless config.special_effects is
     // true. The Rooms page names the room; the console reads its own through
-    // sfx-enabled (pinned to the connected room). Turning it off only blocks new
-    // starts (lightHandlers.specialEffectsEnabled) - no light is touched.
+    // sfx-enabled (pinned to the connected room). Turning it off blocks new
+    // starts (lightHandlers.specialEffectsEnabled) and ends what is running
+    // (endSpecialEffects).
     "get-room-special-effects": async (room, roomId) => {
       const target = roomRegistry.getRoom(roomId);
       if (!target) return { success: false, error: `Unknown room: ${roomId}` };
@@ -2102,8 +2114,7 @@ function buildInvokeHandlers({
       console.log(`[room:${target.id}] Special effects: ${enabled ? "on" : "off"}`);
       // Open consoles hide or show the Effects and Lights buttons at once.
       displayHub.toControl("special-effects-changed", enabled, target);
-      // Sound only: silence what is playing on the display. No light call.
-      if (!enabled) stopAllSfx(target);
+      if (!enabled) endSpecialEffects(target, getHaClient());
       return { success: true, enabled };
     },
 
@@ -2319,7 +2330,7 @@ function buildInvokeHandlers({
         target.createClueFile(safeName, containers, settings);
         target.updateConfig("lastOpenedFile", safeName);
         applied = roomTheme.applyClueFileSettings(target);
-        afterClueFileSettings(target, applied);
+        afterClueFileSettings(target, applied, getHaClient());
       } catch (error) {
         return safeFailure(target, "Creating the clue file", error);
       }
@@ -3160,4 +3171,6 @@ module.exports = {
   // (test/roomWallpaper.test.js).
   listRoomMedia,
   assignRoomMedia,
+  // For tests: Special effects switched off (test/specialEffects.test.js).
+  afterClueFileSettings,
 };

@@ -1,13 +1,13 @@
 // The per-room "Special effects" switch (Rooms page > Room setup,
 // config.special_effects). Off unless it is exactly true. While off the server
-// refuses every sound or light effect START; turning it off sends no light
-// command. All lights here are fakes - nothing touches a real bulb.
+// refuses every sound or light effect START; turning it off ends a running
+// Mine flicker. All lights here are fakes - nothing touches a real bulb.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const lightHandlers = require("../ipc/lightHandlers.js");
-const { sfxToggle, ADMIN_ONLY_CHANNELS, ROOM_LOCKED_CHANNELS } = require("../server/localServer.js");
+const { sfxToggle, afterClueFileSettings, ADMIN_ONLY_CHANNELS, ROOM_LOCKED_CHANNELS } = require("../server/localServer.js");
 const displayHub = require("../server/displayHub.js");
 
 const OFF = /Special effects are turned off for this room in Room setup\./;
@@ -113,11 +113,48 @@ test("when on, starts get past the switch (and fail only for their own reasons)"
   await assert.rejects(() => lightHandlers.startRoomMine(client, room), /Home Assistant is not connected/);
 });
 
-test("turning the switch off sends no light command", () => {
-  // The save is only a config write; nothing in this path takes a client.
+test("turning the switch off with nothing running sends no light command", async () => {
   const room = fakeRoom({ special_effects: true });
   const client = fakeClient();
   room.updateConfig("special_effects", false);
-  assert.equal(lightHandlers.specialEffectsEnabled(room), false);
+  afterClueFileSettings(room, { changed: { special_effects: false } }, client);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(client.calls, []);
+});
+
+test("a clue file that turns the switch off ends a running Mine flicker", async () => {
+  // The Halloween file left the bulbs flickering; a plain Jackpot file must stop it.
+  const room = fakeRoom({ special_effects: true });
+  const client = fakeClient();
+  const timers = [];
+  const options = { setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: () => {}, random: () => 0.5 };
+  const data = {
+    entity_id: "light.bulb",
+    old_state: { entity_id: "light.bulb", state: "off", attributes: {} },
+    new_state: { entity_id: "light.bulb", state: "on", attributes: { brightness: 200, color_mode: "brightness" } },
+  };
+  assert.equal(lightHandlers.handleMineStateChanged(client, room, data, options), "joined");
+
+  room.updateConfig("special_effects", false);
+  const original = displayHub.toDisplay;
+  displayHub.toDisplay = () => {};
+  try {
+    afterClueFileSettings(room, { changed: { special_effects: false } }, client);
+  } finally {
+    displayHub.toDisplay = original;
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // The bulb is put back as it was switched on, and stays on.
+  assert.equal(client.calls.length, 1);
+  const [domain, service, payload] = client.calls[0];
+  assert.equal(domain, "light");
+  assert.equal(service, "turn_on");
+  assert.equal(payload.entity_id, "light.bulb");
+
+  // The flicker is gone: a pending step does nothing, and the same bulb
+  // switched on again is not taken back in.
+  for (const step of timers) await step();
+  assert.equal(client.calls.length, 1);
+  assert.equal(lightHandlers.handleMineStateChanged(client, room, data, options), null);
 });
