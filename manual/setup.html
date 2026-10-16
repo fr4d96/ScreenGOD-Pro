@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Setting up ScreenGOD: new server and room PCs</title>
+<!-- Generated from ../SETUP.md by build-setup-html.js. Edit SETUP.md, not this file. -->
+<style>
+@font-face {
+  font-family: "Playfair";
+  src: url("fonts/PlayfairDisplay-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 900;
+}
+
+:root {
+  --ink: #1e1e1e;
+  --ink-soft: #3d3830;
+  --paper: #ffffff;
+  --parchment: #efe7d6;
+  --rule: #d9cfb9;
+  --muted: #7d735f;
+  --brown: #6f5f2c;
+  --gold: #c9a44c;
+  --gold-soft: #f3e7c2;
+  --green: #2e7d4f;
+  --green-soft: #e3f1e8;
+  --amber: #a8660f;
+  --amber-soft: #fbeed6;
+  --red: #b3372b;
+  --red-soft: #f8e3e0;
+  --blue: #2b5f9e;
+  --blue-soft: #e4edf8;
+  --dark: #171512;
+}
+
+@page { size: A4; margin: 15mm 15mm 17mm 15mm; }
+@page cover { margin: 0; }
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 10pt/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+a { color: var(--brown); text-decoration: none; border-bottom: 1px dotted var(--gold); }
+a.plain { border: 0; color: inherit; }
+
+h1, h2, h3, .serif { font-family: "Playfair", Georgia, serif; }
+h1 {
+  font-size: 25pt; line-height: 1.1; margin: 0 0 4mm; font-weight: 700;
+  color: var(--dark);
+}
+h1 .num {
+  display: block; font: 600 8.5pt/1 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .22em; text-transform: uppercase; color: var(--gold);
+  margin-bottom: 2.5mm;
+}
+h2 {
+  font-size: 14pt; margin: 6mm 0 2mm; color: var(--dark); font-weight: 700;
+  break-after: avoid;
+}
+h3 {
+  font-size: 11pt; margin: 4mm 0 1.5mm; color: var(--brown); font-weight: 700;
+  break-after: avoid;
+}
+p { margin: 0 0 2.4mm; }
+ul, ol { margin: 0 0 2.6mm; padding-left: 5mm; }
+li { margin-bottom: 1mm; }
+strong { color: var(--dark); }
+
+section.chapter { break-before: page; }
+.lede {
+  font-size: 11.5pt; color: var(--ink-soft); margin-bottom: 5mm;
+  border-left: 3px solid var(--gold); padding-left: 4mm;
+}
+
+/* A label exactly as it appears on screen */
+.ui {
+  display: inline-block; font: 600 8.6pt/1.35 "Helvetica Neue", Arial, sans-serif;
+  background: #2b2824; color: #f4efe3; border-radius: 3px; padding: 0 1.6mm;
+  white-space: nowrap; vertical-align: 0.5pt;
+}
+.ui.go { background: var(--green); color: #fff; }
+.ui.stop { background: #6c6a66; color: #fff; }
+.ui.hint { background: #d15a2c; color: #fff; }
+.ui.send { background: #2f7ff0; color: #fff; }
+.msg {
+  font-family: "Menlo", "Consolas", monospace; font-size: 8.4pt;
+  background: var(--parchment); padding: 0 1.2mm; border-radius: 2px;
+}
+kbd {
+  font: 600 8.4pt "Menlo", monospace; border: 1px solid var(--rule);
+  border-bottom-width: 2px; border-radius: 3px; padding: 0 1.2mm; background: #fff;
+}
+
+/* Boxes */
+.box {
+  border-radius: 4px; padding: 3mm 4mm; margin: 3mm 0 3.5mm;
+  break-inside: avoid; border: 1px solid var(--rule); background: #fcfaf5;
+}
+.box > :last-child { margin-bottom: 0; }
+.box .tag {
+  display: block; font: 700 7.6pt/1 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .16em; text-transform: uppercase; margin-bottom: 1.6mm;
+}
+.box.tip { background: var(--green-soft); border-color: #b9dcc6; }
+.box.tip .tag { color: var(--green); }
+.box.warn { background: var(--amber-soft); border-color: #eccf9f; }
+.box.warn .tag { color: var(--amber); }
+.box.danger { background: var(--red-soft); border-color: #e9b9b2; }
+.box.danger .tag { color: var(--red); }
+.box.gold { background: var(--gold-soft); border-color: #e2cf94; }
+.box.gold .tag { color: var(--brown); }
+.box.info { background: var(--blue-soft); border-color: #bcd0ea; }
+.box.info .tag { color: var(--blue); }
+
+/* Numbered steps */
+ol.steps { list-style: none; padding: 0; counter-reset: s; margin: 2mm 0 3mm; }
+ol.steps > li {
+  counter-increment: s; position: relative; padding: 0 0 0 9mm;
+  margin-bottom: 2.4mm; break-inside: avoid;
+}
+ol.steps > li::before {
+  content: counter(s); position: absolute; left: 0; top: -0.3mm;
+  width: 6mm; height: 6mm; border-radius: 50%; background: var(--dark);
+  color: var(--gold-soft); font: 700 8.5pt/6mm "Helvetica Neue", Arial, sans-serif;
+  text-align: center;
+}
+
+/* Checklists */
+ul.check { list-style: none; padding: 0; }
+ul.check > li { padding-left: 7mm; position: relative; margin-bottom: 1.8mm; break-inside: avoid; }
+ul.check > li::before {
+  content: ""; position: absolute; left: 0; top: 0.6mm; width: 3.6mm; height: 3.6mm;
+  border: 1.4px solid var(--brown); border-radius: 1px; background: #fff;
+}
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font-size: 9pt; }
+th {
+  text-align: left; font: 700 7.6pt/1.3 "Helvetica Neue", Arial, sans-serif;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+  border-bottom: 1.5px solid var(--dark); padding: 1.6mm 2mm;
+}
+td { border-bottom: 1px solid var(--rule); padding: 1.8mm 2mm; vertical-align: top; }
+tr { break-inside: avoid; }
+td:first-child { font-weight: 600; }
+table.plain td:first-child { font-weight: 400; }
+
+/* Figures */
+figure { margin: 3mm 0 4mm; break-inside: avoid; }
+figure .shot {
+  position: relative; border: 1px solid #3a352d; border-radius: 3px; overflow: hidden;
+  background: #111;
+}
+figure img { display: block; width: 100%; }
+figcaption { font-size: 8.4pt; color: var(--muted); margin-top: 1.6mm; }
+figure.half { width: 70%; }
+
+.pin {
+  position: absolute; width: 5.2mm; height: 5.2mm; border-radius: 50%;
+  background: var(--gold); color: var(--dark); border: 1.5px solid var(--dark);
+  font: 800 7.6pt/4.9mm "Helvetica Neue", Arial, sans-serif; text-align: center;
+  transform: translate(-50%, -50%); box-shadow: 0 0 0 1.5px rgba(255,255,255,.75);
+}
+.pinlabel {
+  display: inline-block; width: 4.6mm; height: 4.6mm; border-radius: 50%;
+  background: var(--gold); color: var(--dark); border: 1.2px solid var(--dark);
+  font: 800 7pt/4.3mm "Helvetica Neue", Arial, sans-serif; text-align: center;
+  margin-right: 1.4mm; vertical-align: 0.2mm;
+}
+
+/* Two columns */
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+.cols > * { min-width: 0; }
+
+/* Cover */
+.cover {
+  page: cover; height: 297mm; width: 210mm; background: var(--dark); color: #efe7d6;
+  position: relative; padding: 26mm 22mm; overflow: hidden;
+}
+.cover::before {
+  content: ""; position: absolute; inset: 11mm; border: 1px solid rgba(201,164,76,.45);
+}
+.cover::after {
+  content: ""; position: absolute; inset: 13mm; border: 1px solid rgba(201,164,76,.18);
+}
+.cover .logo { height: 30mm; display: block; margin-bottom: 30mm; position: relative; z-index: 1; }
+.cover .kicker {
+  font: 600 9pt/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .3em;
+  text-transform: uppercase; color: var(--gold); margin-bottom: 6mm;
+}
+.cover h1 {
+  color: #f6efdd; font-size: 48pt; line-height: 1; margin-bottom: 8mm;
+}
+.cover .sub { font-size: 14pt; line-height: 1.45; color: #cfc4ad; max-width: 135mm; }
+.cover .meta {
+  position: absolute; left: 22mm; right: 22mm; bottom: 26mm; z-index: 1;
+  display: flex; justify-content: space-between; align-items: flex-end;
+  font-size: 9pt; color: #a89f8c; border-top: 1px solid rgba(201,164,76,.35); padding-top: 5mm;
+}
+.cover .meta b { color: #f0dfa8; font-weight: 600; }
+.cover .fill { margin-top: 20mm; font-size: 10pt; color: #cfc4ad; position: relative; z-index: 1; }
+.cover .fill span {
+  display: inline-block; min-width: 70mm; border-bottom: 1px solid #8a7f68; margin-left: 2mm;
+}
+
+/* Contents */
+.toc { columns: 2; column-gap: 8mm; margin-top: 4mm; }
+.toc a {
+  display: flex; gap: 3mm; border: 0; color: var(--ink); padding: 1.5mm 0;
+  border-bottom: 1px solid var(--rule); break-inside: avoid; font-size: 10pt;
+}
+.toc a .n { color: var(--gold); font-weight: 700; width: 7mm; flex: none; }
+.toc .grp {
+  font: 700 7.6pt/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .18em;
+  text-transform: uppercase; color: var(--muted); margin: 4mm 0 1mm; break-after: avoid;
+}
+.toc .grp:first-child { margin-top: 0; }
+
+/* Learning plan */
+.day {
+  border: 1px solid var(--rule); border-radius: 4px; background: #fcfaf5; margin-bottom: 3.5mm;
+  display: grid; grid-template-columns: 30mm 1fr; break-inside: avoid; overflow: hidden;
+}
+.day .d {
+  background: var(--dark); color: var(--gold-soft); padding: 4mm;
+  font-family: "Playfair", Georgia, serif;
+}
+.day .d b { display: block; font-size: 20pt; line-height: 1; color: var(--gold); }
+.day .d small { font: 600 7.6pt/1.3 "Helvetica Neue", Arial, sans-serif; letter-spacing: .1em; text-transform: uppercase; }
+.day .b { padding: 3.4mm 4.5mm; }
+.day .b p { margin-bottom: 1.6mm; }
+.day .b ul { margin-bottom: 0; }
+
+/* Diagram */
+.diagram { background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 3mm; margin: 3mm 0 4mm; break-inside: avoid; }
+.diagram svg { width: 100%; display: block; }
+
+/* Symptom finder */
+.finder td:first-child { width: 48%; font-weight: 600; }
+.finder td:last-child a { white-space: nowrap; }
+
+.fix { border: 1px solid var(--rule); border-radius: 4px; background: #fcfaf5; padding: 3mm 4mm; margin-bottom: 3mm; break-inside: avoid; }
+.fix h3 { margin-top: 0; color: var(--dark); }
+.fix .row { display: grid; grid-template-columns: 17mm 1fr; gap: 2mm; margin-bottom: 1.4mm; }
+.fix .row > b {
+  font: 700 7.4pt/1.9 "Helvetica Neue", Arial, sans-serif; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--muted);
+}
+.fix .row > div > :last-child { margin-bottom: 0; }
+
+/* Quiz */
+
+.small { font-size: 8.6pt; color: var(--muted); }
+.nobreak { break-inside: avoid; }
+.kicker-sm { font: 700 7.6pt/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); }
+
+/* Quick reference card */
+.qr { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; }
+.qr .card { border: 1px solid var(--rule); background: #fcfaf5; border-radius: 4px; padding: 3mm 3.5mm; break-inside: avoid; }
+.qr .card h3 { margin-top: 0; font-size: 10.5pt; }
+.qr .card ul { margin-bottom: 0; font-size: 8.8pt; }
+.qr .card li { margin-bottom: .6mm; }
+
+.backcover {
+  break-before: page; text-align: center; padding-top: 90mm; color: var(--muted);
+}
+.backcover img { height: 22mm; opacity: .9; }
+</style>
+<style>
+code { font: 8.6pt/1.3 Menlo, Consolas, monospace; background: var(--parchment); padding: 0.2mm 1mm; border-radius: 1mm; }
+section.step { break-inside: auto; }
+section.step h2 { display: flex; align-items: baseline; gap: 3mm; border-bottom: 1.5px solid var(--rule); padding-bottom: 1.5mm; margin-top: 8mm; }
+section.step h2 .n { font: 700 9pt/1 "Helvetica Neue", Arial, sans-serif; color: var(--dark); background: var(--gold); border-radius: 50%; width: 6.5mm; height: 6.5mm; display: inline-flex; align-items: center; justify-content: center; flex: none; transform: translateY(-0.6mm); }
+ul.check ul { margin-top: 1.2mm; }
+ul.check ul:not(.check) > li { margin-bottom: 0.8mm; }
+ul.check table { margin-top: 2mm; }
+td:first-child code { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <img class="logo" src="img/logo.png" alt="Escape Quest">
+  <div class="kicker">Setup checklist</div>
+  <h1>ScreenGOD</h1>
+  <p class="sub">Setting up a new server, or moving to one, and every room PC. Work through it top to bottom and tick as you go.</p>
+  <div class="meta">
+    <div>For ScreenGOD <b>3.1.0</b><br>Updated October 2026</div>
+    <div style="text-align:right">Steps marked <b>(move)</b> apply only<br>when replacing an existing server.</div>
+  </div>
+</div>
+<p>A checklist to work through, top to bottom. It covers a brand-new venue and moving an existing venue to a new server PC. Steps that apply only to a move are marked <strong>(move)</strong>.</p>
+<p>The background for each step is in the documents linked from it; this page only puts them in order.</p>
+<section class="step" id="before-you-start"><h2>Before you start</h2>
+<ul class="check"><li>The latest <code>ScreenGOD-server.exe</code> and <code>ScreenGOD-room.exe</code> from the GitHub release (the <code>release</code> branch builds them).</li><li>The passphrases you will set: an <strong>operator passphrase</strong> (<code>ACCESS_TOKEN</code>) and an <strong>admin password</strong> (<code>ADMIN_PASSWORD</code>). Generate long ones and put them in the venue's password manager first.</li><li><strong>(move)</strong> The old server still running, so you can copy from it and read its settings.</li><li><strong>(move)</strong> Every camera, relay and Home Assistant password at hand. They do <strong>not</strong> come across with the data (see <a href="#3-bring-the-rooms-across-move">step 3</a>).</li></ul>
+</section>
+<section class="step" id="1-the-server-pc"><h2><span class="n">1</span>The server PC</h2>
+<ul class="check"><li><strong>Fixed IP.</strong> Give it a DHCP reservation on the router. Room PCs are pointed at this address once and remember it.<ul><li><strong>(move)</strong> Easiest: move the old server's reservation (<code>192.168.178.66</code>) to the new PC's MAC address, and every room PC carries on without being touched. If the address changes, see <a href="#6-room-pcs">step 6</a>.</li></ul></li><li><strong>Its own folder</strong>, e.g. <code>C:\ScreenGOD\</code>, holding <code>ScreenGOD-server.exe</code>. <code>.env</code> and <code>data/</code> live beside the exe and survive updates.</li><li><strong>One copy per PC.</strong> The portable build unpacks to a fixed <code>%TEMP%\ScreenGOD</code>, and a second copy would delete the first one's files (<code>ScreenGod/README.md</code>).</li><li><strong>Tailscale</strong> (for remote operators): install it and sign in to the venue's tailnet. Note the new Tailscale address. <strong>(move)</strong> It will not be the old server's <code>100.116.119.57</code>.</li></ul>
+</section>
+<section class="step" id="2-first-start-and-env"><h2><span class="n">2</span>First start and <code>.env</code></h2>
+<ul class="check"><li><strong>Start the exe once.</strong> With no <code>.env</code> it <strong>generates</strong> one beside the exe, with a fresh admin password shown <strong>once</strong>, on this PC only. Press <strong>Copy</strong>, store it, then <strong>I have saved this</strong>.</li><li><strong>Allow it through Windows Firewall</strong> when asked, and allow <strong>MediaMTX</strong> (the camera streamer) too: it asks separately. One <em>Allow</em> covers every later version.</li><li><strong>Quit</strong> from the tray icon (<strong>Quit ScreenGOD</strong>), then edit <code>.env</code> beside the exe. <code>ScreenGod/.env.example</code> explains every line. <strong>(move)</strong> Start from the old server's <code>.env</code>, but re-check each line below.</li></ul>
+<table><thead><tr><th>Setting</th><th>Value</th><th>Why</th></tr></thead><tbody><tr><td><code>ACCESS_TOKEN</code></td><td>the operator passphrase</td><td>Required before the server will listen on the LAN</td></tr><tr><td><code>LOCAL_SERVER_HOST</code></td><td><code>0.0.0.0</code></td><td>So room PCs can reach it (default is this PC only)</td></tr><tr><td><code>ADMIN_PASSWORD</code></td><td>the admin password</td><td>Protects room configuration. Replaces the generated one if you set your own</td></tr><tr><td><code>CAMERA_STREAM_LAN</code></td><td><code>true</code></td><td>So room PCs see the cameras; loopback-only otherwise</td></tr><tr><td><code>CAMERA_STREAM_USER</code> / <code>CAMERA_STREAM_PASSWORD</code></td><td>a user and long password</td><td>Required when <code>CAMERA_STREAM_LAN=true</code>; the app refuses without</td></tr><tr><td><code>HA_HOST</code> / <code>HA_PORT</code> / <code>HA_TOKEN</code> / <code>HA_SSL</code></td><td>Home Assistant's address and a long-lived token</td><td>Cameras streamed from HA, presence, the Linker</td></tr><tr><td><code>UPDATE_REPO</code> / <code>UPDATE_TOKEN</code></td><td><code>WebTZ-dev/ScreenGod</code> and a read-only token</td><td>So the Rooms page reports new releases</td></tr><tr><td><code>START_IN_TRAY</code></td><td><code>true</code></td><td><strong>Server PC only.</strong> Boots to the tray, no window</td></tr><tr><td><code>BOOKING_SHEET_ID</code> / <code>BOOKING_SHEET_TAB</code></td><td>optional</td><td>Booking dropdown; see <code>BOOKING_SHEET_SETUP.md</code></td></tr></tbody></table>
+<ul class="check"><li><strong>Check the <code>.env</code> traps:</strong><ul><li>Set <code>HTTPS_CERT</code> and <code>HTTPS_KEY</code> <strong>both or neither</strong>, and only to files that exist. A certificate path that isn't there makes the app quit at start.</li><li>The file is CRLF and some lines start with a space. A stray quote breaks a value without warning. Edit it in Notepad, not by pasting from chat.</li><li><strong>(move)</strong> Delete any <code>HTTP_CERT</code>/<code>HTTP_KEY</code> lines copied from an old file.</li></ul></li><li><strong>Start on boot.</strong> Put a shortcut to the exe in the Startup folder (Win+R → <code>shell:startup</code>).</li><li><strong>Start it again</strong> and check it comes up in the tray. <strong>Click the tray icon</strong> to open the console. Don't open the exe a second time.</li></ul>
+</section>
+<section class="step" id="3-bring-the-rooms-across-move"><h2><span class="n">3</span>Bring the rooms across (move)</h2>
+<p>Skip this for a brand-new venue and create rooms on the Rooms page instead.</p>
+<ul class="check"><li><strong>Quit ScreenGOD on both PCs</strong> (tray → <strong>Quit ScreenGOD</strong>), so nothing is mid-write.</li><li><strong>Copy the whole <code>data/</code> folder</strong> from beside the old exe to beside the new one. It holds every room (<code>data/rooms/&lt;id&gt;/</code>: clues, config, relay map, camera list, languages, history), the to-do list, the leaderboard and room settings such as volumes and speaker delay.<ul><li>If the venue syncs the ScreenGOD folder to Google Drive, wait for the sync to finish, or copy straight from the old PC rather than from Drive.</li></ul></li><li><strong>Start the new server.</strong> Each room is there, but its secrets are not:</li></ul>
+<table><thead><tr><th>What</th><th>Where it lived</th><th>What you see</th></tr></thead><tbody><tr><td>Camera passwords</td><td><code>%APPDATA%\Screen Human\camera\credentials.json</code></td><td>Cameras defined but <strong>needing passwords</strong></td></tr><tr><td>Relay board passwords</td><td><code>%APPDATA%\Screen Human\relay\credentials.json</code></td><td>Relay board not connecting</td></tr><tr><td>Secrets saved in Admin → Settings</td><td><code>%APPDATA%\Screen Human\settings\app-settings.json</code></td><td><strong>Needs re-entering</strong>; the <code>.env</code> value is used meanwhile</td></tr><tr><td>Booking sheet key</td><td>the same folder</td><td>No booking dropdown in Start Game</td></tr></tbody></table>
+<p>The folder keeps the product's old name, <code>Screen Human</code>, on purpose. These are encrypted with a key bound to the old PC's Windows account, so copying the files across still leaves them unreadable. That is deliberate. <strong>Re-enter them</strong> in each room's camera and relay settings, in Admin → Settings, and for the booking sheet.</p>
+</section>
+<section class="step" id="4-check-each-room-from-the-server"><h2><span class="n">4</span>Check each room from the server</h2>
+<p>For every room, from the console on the server PC:</p>
+<ul class="check"><li><strong>Cameras</strong>: every tile shows a picture, and pan/tilt moves the right camera. A Foscam whose IP matches but shows nothing: test its port, not just a ping. The newer models put RTSP on 554, older ones on 88.</li><li><strong>Relays</strong>: the relay strip shows the board connected and the locks and doors in the state they really are in. Switch one lock and back.</li><li><strong>Clue file</strong>: the right one is assigned on the Rooms page (seasonal files change the theme, video and sound).</li><li><strong>Sound</strong>: volumes and speaker delay are as they were. <strong>(move)</strong> They came across in <code>data/</code>. <strong>(new)</strong> Set them once per room.</li></ul>
+</section>
+<section class="step" id="5-backups"><h2><span class="n">5</span>Backups</h2>
+<ul class="check"><li>The daily backup runs at <strong>03:00</strong> by itself. Check the next morning that the Rooms admin area lists one.</li><li><strong>Media is not in that backup.</strong> Set up the Google Drive sync of the whole ScreenGOD folder on the new PC. <strong>(move)</strong> Then turn it off on the old one, so the two don't overwrite each other.</li></ul>
+</section>
+<section class="step" id="6-room-pcs"><h2><span class="n">6</span>Room PCs</h2>
+<p>Each room PC runs <code>ScreenGOD-room.exe</code>, the kiosk. It only stores the server's address: pages, fixes and room settings all come from the server, so a room PC holds nothing to lose and never needs updating when ScreenGOD does. Full detail: <code>ScreenGod/kiosk/README.md</code>.</p>
+<p><strong>(move) If the server kept <code>192.168.178.66</code></strong>, room PCs need nothing. Check one, then go to <a href="#7-final-checks">step 7</a>.</p>
+<p><strong>(move) If the server's address changed</strong>, on every room PC press <strong>Ctrl+Shift+K</strong>, type the new address and save. Sign in again: a sign-in belongs to the address it was made on.</p>
+<p><strong>A new room PC:</strong></p>
+<ul class="check"><li>Copy <code>ScreenGOD-room.exe</code> onto it (no install). SmartScreen warns because it is unsigned: <strong>More info → Run anyway</strong>.</li><li><strong>Server address</strong>: type just the IP (<code>192.168.178.66</code> at the venue). Port 4173 is added for you.</li><li><strong>Pick the room</strong>, then <strong>Save and open</strong>, and sign in with the <strong>operator passphrase</strong> (<code>ACCESS_TOKEN</code>). It stays signed in across restarts.</li><li><strong>Which screen do the players see?</strong> Drag the small window onto the TV and press <strong>This is the players' screen</strong>. On an office PC or laptop with a spare monitor and no TV, press <strong>This computer has no players' screen</strong> instead, or the room's screen and sound open on the desk.</li><li><strong>Start on boot</strong>: shortcut to the exe in <code>shell:startup</code>.</li><li>Leave <code>START_IN_TRAY</code> <strong>off</strong> everywhere except the server.</li></ul>
+<p><strong>Tablets (iPad):</strong> open the server's address in Safari → Share → <em>Add to Home Screen</em>.</p>
+</section>
+<section class="step" id="7-final-checks"><h2><span class="n">7</span>Final checks</h2>
+<ul class="check"><li><strong>Reboot the server</strong> and check it comes back to the tray on its own and every room PC reconnects. A kiosk shows <em>ScreenGOD is not answering</em> and retries every 5 seconds while the server is down.</li><li><strong>Run a test game in each room</strong>: start, send a hint (it reaches the TV, with sound the first time), pause, finish. Check it appears on the leaderboard.</li><li><strong>Remote access</strong>: from a laptop on the tailnet, open the console through the new Tailscale address.</li><li><strong>(move)</strong> Update the server address in the docs: the Tailscale address in <code>ScreenGod/kiosk/README.md</code> and the venue address in the manual (Chapter 15), if either changed.</li><li><strong>(move)</strong> Retire the old server: quit it, and remove its Startup shortcut so it can't come back as a second server on the network.</li></ul>
+</section>
+<section class="step" id="if-something-goes-wrong"><h2>If something goes wrong</h2>
+<table><thead><tr><th>Symptom</th><th>Look at</th></tr></thead><tbody><tr><td>App quits straight after starting</td><td><code>HTTPS_CERT</code>/<code>HTTPS_KEY</code> pointing at missing files; quote or CRLF damage in <code>.env</code></td></tr><tr><td><em>Port in use</em> after a restart</td><td>The old process hasn't let go yet; wait ~6 seconds and start again</td></tr><tr><td>Room PCs can't connect</td><td><code>LOCAL_SERVER_HOST=0.0.0.0</code>, <code>ACCESS_TOKEN</code> set, firewall <em>Allow</em> given</td></tr><tr><td>Cameras black on room PCs only</td><td><code>CAMERA_STREAM_LAN=true</code> and its password; the MediaMTX firewall prompt</td></tr><tr><td>Cameras "need password"</td><td>Expected after a move: re-enter them (step 3)</td></tr><tr><td>Players' screen on the wrong monitor</td><td>Kiosk setup (Ctrl+Shift+K) → <strong>Choose the players' screen again</strong></td></tr><tr><td>Anything odd on a room PC</td><td>Setup → <strong>Show the log file</strong>: <code>%APPDATA%\ScreenGOD Kiosk\kiosk.log</code></td></tr></tbody></table>
+<p>Deleting <code>%APPDATA%\ScreenGOD Kiosk\kiosk.json</code> resets a kiosk to first-time setup.</p>
+</section>
+</body>
+</html>

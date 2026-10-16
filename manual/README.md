@@ -14,6 +14,13 @@ Rebuild the PDF (run from `ScreenGod/`):
 
 Written for ScreenGOD 2.8.2 (October 2026); updated for 3.0.0 (the to-do list, the Rules briefing, a shorter start-of-shift checklist, and the relay strip only). It leaves out the Rooms page and Command centre screenshots on purpose: `rooms.jpg` and `command.jpg` show the layouts from before 2.8.0 and 2.8.2.
 
+## Setup Checklist
+
+`ScreenGOD-Setup-Checklist.pdf` is the repo's `SETUP.md` (a new server or moving to one, and every room PC) printed in the manual's style. `SETUP.md` is the source: `build-setup-html.js` turns it into `setup.html`, taking the CSS from `manual.html` and the version from `ScreenGod/package.json`, so never edit `setup.html` by hand. It only reads the Markdown that `SETUP.md` uses, and links to repo files print as their names. Rebuild after any change to `SETUP.md` (run from `ScreenGod/`):
+
+    node ../manual/build-setup-html.js
+    MANUAL_SRC=../manual/setup.html MANUAL_OUT=../manual/ScreenGOD-Setup-Checklist.pdf MANUAL_FOOTER='Setup checklist' npx electron ../manual/build-pdf.js
+
 ## Screenshots
 
 Refresh the screenshots in `img/` with `capture.js`. It needs a local server on 127.0.0.1:4173 with `REQUIRE_AUTH_ON_LOOPBACK=false` set in that process's environment only, and it only opens panels, so it changes no data. Convert its PNGs to 1600px JPEGs in `img/`.
