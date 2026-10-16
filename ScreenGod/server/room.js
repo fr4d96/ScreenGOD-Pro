@@ -1028,6 +1028,31 @@ class Room {
     fs.writeFileSync(this.lightsPath, JSON.stringify(lights, null, 2), "utf8");
   }
 
+  // ---- Plugs ---------------------------------------------------------------
+
+  // HA smart plugs (ipc/plugHandlers.js), kept out of lights.json so no light
+  // command ever reaches one.
+  get plugsPath() {
+    return path.join(this.folderPath, "plugs.json");
+  }
+
+  loadPlugs() {
+    try {
+      if (fs.existsSync(this.plugsPath)) {
+        const parsed = JSON.parse(fs.readFileSync(this.plugsPath, "utf8"));
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (error) {
+      console.error(`[room:${this.id}] Error loading plugs:`, error);
+    }
+    return [];
+  }
+
+  savePlugs(plugs) {
+    this.ensureFolder();
+    fs.writeFileSync(this.plugsPath, JSON.stringify(plugs, null, 2), "utf8");
+  }
+
   // ---- documents ---------------------------------------------------------
 
   get documentsFolder() {
@@ -1121,6 +1146,9 @@ class Room {
       // The console's theme colour, "#rrggbb" or null for the theme's own.
       accent: accentColour(config.accent),
       haLinksFile: config.haLinksFile || "ha-links.json",
+      // Whether the room has HA lights at all: the Rooms page shows its
+      // Reset lights button only then.
+      hasLights: this.loadLights().length > 0,
       controlClients: this.controlClients.size,
       displayClients: this.displayClients.size,
       previewClients: this.previewClients.size,

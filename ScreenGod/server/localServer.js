@@ -11,6 +11,7 @@ const clueHandlers = require("../ipc/clueHandlers.js");
 const mediaHandlers = require("../ipc/mediaHandlers.js");
 const haHandlers = require("../ipc/haHandlers.js");
 const lightHandlers = require("../ipc/lightHandlers.js");
+const plugHandlers = require("../ipc/plugHandlers.js");
 const cameraHandlers = require("../ipc/cameraHandlers.js");
 const cameraRecorder = require("../camera/cameraRecorder.js");
 const { serveRangeFile } = require("./rangeFile.js");
@@ -325,6 +326,8 @@ const ADMIN_ONLY_CHANNELS = new Set([
   "set-room-wallpaper",
   // The per-room Special effects switch (Rooms page, Room setup).
   "set-room-special-effects",
+  // Room setup's Reset lights. Takes any room by id, like the switch above.
+  "reset-room-lights",
   // save-camera is deliberately NOT here: adding and editing a room's cameras
   // is a Game Master job, the same as deleting one (see PROPOSAL_CHANNELS).
   // The password travels in only - nothing in the camera API returns it - so
@@ -337,6 +340,8 @@ const ADMIN_ONLY_CHANNELS = new Set([
   // statement as save-ha-links: it defines what the console can reach, not
   // what it does tonight. Switching and dimming stay open to the operator.
   "save-room-lights",
+  // Same for the room's smart plugs: plugs.json is plug-set's allow-list.
+  "save-room-plugs",
   "list-pending",
   "get-pending",
   "approve-pending",
@@ -529,6 +534,9 @@ const ROOM_LOCKED_CHANNELS = new Set([
   // The Mine lights button: the room's plain bulbs flicker until pressed
   // again. Same pin as light-cleaning.
   "light-mine",
+  // Switches a smart plug that powers a mechanism in the room. Same pin as
+  // light-set.
+  "plug-set",
   // Rearranges a room's camera wall. Not a live-game channel, but it stopped
   // being admin-only (see ADMIN_ONLY_CHANNELS), and the room override was only
   // ever safe there because an admin was holding it. Any operator can send this
@@ -558,6 +566,8 @@ const ROOM_SYSTEM_FILES = new Set([
   "active-room.json",
   // The room's Home Assistant bulbs, and light-set's allow-list.
   "lights.json",
+  // The room's smart plugs, and plug-set's allow-list.
+  "plugs.json",
 ]);
 
 // The Thunder light effect's sound, played on the room display
@@ -1494,6 +1504,24 @@ function buildInvokeHandlers({
         return { success: false, error: error.message };
       }
     },
+    // ---- plugs: Home Assistant smart plugs, scoped per room ---------------
+    "get-room-plugs": async (room) => plugHandlers.getRoomPlugs(getHaClient(), room),
+    "get-available-plugs": async () => plugHandlers.getAvailablePlugs(getHaClient()),
+    "save-room-plugs": async (room, plugs) => {
+      try {
+        return { success: true, plugs: plugHandlers.saveRoomPlugs(room, plugs) };
+      } catch (error) {
+        return safeFailure(room, "Saving the room's plugs", error);
+      }
+    },
+    // As light-set: the message is user-facing text and safe to send back.
+    "plug-set": async (room, entityId, state) => {
+      try {
+        return await plugHandlers.setRoomPlug(getHaClient(), room, entityId, state);
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
+    },
     "sfx-toggle": async (room, name, action) => {
       try {
         return sfxToggle(room, name, action);
@@ -2119,6 +2147,24 @@ function buildInvokeHandlers({
       displayHub.toControl("special-effects-changed", enabled, target);
       if (!enabled) endSpecialEffects(target, getHaClient());
       return { success: true, enabled };
+    },
+
+    // Room setup's Reset lights: ends Mine lights, Thunder (and its sound) and
+    // Cleaning/Reset, switches the Thunder strip off, and puts each other light
+    // that is on back to its normal white at 100% - what switching Special
+    // effects off does, without switching it off. Lights that are off stay off.
+    "reset-room-lights": async (room, roomId) => {
+      const target = roomRegistry.getRoom(roomId);
+      if (!target) return { success: false, error: `Unknown room: ${roomId}` };
+      try {
+        const result = await lightHandlers.normaliseRoomLights(getHaClient(), target, { thunderOff: true });
+        console.log(
+          `[room:${target.id}] Reset lights: normal ${result.lights.join(", ") || "-"}; off ${result.off.join(", ") || "-"}`
+        );
+        return result;
+      } catch (error) {
+        return { success: false, error: error.message };
+      }
     },
 
     "set-room-wallpaper": async (room, roomId, fileName) => {

@@ -5,7 +5,8 @@
 // Thunder) - the same start/stop as the Lights panel's effect button
 // (control_section/lights.js), through window.lightAPI - and Cleaning/Reset.
 // Mine lights has no button: it runs by itself whenever the room's bulbs are
-// switched on (ipc/lightHandlers.js). The server keeps the
+// switched on (ipc/lightHandlers.js). The room's smart plugs sit here too, one
+// on/off button each (lit = on), through window.plugAPI. The server keeps the
 // truth about what is playing (so a reload or a second GM sees it), so the
 // buttons only mirror what it reports.
 //
@@ -122,6 +123,79 @@
     } finally {
       state.busy.delete(l.entityId);
       refreshEffects();
+    }
+  }
+
+  // ---- smart plugs ------------------------------------------------------
+  //
+  // One button per plug the room's plugs.json names (ipc/plugHandlers.js).
+  // Lit while the plug is on; a press switches it the other way. Off is what
+  // sets the plug's mechanism off, so Stop all and Cleaning/Reset leave the
+  // plugs alone - a plug only ever changes on its own button.
+
+  function plugApi() {
+    const plug = window.plugAPI;
+    return plug && typeof plug.set === "function" ? plug : null;
+  }
+
+  function paintPlugs(status) {
+    const box = el("sfx-plugs");
+    if (!box) return;
+    const connected = Boolean(status && status.connected);
+    const plugs = (status && status.plugs) || [];
+    box.replaceChildren(
+      ...plugs.map((p) => {
+        const on = p.state === "on";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "sfx-btn sfx-plug";
+        const icon = document.createElement("span");
+        icon.className = "sfx-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = "🔌";
+        button.append(icon, p.label);
+        button.classList.toggle("is-active", on);
+        button.setAttribute("aria-pressed", on ? "true" : "false");
+        button.dataset.state = p.state;
+        button.title =
+          p.state === "on"
+            ? `${p.label} is on. Press to turn it off`
+            : p.state === "off"
+              ? `${p.label} is off. Press to turn it on`
+              : `${p.label}: Home Assistant cannot reach it`;
+        button.disabled = !connected || (p.state !== "on" && p.state !== "off") || state.busy.has(p.entityId);
+        button.addEventListener("click", () => togglePlug(p, button));
+        return button;
+      })
+    );
+  }
+
+  async function refreshPlugs() {
+    const plug = plugApi();
+    if (!state.open || !plug) return;
+    try {
+      paintPlugs(await plug.getStatus());
+    } catch {
+      // Leave the plugs as drawn; the next poll tries again.
+    }
+  }
+
+  async function togglePlug(p, button) {
+    const plug = plugApi();
+    if (!plug || state.busy.has(p.entityId)) return;
+    const wanted = button.dataset.state === "on" ? "off" : "on";
+    state.busy.add(p.entityId);
+    button.disabled = true;
+    try {
+      const result = await plug.set(p.entityId, wanted);
+      if (result && result.success === false) showError(result.error || "The plug did not respond.");
+      else showError("");
+    } catch (error) {
+      showError(error && error.message ? error.message : "The plug did not respond.");
+    } finally {
+      state.busy.delete(p.entityId);
+      // HA takes a moment to report the plug's new state back.
+      setTimeout(refreshPlugs, 800);
     }
   }
 
@@ -307,9 +381,11 @@
     showError("");
     refresh();
     refreshEffects();
+    refreshPlugs();
     state.timer = setInterval(() => {
       refresh();
       refreshEffects();
+      refreshPlugs();
     }, REFRESH_INTERVAL_MS);
   }
 

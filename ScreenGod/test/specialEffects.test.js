@@ -174,3 +174,26 @@ test("a clue file that turns the switch off ends Mine lights and sets the lights
   assert.equal(client.calls.filter((call) => call !== "getStates").length, 2);
   assert.equal(lightHandlers.handleMineStateChanged(client, room, data, options), null);
 });
+
+test("Room setup's Reset lights stops Thunder and its sound but leaves Special effects on", async () => {
+  // reset-room-lights runs normaliseRoomLights directly, not the switch.
+  assert.ok(ADMIN_ONLY_CHANNELS.has("reset-room-lights"));
+  const room = fakeRoom({ special_effects: true });
+  const client = fakeClient([
+    { entity_id: "light.strip", state: "on", attributes: { brightness: 100, color_mode: "hs", hs_color: [217, 54], supported_color_modes: ["hs"] } },
+    { entity_id: "light.bulb", state: "off", attributes: {} },
+  ]);
+  let stopped = 0;
+  await lightHandlers.startRoomLightEffect(client, room, "light.strip", {
+    sound: { play() {}, stop: () => stopped++ },
+  });
+  const result = await lightHandlers.normaliseRoomLights(client, room, { thunderOff: true });
+  assert.equal(stopped, 1);
+  // The Thunder strip goes off, as Thunder's own Stop leaves it - not white.
+  assert.deepEqual(result.lights, []);
+  assert.deepEqual(result.off, ["light.strip"]);
+  assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+  const status = await lightHandlers.getRoomLights(client, room);
+  assert.equal(status.lights.find((l) => l.entityId === "light.strip").effectPlaying, false);
+  assert.equal(lightHandlers.specialEffectsEnabled(room), true);
+});

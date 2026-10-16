@@ -3896,6 +3896,40 @@
           row.append(clueControls);
 
           setupBody.append(row);
+
+          // Back to normal after Mine lights or Thunder: every light effect
+          // stops and each light that is on goes to its normal white at 100%
+          // (ipc/lightHandlers.js normaliseRoomLights). Only in a room with
+          // lights.
+          if (room.hasLights) {
+            const lightsRow = el("div", "setup-line");
+            lightsRow.append(el("span", "setup-label", "Lights"));
+            const lightsButtons = el("div", "setup-buttons");
+            const resetLights = el("button", null, "Reset lights");
+            resetLights.title =
+              "Stop Mine lights and Thunder, switch the Thunder light off, and set every other light that is on back to normal white at 100%. Lights that are off stay off.";
+            resetLights.onclick = guard(async () => {
+              resetLights.disabled = true;
+              try {
+                const result = await invoke("reset-room-lights", room.id);
+                if (!result || result.success === false) {
+                  return setStatus((result && result.error) || "The lights did not respond", "error");
+                }
+                const parts = [];
+                if (result.lights.length) parts.push(`${result.lights.length} light(s) back to normal`);
+                if (result.off && result.off.length) parts.push("Thunder light off");
+                setStatus(`${room.name}: effects stopped, ${parts.join(", ") || "no light was on"}`, "ok");
+              } finally {
+                resetLights.disabled = false;
+              }
+            });
+            lightsButtons.append(resetLights);
+            const lightsControls = el("div", "clue-file-controls");
+            lightsControls.append(lightsButtons);
+            lightsRow.append(lightsControls);
+            setupBody.append(lightsRow);
+          }
+
           container.append(card);
           cam.resume();
         }

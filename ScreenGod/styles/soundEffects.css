@@ -48,7 +48,7 @@
 .sfx-body {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 4px;
 }
 
 /* Its buttons sit in .sfx-body's grid as if they were its own children. */
@@ -62,7 +62,9 @@
   border: 1px solid var(--line-strong);
   color: var(--text-2);
   border-radius: var(--radius-sm);
-  padding: 6px 4px;
+  /* 4px, not 6: three rows (sounds, effects and plugs, Cleaning/Reset) fit
+     the card's list row without a scrollbar. */
+  padding: 4px;
   font-family: var(--font-ui);
   font-size: 0.75rem;
   white-space: nowrap;

@@ -437,6 +437,10 @@
   display: none;
 }
 
+.lights-config h3.lights-config-plugs-title {
+  margin-top: 14px;
+}
+
 .lights-config-empty {
   color: var(--muted);
   font-size: 12px;

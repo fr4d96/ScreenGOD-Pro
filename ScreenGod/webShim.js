@@ -1009,6 +1009,15 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     stopMine: () => invoke("light-mine", "stop"),
   };
 
+  // The room's smart plugs (ipc/plugHandlers.js): the Special Effects page's
+  // on/off buttons, and the admin's choice in the Lights panel's Configure.
+  window.plugAPI = {
+    getStatus: () => invoke("get-room-plugs"),
+    listAvailable: () => invoke("get-available-plugs"),
+    save: (plugs) => invoke("save-room-plugs", plugs),
+    set: (entityId, state) => invoke("plug-set", entityId, state),
+  };
+
   window.soundEffectsAPI = {
     getState: () => invoke("sfx-state"),
     play: (name) => invoke("sfx-toggle", name, "play"),

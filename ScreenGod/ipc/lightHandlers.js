@@ -769,11 +769,16 @@ async function stopRoomCleaning(haClient, room, options = {}) {
 // each light that is on goes to its normal white at 100%, as Cleaning sets it.
 // Not back to a snapshot: one taken mid-flicker left JP Room 2 orange
 // (2026-10-16). A light that is off, or off at the wall, is left alone.
-async function normaliseRoomLights(haClient, room) {
-  const ids = room
-    .loadLights()
-    .map((entry) => entry.entityId)
-    .filter((id) => typeof id === "string" && id.startsWith("light."));
+//
+// thunderOff (Room setup's Reset lights): a light with Thunder saved - the LED
+// strip - is switched off instead, the way Thunder's own Stop ends it in the
+// dark. Without it the strip was left on in warm white (JP, 2026-10-16).
+async function normaliseRoomLights(haClient, room, { thunderOff = false } = {}) {
+  const saved = room.loadLights().filter((entry) => typeof entry.entityId === "string" && entry.entityId.startsWith("light."));
+  const ids = saved.map((entry) => entry.entityId);
+  const thunderIds = new Set(
+    saved.filter((entry) => thunderOff && savedEffectOf(entry)?.kind === "thunder").map((entry) => entry.entityId)
+  );
   cancelMine(room.id);
   activeCleaning.delete(room.id);
   const hadEffect = new Set(ids.filter((id) => cancelEffect(id)));
@@ -783,15 +788,23 @@ async function normaliseRoomLights(haClient, room) {
   }
   const states = await haClient.getStates();
   const commands = [];
+  const switchOff = [];
   for (const id of ids) {
     const haState = states.find((st) => st.entity_id === id);
     if (!haState || haState.state !== "on") continue;
+    if (thunderIds.has(id)) {
+      switchOff.push(id);
+      continue;
+    }
     const data = { entity_id: id, brightness_pct: 100, ...defaultColourData(haState) };
     if (hadEffect.has(id) || snapshotFrom(haState).effect) data.effect = "Off";
     commands.push(data);
   }
-  await Promise.all(commands.map((data) => haClient.callService("light", "turn_on", data)));
-  return { success: true, lights: commands.map((data) => data.entity_id) };
+  await Promise.all([
+    ...commands.map((data) => haClient.callService("light", "turn_on", data)),
+    ...switchOff.map((id) => haClient.callService("light", "turn_off", { entity_id: id })),
+  ]);
+  return { success: true, lights: commands.map((data) => data.entity_id), off: switchOff };
 }
 
 // ---- Mine lights --------------------------------------------------------------

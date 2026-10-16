@@ -48,6 +48,7 @@
       error: document.getElementById("lights-error"),
       config: document.getElementById("lights-config"),
       configList: document.getElementById("lights-config-list"),
+      configPlugs: document.getElementById("lights-config-plugs"),
       configSave: document.getElementById("lights-config-save"),
       configCancel: document.getElementById("lights-config-cancel"),
     };
@@ -56,6 +57,11 @@
 
   function api() {
     return window.lightAPI || null;
+  }
+
+  // The room's smart plugs (Special Effects page buttons) are chosen here too.
+  function plugApi() {
+    return window.plugAPI || null;
   }
 
   // ---- open / close --------------------------------------------------------
@@ -396,6 +402,70 @@
     } catch (error) {
       showError(error && error.message ? error.message : "Could not load Home Assistant's lights.");
     }
+
+    const plug = plugApi();
+    if (!plug) return renderPlugList([], []);
+    try {
+      const [available, status] = await Promise.all([
+        plug.listAvailable(),
+        plug.getStatus().catch(() => ({ plugs: [] })),
+      ]);
+      renderPlugList(available || [], (status && status.plugs) || []);
+    } catch (error) {
+      showError(error && error.message ? error.message : "Could not load Home Assistant's plugs.");
+    }
+  }
+
+  // A tick and an optional label per plug, like a light without the effect.
+  function renderPlugList(available, current) {
+    const e = els();
+    if (!e.configPlugs) return;
+    e.configPlugs.innerHTML = "";
+
+    if (!available || available.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "lights-config-empty";
+      empty.textContent = "Home Assistant has no smart plugs, or is not connected.";
+      e.configPlugs.appendChild(empty);
+      return;
+    }
+
+    // As in renderConfigList: a label equal to HA's name counts as unset.
+    const currentByEntity = new Map(
+      (current || []).map((p) => [p.entityId, p.label === p.name ? "" : p.label])
+    );
+
+    for (const item of available) {
+      const row = document.createElement("div");
+      row.className = "lights-config-row";
+      row.dataset.entityId = item.entityId;
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = currentByEntity.has(item.entityId);
+      row.appendChild(checkbox);
+
+      const nameWrap = document.createElement("span");
+      nameWrap.className = "lights-config-row-name";
+      nameWrap.textContent = item.name;
+      const idLine = document.createElement("span");
+      idLine.className = "lights-config-row-id";
+      idLine.textContent = item.entityId;
+      nameWrap.appendChild(idLine);
+      row.appendChild(nameWrap);
+
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.placeholder = item.name;
+      labelInput.title = "Name on the Special Effects button";
+      labelInput.value = currentByEntity.get(item.entityId) || "";
+      row.appendChild(labelInput);
+
+      row._checkbox = checkbox;
+      row._labelInput = labelInput;
+      row._entityId = item.entityId;
+      e.configPlugs.appendChild(row);
+    }
   }
 
   function hideConfig() {
@@ -588,12 +658,34 @@
         showError(result.error || "Could not save the room's lights.");
         return;
       }
+      if (!(await savePlugs())) return;
       hideConfig();
       hideError();
       refresh();
     } catch (error) {
       showError(error && error.message ? error.message : "Could not save the room's lights.");
     }
+  }
+
+  // After the lights, so the admin password prompt (if any) came up once and
+  // the session it opened covers this save too. Rows only exist once the
+  // plug list loaded, so a failed load never saves an empty list over it.
+  async function savePlugs() {
+    const e = els();
+    const plug = plugApi();
+    if (!plug || !e.configPlugs) return true;
+    const rows = Array.from(e.configPlugs.children).filter((row) => row._checkbox);
+    if (rows.length === 0) return true;
+    const plugs = rows
+      .filter((row) => row._checkbox.checked)
+      .map((row) => ({ entityId: row._entityId, label: row._labelInput.value.trim() }));
+    const result = await plug.save(plugs);
+    if (result && result.needsAdmin) return false;
+    if (result && result.success === false) {
+      showError(result.error || "Could not save the room's plugs.");
+      return false;
+    }
+    return true;
   }
 
   // ---- errors -----------------------------------------------------------------

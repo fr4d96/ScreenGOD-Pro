@@ -353,13 +353,17 @@
                  Cleaning/Reset. Behaviour: control_section/soundEffects.js -->
             <div class="sfx-page" id="sfx-panel" hidden>
               <div class="sfx-body">
-                <button class="sfx-btn" type="button" data-sfx="creepyLaugh"><span class="sfx-icon" aria-hidden="true">😈</span>Creepy laugh</button>
-                <button class="sfx-btn" type="button" data-sfx="ghostMoan"><span class="sfx-icon" aria-hidden="true">👻</span>Ghost moan</button>
+                <button class="sfx-btn" type="button" data-sfx="creepyLaugh"><span class="sfx-icon" aria-hidden="true">😈</span>Laugh</button>
+                <button class="sfx-btn" type="button" data-sfx="ghostMoan"><span class="sfx-icon" aria-hidden="true">👻</span>Ghost</button>
                 <button class="sfx-btn" type="button" data-sfx="knocking"><span class="sfx-icon" aria-hidden="true">🚪</span>Knocking</button>
                 <button class="sfx-btn" type="button" data-sfx="scratching"><span class="sfx-icon" aria-hidden="true">🐾</span>Scratching</button>
                 <!-- The room's light effects (e.g. Thunder), the same toggle
                      as in the Lights panel; filled by soundEffects.js. -->
                 <div class="sfx-effects" id="sfx-effects"></div>
+                <!-- The room's smart plugs (lit = on); off sets the plug's
+                     mechanism off. Chosen in the Lights panel's Configure;
+                     filled by soundEffects.js, ipc/plugHandlers.js. -->
+                <div class="sfx-effects" id="sfx-plugs"></div>
                 <!-- Between games: every effect stops and every light goes to
                      white at 100%; the second press starts Mine lights again.
                      soundEffects.js toggleCleaning(), ipc/lightHandlers.js. -->
@@ -2059,6 +2063,12 @@
         <div class="lights-config hidden" id="lights-config">
           <h3>Choose this room's lights</h3>
           <div class="lights-config-list" id="lights-config-list">
+            <!-- Rows are built by control_section/lights.js -->
+          </div>
+          <!-- Smart plugs, shown as on/off buttons on the Special Effects
+               page. Saved by the same Save; control_section/lights.js. -->
+          <h3 class="lights-config-plugs-title">Choose this room's plugs</h3>
+          <div class="lights-config-list" id="lights-config-plugs">
             <!-- Rows are built by control_section/lights.js -->
           </div>
           <div class="lights-config-actions">
