@@ -992,6 +992,18 @@ async function stopRoomMine(haClient, room) {
 // The flicker never switches a bulb off itself (its darkest step is
 // brightness 3), so an "off" here is always someone else. While Cleaning is on
 // its own 100% is left alone.
+// Only the venue's server PC may start Mine lights by itself. A dev copy
+// (`electron .`) reaches the same Home Assistant over Tailscale but keeps its
+// own data/, so left running it flickered JP's bulbs on a theme the venue had
+// already left (2026-10-16). Packaged: on unless AUTO_MINE_LIGHTS=false.
+// Dev: off unless AUTO_MINE_LIGHTS=true. Only the auto-start - the button
+// and stopping are unaffected.
+function mineAutoStartAllowed({ packaged, env = {} } = {}) {
+  if (env.AUTO_MINE_LIGHTS === "true") return true;
+  if (env.AUTO_MINE_LIGHTS === "false") return false;
+  return Boolean(packaged);
+}
+
 function mineAutoEnabled(room) {
   try {
     return specialEffectsEnabled(room);
@@ -1049,6 +1061,7 @@ module.exports = {
   startRoomMine,
   stopRoomMine,
   handleMineStateChanged,
+  mineAutoStartAllowed,
   nextMineStep,
   runThunder,
 };

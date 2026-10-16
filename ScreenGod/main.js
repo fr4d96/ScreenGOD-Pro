@@ -877,6 +877,7 @@ app.whenReady().then(async () => {
     installUpdate,
     restartApp,
     tls: serverTls,
+    autoMineLights: require("./ipc/lightHandlers.js").mineAutoStartAllowed({ packaged: app.isPackaged, env: process.env }),
   });
 
   // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at

@@ -2636,6 +2636,10 @@ function startLocalServer({
   // shortcut left on http:// should fail visibly, not quietly keep working
   // unencrypted.
   tls = null,
+  // Mine lights starting by themselves when a bulb switches on
+  // (lightHandlers.mineAutoStartAllowed). Off unless asked for, so a dev copy
+  // or a test server never reacts to the venue's bulbs.
+  autoMineLights = false,
 }) {
   // One Home Assistant PTZ controller for the whole process - mirroring
   // haWebrtcSessions in main.js, not one per camera-ptz call - because its
@@ -2683,7 +2687,8 @@ function startLocalServer({
 
   // Mine lights that start by themselves: a room's plain bulb switched on
   // joins the flicker, switched off leaves it (ipc/lightHandlers.js
-  // handleMineStateChanged). Only rooms with Special effects on react.
+  // handleMineStateChanged). Only rooms with Special effects on react, and
+  // only on the server PC (autoMineLights).
   const onHaEventForMine = (event) => {
     if (!event || event.event_type !== "state_changed") return;
     for (const room of roomRegistry.listRooms()) {
@@ -2694,7 +2699,8 @@ function startLocalServer({
       }
     }
   };
-  if (haClientForPresence) haClientForPresence.on("event", onHaEventForMine);
+  if (haClientForPresence && autoMineLights) haClientForPresence.on("event", onHaEventForMine);
+  console.log(`[lights] Mine lights on switch-on: ${autoMineLights ? "on" : "off (not the server PC - see AUTO_MINE_LIGHTS)"}`);
 
   const haPtzController = new HomeAssistantPtz({
     callService: (domain, service, serviceData) => {

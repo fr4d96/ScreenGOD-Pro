@@ -366,3 +366,14 @@ test("a bulb going unavailable mid-flicker leaves it, even without the room's au
   assert.equal(timers.size, 0, "no timers left running for bulbs that are off");
   assert.equal((await lightHandlers.getRoomLights(client, room)).mine, false);
 });
+
+test("Mine lights start by themselves only on the packaged server PC", () => {
+  // A dev copy shares the venue's Home Assistant but not its rooms' settings.
+  const allowed = lightHandlers.mineAutoStartAllowed;
+  assert.equal(allowed({ packaged: true, env: {} }), true);
+  assert.equal(allowed({ packaged: false, env: {} }), false);
+  assert.equal(allowed({ packaged: false, env: { AUTO_MINE_LIGHTS: "true" } }), true);
+  assert.equal(allowed({ packaged: true, env: { AUTO_MINE_LIGHTS: "false" } }), false);
+  assert.equal(allowed({ packaged: false, env: { AUTO_MINE_LIGHTS: "yes" } }), false, "only the word true");
+  assert.equal(allowed(), false);
+});
