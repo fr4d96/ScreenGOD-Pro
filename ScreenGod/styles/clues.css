@@ -58,9 +58,9 @@
   border-radius: 50%;
   background-color: transparent;
   color: var(--accent);
-  font-family: var(--font-display);
+  font-family: var(--font-ui);
   font-size: 13px;
-  font-style: italic;
+  font-style: normal;
   font-weight: 700;
   cursor: pointer;
   transition: background-color 0.15s, color 0.15s;
