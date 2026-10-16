@@ -657,15 +657,6 @@
   display: none !important;
 }
 
-.relay-strip-title {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
-  flex: 0 0 auto;
-}
-
 /* One row, scrolling sideways rather than wrapping: the strip must not grow
    and steal height from the camera wall. */
 .relay-strip-items {

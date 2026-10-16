@@ -40,7 +40,6 @@
     if (state.els) return state.els;
     state.els = {
       strip: document.getElementById("relay-strip"),
-      title: document.getElementById("relay-strip-title"),
       items: document.getElementById("relay-strip-items"),
       refresh: document.getElementById("relay-strip-refresh"),
     };
@@ -71,7 +70,7 @@
   }
 
   // Shows or hides the relay-specific furniture inside the strip - the
-  // "Relays" title, its refresh button and the chip row - independently of
+  // refresh button and the chip row - independently of
   // the strip container itself. Split out because the container is no
   // longer hidden as a whole: control_section/issuesPanel.js anchors its
   // Report Issues button in this same #relay-strip element (bottom-right, as
@@ -79,7 +78,6 @@
   // relay board, where there is nothing for the furniture below to show.
   function setRelayFurnitureVisible(visible) {
     const e = els();
-    if (e.title) e.title.hidden = !visible;
     if (e.refresh) e.refresh.hidden = !visible;
     e.items.hidden = !visible;
     if (!visible) e.items.innerHTML = "";
