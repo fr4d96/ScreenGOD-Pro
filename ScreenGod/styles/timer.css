@@ -79,6 +79,47 @@
   text-shadow: 0 0 24px rgba(var(--accent-rgb), 0.18);
 }
 
+/* The progress ring (control_section/timer.js renderProgressRing): a thin
+   outline traced inside the clock face, full when the game starts and
+   emptying clockwise from the top as the time runs down. A conic gradient
+   cut to a border by a mask, so it follows the box's rounded corners at any
+   size. Only while a game has started (.is-started). */
+.timer-display {
+  position: relative;
+}
+
+.timer-section.is-started .timer-display::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: conic-gradient(
+    from 0deg,
+    var(--accent) calc(var(--timer-progress, 1) * 1turn),
+    rgba(var(--accent-rgb), 0.2) 0
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+/* The last five minutes and overtime: red, with the digits. */
+.timer-section.is-started .timer-display.red::before {
+  background: conic-gradient(
+    from 0deg,
+    var(--danger) calc(var(--timer-progress, 1) * 1turn),
+    rgba(184, 72, 58, 0.25) 0
+  );
+}
+
+/* The digits come down a size while the ring is up, so its bottom edge does
+   not run under them in the console's short clock box. */
+.timer-section.is-started .timer-display {
+  font-size: clamp(2.6rem, 15cqw, 3.5rem);
+}
+
 /* Overtime / last minutes (set by the timer code). */
 .timer-display.red {
   color: var(--danger-soft);

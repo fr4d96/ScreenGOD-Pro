@@ -267,6 +267,8 @@ class Room {
       isRed: totalSeconds < 0 || totalSeconds < 5 * 60,
       totalSeconds,
       isRunning,
+      // The full game, so the console's progress ring knows what "full" is.
+      durationSeconds: ROOM_DURATION_SECONDS,
     };
   }
 
