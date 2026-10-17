@@ -139,6 +139,11 @@
         ? active.dataset.entityId
         : null;
     e.body.innerHTML = "";
+    // Every row shares one grid (styles/lights.css). A column no light in the
+    // room uses is dropped, so a room without colour bulbs or effects has no
+    // empty gap where they would go.
+    e.body.classList.toggle("has-color", lights.some((l) => l.supportsColor));
+    e.body.classList.toggle("has-effect", lights.some((l) => l.effect));
     for (const l of lights) e.body.appendChild(rowFor(l, status.connected));
     if (focusedId) {
       const again = e.body.querySelector(`.lights-slider[data-entity-id="${CSS.escape(focusedId)}"]`);
@@ -155,37 +160,46 @@
     return !!document.querySelector(".lights-slider[data-dragging], .lights-color[data-picking]");
   }
 
+  // Name | On/Off | colour | brightness | effect, in the same columns on every
+  // row. The On/Off switch is the light's state, so there is no separate pill.
+  // A light HA cannot reach shows its name and why, not a row of dead controls.
   function rowFor(l, connected) {
     const row = document.createElement("div");
     row.className = "lights-row";
-    const disabled = !connected || l.state === "unavailable" || l.state === "unknown";
-    if (disabled) row.classList.add("is-disabled");
 
-    const label = document.createElement("div");
-    label.className = "lights-row-label";
     const name = document.createElement("span");
     name.className = "lights-row-name";
-    const nameBold = document.createElement("strong");
-    nameBold.textContent = l.label;
-    name.appendChild(nameBold);
-    const meta = document.createElement("span");
-    meta.className = "lights-row-meta";
-    meta.textContent = l.entityId;
-    label.appendChild(name);
-    label.appendChild(meta);
-    row.appendChild(label);
+    name.textContent = l.label;
+    name.title = l.entityId;
+    row.appendChild(name);
 
-    row.appendChild(segmentControl(l, disabled));
+    const reachable = connected && l.state !== "unavailable" && l.state !== "unknown";
+    if (!reachable) {
+      row.classList.add("is-disabled");
+      const note = document.createElement("span");
+      note.className = "lights-row-note";
+      note.textContent = !connected
+        ? "Home Assistant not connected"
+        : l.state === "unavailable"
+          ? "Unavailable"
+          : "State unknown";
+      row.appendChild(note);
+      return row;
+    }
 
-    if (l.supportsColor) row.appendChild(colorControl(l, disabled));
-
-    if (l.supportsBrightness) row.appendChild(brightnessControl(l, disabled));
-
-    if (l.effect) row.appendChild(effectButton(l, disabled));
-
-    row.appendChild(statePill(l));
-
+    row.appendChild(segmentControl(l, false));
+    row.appendChild(l.supportsColor ? colorControl(l, false) : spacer("lights-color"));
+    row.appendChild(l.supportsBrightness ? brightnessControl(l, false) : spacer("lights-brightness"));
+    row.appendChild(l.effect ? effectButton(l, false) : spacer("lights-effect"));
     return row;
+  }
+
+  // Holds a column for a control this light does not have.
+  function spacer(kind) {
+    const span = document.createElement("span");
+    span.className = `lights-spacer ${kind}-spacer`;
+    span.setAttribute("aria-hidden", "true");
+    return span;
   }
 
   function segmentControl(l, disabled) {
@@ -337,17 +351,6 @@
     }
   }
 
-  function statePill(l) {
-    const pill = document.createElement("span");
-    pill.className = "lights-state";
-    const labels = { on: "On", off: "Off", unavailable: "Unavailable", unknown: "Unknown" };
-    const cls = { on: "is-on", off: "is-off", unavailable: "is-unavailable", unknown: "is-unknown" };
-    const key = labels[l.state] ? l.state : "unknown";
-    pill.textContent = labels[key];
-    pill.classList.add(cls[key]);
-    return pill;
-  }
-
   function commandPower(l, onButton, offButton, wanted) {
     // Optimistic - flip the segment immediately, then reconcile with
     // whatever refresh() reads back.
@@ -385,6 +388,9 @@
     const e = els();
     if (!e.config) return;
     e.config.classList.remove("hidden");
+    // Configure takes the panel over: the room's lights are hidden meanwhile,
+    // so the choice list gets the room it needs.
+    e.overlay.classList.add("is-configuring");
     state.configOpen = true;
 
     const light = api();
@@ -456,8 +462,8 @@
 
       const labelInput = document.createElement("input");
       labelInput.type = "text";
-      labelInput.placeholder = item.name;
-      labelInput.title = "Name on the Special Effects button";
+      labelInput.placeholder = "Button name (optional)";
+      labelInput.title = `Name on the Special Effects button. Blank uses "${item.name}"; keep it short.`;
       labelInput.value = currentByEntity.get(item.entityId) || "";
       row.appendChild(labelInput);
 
@@ -472,6 +478,7 @@
     const e = els();
     if (!e.config) return;
     e.config.classList.add("hidden");
+    if (e.overlay) e.overlay.classList.remove("is-configuring");
     state.configOpen = false;
   }
 
@@ -517,7 +524,8 @@
 
       const labelInput = document.createElement("input");
       labelInput.type = "text";
-      labelInput.placeholder = item.name;
+      labelInput.placeholder = "Name (optional)";
+      labelInput.title = `Name shown in the panel. Blank uses "${item.name}".`;
       labelInput.value = currentByEntity.get(item.entityId) || "";
       row.appendChild(labelInput);
 
@@ -526,6 +534,9 @@
       const savedThunder = saved && saved.kind === "thunder";
       const effectWrap = document.createElement("span");
       effectWrap.className = "lights-config-effect";
+      // The chosen effect's own settings, on a line of their own under the row.
+      const extras = document.createElement("div");
+      extras.className = "lights-config-effect-extras";
 
       const select = document.createElement("select");
       select.title = "Effect the light's button plays";
@@ -538,7 +549,7 @@
       addOption("", "No effect button");
       // ScreenGOD's own: the room display plays the thunder recording and the
       // light flashes on its claps. Works with any light, so always offered.
-      addOption(THUNDER_VALUE, "Thunder (sound + flashes)");
+      addOption(THUNDER_VALUE, "Thunder");
       // A saved effect HA no longer lists stays selectable, so opening and
       // saving Configure while HA is offline does not silently drop it.
       const names =
@@ -552,7 +563,7 @@
         label.title = title;
         label.appendChild(input);
         if (unit) label.appendChild(document.createTextNode(unit));
-        effectWrap.appendChild(label);
+        extras.appendChild(label);
         return label;
       };
       const numberInput = (value, min, max, step) => {
@@ -603,11 +614,13 @@
         pauseLabel.hidden = !ha;
         soundLabel.hidden = !thunder;
         leadLabel.hidden = !thunder;
+        extras.hidden = !thunder && !ha;
       };
       select.addEventListener("change", showFields);
       showFields();
 
       row.appendChild(effectWrap);
+      row.appendChild(extras);
       row._effectSelect = select;
 
       row._checkbox = checkbox;

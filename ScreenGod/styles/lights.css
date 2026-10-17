@@ -56,6 +56,12 @@
   color: var(--text);
 }
 
+.lights-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .lights-close {
   display: flex;
   align-items: center;
@@ -104,12 +110,18 @@
   flex: 1;
 }
 
+/* One grid for every row, so the controls line up down the list:
+   name | On/Off | colour | brightness | effect. The colour and effect columns
+   only exist when some light in the room has one (.has-color / .has-effect on
+   the body, set by lights.js). */
 .lights-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(110px, 170px);
   align-items: center;
-  flex-wrap: wrap;
   gap: 12px;
-  padding: 9px 10px;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-3);
@@ -121,25 +133,44 @@
   background: var(--surface-4);
 }
 
-.lights-row.is-disabled {
-  opacity: 0.6;
+.lights-body.has-color .lights-row {
+  grid-template-columns: minmax(0, 1fr) auto 34px minmax(110px, 170px);
 }
 
-.lights-row-label {
-  flex: 1 1 160px;
-  min-width: 0;
+.lights-body.has-effect .lights-row {
+  grid-template-columns: minmax(0, 1fr) auto minmax(110px, 170px) 96px;
+}
+
+.lights-body.has-color.has-effect .lights-row {
+  grid-template-columns: minmax(0, 1fr) auto 34px minmax(110px, 170px) 96px;
+}
+
+/* A column this light has no control for. */
+.lights-body:not(.has-color) .lights-color-spacer,
+.lights-body:not(.has-effect) .lights-effect-spacer {
+  display: none;
 }
 
 .lights-row-name {
-  display: block;
+  min-width: 0;
   font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.lights-row-meta {
-  display: block;
-  font-size: 11px;
+/* A light HA cannot reach: its name, and the reason across the controls. */
+.lights-row.is-disabled .lights-row-name {
   color: var(--muted);
-  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.lights-row-note {
+  grid-column: 2 / -1;
+  justify-self: end;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 /* ---- On / Off segment control -------------------------------------------- */
@@ -186,12 +217,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 140px;
-  min-width: 120px;
+  min-width: 0;
 }
 
 .lights-slider {
   flex: 1;
+  min-width: 0;
+  margin: 0;
   accent-color: var(--accent);
 }
 
@@ -203,7 +235,7 @@
 .lights-brightness-value {
   font-size: 11px;
   color: var(--muted);
-  min-width: 32px;
+  flex: 0 0 4ch;
   text-align: right;
   font-family: var(--font-mono);
 }
@@ -237,7 +269,10 @@
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
-  flex: 0 0 auto;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lights-effect:hover:not(:disabled) {
@@ -255,51 +290,6 @@
 .lights-effect:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-/* ---- state pill ------------------------------------------------------------ */
-
-.lights-state {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 3px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  flex: 0 0 auto;
-  text-align: center;
-}
-
-/* On - holding the same gold the rest of the console uses for "commanded and
-   confirmed". Home Assistant reports the real bulb state here, so unlike the
-   relay board this one earns a solid, non-hedged fill. */
-.lights-state.is-on {
-  background: var(--accent-deep);
-  border-color: rgba(var(--accent-rgb), 0.35);
-  color: var(--accent-soft);
-}
-
-/* Off - no colour at all, same rule as a released relay: the absence of gold
-   is the signal, not a competing shade. */
-.lights-state.is-off {
-  background: transparent;
-  border-color: var(--line-strong);
-  color: var(--muted);
-}
-
-/* Unknown - state not yet established. Dashed, not coloured, so it cannot be
-   mistaken for either On or an error. */
-.lights-state.is-unknown {
-  background: transparent;
-  border-style: dashed;
-  border-color: var(--line-bright);
-  color: var(--muted);
-}
-
-/* Unavailable - the bulb/integration is unreachable. A real error. */
-.lights-state.is-unavailable {
-  background: var(--danger-deep);
-  border-color: var(--danger);
-  color: var(--danger-soft);
 }
 
 /* ---- empty + errors ------------------------------------------------------- */
@@ -350,29 +340,47 @@
   color: var(--muted);
 }
 
+/* While Configure is open the room's lights are hidden (lights.js), so the
+   choice list can use most of the panel. */
+.lights-overlay.is-configuring .lights-body,
+.lights-overlay.is-configuring .lights-empty {
+  display: none;
+}
+
+.lights-overlay.is-configuring .lights-config {
+  border-top: none;
+  overflow-y: auto;
+}
+
 .lights-config-list {
-  max-height: 34vh;
+  max-height: 46vh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
+/* tick | name and id | label | effect - the same columns on every row; a
+   plug row simply has no effect. The effect's own settings go on a second
+   line under the name. */
 .lights-config-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 150px 170px;
   align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
+  column-gap: 10px;
+  row-gap: 6px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface-3);
 }
 
 .lights-config-row-name {
-  flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lights-config-row-id {
@@ -380,6 +388,8 @@
   font-family: var(--font-mono);
   font-size: 11px;
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .lights-config-row input[type="text"] {
@@ -390,7 +400,7 @@
   padding: 5px 8px;
   font-size: 12px;
   font-family: inherit;
-  width: 160px;
+  width: 100%;
   box-sizing: border-box;
 }
 
@@ -401,15 +411,31 @@
 
 .lights-config-effect {
   display: flex;
+  min-width: 0;
+}
+
+.lights-config-effect select {
+  width: 100%;
+  min-width: 0;
+}
+
+.lights-config-effect-extras {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
   font-size: 12px;
   color: var(--muted);
 }
 
+.lights-config-effect-extras[hidden] {
+  display: none;
+}
+
 .lights-config-effect select,
-.lights-config-effect input[type="number"],
-.lights-config-effect input.lights-config-sound {
+.lights-config-effect-extras input[type="number"],
+.lights-config-effect-extras input.lights-config-sound {
   background: var(--surface-1);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
@@ -419,21 +445,21 @@
   font-family: inherit;
 }
 
-.lights-config-effect label {
+.lights-config-effect-extras label {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 
-.lights-config-effect input[type="number"] {
+.lights-config-effect-extras input[type="number"] {
   width: 60px;
 }
 
-.lights-config-effect input.lights-config-sound {
+.lights-config-effect-extras input.lights-config-sound {
   width: 120px;
 }
 
-.lights-config-effect label[hidden] {
+.lights-config-effect-extras label[hidden] {
   display: none;
 }
 

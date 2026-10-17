@@ -905,7 +905,7 @@
           type="button"
           title="Switch and dim this room's lights"
         >
-          Lights
+          Effects
         </button>
         <!-- A chat with the room's assistant, scoped to this room's own
              question presets (control_section/aiAssistPresets.js). Disabled
@@ -2030,22 +2030,18 @@
     <div class="lights-overlay hidden" id="lights-panel">
       <div class="lights-panel">
         <div class="lights-head">
-          <h2>Lights</h2>
-          <button
-            class="lights-test"
-            id="lights-refresh"
-            type="button"
-            style="margin-left:auto;margin-right:8px"
-            title="Re-read this room's lights"
-          >
-            &#8635; Refresh
-          </button>
-          <button class="lights-test" id="lights-configure" type="button" style="margin-right:10px">
-            Configure
-          </button>
-          <button class="lights-close" id="lights-close" type="button" title="Close">
-            &#10005;
-          </button>
+          <h2>Effects</h2>
+          <div class="lights-head-actions">
+            <button class="lights-test" id="lights-configure" type="button" title="Choose this room's lights and plugs">
+              Configure
+            </button>
+            <button class="lights-close" id="lights-refresh" type="button" title="Re-read this room's lights" aria-label="Refresh">
+              &#8635;
+            </button>
+            <button class="lights-close" id="lights-close" type="button" title="Close" aria-label="Close">
+              &#10005;
+            </button>
+          </div>
         </div>
 
         <div class="lights-body" id="lights-body">
