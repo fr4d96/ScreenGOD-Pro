@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const displayHub = require("./displayHub.js");
-const { ROOM_THEMES, ACCENT_COLOUR, CLUE_FILE_SWITCHES } = require("./room.js");
+const { ROOM_THEMES, ROOM_FIGURES, ACCENT_COLOUR, CLUE_FILE_SWITCHES } = require("./room.js");
 const { speakerDelayMsFor } = require("../ipc/mediaHandlers.js");
 
 const AUDIO = new Set([".mp3", ".wav", ".ogg", ".m4a"]);
@@ -57,7 +57,11 @@ function broadcast(room, result) {
     displayHub.toControl("special-effects-changed", result.changed.special_effects, room);
     console.log(`[room:${room.id}] Special effects ${result.changed.special_effects ? "on" : "off"} by its clue file`);
   }
-  displayHub.toControl("theme-changed", { theme: result.theme, accent: result.accent || null }, room);
+  displayHub.toControl(
+    "theme-changed",
+    { theme: result.theme, accent: result.accent || null, figure: result.figure || null },
+    room
+  );
 
   // The speaker delay is per theme, so the room's consoles and display follow
   // the theme they just switched to.
@@ -82,8 +86,8 @@ function applyClueFileSettings(room) {
   return result;
 }
 
-// What the Rooms page offers in a record's dropdowns: the themes, and the room
-// folder's files for each media slot.
+// What the Rooms page offers in a record's dropdowns: the themes, the dock
+// figures, and the room folder's files for each media slot.
 function settingsChoices(room) {
   let files = [];
   try {
@@ -98,11 +102,12 @@ function settingsChoices(room) {
   for (const [kind, slot] of Object.entries(THEME_MEDIA_SLOTS)) {
     media[kind] = files.filter((name) => slot.extensions.has(path.extname(name).toLowerCase()));
   }
-  return { themes: ROOM_THEMES, media };
+  return { themes: ROOM_THEMES, figures: ROOM_FIGURES, media };
 }
 
 // A record as the Rooms page sent it, checked and trimmed to what is allowed:
-// a known theme or none, a "#rrggbb" theme colour or none, media that is in
+// a known theme or none, a "#rrggbb" theme colour or none, a known dock figure
+// or none, media that is in
 // the room folder, and Special effects on, off or unset. Blank entries are dropped, so "no change" is simply
 // absent. Returns `{ settings }`, or `{ error }` naming the first thing that
 // is wrong - a record is refused rather than saved half-right.
@@ -122,6 +127,10 @@ function normaliseSettings(room, input) {
       return { error: `Not a colour: ${input.accent}` };
     }
     settings.accent = input.accent.toLowerCase();
+  }
+  if (input.figure) {
+    if (!ROOM_FIGURES.includes(input.figure)) return { error: `Unknown figure: ${input.figure}` };
+    settings.figure = input.figure;
   }
   for (const kind of Object.keys(THEME_MEDIA_SLOTS)) {
     const name = input[kind];

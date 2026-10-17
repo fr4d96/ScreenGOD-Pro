@@ -2608,6 +2608,13 @@
         ["Silver", "#b8c0cc"],
       ];
 
+      // How the figure dropdown names roomTheme's ROOM_FIGURES.
+      const FIGURE_NAMES = {
+        miner: "Miner with a cart of gold",
+        zombie: "Zombie",
+        none: "Off - no walking figure",
+      };
+
       // The form's two colour fields back into the record's one `accent`.
       // Everything else in the form is already a record key.
       function settingsFromForm(values) {
@@ -2674,6 +2681,17 @@
             type: "color",
             value: current.accent || "#d6a84c",
             showWhen: { key: "accentChoice", value: "custom" },
+          },
+          {
+            key: "figure",
+            label: "Walking figure",
+            type: "select",
+            value: current.figure || "",
+            options: [
+              { value: "", label: "The theme's own figure" },
+              ...(choices.figures || []).map((figure) => ({ value: figure, label: FIGURE_NAMES[figure] || figure })),
+            ],
+            hint: "What walks along the top bar of the console. Normal's own is the miner with a cart of gold, Halloween's is the zombie.",
           },
           mediaField("video", "Intro video", "Keep the room's usual video"),
           mediaField("sound", "Sound effect", "Keep the room's usual sound"),

@@ -41,6 +41,14 @@ const ROOM_THEMES = ["halloween"];
 // coarse filesystem timestamps (FAT: 2 s) with room to spare; see loadConfig.
 const CONFIG_SETTLE_MS = 3000;
 
+// The figures that can walk along the console's dock (styles/seasonal.css,
+// "Dock walker"). A record names one, or nothing for the theme's own - the
+// miner on an everyday room, the zombie on Halloween. "none" is no figure.
+const ROOM_FIGURES = ["miner", "zombie", "none"];
+function roomFigure(value) {
+  return ROOM_FIGURES.includes(value) ? value : null;
+}
+
 // A record's theme colour: "#rrggbb", anything else reads as none.
 const ACCENT_COLOUR = /^#[0-9a-f]{6}$/i;
 function accentColour(value) {
@@ -408,14 +416,17 @@ class Room {
   //
   // `accent` is the record's theme colour ("#rrggbb"), kept on the room as
   // config.accent for every console to paint with; none means the theme's own.
+  // `figure` (one of ROOM_FIGURES) is kept the same way, as config.figure.
   //
-  // Returns `{ theme, accent, changed, missing }` - the slots that changed, for the
+  // Returns `{ theme, accent, figure, changed, missing }` - the slots that changed, for the
   // caller to broadcast - or null when nothing changed.
   applyClueFileSettings(slots) {
     const settings = this.clueFileSettings();
     const config = this.loadConfig();
     const restore = config.themeRestore || {};
-    if (!settings && !config.theme && !config.accent && Object.keys(restore).length === 0) return null;
+    if (!settings && !config.theme && !config.accent && !config.figure && Object.keys(restore).length === 0) {
+      return null;
+    }
 
     const changed = {};
     const missing = [];
@@ -465,10 +476,12 @@ class Room {
 
     const theme = ROOM_THEMES.includes(media.theme) ? media.theme : null;
     const accent = accentColour(media.accent);
+    const figure = roomFigure(media.figure);
     config.theme = theme;
     config.accent = accent;
+    config.figure = figure;
     this.saveConfig(config);
-    return { theme, accent, changed, missing };
+    return { theme, accent, figure, changed, missing };
   }
 
   // Any clue file in the room folder, not only the assigned one - the Rooms
@@ -1147,6 +1160,9 @@ class Room {
       theme: ROOM_THEMES.includes(config.theme) ? config.theme : null,
       // The console's theme colour, "#rrggbb" or null for the theme's own.
       accent: accentColour(config.accent),
+      // The figure walking along the console's dock, one of ROOM_FIGURES or
+      // null for the theme's own.
+      figure: roomFigure(config.figure),
       haLinksFile: config.haLinksFile || "ha-links.json",
       // Whether the room has HA lights at all: the Rooms page shows its
       // Reset lights button only then.
@@ -1175,6 +1191,7 @@ class Room {
 module.exports = {
   Room,
   ROOM_THEMES,
+  ROOM_FIGURES,
   ACCENT_COLOUR,
   CLUE_FILE_SWITCHES,
   parseClueFile,

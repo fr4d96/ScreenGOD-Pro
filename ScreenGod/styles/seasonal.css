@@ -247,7 +247,8 @@
 /* --- Dock walker ----------------------------------------------------------
    Something crossing the whole length of the console's dock, from off its
    left edge to off its right: on an everyday room a miner pushing a cart of
-   gold, and each theme can swap in its own (Halloween's zombie, above).
+   gold, and each theme can swap in its own (Halloween's zombie, above). A
+   clue file's settings can choose a different one, or none.
 
    z-index -1 puts it above the dock's own background but under everything in
    the dock (the dock's z-index makes it a stacking context), so it passes
@@ -267,6 +268,24 @@
   background: url("everyday/miner-cart.svg") no-repeat center / contain;
   filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.45));
   animation: dock-walk 90s linear infinite;
+}
+
+/* A clue file can pick the figure outright (its "Walking figure" setting,
+   set on <html> as data-figure by control_section/roomBar.js), whatever the
+   theme. These match the theme's own rule (Halloween's, above) in
+   specificity, so they win by coming after it - keep them below it. */
+:root[data-figure="miner"] .console-dock::before {
+  --dock-walker-width: 54px;
+  background-image: url("everyday/miner-cart.svg");
+}
+
+:root[data-figure="zombie"] .console-dock::before {
+  --dock-walker-width: 27px;
+  background-image: url("halloween/zombie.svg");
+}
+
+:root[data-figure="none"] .console-dock::before {
+  content: none;
 }
 
 @keyframes dock-walk {

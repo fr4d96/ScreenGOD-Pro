@@ -253,6 +253,38 @@ test("normaliseSettings keeps a #rrggbb colour and refuses anything else", () =>
   assert.ok(roomTheme.normaliseSettings(room, { accent: "#fff" }).error);
 });
 
+// ---- the dock figure ---------------------------------------------------------------
+
+test("a record's dock figure goes onto the room, and the next plain file clears it", () => {
+  const room = makeRoom();
+  writeClueFile(room, "Zombie Jackpot.json", { settings: { figure: "zombie" }, containers: CONTAINERS });
+
+  const on = assign(room, "Zombie Jackpot.json");
+  assert.equal(on.figure, "zombie");
+  assert.equal(on.theme, null);
+  assert.equal(room.toJSON().figure, "zombie");
+
+  const off = assign(room, "Normal.json");
+  assert.equal(off.figure, null);
+  assert.equal(room.toJSON().figure, null);
+});
+
+test("an unknown figure in a record or config reads as the theme's own", () => {
+  const room = makeRoom();
+  writeClueFile(room, "Odd.json", { settings: { figure: "dragon" }, containers: CONTAINERS });
+  assert.equal(assign(room, "Odd.json").figure, null);
+  room.updateConfig("figure", "dragon");
+  assert.equal(room.toJSON().figure, null);
+});
+
+test("normaliseSettings keeps a known figure and refuses anything else", () => {
+  const room = makeRoom();
+  assert.deepEqual(roomTheme.normaliseSettings(room, { figure: "none" }), { settings: { figure: "none" } });
+  assert.deepEqual(roomTheme.normaliseSettings(room, { figure: "" }), { settings: null });
+  assert.ok(roomTheme.normaliseSettings(room, { figure: "dragon" }).error);
+  assert.deepEqual(roomTheme.settingsChoices(room).figures, ["miner", "zombie", "none"]);
+});
+
 test("the console derives a readable family - accent and backgrounds - from one colour", () => {
   global.window = {};
   require("../control_section/accentColor.js");
