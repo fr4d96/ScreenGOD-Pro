@@ -116,8 +116,8 @@
    Every one is click-through and placed where the console has spare room, so
    none of them ever sits on a control:
      - a cobweb in the top-right corner
-     - pumpkins, a skull, bats and a walking zombie in the empty middle of
-       the dock
+     - pumpkins, a skull and bats in the empty middle of the dock
+     - a zombie walking the length of the dock, behind its buttons
      - a pumpkin patch after the last relay chip
      - a waving skeleton behind the Game History list */
 
@@ -148,37 +148,48 @@
   height: 36px;
   margin: 0 auto;
   pointer-events: none;
-  /* The zombie is the first layer, so it shambles in front of the rest. */
   background:
-    url("halloween/zombie.svg") no-repeat,
-    url("halloween/pumpkin.svg") no-repeat,
-    url("halloween/bat.svg") no-repeat,
-    url("halloween/skull.svg") no-repeat,
-    url("halloween/bat.svg") no-repeat,
-    url("halloween/pumpkin.svg") no-repeat;
-  background-size: 27px 36px, 34px 34px, 34px 17px, 32px 32px, 28px 14px, 34px 34px;
-  background-position: -30px 100%, 0 50%, 48px 20%, 50% 50%, 168px 75%, 100% 50%;
+    url("halloween/pumpkin.svg") no-repeat 0 50% / 34px 34px,
+    url("halloween/bat.svg") no-repeat 48px 20% / 34px 17px,
+    url("halloween/skull.svg") no-repeat 50% 50% / 32px 32px,
+    url("halloween/bat.svg") no-repeat 168px 75% / 28px 14px,
+    url("halloween/pumpkin.svg") no-repeat 100% 50% / 34px 34px;
   filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.45));
-  animation: halloween-zombie-walk 26s linear infinite;
 }
 
-/* The zombie enters off the slot's left edge and leaves off its right, so it
-   walks whatever width the dock gives the slot. Its legs and arms move inside
-   zombie.svg; only the position moves here. The other layers stay put, but a
-   background-position animation has to list every layer. */
+/* A zombie shambling the whole length of the dock, from off its left edge to
+   off its right. z-index -1 puts it above the dock's own background but under
+   everything in the dock (the dock's z-index makes it a stacking context), so
+   it passes behind the buttons rather than over them. Its legs and arms move
+   inside zombie.svg; only the walk across happens here, as a transform, so
+   the browser can slide it without repainting the dock. */
+:root[data-theme="halloween"] .console-dock::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 3px;
+  z-index: -1;
+  width: 27px;
+  height: 36px;
+  pointer-events: none;
+  background: url("halloween/zombie.svg") no-repeat center / contain;
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.45));
+  animation: halloween-zombie-walk 90s linear infinite;
+}
+
 @keyframes halloween-zombie-walk {
   from {
-    background-position: -30px 100%, 0 50%, 48px 20%, 50% 50%, 168px 75%, 100% 50%;
+    transform: translateX(-30px);
   }
   to {
-    background-position: calc(100% + 30px) 100%, 0 50%, 48px 20%, 50% 50%, 168px 75%, 100% 50%;
+    transform: translateX(calc(100vw + 30px));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root[data-theme="halloween"] .console-dock::after {
+  :root[data-theme="halloween"] .console-dock::before {
     animation: none;
-    background-position: 25% 100%, 0 50%, 48px 20%, 50% 50%, 168px 75%, 100% 50%;
+    transform: translateX(40vw);
   }
 }
 
