@@ -288,6 +288,31 @@
   content: none;
 }
 
+/* The same figure walks the console's time bar (console-layout.css, "dark
+   band"): the miner by default, Halloween's zombie, or the clue file's pick.
+   Each rule sets the figure and its width at 24px tall. */
+:root[data-theme="halloween"] .console-panel .separator-line,
+:root[data-figure="zombie"] .console-panel .separator-line {
+  --bar-walker-width: 18px;
+}
+
+:root[data-theme="halloween"] .separator-line .timer-progress-walker,
+:root[data-figure="zombie"] .separator-line .timer-progress-walker {
+  background-image: url("halloween/zombie.svg");
+}
+
+:root[data-figure="miner"] .console-panel .separator-line {
+  --bar-walker-width: 36px;
+}
+
+:root[data-figure="miner"] .separator-line .timer-progress-walker {
+  background-image: url("everyday/miner-cart.svg");
+}
+
+:root[data-figure="none"] .separator-line .timer-progress-walker {
+  display: none;
+}
+
 @keyframes dock-walk {
   from {
     transform: translateX(calc(-1 * var(--dock-walker-width)));

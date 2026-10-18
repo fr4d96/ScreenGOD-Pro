@@ -287,35 +287,55 @@
         font-size: 14px;
         min-width: 180px;
       }
-      /* Progress bar. The track is one hour; .bar-overflow deliberately sits
-         past the track's right edge so overtime visibly spills over. */
-      .bar-wrap { margin: 4px 0 12px; padding-right: 28%; }
+      /* Progress bar, the same as the room's console (console-layout.css,
+         "dark band"): the time left, emptying toward the left, in the room's
+         colour and red for the last five minutes, with the room's walking
+         figure along the fill's end. The fill and the figure travel the track
+         less the figure's width, so at full time it stands on the track's
+         right end. Overtime is an empty track in red stripes. */
+      .bar-wrap { --bar-walker-width: 36px; margin: 18px 0 12px; }
       .bar-track {
         position: relative;
         height: 10px;
         background: var(--surface-3);
         border: 1px solid var(--line);
-        border-radius: var(--radius-sm);
-        overflow: visible;
+        border-radius: var(--radius-pill);
+      }
+      .bar-track.over {
+        background: repeating-linear-gradient(
+          45deg, var(--red), var(--red) 4px, var(--danger-strong) 4px, var(--danger-strong) 8px
+        );
+        border-color: var(--red);
       }
       .bar-fill {
         position: absolute;
         left: 0; top: 0; bottom: 0;
-        background: var(--green);
-        border-radius: 5px 0 0 5px;
-        transition: width 0.5s linear;
+        background: var(--accent);
+        border-radius: inherit;
+        box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
       }
-      .bar-fill.warn { background: var(--accent); color: var(--on-accent); }
-      .bar-fill.over { background: var(--red); border-radius: 5px 0 0 5px; }
-      .bar-overflow {
+      .bar-fill.warn { background: var(--red); box-shadow: 0 0 10px rgba(184, 72, 58, 0.5); }
+      /* The figures face right; mirrored, the miner's cart leads to the left
+         and he pushes from behind, walking the way the time runs out. */
+      .bar-walker {
         position: absolute;
-        left: 100%; top: -2px; bottom: -2px;
-        background: repeating-linear-gradient(
-          45deg, var(--red), var(--red) 4px, var(--danger-strong) 4px, var(--danger-strong) 8px
-        );
-        border-radius: 0 5px 5px 0;
-        transition: width 0.5s linear;
+        bottom: 3px;
+        width: var(--bar-walker-width);
+        height: 24px;
+        pointer-events: none;
+        background: url("/styles/everyday/miner-cart.svg") no-repeat center bottom / contain;
+        transform: scaleX(-1);
+        filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.45));
       }
+      /* Halloween's zombie, or the clue file's pick - the same figure as the
+         room's console dock (styles/seasonal.css). */
+      .room[data-theme="halloween"] .bar-wrap,
+      .room[data-figure="zombie"] .bar-wrap { --bar-walker-width: 18px; }
+      .room[data-theme="halloween"] .bar-walker,
+      .room[data-figure="zombie"] .bar-walker { background-image: url("/styles/halloween/zombie.svg"); }
+      .room[data-figure="miner"] .bar-wrap { --bar-walker-width: 36px; }
+      .room[data-figure="miner"] .bar-walker { background-image: url("/styles/everyday/miner-cart.svg"); }
+      .room[data-figure="none"] .bar-walker { display: none; }
       .bar-label {
         display: flex;
         justify-content: space-between;
@@ -2805,25 +2825,24 @@
         }
 
         const overtime = remaining < 0 ? -remaining : 0;
-        const pct = Math.min(100, (elapsed / duration) * 100);
-        // Cap how far the spill can reach so a long overtime can't blow out
-        // the card; the number beside it stays exact.
-        const overflowPct = overtime > 0 ? Math.min(25, (overtime / duration) * 100) : 0;
+        const left = Math.min(1, Math.max(0, remaining / duration));
+        const along = `calc(${left} * (100% - var(--bar-walker-width)))`;
 
         const wrap = el("div", "bar-wrap");
         const track = el("div", "bar-track");
+        if (overtime > 0) track.classList.add("over");
 
-        const fill = el("div", "bar-fill");
-        fill.style.width = `${pct}%`;
-        if (overtime > 0) fill.classList.add("over");
-        else if (timer.isRed) fill.classList.add("warn");
-        track.append(fill);
-
-        if (overflowPct > 0) {
-          const over = el("div", "bar-overflow");
-          over.style.width = `${overflowPct}%`;
-          track.append(over);
+        if (left > 0) {
+          const fill = el("div", "bar-fill");
+          // Ends just under the front of the figure's cart.
+          fill.style.width = `calc(${along} + 6px)`;
+          if (timer.isRed) fill.classList.add("warn");
+          track.append(fill);
         }
+
+        const walker = el("div", "bar-walker");
+        walker.style.left = along;
+        track.append(walker);
 
         wrap.append(track);
 
@@ -3629,6 +3648,7 @@
           // A seasonal room wears its theme here too (styles/seasonal.css), so
           // the overview shows at a glance which room is running it.
           if (room.theme) card.dataset.theme = room.theme;
+          if (room.figure) card.dataset.figure = room.figure;
           if (room.accent && window.applyAccent) window.applyAccent(card, room.accent);
 
           const head = el("div", "room-head");

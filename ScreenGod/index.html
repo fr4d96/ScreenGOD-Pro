@@ -672,7 +672,14 @@
           </div>
         </div>
 
-        <div class="separator-line"></div>
+        <!-- The separator doubles as the game's time bar (control_section/timer.js
+             renderProgressBar): a hairline in an idle room, a bar emptying
+             toward the left once a game has started, with the room's walking
+             figure (the miner and his cart, Halloween's zombie) along its end. -->
+        <div class="separator-line" id="timer-progress-bar">
+          <div class="timer-progress-fill"></div>
+          <div class="timer-progress-walker"></div>
+        </div>
         <!-- Bottom Section: Grid of Clues (Could do different sections per room that can be maximised or minimized) -->
         <div class="clue-section" id="clue-section-id">
           <!-- Here are rendered the containers and clues-->

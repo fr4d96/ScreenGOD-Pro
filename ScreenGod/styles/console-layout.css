@@ -755,11 +755,71 @@ body.dock-hidden {
   background: #000;
 }
 
-/* The dark band between the console's top half and the clue list. */
+/* The dark band between the console's top half and the clue list. Once a
+   game has started it is the time bar (control_section/timer.js
+   renderProgressBar): a track with a fill that empties toward the left, and
+   the dock's walking figure along the fill's end: the miner pushing his cart
+   (styles/everyday/miner-cart.svg), or the theme's own (seasonal.css). */
 .console-panel .separator-line {
+  --bar-walker-width: 36px;
+  position: relative;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--line-strong), transparent);
   margin: 2px 0;
+}
+
+.timer-progress-fill,
+.timer-progress-walker {
+  display: none;
+}
+
+/* The top margin leaves room for the figure standing on the bar. */
+.console-panel .separator-line.is-started {
+  flex-basis: 8px;
+  height: 8px;
+  margin: 14px 0 4px;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.15);
+}
+
+/* The fill and the figure travel the bar less its own width, so at full time
+   it stands on the bar's right end rather than off it, and the fill always
+   ends just under its front. */
+.separator-line.is-started .timer-progress-fill {
+  display: block;
+  height: 100%;
+  width: calc(var(--timer-progress, 1) * (100% - var(--bar-walker-width)) + 6px);
+  border-radius: inherit;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
+  transition: width 0.9s linear;
+}
+
+/* The figures face right; mirrored, the cart leads to the left and the miner
+   pushes from behind, walking the way the time runs out. Legs and wheels move
+   inside the SVG, so the figure keeps walking while the clock is paused. */
+.separator-line.is-started .timer-progress-walker {
+  display: block;
+  position: absolute;
+  bottom: 2px;
+  left: calc(var(--timer-progress, 1) * (100% - var(--bar-walker-width)));
+  width: var(--bar-walker-width);
+  height: 24px;
+  pointer-events: none;
+  background: url("everyday/miner-cart.svg") no-repeat center bottom / contain;
+  transform: scaleX(-1);
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.45));
+  transition: left 0.9s linear;
+}
+
+/* The last five minutes and overtime: red, with the digits. */
+.console-panel .separator-line.is-started.red {
+  background: rgba(184, 72, 58, 0.25);
+}
+
+.separator-line.is-started.red .timer-progress-fill {
+  background: var(--danger);
+  box-shadow: 0 0 10px rgba(184, 72, 58, 0.5);
 }
 
 .media-collapse-toggle {

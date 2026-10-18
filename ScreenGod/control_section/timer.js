@@ -49,22 +49,24 @@ window.electronAPI.onFromMain("update-timer", (data) => {
   totalSeconds = data.totalSeconds;
   isRunning = Boolean(data.isRunning);
   renderTimer(data.timeString, data.isRed);
-  renderProgressRing(data);
+  renderProgressBar(data);
 });
 
-// The ring traced around the clock (styles/timer.css): full at the start of a
-// game, emptying clockwise from the top as the time runs down, empty in
-// overtime. Hidden until the game has started - the clock running, or paused
-// partway through - so an idle room shows the plain clock.
-function renderProgressRing(data) {
-  const section = document.getElementById("timer-section");
-  if (!section) return;
+// The time bar between the console's top half and the clue list
+// (styles/console-layout.css): full at the start of a game, emptying toward
+// the left as the time runs down, empty in overtime. Hidden until the game has
+// started - the clock running, or paused partway through - so an idle room
+// shows the plain separator.
+function renderProgressBar(data) {
+  const bar = document.getElementById("timer-progress-bar");
+  if (!bar) return;
   const duration = Number(data.durationSeconds) > 0 ? Number(data.durationSeconds) : 60 * 60;
   const started = Boolean(data.isRunning) || data.totalSeconds !== duration;
-  section.classList.toggle("is-started", started);
-  // +1 can push the clock past the full game; the ring just stays full.
+  bar.classList.toggle("is-started", started);
+  bar.classList.toggle("red", Boolean(data.isRed));
+  // +1 can push the clock past the full game; the bar just stays full.
   const left = Math.min(1, Math.max(0, data.totalSeconds / duration));
-  section.style.setProperty("--timer-progress", String(left));
+  bar.style.setProperty("--timer-progress", String(left));
 }
 
 // The clock is NOT started here any more - the server does it, because the
