@@ -47,12 +47,15 @@ function sanitiseLight(entry) {
 }
 
 // Thunder: ScreenGOD's own effect, not one of HA's. The room display plays the
-// thunder recording and the strip, dark otherwise, flashes white before each
-// clap in it (ipc/thunderCues.js). leadMs is how long before the clap is heard
+// thunder recording and the strip, storm blue otherwise, flashes red before
+// each clap in it (ipc/thunderCues.js). leadMs is how long before the clap is heard
 // the flash lands: the lightning first, then its thunder. HA's own reply time
 // is allowed for on top of it.
 const THUNDER_SOUND_DEFAULT = "Thunder.mp3";
-const THUNDER_LEAD_DEFAULT_MS = 400;
+// 1500 ms: on the JP L900 the flash shows a moment after HA has answered, and
+// at 400 or 1000 the red and the thunder still came together. 1500 gave a
+// clear flash-then-thunder in the room (2026-10-19).
+const THUNDER_LEAD_DEFAULT_MS = 1500;
 const AUDIO_FILE = /\.(mp3|wav|ogg|m4a)$/i;
 
 function sanitiseThunder(effect) {
@@ -356,47 +359,36 @@ function cancelEffect(entityId) {
 // HA reply delays that one flash, never every flash after it. When the track
 // ends the display loops it, and the schedule starts its next lap with it.
 
-// Lightning white. Colour temperature, not rgb_color [255,255,255]: the Tapo
-// L900 hears that as hue 0 / saturation 0 and fades there from whatever hue it
-// was on, sweeping through red on the way (seen on the JP strip, 2026-10-14).
-// A colour-temperature white has no hue to sweep.
-const LIGHTNING_KELVIN = 6500;
-
-// The storm (2026-10-19): the strip is dark between claps and each one is a
-// single white flash that lands just before the thunder is heard - lightning,
-// then its thunder, the way a real storm goes. (It used to rest in the colour
-// the strip had before Thunder, held at about 45%, and flash twice on the
-// clap; with the strip left red that read as a red glow, not lightning.)
-// Every step snaps (transition 0): a fade reads as a colour change, not a
-// strike. holdMs is on top of HA's own reply time (about 0.45 s per call on
-// the JP strip). Full brightness is held long enough for the strip to get
-// there: the Tapo eases into a new level, and at 150 ms it was switched back
-// before it reached 100% (JP, 2026-10-14). Flash, hold and off with HA's reply
-// times fit well inside the closest pair of claps (2.6 s).
-const FLASH = { brightness: 255, transition: 0, holdMs: 400 };
+// The storm, as the GMs picked it watching the JP strip (2026-10-19): the
+// strip rests in STORM_BLUE (about 45%) and each clap is an instant flash of
+// full red that lands just before the thunder is heard, then straight back to
+// the blue. The blue is the same as the earlier version's, whatever colour
+// the strip had before Thunder.
+//
+// Nothing is sent with a transition. The JP L900 ignores a switch-on that
+// carries transition 0 - HA reports it done, the strip stays as it was - so
+// every flash of the earlier versions was lost (watched in the room,
+// 2026-10-19). Without one, a colour change on the strip is instant.
+// holdMs is on top of HA's own reply time (0.2-0.45 s per call on the JP
+// strip). Flash, hold and back to blue fit well inside the closest pair of
+// claps (2.6 s).
+const STORM_BLUE = { hs_color: [217, 54], brightness: 115 };
+const FLASH = { hs_color: [0, 100], brightness: 255, holdMs: 400 };
 // Starting guess for one HA call, until the strip has been measured.
 const INITIAL_CALL_MS = 450;
 
+// A strip without colour still flashes: only the brightness changes.
 function stepData(entityId, step, snapshot) {
-  const data = { entity_id: entityId, brightness: step.brightness, transition: step.transition };
-  if (snapshot.supportsColorTemp) data.color_temp_kelvin = LIGHTNING_KELVIN;
-  else if (snapshot.supportsColor) data.rgb_color = [255, 255, 255];
+  const data = { entity_id: entityId, brightness: step.brightness };
+  if (snapshot.supportsColor) data.hs_color = step.hs_color;
   return data;
 }
 
-function thunderDark(haClient, entityId) {
-  return haClient.callService("light", "turn_off", { entity_id: entityId, transition: 0 });
+function thunderRest(haClient, entityId, snapshot) {
+  return haClient.callService("light", "turn_on", stepData(entityId, STORM_BLUE, snapshot));
 }
 
-// At the start: the strip goes dark, but white first at the lowest level. A
-// Tapo switched on comes back in its last colour and moves from there, so a
-// strip that was red would sweep through red into the first flash.
-async function thunderPrime(haClient, entityId, snapshot) {
-  await haClient.callService("light", "turn_on", stepData(entityId, { ...FLASH, brightness: 1 }, snapshot));
-  await thunderDark(haClient, entityId);
-}
-
-// Awaited call by call so the off cannot reach the strip before the flash.
+// Awaited call by call so the blue cannot reach the strip before the flash.
 // The flash call is timed, and the running average moves the next clap's
 // start so the flash lands where it should.
 async function thunderFlash(haClient, entityId, record) {
@@ -406,7 +398,7 @@ async function thunderFlash(haClient, entityId, record) {
   record.callMs = record.callMs * 0.8 + (record.now() - before) * 0.2;
   await record.sleep(FLASH.holdMs);
   if (record.stopped) return;
-  await thunderDark(haClient, entityId);
+  await thunderRest(haClient, entityId, record.snapshot);
 }
 
 function runThunder(haClient, room, entityId, effect, record) {
@@ -576,9 +568,9 @@ async function startRoomLightEffect(
     record.callMs = INITIAL_CALL_MS;
     record.stopSound = () => sound.stop();
     activeEffects.set(id, record);
-    // Dark now, not at the first clap seconds later.
-    thunderPrime(haClient, id, record.snapshot).catch((error) => {
-      console.error(`[room:${room.id}] Could not darken ${id} for Thunder:`, error.message);
+    // Into the storm blue now, not at the first clap seconds later.
+    thunderRest(haClient, id, record.snapshot).catch((error) => {
+      console.error(`[room:${room.id}] Could not set ${id} to storm blue:`, error.message);
     });
     runThunder(haClient, room, id, effect, record);
     return { success: true, playing: true };

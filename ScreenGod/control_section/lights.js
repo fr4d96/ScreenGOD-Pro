@@ -592,7 +592,7 @@
       row._effectSound.type = "text";
       row._effectSound.className = "lights-config-sound";
       row._effectSound.value = savedThunder ? saved.sound : "Thunder.mp3";
-      row._effectLead = numberInput(savedThunder ? saved.leadMs : 400, -3000, 3000, 50);
+      row._effectLead = numberInput(savedThunder ? saved.leadMs : 1500, -3000, 3000, 50);
       const soundLabel = field(
         "sound",
         row._effectSound,
