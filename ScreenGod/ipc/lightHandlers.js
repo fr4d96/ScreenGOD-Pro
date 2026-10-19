@@ -1049,13 +1049,46 @@ function handleMineStateChanged(haClient, room, data, options = {}) {
 
   // Already flickering it (the button just switched it on): nothing to do.
   if (record && record.loops.has(entityId)) return "flickering";
-  const target = record || newMineRecord(options);
-  target.released.delete(entityId);
-  target.snapshots.set(entityId, mineSnapshot(data.new_state));
-  activeMine.set(room.id, target);
-  runMineLight(haClient, room, entityId, target);
+  joinMine(haClient, room, entityId, data.new_state, options);
   console.log(`[room:${room.id}] Mine lights: ${entityId} switched on, flickering`);
   return "joined";
+}
+
+// One bulb into the room's flicker, starting the effect if it is the first.
+function joinMine(haClient, room, entityId, haState, options) {
+  const target = activeMine.get(room.id) || newMineRecord(options);
+  target.released.delete(entityId);
+  target.snapshots.set(entityId, mineSnapshot(haState));
+  activeMine.set(room.id, target);
+  runMineLight(haClient, room, entityId, target);
+}
+
+// A clue file just switched Special effects on (localServer's
+// afterClueFileSettings). Bulbs switched on from now join by themselves, but
+// ones already on would sit there plain until someone switched them off and
+// on again - so those join now (the GMs' call, 2026-10-19). Bulbs that are
+// off, or off at the wall, are left as they are. Server PC only, like the
+// switch-on start: the caller checks. Returns the bulbs that joined.
+async function startMineOnLitBulbs(haClient, room, options = {}) {
+  if (!mineAutoEnabled(room) || activeCleaning.has(room.id)) return [];
+  if (!haClient || !haClient.isAuthenticated) return [];
+  const ids = mineLightIds(room);
+  if (ids.length === 0) return [];
+  const states = await haClient.getStates();
+  // Checked again after the wait: Cleaning, or Special effects off, may have
+  // come in while HA answered.
+  if (!mineAutoEnabled(room) || activeCleaning.has(room.id)) return [];
+  const joined = [];
+  for (const id of ids) {
+    const haState = states.find((st) => st.entity_id === id);
+    if (!haState || haState.state !== "on") continue;
+    const record = activeMine.get(room.id);
+    if (record && record.loops.has(id)) continue; // switched on meanwhile, already in
+    joinMine(haClient, room, id, haState, options);
+    joined.push(id);
+  }
+  if (joined.length) console.log(`[room:${room.id}] Mine lights: ${joined.join(", ")} already on, flickering`);
+  return joined;
 }
 
 module.exports = {
@@ -1073,6 +1106,7 @@ module.exports = {
   stopRoomMine,
   handleMineStateChanged,
   mineAutoStartAllowed,
+  startMineOnLitBulbs,
   normaliseRoomLights,
   nextMineStep,
   runThunder,

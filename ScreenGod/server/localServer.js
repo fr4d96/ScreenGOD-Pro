@@ -628,10 +628,22 @@ function endSpecialEffects(room, haClient) {
   );
 }
 
+// Whether this server may start Mine lights by itself - set by
+// startLocalServer from its autoMineLights (lightHandlers.mineAutoStartAllowed).
+let mineAutoStartOn = false;
+
 // After a clue file's record is applied (roomTheme.applyClueFileSettings):
-// the one consequence roomTheme cannot reach from there.
-function afterClueFileSettings(room, applied, haClient) {
-  if (applied && applied.changed.special_effects === false) endSpecialEffects(room, haClient);
+// the consequences roomTheme cannot reach from there. Special effects off ends
+// them; on starts Mine lights on the bulbs already on, on the server PC only -
+// the same rule as a bulb switched on.
+function afterClueFileSettings(room, applied, haClient, { autoMineLights = mineAutoStartOn } = {}) {
+  if (!applied) return;
+  if (applied.changed.special_effects === false) endSpecialEffects(room, haClient);
+  if (applied.changed.special_effects === true && autoMineLights) {
+    lightHandlers
+      .startMineOnLitBulbs(haClient, room)
+      .catch((error) => console.error(`[room:${room.id}] Mine lights could not start:`, error.message));
+  }
 }
 
 function sfxState(room) {
@@ -2748,6 +2760,7 @@ function startLocalServer({
       }
     }
   };
+  mineAutoStartOn = Boolean(autoMineLights);
   if (haClientForPresence && autoMineLights) haClientForPresence.on("event", onHaEventForMine);
   console.log(`[lights] Mine lights on switch-on: ${autoMineLights ? "on" : "off (not the server PC - see AUTO_MINE_LIGHTS)"}`);
 
