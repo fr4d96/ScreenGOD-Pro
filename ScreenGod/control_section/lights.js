@@ -603,7 +603,7 @@
         "early",
         row._effectLead,
         "ms",
-        "Flash this long before each clap. Raise it if the light lags the sound; lower it if it flashes first."
+        "Flash this long before each clap is heard: the lightning, then the thunder. Raise it for a longer gap; lower it to bring them closer together."
       );
 
       // Only the boxes that mean something for the chosen effect.

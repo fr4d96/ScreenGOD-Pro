@@ -47,9 +47,10 @@ function sanitiseLight(entry) {
 }
 
 // Thunder: ScreenGOD's own effect, not one of HA's. The room display plays the
-// thunder recording and the strip flashes white on each clap in it
-// (ipc/thunderCues.js). leadMs fires each flash that much before its clap, to
-// make up for the bulb answering slower than the speaker.
+// thunder recording and the strip, dark otherwise, flashes white before each
+// clap in it (ipc/thunderCues.js). leadMs is how long before the clap is heard
+// the flash lands: the lightning first, then its thunder. HA's own reply time
+// is allowed for on top of it.
 const THUNDER_SOUND_DEFAULT = "Thunder.mp3";
 const THUNDER_LEAD_DEFAULT_MS = 400;
 const AUDIO_FILE = /\.(mp3|wav|ogg|m4a)$/i;
@@ -361,77 +362,51 @@ function cancelEffect(entityId) {
 // A colour-temperature white has no hue to sweep.
 const LIGHTNING_KELVIN = 6500;
 
-// The storm, as the GMs asked for it (2026-10-14): the room stays in the
-// colour the strip already had when Thunder was pressed - the GM picks it with
-// the panel's colour square first - and each clap flashes white twice and
-// drops straight back to it. A strip that was off sits in STORM_BLUE instead,
-// bright enough for players still hunting clues.
-// Every step snaps (transition 0): a fade between blue and white reads as a
-// colour change, not a strike. holdMs is on top of HA's own reply time (about
-// 0.45 s per call on the JP strip).
-// While Thunder runs the room colour is held at or below this (about 45%), so
-// a full-brightness white flash is a real jump. At the GM's own 100% a white
-// flash over a pale colour barely showed (JP strip, pale cyan, 2026-10-14).
-// Stop still puts the strip back at whatever brightness it had.
-const THUNDER_REST_MAX_BRIGHTNESS = 115;
-const STORM_BLUE = { hs_color: [217, 54], brightness: THUNDER_REST_MAX_BRIGHTNESS };
-// Full brightness, held long enough for the strip to actually get there: the
-// Tapo eases into a new level, and at 150 ms it was sent back before it reached
-// 100% (JP, 2026-10-14). Two flashes with this hold plus HA's ~0.45 s per call
-// still fit inside the closest pair of claps (2.7 s).
+// The storm (2026-10-19): the strip is dark between claps and each one is a
+// single white flash that lands just before the thunder is heard - lightning,
+// then its thunder, the way a real storm goes. (It used to rest in the colour
+// the strip had before Thunder, held at about 45%, and flash twice on the
+// clap; with the strip left red that read as a red glow, not lightning.)
+// Every step snaps (transition 0): a fade reads as a colour change, not a
+// strike. holdMs is on top of HA's own reply time (about 0.45 s per call on
+// the JP strip). Full brightness is held long enough for the strip to get
+// there: the Tapo eases into a new level, and at 150 ms it was switched back
+// before it reached 100% (JP, 2026-10-14). Flash, hold and off with HA's reply
+// times fit well inside the closest pair of claps (2.6 s).
 const FLASH = { brightness: 255, transition: 0, holdMs: 400 };
-const BACK_TO_REST = { rest: true, transition: 0, holdMs: 100 };
-const THUNDER_PATTERN = Object.freeze([FLASH, BACK_TO_REST, FLASH]);
-const FIRST_FLASH = THUNDER_PATTERN.indexOf(FLASH);
-// After the last flash the blue fades back in a little: an afterglow.
-const THUNDER_AFTERGLOW_SECONDS = 0.4;
 // Starting guess for one HA call, until the strip has been measured.
 const INITIAL_CALL_MS = 450;
 
-// How long from starting a clap's pattern to its first flash reaching the
-// strip: the holds and HA's reply time for each step before it, plus the
-// flash's own call. Each clap starts this much earlier so the flash lands on
-// the bang.
-function thunderBuildMs(record) {
-  return THUNDER_PATTERN.slice(0, FIRST_FLASH).reduce(
-    (total, step) => total + step.holdMs + record.callMs,
-    record.callMs
-  );
-}
-
 function stepData(entityId, step, snapshot) {
   const data = { entity_id: entityId, brightness: step.brightness, transition: step.transition };
-  if (step.hs_color) {
-    if (snapshot.supportsColor) data.hs_color = step.hs_color;
-  } else if (snapshot.supportsColorTemp) data.color_temp_kelvin = LIGHTNING_KELVIN;
+  if (snapshot.supportsColorTemp) data.color_temp_kelvin = LIGHTNING_KELVIN;
   else if (snapshot.supportsColor) data.rgb_color = [255, 255, 255];
   return data;
 }
 
-// Between claps: the strip's own colour from before Thunder, or STORM_BLUE if
-// it was off.
-async function thunderRest(haClient, entityId, snapshot, transition = THUNDER_AFTERGLOW_SECONDS) {
-  if (snapshot.state === "on") {
-    const brightness = Math.min(snapshot.brightness ?? 255, THUNDER_REST_MAX_BRIGHTNESS);
-    await restoreLight(haClient, entityId, { ...snapshot, brightness }, { extra: { transition } });
-    return;
-  }
-  await haClient.callService("light", "turn_on", stepData(entityId, { ...STORM_BLUE, transition }, snapshot));
+function thunderDark(haClient, entityId) {
+  return haClient.callService("light", "turn_off", { entity_id: entityId, transition: 0 });
 }
 
-// Awaited call by call so the steps cannot reach the strip out of order. Each
-// call is timed, and the running average moves the next clap's start.
+// At the start: the strip goes dark, but white first at the lowest level. A
+// Tapo switched on comes back in its last colour and moves from there, so a
+// strip that was red would sweep through red into the first flash.
+async function thunderPrime(haClient, entityId, snapshot) {
+  await haClient.callService("light", "turn_on", stepData(entityId, { ...FLASH, brightness: 1 }, snapshot));
+  await thunderDark(haClient, entityId);
+}
+
+// Awaited call by call so the off cannot reach the strip before the flash.
+// The flash call is timed, and the running average moves the next clap's
+// start so the flash lands where it should.
 async function thunderFlash(haClient, entityId, record) {
-  for (const step of THUNDER_PATTERN) {
-    if (record.stopped) return;
-    const before = record.now();
-    if (step.rest) await thunderRest(haClient, entityId, record.snapshot, step.transition);
-    else await haClient.callService("light", "turn_on", stepData(entityId, step, record.snapshot));
-    record.callMs = record.callMs * 0.8 + (record.now() - before) * 0.2;
-    await record.sleep(step.holdMs);
-  }
   if (record.stopped) return;
-  await thunderRest(haClient, entityId, record.snapshot);
+  const before = record.now();
+  await haClient.callService("light", "turn_on", stepData(entityId, FLASH, record.snapshot));
+  record.callMs = record.callMs * 0.8 + (record.now() - before) * 0.2;
+  await record.sleep(FLASH.holdMs);
+  if (record.stopped) return;
+  await thunderDark(haClient, entityId);
 }
 
 function runThunder(haClient, room, entityId, effect, record) {
@@ -453,7 +428,7 @@ function runThunder(haClient, room, entityId, effect, record) {
       lap * lapMs +
       THUNDER_CLAP_SECONDS[index] * 1000 -
       effect.leadMs -
-      thunderBuildMs(record) +
+      record.callMs +
       delayMs;
     index += 1;
     record.timer = record.setTimer(fire, Math.max(0, due - record.now()));
@@ -462,7 +437,7 @@ function runThunder(haClient, room, entityId, effect, record) {
   const fire = () => {
     if (record.stopped) return;
     scheduleNext();
-    // Claps are 2.7 s apart at the closest and the pattern is seven HA calls,
+    // Claps are 2.6 s apart at the closest and a flash takes well under that,
     // so one still running means HA has fallen behind: drop this clap rather
     // than queue flashes up late.
     if (record.flashing) return;
@@ -601,17 +576,10 @@ async function startRoomLightEffect(
     record.callMs = INITIAL_CALL_MS;
     record.stopSound = () => sound.stop();
     activeEffects.set(id, record);
-    // Into the resting colour now, not at the first clap seconds later: storm
-    // blue for a strip that was off, its own colour held down to the cap for
-    // one that was on. Already there - nothing to send.
-    const snap = record.snapshot;
-    const alreadyResting =
-      snap.state === "on" && snap.brightness != null && snap.brightness <= THUNDER_REST_MAX_BRIGHTNESS;
-    if (!alreadyResting) {
-      thunderRest(haClient, id, snap, 0.4).catch((error) => {
-        console.error(`[room:${room.id}] Could not set ${id} to its storm colour:`, error.message);
-      });
-    }
+    // Dark now, not at the first clap seconds later.
+    thunderPrime(haClient, id, record.snapshot).catch((error) => {
+      console.error(`[room:${room.id}] Could not darken ${id} for Thunder:`, error.message);
+    });
     runThunder(haClient, room, id, effect, record);
     return { success: true, playing: true };
   }

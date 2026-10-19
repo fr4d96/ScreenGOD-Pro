@@ -430,14 +430,15 @@ test("thunder effect", async (t) => {
     // flash itself lands leadMs ahead of the clap.
     assert.equal(c.pending[0].ms, THUNDER_CLAP_SECONDS[0] * 1000 - 400 - 450);
     await c.fireNext();
-    const white = ["light", "turn_on", { entity_id: "light.strip", brightness: 255, transition: 0, color_temp_kelvin: 6500 }];
-    const blue = (transition) => [
+    const white = (brightness) => [
       "light",
       "turn_on",
-      { entity_id: "light.strip", brightness: 115, transition, hs_color: [217, 54] },
+      { entity_id: "light.strip", brightness, transition: 0, color_temp_kelvin: 6500 },
     ];
-    // Storm-blue at once, then on the clap: white, blue, white, blue.
-    assert.deepEqual(client.calls, [blue(0.4), white, blue(0), white, blue(0.4)]);
+    const dark = ["light", "turn_off", { entity_id: "light.strip", transition: 0 }];
+    // Dark at once (white at the lowest level first, so the strip's last
+    // colour cannot sweep into the flash), then before the clap: one flash.
+    assert.deepEqual(client.calls, [white(1), dark, white(255), dark]);
 
     await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
     assert.deepEqual(sound.log.at(-1), ["stop"]);
@@ -447,7 +448,7 @@ test("thunder effect", async (t) => {
     assert.equal(client.calls.filter((call) => call[2].effect).length, 0);
   });
 
-  await t.test("an on strip rests in its own colour between the flashes", async () => {
+  await t.test("an on strip goes dark between the flashes, whatever its colour", async () => {
     const client = fakeClient({
       states: [
         {
@@ -456,7 +457,7 @@ test("thunder effect", async (t) => {
           attributes: {
             supported_color_modes: ["color_temp", "hs"],
             color_mode: "hs",
-            hs_color: [183, 25],
+            hs_color: [0, 100],
             brightness: 255,
           },
         },
@@ -466,14 +467,9 @@ test("thunder effect", async (t) => {
     const c = clock();
     await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...c, sound: fakeSound() });
     await c.fireNext();
-    const white = ["light", "turn_on", { entity_id: "light.strip", brightness: 255, transition: 0, color_temp_kelvin: 6500 }];
-    const own = (transition) => [
-      "light",
-      "turn_on",
-      { entity_id: "light.strip", transition, brightness: 115, hs_color: [183, 25] },
-    ];
-    // Held down to 45% at the start so the 100% white flash is a real jump.
-    assert.deepEqual(client.calls, [own(0.4), white, own(0), white, own(0.4)]);
+    // No red glow: the strip's own colour is never sent back while Thunder runs.
+    assert.equal(client.calls.filter((call) => call[2].hs_color).length, 0);
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip", transition: 0 }]);
     await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
     // Stop turns the light off, even though it was on before Thunder.
     assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);

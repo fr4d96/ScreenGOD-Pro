@@ -52,7 +52,7 @@ test("the delay is read again for each clap", async () => {
   record.snapshot = { state: "off" };
   fire(); // schedules the next clap before flashing
   record.stopped = true;
-  const gap = (THUNDER_CLAP_SECONDS[1] - THUNDER_CLAP_SECONDS[0]) * 1000;
+  const gap = THUNDER_CLAP_SECONDS[1] * 1000 - THUNDER_CLAP_SECONDS[0] * 1000;
   assert.equal(timers[1] - timers[0], gap + 2000);
 });
 
