@@ -43,7 +43,49 @@ function sanitiseLight(entry) {
   }
   const label = typeof entry.label === "string" ? entry.label.trim() : "";
   const effect = sanitiseEffect(entry.effect);
-  return effect ? { entityId, label, effect } : { entityId, label };
+  const light = effect ? { entityId, label, effect } : { entityId, label };
+  // Saved only when they differ from the default, so an untouched light's
+  // entry stays as it always was.
+  if (entry.flicker === false) light.flicker = false;
+  const minPct = brightnessLimit(entry.minBrightnessPct, "Min");
+  const maxPct = brightnessLimit(entry.maxBrightnessPct, "Max");
+  if (minPct != null && maxPct != null && minPct > maxPct) {
+    throw new Error(`${label || entityId}: min brightness must not be above max brightness.`);
+  }
+  if (minPct != null) light.minBrightnessPct = minPct;
+  if (maxPct != null) light.maxBrightnessPct = maxPct;
+  return light;
+}
+
+// A light's own brightness limits for the effects that drive it (Mine lights'
+// flicker moves between them; Thunder rests at min and flashes at max), in
+// percent. Blank is "the effect's own default".
+function brightnessLimit(value, which) {
+  if (value === "" || value == null) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) throw new Error(`${which} brightness must be a number from 1 to 100.`);
+  return clampBrightnessPct(n);
+}
+
+// The same limits for reads: a hand-edited lights.json with a bad value reads
+// as no limit rather than breaking the panel.
+function brightnessLimitsOf(entry) {
+  const read = (value) => {
+    try {
+      return brightnessLimit(value, "");
+    } catch {
+      return null;
+    }
+  };
+  const minPct = read(entry && entry.minBrightnessPct);
+  const maxPct = read(entry && entry.maxBrightnessPct);
+  if (minPct != null && maxPct != null && minPct > maxPct) return { minPct: null, maxPct: null };
+  return { minPct, maxPct };
+}
+
+// HA's 0-255 from a percentage.
+function pctToBrightness(pct) {
+  return Math.round((pct / 100) * 255);
 }
 
 // Thunder: ScreenGOD's own effect, not one of HA's. The room display plays the
@@ -202,6 +244,11 @@ async function getRoomLights(haClient, room) {
       name,
       effect: savedEffectOf(entry),
       effectPlaying: activeEffects.has(entry.entityId),
+      // For Configure: whether a plain light joins Mine lights, and its
+      // brightness limits (null = the effect's own default).
+      flicker: entry.flicker !== false,
+      minBrightnessPct: brightnessLimitsOf(entry).minPct,
+      maxBrightnessPct: brightnessLimitsOf(entry).maxPct,
     };
   });
 
@@ -384,8 +431,19 @@ function stepData(entityId, step, snapshot) {
   return data;
 }
 
-function thunderRest(haClient, entityId, snapshot) {
-  return haClient.callService("light", "turn_on", stepData(entityId, STORM_BLUE, snapshot));
+// The light's own limits from Configure: it rests at its min and flashes at
+// its max. Unset, the storm is the GMs' STORM_BLUE and FLASH. A max set below
+// the default rest pulls the rest down with it, so the flash stays the
+// brightest thing in the storm.
+function thunderLevels(limits = {}) {
+  const flash = limits.maxPct != null ? pctToBrightness(limits.maxPct) : FLASH.brightness;
+  const rest = limits.minPct != null ? pctToBrightness(limits.minPct) : STORM_BLUE.brightness;
+  return { rest: Math.min(rest, flash), flash };
+}
+
+function thunderRest(haClient, entityId, snapshot, limits) {
+  const step = { ...STORM_BLUE, brightness: thunderLevels(limits).rest };
+  return haClient.callService("light", "turn_on", stepData(entityId, step, snapshot));
 }
 
 // Awaited call by call so the blue cannot reach the strip before the flash.
@@ -394,11 +452,12 @@ function thunderRest(haClient, entityId, snapshot) {
 async function thunderFlash(haClient, entityId, record) {
   if (record.stopped) return;
   const before = record.now();
-  await haClient.callService("light", "turn_on", stepData(entityId, FLASH, record.snapshot));
+  const flash = { ...FLASH, brightness: thunderLevels(record.limits).flash };
+  await haClient.callService("light", "turn_on", stepData(entityId, flash, record.snapshot));
   record.callMs = record.callMs * 0.8 + (record.now() - before) * 0.2;
   await record.sleep(FLASH.holdMs);
   if (record.stopped) return;
-  await thunderRest(haClient, entityId, record.snapshot);
+  await thunderRest(haClient, entityId, record.snapshot, record.limits);
 }
 
 function runThunder(haClient, room, entityId, effect, record) {
@@ -550,6 +609,9 @@ async function startRoomLightEffect(
   const record = {
     kind: effect.kind || "ha",
     snapshot: snapshotFrom(states.find((state) => state.entity_id === id)),
+    // Read again on every save of Configure (applyLightSettings), so a change
+    // lands on the next flash.
+    limits: brightnessLimitsOf(entry),
     timer: null,
     stopped: false,
     flashing: false,
@@ -569,7 +631,7 @@ async function startRoomLightEffect(
     record.stopSound = () => sound.stop();
     activeEffects.set(id, record);
     // Into the storm blue now, not at the first clap seconds later.
-    thunderRest(haClient, id, record.snapshot).catch((error) => {
+    thunderRest(haClient, id, record.snapshot, record.limits).catch((error) => {
       console.error(`[room:${room.id}] Could not set ${id} to storm blue:`, error.message);
     });
     runThunder(haClient, room, id, effect, record);
@@ -811,8 +873,25 @@ function nextMineStep(random, previous) {
   };
 }
 
+// nextMineStep's levels run from 3 (the near-blackout) to 255. A bulb with its
+// own limits in Configure gets the same flicker squeezed between them, so its
+// blackout is its min and its brightest moment its max. Unset, nothing moves.
+const MINE_DARKEST = 3;
+
+function mineBrightness(brightness, limits = {}) {
+  const low = limits.minPct != null ? pctToBrightness(limits.minPct) : MINE_DARKEST;
+  const high = limits.maxPct != null ? pctToBrightness(limits.maxPct) : 255;
+  if (low === MINE_DARKEST && high === 255) return brightness;
+  const share = Math.min(1, Math.max(0, (brightness - MINE_DARKEST) / (255 - MINE_DARKEST)));
+  return Math.max(1, Math.round(low + share * (high - low)));
+}
+
 function mineStepData(entityId, step, snapshot) {
-  const data = { entity_id: entityId, brightness: step.brightness, transition: step.transition };
+  const data = {
+    entity_id: entityId,
+    brightness: mineBrightness(step.brightness, snapshot.limits),
+    transition: step.transition,
+  };
   if (snapshot.supportsColor) {
     data.hs_color = MINE_AMBER;
   } else if (snapshot.supportsColorTemp) {
@@ -852,13 +931,20 @@ function mineLightIds(room) {
     .loadLights()
     .filter((entry) => typeof entry.entityId === "string" && entry.entityId.startsWith("light."))
     .filter((entry) => !savedEffectOf(entry))
+    // Flicker unticked in Configure: the bulb stays a plain bulb (2026-10-21).
+    .filter((entry) => entry.flicker !== false)
     .map((entry) => entry.entityId);
 }
 
-function mineSnapshot(haState) {
+function limitsFor(room, entityId) {
+  return brightnessLimitsOf(room.loadLights().find((entry) => entry.entityId === entityId));
+}
+
+function mineSnapshot(haState, limits) {
   const attributes = (haState && haState.attributes) || {};
   return {
     ...snapshotFrom(haState),
+    limits: limits || {},
     minKelvin: typeof attributes.min_color_temp_kelvin === "number" ? attributes.min_color_temp_kelvin : null,
     maxKelvin: typeof attributes.max_color_temp_kelvin === "number" ? attributes.max_color_temp_kelvin : null,
   };
@@ -919,7 +1005,9 @@ async function startRoomMine(haClient, room, options = {}) {
   }
   const ids = mineLightIds(room);
   if (ids.length === 0) {
-    throw new Error("This room has no plain lights for Mine lights (lights with an effect, like Thunder, are left out).");
+    throw new Error(
+      "This room has no lights for Mine lights (lights with an effect, like Thunder, and lights with Flicker unticked in Configure are left out)."
+    );
   }
 
   const states = await haClient.getStates();
@@ -935,7 +1023,7 @@ async function startRoomMine(haClient, room, options = {}) {
   }
   const record = newMineRecord(options);
   for (const id of reachable) {
-    record.snapshots.set(id, mineSnapshot(states.find((st) => st.entity_id === id)));
+    record.snapshots.set(id, mineSnapshot(states.find((st) => st.entity_id === id), limitsFor(room, id)));
   }
   // Registered first, so a double tap sees it rather than taking a snapshot
   // of the flicker.
@@ -1050,7 +1138,7 @@ function handleMineStateChanged(haClient, room, data, options = {}) {
 function joinMine(haClient, room, entityId, haState, options) {
   const target = activeMine.get(room.id) || newMineRecord(options);
   target.released.delete(entityId);
-  target.snapshots.set(entityId, mineSnapshot(haState));
+  target.snapshots.set(entityId, mineSnapshot(haState, limitsFor(room, entityId)));
   activeMine.set(room.id, target);
   runMineLight(haClient, room, entityId, target);
 }
@@ -1083,7 +1171,49 @@ async function startMineOnLitBulbs(haClient, room, options = {}) {
   return joined;
 }
 
+// Configure was just saved (server/localServer.js save-room-lights). What is
+// running follows it at once rather than at the next start:
+// - a bulb flickering that may no longer (Flicker unticked, or an effect
+//   chosen, or taken out of the room) stops and goes back to how it was
+//   before the flicker - the GMs could not stop it otherwise (2026-10-21);
+// - the bulbs still flickering and a running Thunder take the new brightness
+//   limits from their next step.
+// Returns the bulbs taken out of the flicker.
+async function applyLightSettings(haClient, room) {
+  const saved = room.loadLights();
+  const allowed = new Set(mineLightIds(room));
+  const removed = [];
+  const record = activeMine.get(room.id);
+  if (record) {
+    for (const [id, snapshot] of [...record.snapshots]) {
+      if (allowed.has(id)) {
+        snapshot.limits = limitsFor(room, id);
+        continue;
+      }
+      const flickering = record.loops.has(id);
+      releaseMineLight(room.id, id);
+      if (flickering) removed.push([id, snapshot]);
+    }
+  }
+  for (const entry of saved) {
+    const running = activeEffects.get(entry.entityId);
+    if (running) running.limits = brightnessLimitsOf(entry);
+  }
+  if (removed.length && haClient && haClient.isAuthenticated) {
+    const results = await Promise.allSettled(
+      removed.map(([id, snapshot]) => restoreLight(haClient, id, snapshot, { clearEffect: false }))
+    );
+    results.forEach((result, i) => {
+      if (result.status === "rejected") {
+        console.error(`[room:${room.id}] Could not put ${removed[i][0]} back after Mine lights:`, result.reason.message);
+      }
+    });
+  }
+  return removed.map(([id]) => id);
+}
+
 module.exports = {
+  applyLightSettings,
   SPECIAL_EFFECTS_OFF_MESSAGE,
   specialEffectsEnabled,
   getRoomLights,

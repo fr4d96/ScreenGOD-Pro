@@ -182,7 +182,13 @@ test("a room with no plain bulbs, or no Home Assistant, says so", async () => {
   const onlyStrip = setup({
     lights: [{ entityId: "light.strip", label: "", effect: { kind: "thunder" } }],
   });
-  await assert.rejects(lightHandlers.startRoomMine(onlyStrip.client, onlyStrip.room, onlyStrip.options), /no plain lights/);
+  await assert.rejects(lightHandlers.startRoomMine(onlyStrip.client, onlyStrip.room, onlyStrip.options), /no lights for Mine lights/);
+
+  const noneTicked = setup({ lights: [{ entityId: "light.bulb_a", label: "", flicker: false }] });
+  await assert.rejects(
+    lightHandlers.startRoomMine(noneTicked.client, noneTicked.room, noneTicked.options),
+    /Flicker unticked/
+  );
 
   const { room, options } = setup();
   await assert.rejects(
@@ -376,4 +382,84 @@ test("Mine lights start by themselves only on the packaged server PC", () => {
   assert.equal(allowed({ packaged: true, env: { AUTO_MINE_LIGHTS: "false" } }), false);
   assert.equal(allowed({ packaged: false, env: { AUTO_MINE_LIGHTS: "yes" } }), false, "only the word true");
   assert.equal(allowed(), false);
+});
+
+// ---- Flicker per light, and brightness limits (Configure, 2026-10-21) ---------
+
+test("a bulb with Flicker unticked never joins, by the button or by being switched on", async () => {
+  const lights = [
+    { entityId: "light.bulb_a", label: "" },
+    { entityId: "light.bulb_b", label: "", flicker: false },
+  ];
+  const { room, client, calls, options } = setup({ lights });
+  await lightHandlers.startRoomMine(client, room, options);
+  assert.deepEqual([...new Set(calls.map((c) => c.entity_id))], ["light.bulb_a"]);
+  await lightHandlers.stopRoomMine(client, room);
+
+  const switchedOn = {
+    entity_id: "light.bulb_b",
+    old_state: { state: "off" },
+    new_state: BULB("light.bulb_b"),
+  };
+  assert.equal(lightHandlers.handleMineStateChanged(client, room, switchedOn, options), null);
+});
+
+test("unticking Flicker in Configure stops that bulb now and puts it back; the rest carry on", async () => {
+  const lights = [
+    { entityId: "light.bulb_a", label: "" },
+    { entityId: "light.bulb_b", label: "" },
+  ];
+  const { room, client, calls, timers, options, tick } = setup({ lights });
+  await lightHandlers.startRoomMine(client, room, options);
+  await tick();
+  calls.length = 0;
+
+  lights[1].flicker = false;
+  assert.deepEqual(await lightHandlers.applyLightSettings(client, room), ["light.bulb_b"]);
+  // Back as it was before the flicker: brightness 90, 4000 K.
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].entity_id, "light.bulb_b");
+  assert.equal(calls[0].brightness, 90);
+  assert.equal(calls[0].color_temp_kelvin, 4000);
+
+  calls.length = 0;
+  await tick();
+  assert.deepEqual([...new Set(calls.map((c) => c.entity_id))], ["light.bulb_a"]);
+  assert.equal(timers.size, 1);
+  assert.equal((await lightHandlers.getRoomLights(client, room)).lights[1].flicker, false);
+  await lightHandlers.stopRoomMine(client, room);
+});
+
+test("the flicker stays between a bulb's min and max brightness", async () => {
+  const lights = [{ entityId: "light.bulb_a", label: "", minBrightnessPct: 20, maxBrightnessPct: 60 }];
+  const { room, client, calls, options, tick } = setup({ lights });
+  // Every kind of step: blackout, dip, lit, and the snap back after a blackout.
+  const rolls = [0.05, 0.5, 0.2, 0.5, 0.9, 0.0, 1.0];
+  let i = 0;
+  options.random = () => rolls[i++ % rolls.length];
+  await lightHandlers.startRoomMine(client, room, options);
+  for (let n = 0; n < 12; n++) await tick();
+  const levels = calls.map((c) => c.brightness);
+  assert.ok(levels.length > 10);
+  // 20% and 60% of 255.
+  assert.ok(levels.every((b) => b >= 51 && b <= 153), levels.join(","));
+  assert.ok(levels.includes(51), "the blackout lands on the min");
+
+  // Changed in Configure while running: the next step follows it.
+  lights[0].maxBrightnessPct = 30;
+  await lightHandlers.applyLightSettings(client, room);
+  calls.length = 0;
+  for (let n = 0; n < 6; n++) await tick();
+  assert.ok(calls.every((c) => c.brightness >= 51 && c.brightness <= 77), calls.map((c) => c.brightness).join(","));
+  await lightHandlers.stopRoomMine(client, room);
+});
+
+test("without limits the flicker is exactly as before", async () => {
+  const { room, client, calls, options, tick } = setup({ lights: [{ entityId: "light.bulb_a", label: "" }] });
+  options.random = () => 0.05; // a blackout every other step
+  await lightHandlers.startRoomMine(client, room, options);
+  await tick();
+  assert.equal(calls[0].brightness, 200);
+  assert.equal(calls[1].brightness, 3);
+  await lightHandlers.stopRoomMine(client, room);
 });

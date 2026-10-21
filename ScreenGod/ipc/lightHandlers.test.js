@@ -162,6 +162,29 @@ test("saveRoomLights", async (t) => {
     ]);
     assert.deepEqual(result, [{ entityId: "light.hallway", label: "Hallway" }]);
   });
+
+  await t.test("keeps Flicker off and brightness limits, and only when set", () => {
+    const room = fakeRoom();
+    const result = lightHandlers.saveRoomLights(room, [
+      { entityId: "light.a", label: "", flicker: false, minBrightnessPct: 10.4, maxBrightnessPct: "80" },
+      { entityId: "light.b", label: "", flicker: true, minBrightnessPct: "", maxBrightnessPct: null },
+      { entityId: "light.c", label: "", minBrightnessPct: 0, maxBrightnessPct: 250 },
+    ]);
+    assert.deepEqual(result, [
+      { entityId: "light.a", label: "", flicker: false, minBrightnessPct: 10, maxBrightnessPct: 80 },
+      { entityId: "light.b", label: "" },
+      { entityId: "light.c", label: "", minBrightnessPct: 1, maxBrightnessPct: 100 },
+    ]);
+  });
+
+  await t.test("refuses a min above the max, or a limit that is not a number", () => {
+    const room = fakeRoom();
+    assert.throws(
+      () => lightHandlers.saveRoomLights(room, [{ entityId: "light.a", label: "", minBrightnessPct: 70, maxBrightnessPct: 40 }]),
+      /min brightness/
+    );
+    assert.throws(() => lightHandlers.saveRoomLights(room, [{ entityId: "light.a", label: "", maxBrightnessPct: "lots" }]));
+  });
 });
 
 test("getAvailableLights", async (t) => {
@@ -442,6 +465,33 @@ test("thunder effect", async (t) => {
     // No HA effect was ever set, so no effect "Off" (and no flash of old colour).
     assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
     assert.equal(client.calls.filter((call) => call[2].effect).length, 0);
+  });
+
+  await t.test("a strip with brightness limits rests at its min and flashes at its max", async () => {
+    const client = fakeClient({
+      states: [{ entity_id: "light.strip", state: "off", attributes: { supported_color_modes: ["hs"] } }],
+    });
+    const limited = { ...thunder, minBrightnessPct: 20, maxBrightnessPct: 80 };
+    const room = fakeRoom([limited]);
+    const c = clock();
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", { ...c, sound: fakeSound() });
+    await c.fireNext();
+    assert.deepEqual(
+      client.calls.map((call) => call[2].brightness),
+      [51, 204, 51]
+    );
+    // A max below the default rest pulls the rest down with it.
+    const room2 = fakeRoom([{ ...thunder, entityId: "light.strip", maxBrightnessPct: 30 }]);
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    client.calls.length = 0;
+    const c2 = clock();
+    await lightHandlers.startRoomLightEffect(client, room2, "light.strip", { ...c2, sound: fakeSound() });
+    await c2.fireNext();
+    assert.deepEqual(
+      client.calls.map((call) => call[2].brightness),
+      [77, 77, 77]
+    );
+    await lightHandlers.stopRoomLightEffect(client, room2, "light.strip");
   });
 
   await t.test("an on strip rests in storm blue, whatever its colour was", async () => {

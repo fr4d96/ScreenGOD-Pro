@@ -502,6 +502,7 @@
       (current || []).map((l) => [l.entityId, l.label === l.name ? "" : l.label])
     );
     const effectByEntity = new Map((current || []).map((l) => [l.entityId, l.effect || null]));
+    const savedByEntity = new Map((current || []).map((l) => [l.entityId, l]));
 
     for (const item of available) {
       const row = document.createElement("div");
@@ -606,16 +607,53 @@
         "Flash this long before each clap is heard: the lightning, then the thunder. Raise it for a longer gap; lower it to bring them closer together."
       );
 
+      // A light with no effect button of its own joins the room's Mine lights
+      // flicker when Special effects are on. Unticked, it stays a plain bulb.
+      const current = savedByEntity.get(item.entityId);
+      row._flicker = document.createElement("input");
+      row._flicker.type = "checkbox";
+      row._flicker.checked = !current || current.flicker !== false;
+      const flickerLabel = field(
+        "flicker",
+        row._flicker,
+        "",
+        "Flicker with the room's Mine lights while Special effects are on. Untick to keep this light steady."
+      );
+
+      // The light's brightness limits for its effect: the flicker moves
+      // between them; Thunder rests at min and flashes at max. Blank keeps the
+      // effect's own levels, shown as the placeholder.
+      const limitInput = (value) => numberInput(value == null ? "" : value, 1, 100, 1);
+      row._minBrightness = limitInput(current && current.minBrightnessPct);
+      row._maxBrightness = limitInput(current && current.maxBrightnessPct);
+      const minLabel = field("min", row._minBrightness, "%", "");
+      const maxLabel = field("max", row._maxBrightness, "%", "");
+
       // Only the boxes that mean something for the chosen effect.
       const showFields = () => {
         const thunder = select.value === THUNDER_VALUE;
         const ha = select.value !== "" && !thunder;
+        const plain = select.value === "";
         strikeLabel.hidden = !ha;
         pauseLabel.hidden = !ha;
         soundLabel.hidden = !thunder;
         leadLabel.hidden = !thunder;
-        extras.hidden = !thunder && !ha;
+        flickerLabel.hidden = !plain;
+        // HA's own effects set their own brightness, so no limits for them.
+        const limits = thunder || (plain && row._flicker.checked);
+        minLabel.hidden = !limits;
+        maxLabel.hidden = !limits;
+        row._minBrightness.placeholder = thunder ? "45" : "1";
+        row._maxBrightness.placeholder = "100";
+        minLabel.title = thunder
+          ? "Brightness the light rests at between flashes. Blank: 45%."
+          : "Darkest the flicker goes. Blank: almost off.";
+        maxLabel.title = thunder
+          ? "Brightness of each flash. Blank: 100%."
+          : "Brightest the flicker goes. Blank: 100%.";
+        extras.hidden = false;
       };
+      row._flicker.addEventListener("change", showFields);
       select.addEventListener("change", showFields);
       showFields();
 
@@ -637,6 +675,22 @@
     if (!light) return;
 
     const rows = Array.from(e.configList.children).filter((row) => row._checkbox);
+    // Checked here, where the light's name can go in the message; the server
+    // refuses it too.
+    for (const row of rows.filter((r) => r._checkbox.checked)) {
+      const min = row._minBrightness.value.trim();
+      const max = row._maxBrightness.value.trim();
+      const bad = (v) => v !== "" && !(Number(v) >= 1 && Number(v) <= 100);
+      const name = row._labelInput.value.trim() || row.querySelector(".lights-config-row-name").firstChild.textContent;
+      if (bad(min) || bad(max)) {
+        showError(`${name}: brightness must be between 1 and 100%.`);
+        return;
+      }
+      if (min !== "" && max !== "" && Number(min) > Number(max)) {
+        showError(`${name}: min brightness must not be above max brightness.`);
+        return;
+      }
+    }
     const lights = rows
       .filter((row) => row._checkbox.checked)
       .map((row) => {
@@ -658,6 +712,13 @@
             pauseSeconds: Number(row._effectPause.value),
           };
         }
+        if (!entry.effect && !row._flicker.checked) entry.flicker = false;
+        // Kept whatever the effect, so switching the dropdown back and forth
+        // does not lose them; HA effects ignore them.
+        const min = row._minBrightness.value.trim();
+        const max = row._maxBrightness.value.trim();
+        if (min !== "") entry.minBrightnessPct = Number(min);
+        if (max !== "") entry.maxBrightnessPct = Number(max);
         return entry;
       });
 

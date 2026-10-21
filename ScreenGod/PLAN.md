@@ -1198,3 +1198,18 @@ Flo, setting up another room PC: *"im trying to log in with a different room pc 
 **Verified** on the packaged 1.1.3 Mac build, where the pages are inside the app bundle: its setup page's calls were accepted, and Test connection reached `http://192.168.178.66:4173`. 579 tests pass. Not verified on Windows.
 
 **Worth knowing:** a sign-in belongs to the address it was made on. This Mac's kiosk, signed in over `100.116.119.57`, reported itself **signed out** on `192.168.178.66` - the same server, but a different origin to the browser. A PC moved from the Tailscale address to the venue one signs in once more.
+
+### 2026-10-21 — Claude Code session (Flicker per light, and brightness limits for the effects)
+
+Flo: *"right now i can not stop the light from doing it's flickering that has been made for the halloween room. I want to be able to turn this on and off per light in the configure page. I also want to be able to set the max brightness and min brightness for the lighting effects"*
+
+**Note:** this log had not been written since 2026-09-14; 3.2.3 and everything before it is recorded only in the commit messages.
+
+**Done:**
+- [x] **A Flicker tick-box per light** in the Effects panel's Configure, for lights with no effect button of their own. Unticked (`flicker: false` in `lights.json`, saved only when off) the light is left out of Mine lights everywhere: switch-on, a clue file turning Special effects on, the button, and Cleaning/Reset off. Why it could not be stopped before: switching a bulb by hand released it, but switching it on joined it again.
+- [x] **Min / max brightness % per light** (`minBrightnessPct` / `maxBrightnessPct`, saved only when set; min above max refused on the page and in `sanitiseLight`). Mine lights' flicker is squeezed between them, so its blackout lands on the min. Thunder rests at the min and flashes at the max (blank: 45% / 100%; a max below the rest pulls the rest down). HA's own effects (strike/pause) are not affected and show no limit boxes.
+- [x] **Saving Configure applies at once** (`lightHandlers.applyLightSettings`, from `afterLightsSaved` in `server/localServer.js`): a bulb unticked mid-flicker stops and goes back to how it was before the flicker; still-flickering bulbs and a running Thunder take the new limits on their next step. A bulb ticked again that is already on joins, on the server PC only.
+
+**Verified:** 1380 tests pass (new: flicker off for the button and switch-on, unticking mid-flicker, limits on the flicker and on Thunder, unchanged behaviour with no limits, saving and refusing limits). Configure rendered with stubbed lights in the browser; the min-above-max message and the saved shape were checked against a stubbed save. **Not verified on real bulbs** - this Mac has no lights configured and no HA.
+
+**Notes:** `node_modules` here was missing `yazl`, which failed 30 backup/recording tests before any change; `npm install` fixed it (its `package-lock.json` churn was reverted).

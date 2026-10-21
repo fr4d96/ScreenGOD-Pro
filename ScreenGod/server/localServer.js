@@ -646,6 +646,21 @@ function afterClueFileSettings(room, applied, haClient, { autoMineLights = mineA
   }
 }
 
+// Configure saved: running effects follow the new settings now
+// (lightHandlers.applyLightSettings) - a bulb with Flicker unticked stops
+// flickering and is put back. A bulb ticked again that is already on joins the
+// flicker, on the server PC only, as afterClueFileSettings does.
+function afterLightsSaved(room, haClient, { autoMineLights = mineAutoStartOn } = {}) {
+  lightHandlers
+    .applyLightSettings(haClient, room)
+    .then((removed) => {
+      if (removed.length) console.log(`[room:${room.id}] Mine lights: ${removed.join(", ")} taken out in Configure`);
+      if (autoMineLights) return lightHandlers.startMineOnLitBulbs(haClient, room);
+      return null;
+    })
+    .catch((error) => console.error(`[room:${room.id}] Lights could not follow Configure:`, error.message));
+}
+
 function sfxState(room) {
   return { success: true, playing: Object.keys(SOUND_EFFECTS).filter((k) => sfxPlaying(room).has(k)) };
 }
@@ -1469,7 +1484,9 @@ function buildInvokeHandlers({
     "get-available-lights": async () => lightHandlers.getAvailableLights(getHaClient()),
     "save-room-lights": async (room, lights) => {
       try {
-        return { success: true, lights: lightHandlers.saveRoomLights(room, lights) };
+        const saved = lightHandlers.saveRoomLights(room, lights);
+        afterLightsSaved(room, getHaClient());
+        return { success: true, lights: saved };
       } catch (error) {
         return safeFailure(room, "Saving the room's lights", error);
       }
