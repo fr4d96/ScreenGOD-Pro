@@ -327,7 +327,9 @@
         ? `a strike every ${effect.pauseSeconds}s or so`
         : "without a break";
     button.title = playing
-      ? `Stop ${effect.name} and put the light back`
+      ? effect.kind === "thunder"
+        ? `Stop ${effect.name} - the light stays blue until Cleaning/Reset is switched off`
+        : `Stop ${effect.name} and put the light back`
       : `Play ${effect.name}, ${rhythm}, until stopped`;
   }
 

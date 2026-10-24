@@ -89,7 +89,9 @@
         button.classList.toggle("is-active", Boolean(l.effectPlaying));
         button.setAttribute("aria-pressed", l.effectPlaying ? "true" : "false");
         button.title = l.effectPlaying
-          ? `Stop ${l.effect.name} on ${l.label} and put the light back`
+          ? l.effect.kind === "thunder"
+            ? `Stop ${l.effect.name} on ${l.label} - it stays blue until Cleaning/Reset is switched off`
+            : `Stop ${l.effect.name} on ${l.label} and put the light back`
           : `Play ${l.effect.name} on ${l.label} until stopped`;
         button.disabled = !connected || l.state === "unavailable" || l.state === "unknown";
         button.addEventListener("click", () => toggleEffect(l, button));
