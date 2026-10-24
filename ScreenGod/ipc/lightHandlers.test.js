@@ -462,8 +462,9 @@ test("thunder effect", async (t) => {
     await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
     assert.deepEqual(sound.log.at(-1), ["stop"]);
     assert.equal(c.pending[0].cleared, true);
-    // No HA effect was ever set, so no effect "Off" (and no flash of old colour).
-    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+    // Stop ends on the storm blue. No HA effect was ever set, so no effect
+    // "Off" (and no flash of old colour).
+    assert.deepEqual(client.calls.at(-1), blue);
     assert.equal(client.calls.filter((call) => call[2].effect).length, 0);
   });
 
@@ -517,8 +518,8 @@ test("thunder effect", async (t) => {
     assert.deepEqual(client.calls.at(-1), ["light", "turn_on", { entity_id: "light.strip", brightness: 115, hs_color: [217, 54] }]);
     assert.ok(client.calls.every((call) => call[2].transition === undefined));
     await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
-    // Stop turns the light off, even though it was on before Thunder.
-    assert.deepEqual(client.calls.at(-1), ["light", "turn_off", { entity_id: "light.strip" }]);
+    // Stop leaves the strip glowing storm blue, not off and not its old colour.
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_on", { entity_id: "light.strip", brightness: 115, hs_color: [217, 54] }]);
   });
 
   await t.test("laps back to the first clap when the track loops", async () => {
@@ -630,11 +631,8 @@ test("room Cleaning/Reset", async (t) => {
       cleaning: false,
       mine: true,
     });
-    assert.deepEqual(client.calls[0], [
-      "light",
-      "turn_on",
-      { entity_id: "light.strip", brightness: 40, hs_color: [217, 54] },
-    ]);
+    // The Thunder strip goes off: only Cleaning's Off ends its blue glow.
+    assert.deepEqual(client.calls[0], ["light", "turn_off", { entity_id: "light.strip" }]);
     assert.ok(
       client.calls.slice(1).every(([, , data]) => data.entity_id === "light.lamp"),
       "only the bulb joins Mine lights"
@@ -661,6 +659,26 @@ test("room Cleaning/Reset", async (t) => {
     await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
     assert.deepEqual(client.calls[0], ["light", "turn_off", { entity_id: "light.strip" }]);
     assert.equal(sound.log.filter(([what]) => what === "play").length, 1, "the thunder sound is not played again");
+    await lightHandlers.stopRoomMine(client, room);
+  });
+
+  await t.test("Thunder's Stop leaves the strip blue until Cleaning is switched off", async () => {
+    const room = { ...fakeRoom(lights), id: "cleaning-after-thunder" };
+    const client = fakeClient({ states });
+    const sound = { log: [], play(file) { this.log.push(["play", file]); }, stop() { this.log.push(["stop"]); } };
+    await lightHandlers.startRoomLightEffect(client, room, "light.strip", {
+      sound,
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    await lightHandlers.stopRoomLightEffect(client, room, "light.strip");
+    assert.deepEqual(sound.log.at(-1), ["stop"]);
+    assert.deepEqual(client.calls.at(-1), ["light", "turn_on", { entity_id: "light.strip", brightness: 115, hs_color: [217, 54] }]);
+    assert.ok(!client.calls.some(([, service]) => service === "turn_off"), "the strip is never switched off by Stop");
+    await lightHandlers.startRoomCleaning(client, room);
+    client.calls.length = 0;
+    await lightHandlers.stopRoomCleaning(client, room, fakeTimers());
+    assert.deepEqual(client.calls[0], ["light", "turn_off", { entity_id: "light.strip" }]);
     await lightHandlers.stopRoomMine(client, room);
   });
 

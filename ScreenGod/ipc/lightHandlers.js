@@ -664,11 +664,13 @@ async function stopRoomLightEffect(haClient, room, entityId) {
   if (!haClient || !haClient.isAuthenticated) {
     throw new Error("Home Assistant is not connected.");
   }
-  // Thunder ends in the dark, whatever the strip was doing before it (the
-  // GMs' call, 2026-10-14): the storm is over, the room goes off. Thunder
-  // never set an HA effect, so there is none to clear first.
+  // Thunder ends in the storm blue, whatever the strip was doing before it:
+  // the flashes and the sound stop, the room keeps glowing blue (2026-10-25;
+  // it went dark before). Cleaning/Reset's Off is what switches it off (see
+  // stopRoomCleaning). Thunder never set an HA effect, so there is none to
+  // clear first.
   if (record.kind === "thunder") {
-    await haClient.callService("light", "turn_off", { entity_id: id });
+    await thunderRest(haClient, id, record.snapshot, record.limits);
   } else {
     await restoreLight(haClient, id, record.snapshot);
   }
@@ -727,10 +729,10 @@ async function startRoomCleaning(haClient, room) {
   const snapshots = new Map();
   const commands = [];
   for (const id of ids) {
-    // A running effect (and Thunder's sound) stops here. Thunder ends in the
-    // dark (see stopRoomLightEffect), so a light Cleaning took from it comes
-    // back off; any other effect's own snapshot - the light before the effect
-    // - is the one to come back to, not a strike.
+    // A running effect (and Thunder's sound) stops here. A Thunder light
+    // comes back off whatever it was (see stopRoomCleaning); any other
+    // effect's own snapshot - the light before the effect - is the one to
+    // come back to, not a strike.
     const record = cancelEffect(id);
     const snapshot =
       record && record.kind === "thunder"
@@ -763,13 +765,24 @@ async function stopRoomCleaning(haClient, room, options = {}) {
   activeCleaning.delete(room.id);
 
   // Everything but the plain bulbs back to how it was, minus any effect: the
-  // other effects stay off until a GM starts one. A light taken from Thunder
-  // has an "off" snapshot (startRoomCleaning), so it ends in the dark.
+  // other effects stay off until a GM starts one. A light with Thunder saved
+  // ends in the dark - it was left glowing blue after Thunder's Stop, and
+  // this is the one press that switches it off (2026-10-25).
   const bulbs = new Set(mineLightIds(room));
+  const thunderIds = new Set(
+    room
+      .loadLights()
+      .filter((entry) => savedEffectOf(entry)?.kind === "thunder")
+      .map((entry) => entry.entityId)
+  );
   await Promise.all(
     [...snapshots]
       .filter(([id]) => !bulbs.has(id))
-      .map(([id, snapshot]) => restoreLight(haClient, id, { ...snapshot, effect: null }, { clearEffect: false }))
+      .map(([id, snapshot]) =>
+        thunderIds.has(id)
+          ? haClient.callService("light", "turn_off", { entity_id: id })
+          : restoreLight(haClient, id, { ...snapshot, effect: null }, { clearEffect: false })
+      )
   );
 
   // The plain bulbs go back to Mine lights. Cleaning is already off, so a
