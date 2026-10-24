@@ -165,6 +165,46 @@ new address and save. Sign in again: a sign-in belongs to the address it was mad
 
 ---
 
+## Another store (Auckland)
+
+A second store is a **brand-new venue** with its own server: work through steps 1-7 above
+on the Auckland server PC, skipping everything marked **(move)**. Nothing is shared with
+Queenstown except the exe and its updates. The rooms, hardware, secrets and data stay at
+each store. What is different for a second store:
+
+- [ ] **Same release, same updates.** Install the same `ScreenGOD-server.exe` and
+      `ScreenGOD-room.exe`, and set the same `UPDATE_REPO`, so both stores are offered
+      each release. A promotion to `release` now reaches both stores' servers, so promote
+      only when both can take it.
+- [ ] **Its own `.env`, written fresh.** Do not copy Queenstown's. Let the first start
+      generate one, then fill in Auckland's own values:
+  - New `ACCESS_TOKEN`, `ADMIN_PASSWORD` and `CAMERA_STREAM_PASSWORD`, kept in the password
+    manager under Auckland. A Queenstown passphrase must not open Auckland's rooms.
+  - Auckland's own Home Assistant: `HA_HOST`/`HA_TOKEN` point at the HA box **in
+    Auckland**, with a token made there.
+  - A certificate made for the Auckland server's own LAN IP (`HTTPS_CERT`/`HTTPS_KEY`), and
+    the mkcert root from **that** PC installed on Auckland's room PCs.
+  - Booking sheet: Auckland's own sign-in sheet in `BOOKING_SHEET_ID`, shared with the
+    service account ([`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md)).
+- [ ] **Network addresses are Auckland's.** The IPs in this document (`192.168.178.66`
+      for the server, the Foscam and relay addresses) are Queenstown's. Write Auckland's
+      down as you go: server, each camera, each relay board.
+- [ ] **Tailscale**: add the Auckland server to the tailnet, and name the machine with the
+      store in it (e.g. `screengod-auckland`), so remote operators pick the right one.
+- [ ] **Create the rooms from scratch** on the Rooms page (step 3 does not apply). Auckland
+      runs different games, so each room needs its own clue file, video, music and
+      poster, plus its cameras, relay board (channels named and signed off on the bench),
+      Home Assistant links, lights and plugs.
+  - The exe carries Queenstown's puzzle solutions. In Auckland they match no room and
+    are skipped, so a `[solutions] … not found, skipped` line in the log is expected.
+- [ ] **Room settings**: set volumes and speaker delay once per room (they never ship),
+      and the Thunder delay if a room uses light effects.
+- [ ] **Backups**: point Auckland's backup folder and Google Drive sync at a folder of its
+      own, never Queenstown's. Two servers writing to one synced folder overwrite each
+      other.
+
+---
+
 ## If something goes wrong
 
 | Symptom | Look at |
