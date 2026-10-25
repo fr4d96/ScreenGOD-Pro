@@ -294,8 +294,10 @@ async function setRoomLight(haClient, room, entityId, command) {
   }
   // A GM switching, dimming or colouring the light takes it over from a
   // running effect; otherwise the next strike would undo what they just did.
-  // Switching a bulb by hand takes it out of Mine lights' flicker.
+  // Switching a bulb by hand takes it out of Mine lights' flicker, and out of
+  // Cleaning/Reset's re-checks, so they do not pull it back in.
   releaseMineLight(room.id, id);
+  skipMineRecheck(room.id, id);
   const stopped = cancelEffect(id);
   const hadEffect = Boolean(stopped && stopped.kind !== "thunder");
   if (wanted === "off") {
@@ -725,6 +727,7 @@ async function startRoomCleaning(haClient, room) {
   const states = await haClient.getStates();
   // Mine lights stop here too, and a bulb comes back from Cleaning to how it
   // was before the flicker, not to whatever flicker step it was caught on.
+  cancelMineRechecks(room.id);
   const beforeMine = cancelMine(room.id) || new Map();
   const snapshots = new Map();
   const commands = [];
@@ -795,6 +798,9 @@ async function stopRoomCleaning(haClient, room, options = {}) {
       warning = `Mine lights did not start again: ${error.message}`;
       console.warn(`[room:${room.id}] ${warning}`);
     }
+    // Checked again a few times: a bulb can miss the start (unavailable for a
+    // moment, or dropped after failing steps) and stay in Cleaning's white.
+    scheduleMineRechecks(haClient, room, options);
   }
   return { success: true, cleaning: false, mine: activeMine.has(room.id), ...(warning ? { warning } : {}) };
 }
@@ -814,6 +820,7 @@ async function normaliseRoomLights(haClient, room, { thunderOff = false } = {}) 
   const thunderIds = new Set(
     saved.filter((entry) => thunderOff && savedEffectOf(entry)?.kind === "thunder").map((entry) => entry.entityId)
   );
+  cancelMineRechecks(room.id);
   cancelMine(room.id);
   activeCleaning.delete(room.id);
   const hadEffect = new Set(ids.filter((id) => cancelEffect(id)));
@@ -1042,31 +1049,41 @@ async function startRoomMine(haClient, room, options = {}) {
   // of the flicker.
   activeMine.set(room.id, record);
 
-  // Into the lamp light now, awaited so a refusal reaches the GM.
-  try {
-    await Promise.all(
-      reachable.map((id) =>
-        haClient.callService(
-          "light",
-          "turn_on",
-          mineStepData(id, { brightness: 200, transition: 0.5 }, record.snapshots.get(id))
-        )
+  // Into the lamp light now, awaited so a refusal reaches the GM. Bulb by
+  // bulb: one Tapo bulb slow to answer used to cancel the whole room and put
+  // every bulb back to how it was - straight after Cleaning/Reset, its white
+  // (2026-10-25). A bulb that missed this step still gets its loop, which
+  // retries; only every bulb failing is a refusal.
+  const results = await Promise.allSettled(
+    reachable.map((id) =>
+      haClient.callService(
+        "light",
+        "turn_on",
+        mineStepData(id, { brightness: 200, transition: 0.5 }, record.snapshots.get(id))
       )
-    );
-  } catch (error) {
+    )
+  );
+  if (results.every((result) => result.status === "rejected")) {
     const snapshots = cancelMine(room.id);
     if (snapshots) {
       await Promise.allSettled(
         [...snapshots].map(([id, snapshot]) => restoreLight(haClient, id, snapshot, { clearEffect: false }))
       );
     }
-    throw error;
+    throw results[0].reason;
   }
+  results.forEach((result, i) => {
+    if (result.status === "rejected") {
+      console.error(`[room:${room.id}] Mine lights: first step on ${reachable[i]} failed:`, result.reason.message);
+    }
+  });
   for (const id of reachable) runMineLight(haClient, room, id, record);
   return { success: true, mine: true };
 }
 
 async function stopRoomMine(haClient, room) {
+  // Stop all wins over Cleaning/Reset's re-checks, even with nothing running.
+  cancelMineRechecks(room.id);
   const record = activeMine.get(room.id);
   if (!record) return { success: true, mine: false };
   if (!haClient || !haClient.isAuthenticated) {
@@ -1181,6 +1198,78 @@ async function startMineOnLitBulbs(haClient, room, options = {}) {
     joined.push(id);
   }
   if (joined.length) console.log(`[room:${room.id}] Mine lights: ${joined.join(", ")} already on, flickering`);
+  return joined;
+}
+
+// ---- Mine lights, checked again after Cleaning/Reset --------------------------
+//
+// Some bulbs stayed in Cleaning's white after it was switched off (2026-10-25):
+// one unavailable for a moment is left out of the start, and one that fails
+// five steps in a row is dropped, and nothing brought either back while it
+// stayed on. So Cleaning's Off looks again a few times: a plain bulb HA says
+// is on but that is not flickering joins. One that is off, or off at the
+// wall, is left alone - it may come back for the next look.
+//
+// Stop all, Cleaning on again or Special effects off cancel the looks; a bulb
+// a GM switches by hand is left out of them. Keyed by room id.
+const MINE_RECHECK_MS = [3000, 10000, 30000];
+const mineRechecks = new Map();
+
+function cancelMineRechecks(roomId) {
+  const pending = mineRechecks.get(roomId);
+  if (!pending) return;
+  pending.cancelled = true;
+  for (const timer of pending.timers) pending.clearTimer(timer);
+  mineRechecks.delete(roomId);
+}
+
+function skipMineRecheck(roomId, entityId) {
+  const pending = mineRechecks.get(roomId);
+  if (pending) pending.skip.add(entityId);
+}
+
+function scheduleMineRechecks(haClient, room, options = {}) {
+  cancelMineRechecks(room.id);
+  const { setTimer = setTimeout, clearTimer = clearTimeout } = options;
+  const pending = { timers: [], clearTimer, skip: new Set(), cancelled: false };
+  mineRechecks.set(room.id, pending);
+  MINE_RECHECK_MS.forEach((ms, index) => {
+    const last = index === MINE_RECHECK_MS.length - 1;
+    pending.timers.push(
+      setTimer(async () => {
+        try {
+          await recheckMineBulbs(haClient, room, pending, options);
+        } catch (error) {
+          console.error(`[room:${room.id}] Mine lights check after Cleaning failed:`, error.message);
+        } finally {
+          if (last && mineRechecks.get(room.id) === pending) mineRechecks.delete(room.id);
+        }
+      }, ms)
+    );
+  });
+}
+
+async function recheckMineBulbs(haClient, room, pending, options) {
+  const wanted = () => !pending.cancelled && mineAutoEnabled(room) && !activeCleaning.has(room.id);
+  if (!wanted() || !haClient || !haClient.isAuthenticated) return [];
+  const ids = mineLightIds(room).filter((id) => !pending.skip.has(id));
+  if (ids.length === 0) return [];
+  const states = await haClient.getStates();
+  // Checked again after the wait: Stop all or Cleaning may have come in.
+  if (!wanted()) return [];
+  const joined = [];
+  for (const id of ids) {
+    if (pending.skip.has(id)) continue;
+    const haState = states.find((st) => st.entity_id === id);
+    if (!haState || haState.state !== "on") continue;
+    const record = activeMine.get(room.id);
+    if (record && record.loops.has(id)) continue;
+    joinMine(haClient, room, id, haState, options);
+    joined.push(id);
+  }
+  if (joined.length) {
+    console.log(`[room:${room.id}] Mine lights: ${joined.join(", ")} missed the start after Cleaning, flickering now`);
+  }
   return joined;
 }
 

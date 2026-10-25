@@ -144,8 +144,134 @@ test("Cleaning/Reset takes over, and turning it off starts the flicker again", a
   assert.equal((await lightHandlers.getRoomLights(client, room)).mine, true);
   const bulbs = new Set(calls.filter((c) => c.entity_id !== "light.strip").map((c) => c.entity_id));
   assert.deepEqual([...bulbs].sort(), ["light.bulb_a", "light.bulb_b"]);
-  assert.equal(timers.size, 2, "one flicker loop per bulb");
+  const rechecks = [...timers.values()].filter((t) => RECHECK_MS.includes(t.ms));
+  assert.equal(timers.size - rechecks.length, 2, "one flicker loop per bulb");
+  assert.deepEqual(rechecks.map((t) => t.ms), RECHECK_MS, "and three looks again after it");
   await lightHandlers.stopRoomMine(client, room);
+});
+
+// Cleaning/Reset's Off looks again at 3, 10 and 30 seconds.
+const RECHECK_MS = [3000, 10000, 30000];
+
+// Runs only the due re-checks, leaving the flicker loops' timers alone.
+async function runRechecks(timers) {
+  for (const [id, t] of [...timers.entries()]) {
+    if (!RECHECK_MS.includes(t.ms)) continue;
+    timers.delete(id);
+    await t.fn();
+  }
+}
+
+function quietly(fn) {
+  const error = console.error;
+  const warn = console.warn;
+  const log = console.log;
+  console.error = console.warn = console.log = () => {};
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      console.error = error;
+      console.warn = warn;
+      console.log = log;
+    });
+}
+
+test("after Cleaning, one bulb failing its first step does not stop the others", async () => {
+  const { room, client, calls, timers, options } = setup();
+  await lightHandlers.startRoomCleaning(client, room);
+  client.callService = async (domain, service, data) => {
+    calls.push({ service, ...data });
+    if (data.entity_id === "light.bulb_a" && data.brightness === 200) throw new Error("bulb slow to answer");
+  };
+  calls.length = 0;
+  const result = await quietly(() => lightHandlers.stopRoomCleaning(client, room, options));
+  assert.equal(result.mine, true);
+  assert.equal(result.warning, undefined);
+  const loops = [...timers.values()].filter((t) => !RECHECK_MS.includes(t.ms));
+  assert.equal(loops.length, 2, "both bulbs flicker - bulb_a's loop retries");
+  assert.ok(!calls.some((c) => c.entity_id === "light.bulb_b" && c.color_temp_kelvin === 2700 && c.brightness === undefined),
+    "bulb_b is not put back to Cleaning's white");
+  await lightHandlers.stopRoomMine(client, room);
+});
+
+test("a bulb unavailable when Cleaning ends joins the flicker at a later look", async () => {
+  const gone = { entity_id: "light.bulb_b", state: "unavailable", attributes: {} };
+  const states = [BULB("light.strip"), BULB("light.bulb_a"), BULB("light.bulb_b")];
+  const { room, client, calls, timers, options } = setup({ states });
+  await lightHandlers.startRoomCleaning(client, room);
+  states[2] = gone;
+  await quietly(() => lightHandlers.stopRoomCleaning(client, room, options));
+  assert.ok(!calls.slice(-2).some((c) => c.entity_id === "light.bulb_b"));
+
+  states[2] = BULB("light.bulb_b", 255);
+  calls.length = 0;
+  await quietly(() => runRechecks(timers));
+  const loops = [...timers.values()].filter((t) => !RECHECK_MS.includes(t.ms));
+  assert.equal(loops.length, 2, "bulb_b has its own loop now");
+  const before = timers.size;
+  await quietly(() => runRechecks(timers));
+  assert.equal(timers.size, before, "the next looks add nothing: it is already in");
+  await lightHandlers.stopRoomMine(client, room);
+});
+
+test("a bulb dropped after failing steps is brought back by a later look", async () => {
+  const { room, client, calls, timers, options } = setup();
+  await lightHandlers.startRoomCleaning(client, room);
+  await lightHandlers.stopRoomCleaning(client, room, options);
+  const ok = client.callService;
+  client.callService = async (domain, service, data) => {
+    calls.push({ service, ...data });
+    if (data.entity_id === "light.bulb_a") throw new Error("bulb offline");
+  };
+  // Five failed steps on bulb_a drop it; the looks are not run yet.
+  await quietly(async () => {
+    for (let n = 0; n < 6; n++) {
+      for (const [id, t] of [...timers.entries()]) {
+        if (RECHECK_MS.includes(t.ms)) continue;
+        timers.delete(id);
+        await t.fn();
+      }
+    }
+  });
+  assert.equal([...timers.values()].filter((t) => !RECHECK_MS.includes(t.ms)).length, 1, "only bulb_b still flickers");
+
+  client.callService = ok;
+  await quietly(() => runRechecks(timers));
+  assert.equal([...timers.values()].filter((t) => !RECHECK_MS.includes(t.ms)).length, 2, "bulb_a is back in");
+  await lightHandlers.stopRoomMine(client, room);
+});
+
+test("Stop all, Cleaning again or a bulb switched by hand are not undone by the looks", async () => {
+  // Stop all: nothing joins afterwards.
+  {
+    const { room, client, timers, options } = setup();
+    await lightHandlers.startRoomCleaning(client, room);
+    await lightHandlers.stopRoomCleaning(client, room, options);
+    await lightHandlers.stopRoomMine(client, room);
+    assert.equal(timers.size, 0, "the looks were cancelled with the flicker");
+    assert.equal((await lightHandlers.getRoomLights(client, room)).mine, false);
+  }
+  // Cleaning on again: the looks are cancelled.
+  {
+    const { room, client, timers, options } = setup();
+    await lightHandlers.startRoomCleaning(client, room);
+    await lightHandlers.stopRoomCleaning(client, room, options);
+    await lightHandlers.startRoomCleaning(client, room);
+    assert.equal(timers.size, 0);
+    await lightHandlers.stopRoomCleaning(client, room, options);
+    await lightHandlers.stopRoomMine(client, room);
+  }
+  // A bulb set by hand stays as the GM left it.
+  {
+    const { room, client, timers, options } = setup();
+    await lightHandlers.startRoomCleaning(client, room);
+    await lightHandlers.stopRoomCleaning(client, room, options);
+    await lightHandlers.setRoomLight(client, room, "light.bulb_a", { state: "on", brightnessPct: 40 });
+    await quietly(() => runRechecks(timers));
+    const loops = [...timers.values()].filter((t) => !RECHECK_MS.includes(t.ms));
+    assert.equal(loops.length, 1, "only bulb_b flickers; bulb_a keeps the GM's 40%");
+    await lightHandlers.stopRoomMine(client, room);
+  }
 });
 
 test("switching a bulb by hand takes it out of the flicker; the rest carry on", async () => {
