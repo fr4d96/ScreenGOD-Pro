@@ -245,6 +245,45 @@ function currentHaConfig() {
   return haConfigSource ? haConfigSource() : haConfigFromEnv();
 }
 
+// What Home Assistant said about a camera entity (WebRTC or not, available),
+// kept for HA_ENTITY_INFO_TTL_MS so a wall of tiles - and the next rebuild,
+// retry or Reconnect - does not ask HA again for something that rarely
+// changes. Tiles starting together share one in-flight ask. Only an answer
+// for an AVAILABLE entity is kept: a failure, an unknown entity or an
+// "unavailable" one is asked again next time, so a tile on Error still
+// recovers as soon as HA does.
+const HA_ENTITY_INFO_TTL_MS = 60 * 1000;
+const haEntityInfoCache = new Map(); // "host:port:entity" -> { at, promise }
+
+function describeHaEntity(config, entityId) {
+  const now = Date.now();
+  const key = `${config.host}:${config.port}:${entityId}`;
+  const cached = haEntityInfoCache.get(key);
+  if (cached && now - cached.at < HA_ENTITY_INFO_TTL_MS) return cached.promise;
+
+  const entry = { at: now, promise: null };
+  entry.promise = homeAssistantCamera.describeCameraEntity(config, entityId).then(
+    (entity) => {
+      if (!entity || entity.available === false) dropHaEntityInfo(key, entry);
+      return entity;
+    },
+    (error) => {
+      dropHaEntityInfo(key, entry);
+      throw error;
+    }
+  );
+  haEntityInfoCache.set(key, entry);
+  return entry.promise;
+}
+
+function dropHaEntityInfo(key, entry) {
+  if (haEntityInfoCache.get(key) === entry) haEntityInfoCache.delete(key);
+}
+
+function clearHaEntityInfoCache() {
+  haEntityInfoCache.clear();
+}
+
 // Safe playback information for one camera. For a mediamtx camera this is
 // WHEP URLs and MediaMTX path names, nothing else — the renderer talks to
 // MediaMTX directly and camera video never needs to touch localServer. For a
@@ -294,15 +333,14 @@ async function getStreamInfo(cameraService, room, id, haConfig) {
 
       // WebRTC beats HLS/MJPEG whenever the entity actually offers it: lower
       // latency, and go2rtc (behind Home Assistant) talks straight to the
-      // browser instead of the poll-a-playlist dance HLS needs. There is no
-      // per-entity capability call exposed here, so the same listing the
-      // camera-picker settings screen uses is reused; a WebRTC-capable entry
+      // browser instead of the poll-a-playlist dance HLS needs. The answer is
+      // the camera picker's listing entry, asked for this one entity only
+      // and cached (describeHaEntity above); a WebRTC-capable entry
       // short-circuits before resolveStream() is ever called, since there is
       // no URL for WebRTC to resolve - the renderer negotiates its own
       // offer/answer through startWebrtc()/closeWebrtc() below, which hand
       // the SDP straight to camera/homeAssistantWebrtc.js.
-      const entities = await homeAssistantCamera.listCameraEntities(config);
-      const entity = entities.find((candidate) => candidate.entityId === camera.haEntityId);
+      const entity = await describeHaEntity(config, camera.haEntityId);
 
       // Thrown so the catch below reports it like any other dead stream.
       if (entity && entity.available === false) {
@@ -1423,4 +1461,6 @@ module.exports = {
   RENDERER_CAMERA_STATES,
   TEST_RESULTS,
   safeMessage,
+  clearHaEntityInfoCache,
+  HA_ENTITY_INFO_TTL_MS,
 };

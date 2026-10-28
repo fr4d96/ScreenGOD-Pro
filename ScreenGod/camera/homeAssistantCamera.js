@@ -272,22 +272,40 @@ async function listCameraEntities(config, options = {}) {
   // cameras, so these run together rather than one-at-a-time in series; a
   // single entity's capabilities call failing falls back for that entity
   // alone (see getCapabilityFlags) instead of failing the whole list.
-  return Promise.all(
-    cameraStates.map(async (state) => {
-      const attributes = state.attributes || {};
-      const flags = await getCapabilityFlags(cfg, state.entity_id, attributes, timeoutMs, sendCommand);
-      return {
-        entityId: state.entity_id,
-        name: attributes.friendly_name || state.entity_id,
-        supportsWebRtc: flags.supportsWebRtc,
-        supportsHls: flags.supportsHls,
-        // HA keeps a dead camera in get_states with state "unavailable"
-        // rather than dropping it, so being listed says nothing about
-        // whether it is up.
-        available: state.state !== "unavailable",
-      };
-    })
-  );
+  return Promise.all(cameraStates.map((state) => describeState(cfg, state, timeoutMs, sendCommand)));
+}
+
+async function describeState(cfg, state, timeoutMs, sendCommand) {
+  const attributes = state.attributes || {};
+  const flags = await getCapabilityFlags(cfg, state.entity_id, attributes, timeoutMs, sendCommand);
+  return {
+    entityId: state.entity_id,
+    name: attributes.friendly_name || state.entity_id,
+    supportsWebRtc: flags.supportsWebRtc,
+    supportsHls: flags.supportsHls,
+    // HA keeps a dead camera in get_states with state "unavailable"
+    // rather than dropping it, so being listed says nothing about
+    // whether it is up.
+    available: state.state !== "unavailable",
+  };
+}
+
+// The same answer listCameraEntities() gives, for ONE entity: one get_states
+// plus one camera/capabilities call, instead of a capabilities call for
+// every camera Home Assistant has. Each camera tile asks this when it starts,
+// so with the whole venue's cameras in HA the full listing made a wall of N
+// tiles open N x (cameras + 1) sockets at once (2026-10-29). Resolves null
+// when HA does not know the entity.
+async function describeCameraEntity(config, entityId, options = {}) {
+  assertValidEntityId(entityId);
+  const cfg = normalizeConfig(config);
+  const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
+  const sendCommand = options.sendCommand || sendOneCommand;
+
+  const states = await sendCommand(cfg, { type: "get_states" }, timeoutMs);
+  const state = Array.isArray(states) ? states.find((s) => s.entity_id === entityId) : null;
+  if (!state) return null;
+  return describeState(cfg, state, timeoutMs, sendCommand);
 }
 
 // The entity's own short-lived access_token (attributes.access_token from
@@ -396,6 +414,7 @@ async function resolveStream(config, entityId, options = {}) {
 
 module.exports = {
   listCameraEntities,
+  describeCameraEntity,
   resolveStream,
   buildProxyStreamUrl,
   buildStillImageUrl,

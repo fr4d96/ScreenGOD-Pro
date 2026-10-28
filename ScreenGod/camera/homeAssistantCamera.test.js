@@ -155,3 +155,30 @@ test("resolveStream prefer webrtc still throws, unimplemented", async () => {
     /webrtc not implemented/
   );
 });
+
+test("describeCameraEntity asks camera/capabilities for that one entity only", async () => {
+  const asked = [];
+  const sendCommand = fakeTransport({
+    get_states: () => [
+      fi9900eState(),
+      { entity_id: "camera.pow_1", state: "idle", attributes: {} },
+      { entity_id: "camera.gh_2", state: "idle", attributes: {} },
+    ],
+    "camera/capabilities": (command) => {
+      asked.push(command.entity_id);
+      return { frontend_stream_types: ["web_rtc", "hls"] };
+    },
+  });
+
+  const entity = await homeAssistantCamera.describeCameraEntity(CONFIG, "camera.fi9900e", { sendCommand });
+
+  assert.deepEqual(asked, ["camera.fi9900e"]);
+  assert.equal(entity.entityId, "camera.fi9900e");
+  assert.equal(entity.supportsWebRtc, true);
+  assert.equal(entity.available, true);
+});
+
+test("describeCameraEntity resolves null for an entity HA does not know", async () => {
+  const sendCommand = fakeTransport({ get_states: () => [fi9900eState()] });
+  assert.equal(await homeAssistantCamera.describeCameraEntity(CONFIG, "camera.gone", { sendCommand }), null);
+});
