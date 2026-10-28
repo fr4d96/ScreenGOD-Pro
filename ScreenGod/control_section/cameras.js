@@ -51,6 +51,7 @@
     whepUrlFor,
     createQualityStore,
     hasPlayableStream,
+    streamInfoRetryDelay,
   } = window.ScreenGodCameraKit;
 
   // How often the Cameras view re-asks the main process for camera status.
@@ -355,12 +356,21 @@ controlsOpen: false,
     // asked for, which reads as a fault rather than as the thing they did.
     if (tile.frozen) tile.frozen.clear();
 
+    replaceTileStream(tile);
+  }
+
+  // Swaps the tile onto a NEW CameraStream built from tile.streamInfo and
+  // tile.quality, and starts it. Shared by the quality switch and the stream
+  // info retry below - both change what the tile should play, and close() is
+  // terminal, so both need a fresh stream rather than an edited one.
+  function replaceTileStream(tile) {
+    const streamInfo = tile.streamInfo;
     tile.stream.close();
     tile.stream = new CameraStream({
-      url: resolveWhepUrl(whepUrlFor(streamInfo, next), streamInfo),
+      url: resolveWhepUrl(whepUrlFor(streamInfo, tile.quality), streamInfo),
       auth: streamInfo.streamAuth,
       video: tile.video,
-      label: `${tile.id}:${next}`,
+      label: `${tile.id}:${tile.quality}`,
       onState: () => renderTileState(tile),
       id: tile.id,
       streamKind: streamInfo.streamKind,
@@ -369,6 +379,46 @@ controlsOpen: false,
     tile.stream.setMuted(view.audibleId !== tile.id);
     tile.stream.start();
     renderTileState(tile);
+  }
+
+  // A tile built with nothing playable (see streamInfoRetryDelay in
+  // cameraStream.js) asks for its stream info again on the status poll,
+  // backing off, and starts streaming the moment the answer is playable. The
+  // rest of the wall is never touched - a working camera keeps its picture.
+  function retryStuckTiles() {
+    const now = Date.now();
+    view.tiles.forEach((tile) => {
+      if (!tile.camera.enabled || hasPlayableStream(tile.streamInfo)) return;
+      if (tile.infoRetrying || now < tile.infoRetryAt) return;
+      retryStreamInfo(tile);
+    });
+  }
+
+  async function retryStreamInfo(tile) {
+    const token = view.rebuildToken;
+    tile.infoRetrying = true;
+    let info = null;
+    try {
+      info = await window.cameraAPI.getStreamInfo(tile.id);
+    } catch (error) {
+      console.warn(`[cameras] Stream info retry failed for ${tile.id}:`, error);
+    }
+    tile.infoRetrying = false;
+    // The wall was rebuilt (or the tile expanded) while this was in flight:
+    // this tile is gone, and the new one asked for itself.
+    if (token !== view.rebuildToken || view.tiles.get(tile.id) !== tile) return;
+
+    if (info) tile.streamInfo = info;
+    if (!hasPlayableStream(tile.streamInfo)) {
+      tile.infoRetryAttempt += 1;
+      tile.infoRetryAt = Date.now() + streamInfoRetryDelay(tile.infoRetryAttempt);
+      renderTileState(tile);
+      return;
+    }
+
+    console.log(`[cameras] ${tile.id} has a stream again after ${tile.infoRetryAttempt + 1} retries`);
+    tile.quality = quality.get(tile.id, tile.streamInfo);
+    replaceTileStream(tile);
   }
 
   function renderTileZoom(tile, level) {
@@ -700,6 +750,11 @@ controlsOpen: false,
       // Built lazily the first time this tile has presence to show - see
       // ensurePresenceBadge().
       presenceBadge: null,
+      // Stream info retry for a tile built with nothing playable - see
+      // retryStuckTiles().
+      infoRetryAttempt: 0,
+      infoRetryAt: Date.now() + streamInfoRetryDelay(0),
+      infoRetrying: false,
     };
 
     const enabled = camera.enabled && hasPlayableStream(streamInfo);
@@ -1157,7 +1212,10 @@ controlsOpen: false,
     // of a few seconds still paints as live (see QUIET_DROP_MS in
     // cameraStream.js).
     const view = tileView(tile.stream, tile.apiState);
-    paintState(tile.stateEl, view.state, tile.camera.lastError || tile.stream.lastError || "");
+    // streamInfo.lastError is why a tile has nothing to play at all - for a
+    // Home Assistant camera, what HA said (or that it never answered).
+    const infoError = (tile.streamInfo && tile.streamInfo.lastError) || "";
+    paintState(tile.stateEl, view.state, tile.camera.lastError || tile.stream.lastError || infoError);
 
     // Hold the last picture across a drop, and only across a drop: a camera
     // that is disabled or has never connected has nothing worth holding, and a
@@ -2339,6 +2397,8 @@ controlsOpen: false,
       renderRecording(camera.id);
       renderTileState(tile);
     });
+
+    retryStuckTiles();
   }
 
   // A configuration change tears every reader down and starts again - this is
@@ -2361,6 +2421,10 @@ controlsOpen: false,
       infos = await Promise.all(cameras.map((camera) => window.cameraAPI.getStreamInfo(camera.id)));
     } catch (error) {
       console.error("[cameras] Could not read stream info:", error);
+      // The signature was already taken for this camera set, so without this
+      // the wall would stay empty until the configuration changed. Forgetting
+      // it makes the next status poll rebuild again.
+      if (token === view.rebuildToken) view.signature = "";
       return;
     }
     // A newer rebuild (or a view switch) happened while we were awaiting.
@@ -2388,6 +2452,30 @@ controlsOpen: false,
     // returns.
     reapplyPresence();
     loadPresenceState(token);
+  }
+
+  // The header's ↻ button: every camera on this console starts again from
+  // nothing - fresh stream info (so a Home Assistant camera asks HA again) and
+  // a new reader per tile. It is the same full rebuild a configuration change
+  // gets, so it cannot leave a tile half-reconnected. Only THIS console: the
+  // server's MediaMTX and the cameras themselves are not touched, so another
+  // console watching the same room does not blink.
+  async function reconnectAll() {
+    const btn = view.els.reconnect;
+    if (!btn || btn.disabled) return;
+    // A rebuild returns to the wall; an operator who had a camera blown up
+    // gets it back once the wall is there to open it from.
+    const expandedId = view.expanded ? view.expanded.id : null;
+    btn.disabled = true;
+    btn.classList.add("is-busy");
+    try {
+      view.signature = "";
+      await refresh();
+      if (expandedId && view.tiles.has(expandedId)) openExpanded(expandedId);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove("is-busy");
+    }
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -3022,6 +3110,7 @@ controlsOpen: false,
       ctlToggle: document.getElementById("camera-ctl-toggle"),
       ctlPanel: document.getElementById("camera-ctl-panel"),
       ctlClose: document.getElementById("camera-ctl-close"),
+      reconnect: document.getElementById("camera-reconnect"),
 
       cruiseMode: document.getElementById("cruise-mode"),
       cruiseStart: document.getElementById("cruise-start"),
@@ -3047,6 +3136,14 @@ controlsOpen: false,
     view.els.expandedRecord.addEventListener("click", () => {
       if (view.expanded) toggleRecording(view.expanded.id);
     });
+
+    if (view.els.reconnect) {
+      view.els.reconnect.addEventListener("click", (event) => {
+        // The document-level click closes the controls panel; this is not that.
+        event.stopPropagation();
+        reconnectAll();
+      });
+    }
     view.els.expandedMute.addEventListener("click", () => {
       if (!view.expanded) return;
       setAudible(view.audibleId === view.expanded.id ? null : view.expanded.id);

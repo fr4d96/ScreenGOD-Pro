@@ -1134,6 +1134,18 @@
   outline-offset: 1px;
 }
 
+/* Reconnect all cameras: the gear's twin, just right of it. The gear's
+   margin-left:auto already pins the pair to the right end of the row. */
+.camera-gear.camera-reconnect {
+  margin-left: 4px;
+}
+
+.camera-gear.camera-reconnect.is-busy {
+  color: var(--text);
+  border-color: var(--success);
+  cursor: progress;
+}
+
 /* Open state, so it is obvious which control the panel belongs to. */
 .camera-gear.is-open {
   background: var(--surface-4);

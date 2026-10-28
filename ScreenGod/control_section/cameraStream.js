@@ -211,6 +211,23 @@
     return !!(streamInfo.mainWhepUrl || streamInfo.subWhepUrl);
   }
 
+  // How long a tile with nothing playable waits before asking for its stream
+  // info again, by how many times it has already asked.
+  //
+  // A Home Assistant camera only learns it is playable by asking HA, once, when
+  // the tile is built. If HA was restarting or slow at that moment, every HA
+  // tile came back with no stream and sat on "Error" until someone reloaded
+  // the page - in Auckland, all of them at once (2026-10-28). CameraStream's
+  // own backoff never got a say: there was no stream to retry. Slower than
+  // RECONNECT_BACKOFF_MS on purpose - each ask is a round trip to HA for every
+  // stuck camera, and HA being down is exactly when it is least able to answer.
+  const STREAM_INFO_RETRY_MS = [5000, 10000, 20000, 30000];
+
+  function streamInfoRetryDelay(attempt) {
+    const index = Math.min(Math.max(0, attempt | 0), STREAM_INFO_RETRY_MS.length - 1);
+    return STREAM_INFO_RETRY_MS[index];
+  }
+
   // A per-DEVICE record of which cameras the operator lifted to the main
   // stream, under `storageKey`.
   //
@@ -1030,6 +1047,8 @@
     FORCE_MAIN_STREAM,
     whepUrlFor,
     hasPlayableStream,
+    streamInfoRetryDelay,
+    STREAM_INFO_RETRY_MS,
     createQualityStore,
   };
 })();
