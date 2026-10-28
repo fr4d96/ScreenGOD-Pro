@@ -271,6 +271,64 @@ function buildAnalyticsRows(metrics) {
   });
 }
 
+// The "Most Used Clues" sheet: the leaderboard's table of the same name, for
+// every room. The table on screen is filtered (usually one room) and stops at
+// MOST_USED_CLUES_LIMIT; a sheet has room for every clue, so it lists them all,
+// ranked within each room. "% of Games" is over that ROOM's finished games,
+// as on screen with that room picked: one denominator across every room would
+// make a JP clue look rare only because GH and POW games are counted too.
+const MOST_USED_CLUES_COLUMNS = [
+  { header: "Room", key: "Room", width: 28 },
+  { header: "Rank", key: "Rank", width: 8 },
+  { header: "Clue", key: "Clue", width: 70 },
+  { header: "Uses", key: "Uses", width: 10 },
+  { header: "Games", key: "Games", width: 10 },
+  { header: "% of Games", key: "% of Games", width: 12 },
+];
+
+/**
+ * Exported so a test can compare it against buildMostUsedClues() directly.
+ *
+ * @param {object[]} sessions finished games, every room.
+ * @param {Map<string, object[]>} hintEventsBySession
+ * @returns {object[]} one row per clue, keyed by MOST_USED_CLUES_COLUMNS.
+ */
+function buildMostUsedClueRows(sessions, hintEventsBySession) {
+  const rooms = new Map(); // roomId -> { name, sessions }
+  for (const session of sessions) {
+    const roomId = String(session.roomId || "");
+    if (!rooms.has(roomId)) rooms.set(roomId, { name: "", sessions: [] });
+    const room = rooms.get(roomId);
+    room.sessions.push(session);
+    // The latest name wins, so a renamed room is listed once, as it is now.
+    if (session.roomName) room.name = session.roomName;
+  }
+
+  const rows = [];
+  const ordered = Array.from(rooms.entries()).sort(([idA, a], [idB, b]) =>
+    (a.name || idA).localeCompare(b.name || idB)
+  );
+  for (const [roomId, room] of ordered) {
+    // Every clue: a limit no room's clue count can reach. Not Infinity - the
+    // service reads the limit through Number.isFinite and would fall back to
+    // its on-screen 10.
+    const clues = analyticsService.buildMostUsedClues(room.sessions, hintEventsBySession, {
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    for (const clue of clues) {
+      rows.push({
+        Room: room.name || roomId,
+        Rank: clue.rank,
+        Clue: clue.containerName ? `${clue.containerName} — ${clue.clueLabel}` : clue.clueLabel,
+        Uses: clue.uses,
+        Games: clue.gameCount,
+        "% of Games": percentCell(clue.percentOfGames),
+      });
+    }
+  }
+  return rows;
+}
+
 /** `Clock Puzzle → Mirror Puzzle → Chest Lock` (original plan §9). */
 function hintSequenceFor(session, ctx) {
   const events = ctx.hintEventsBySession.get(session.sessionId);
@@ -546,6 +604,18 @@ async function runExport(options = {}) {
     analytics.addRow(row);
   }
 
+  const clues = workbook.addWorksheet("Most Used Clues");
+  clues.columns = MOST_USED_CLUES_COLUMNS;
+  clues.getRow(1).font = { bold: true };
+  clues.views = [{ state: "frozen", ySplit: 1 }];
+  clues.getColumn("Clue").alignment = { wrapText: true, vertical: "top" };
+  for (const row of buildMostUsedClueRows(
+    sessions.filter(analyticsService.isFinished),
+    hintEventsBySession
+  )) {
+    clues.addRow(row);
+  }
+
   const backupPath = await backupIfFirstExportToday(
     workbookPath,
     paths.backupsFolderPath,
@@ -640,6 +710,7 @@ module.exports = {
   formatClock,
   yesNo,
   buildAnalyticsRows,
+  buildMostUsedClueRows,
   ANALYTICS_METRIC_LABELS: ANALYTICS_METRICS.map(([label]) => label),
   EMPTY_METRIC,
   SHEET_NAMES: [
@@ -648,5 +719,6 @@ module.exports = {
     "Staff",
     "Leaderboard",
     "Analytics",
+    "Most Used Clues",
   ],
 };

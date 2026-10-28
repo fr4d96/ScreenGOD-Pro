@@ -327,7 +327,7 @@ test("Analytics values are em dashes, never NaN or a misleading zero, on an empt
   assert.equal(values["Average Hints Per Game"], excelExporter.EMPTY_METRIC);
   assert.equal(values["Average Overtime"], excelExporter.EMPTY_METRIC);
 
-  // Still a complete, readable workbook: five sheets, all with their headers.
+  // Still a complete, readable workbook: every sheet, all with their headers.
   assert.deepEqual(
     workbook.worksheets.map((s) => s.name),
     excelExporter.SHEET_NAMES
@@ -854,4 +854,25 @@ test("the export-workbook channel is registered and resolves rather than rejecti
 
 test.after(() => {
   sessionStore.configure({ dataFolderPath: null });
+});
+
+test("the Most Used Clues sheet is written, over finished games only", async () => {
+  freshDataFolder();
+  await seed();
+
+  const { workbookPath } = await excelExporter.exportWorkbook();
+  const sheet = (await readWorkbook(workbookPath)).getWorksheet("Most Used Clues");
+
+  assert.deepEqual(sheet.getRow(1).values.slice(1), ["Room", "Rank", "Clue", "Uses", "Games", "% of Games"]);
+  const body = [];
+  sheet.eachRow((row, number) => {
+    if (number > 1) body.push(row.values.slice(1));
+  });
+  // Six finished games in Default Room; 0007 is still in progress and is not
+  // in the denominator, as on the leaderboard.
+  assert.deepEqual(body, [
+    ["Default Room", 1, "Ledger — Check the ledger's last page", 3, 3, "50%"],
+    ["Default Room", 2, "Safe — The dial only turns one way", 2, 1, "16.7%"],
+    ["Default Room", 3, "Vault Door — Try the four digits in reverse", 1, 1, "16.7%"],
+  ]);
 });
