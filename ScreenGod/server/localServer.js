@@ -1152,6 +1152,24 @@ function handleLogin(req, res) {
   });
 }
 
+// What a browser may fetch before signing in - see handleHttpRequest. The
+// theme stylesheet and its fonts are here because login.html is styled by
+// them: behind the gate, theme.css came back as a redirect to the sign-in
+// page itself, and the page drew white with Times (2026-10-29). Colours and a
+// font say nothing the sign-in page does not already show.
+const PUBLIC_PATHS = new Set([
+  "/login.html",
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/styles/theme.css",
+  "/styles/fonts/PlayfairDisplay-VariableFont_wght.ttf",
+  "/styles/fonts/PlayfairDisplay-Italic-VariableFont_wght.ttf",
+]);
+
+function isPublicAsset(pathname) {
+  return PUBLIC_PATHS.has(pathname) || pathname.startsWith("/assets/icons/");
+}
+
 function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
   const urlPath = req.url || "/";
   const url = new URL(urlPath, "http://localhost");
@@ -1165,13 +1183,7 @@ function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
   // login page and the install option never appears. None of them says
   // anything a caller cannot already see from login.html: an app name, an
   // icon, and a service worker that caches nothing.
-  const isPublicAsset =
-    url.pathname === "/login.html" ||
-    url.pathname === "/manifest.webmanifest" ||
-    url.pathname === "/sw.js" ||
-    url.pathname.startsWith("/assets/icons/");
-
-  if (!isPublicAsset && !auth.isAuthorised(req, url)) {
+  if (!isPublicAsset(url.pathname) && !auth.isAuthorised(req, url)) {
     // Uploads and other POSTs get a machine-readable refusal; a browser
     // navigating gets the login page.
     if (req.method === "POST") {
@@ -3252,6 +3264,8 @@ module.exports = {
   applyPendingChange,
   // For tests: static file serving (server/staticCache.test.js).
   serveFile,
+  // For tests: what is reachable before sign-in (test/loginPublicAssets.test.js).
+  isPublicAsset,
   // For tests: the media pickers and the display background
   // (test/roomWallpaper.test.js).
   listRoomMedia,
