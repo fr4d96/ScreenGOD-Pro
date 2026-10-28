@@ -16,6 +16,7 @@
     FORCE_MAIN_STREAM,
     whepUrlFor,
     hasPlayableStream,
+    streamInfoRetryDelay,
     createQualityStore,
   } = window.ScreenGodCameraKit;
 
@@ -393,14 +394,59 @@
       openStream();
     }
 
+    // A tile built with nothing playable asks for its stream info again on
+    // its own, backing off, and opens the stream the moment the answer is
+    // playable - the same fix as the console's wall (retryStuckTiles in
+    // cameras.js). Without it a Home Assistant camera that HA did not answer
+    // for at build time sat on "Error" until the page was reloaded.
+    let destroyed = false;
+    let retryTimer = null;
+    let retryAttempt = 0;
+
+    function showError() {
+      stateEl.className = "cc-cam-state error";
+      stateEl.textContent = STATE_LABELS.error;
+      // For a Home Assistant camera, what HA said - or that it never answered.
+      stateEl.title = (streamInfo && streamInfo.lastError) || "";
+    }
+
+    function scheduleInfoRetry() {
+      retryTimer = window.setTimeout(retryStreamInfo, streamInfoRetryDelay(retryAttempt));
+    }
+
+    async function retryStreamInfo() {
+      retryTimer = null;
+      let info = null;
+      try {
+        info = await invoke("get-camera-stream-info", roomId, camera.id);
+      } catch {
+        info = null;
+      }
+      if (destroyed) return;
+      if (info) streamInfo = info;
+      if (!hasPlayableStream(streamInfo)) {
+        retryAttempt += 1;
+        showError();
+        scheduleInfoRetry();
+        return;
+      }
+      stateEl.title = "";
+      current = quality.get(key, streamInfo);
+      paintQuality();
+      openStream();
+      // A new stream is already "connecting", so it reports no change of state
+      // to repaint from - and the tile is still showing "Error".
+      paint(stream);
+    }
+
     if (!camera.enabled) {
       stateEl.className = "cc-cam-state disabled";
       stateEl.textContent = STATE_LABELS.disabled;
     } else if (hasPlayableStream(streamInfo)) {
       openStream();
     } else {
-      stateEl.className = "cc-cam-state error";
-      stateEl.textContent = STATE_LABELS.error;
+      showError();
+      scheduleInfoRetry();
     }
 
     // Only the grid gets the button. The focus strip draws these same tiles at
@@ -425,6 +471,8 @@
       cameraId: camera.id,
       name: camera.name || camera.id,
       destroy() {
+        destroyed = true;
+        if (retryTimer !== null) window.clearTimeout(retryTimer);
         if (stream) stream.close();
         frozen.destroy();
       },
