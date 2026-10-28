@@ -231,3 +231,87 @@ test("configuration", async (t) => {
     assert.match(result.note, /does not prove/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A second board per room
+// ---------------------------------------------------------------------------
+
+test("saving and removing the second board", async (t) => {
+  const BOARD2 = { name: "Vault board", host: "192.168.1.51", port: 8899 };
+
+  await t.test("saveRelayBoard with boardNumber 2 stores board 2 and leaves board 1 alone", async () => {
+    const { room, service } = makeContext();
+    const result = await relayHandlers.saveRelayBoard(service, room, { ...BOARD2, password: "pw-two" }, 2);
+    assert.equal(result.ok, true);
+    assert.equal(result.board.name, "Vault board");
+
+    const status = relayHandlers.getRelayStatus(service, room);
+    assert.equal(status.board.name, BOARD.name);
+    assert.equal(status.board2.host, BOARD2.host);
+    assert.equal(status.hasPassword2, true);
+    assert.equal(JSON.stringify(status).includes("pw-two"), false);
+  });
+
+  await t.test("the default board number is 1", async () => {
+    const { room, service } = makeContext();
+    await relayHandlers.saveRelayBoard(service, room, { ...BOARD, name: "Renamed" });
+    const status = relayHandlers.getRelayStatus(service, room);
+    assert.equal(status.board.name, "Renamed");
+    assert.equal(status.board2, null);
+  });
+
+  await t.test("an invalid second board is refused with messages", async () => {
+    const { room, service } = makeContext();
+    const result = await relayHandlers.saveRelayBoard(service, room, { ...BOARD2, host: "999.9.9.9" }, 2);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.length > 0);
+  });
+
+  await t.test("a channel can be saved on board 2 only once board 2 exists", async () => {
+    const { room, service } = makeContext();
+    const channel = { id: "lock.vault", channel: 4, kind: "lock", board: 2 };
+    assert.equal((await relayHandlers.saveRelayChannel(service, room, channel)).ok, false);
+    await relayHandlers.saveRelayBoard(service, room, BOARD2, 2);
+    // Channel 4 is taken on board 1 (lock.bomb) but free on board 2.
+    assert.equal((await relayHandlers.saveRelayChannel(service, room, channel)).ok, true);
+  });
+
+  await t.test("removeRelayBoard is refused while a channel uses board 2, with a clear message", async () => {
+    const { room, service } = makeContext();
+    await relayHandlers.saveRelayBoard(service, room, BOARD2, 2);
+    await relayHandlers.saveRelayChannel(service, room, { id: "lock.vault", channel: 1, kind: "lock", board: 2 });
+
+    const refused = await relayHandlers.removeRelayBoard(service, room, 2);
+    assert.equal(refused.ok, false);
+    assert.match(refused.errors[0], /lock\.vault/);
+
+    await relayHandlers.deleteRelayChannel(service, room, "lock.vault");
+    assert.equal((await relayHandlers.removeRelayBoard(service, room, 2)).ok, true);
+    assert.equal(relayHandlers.getRelayStatus(service, room).board2, null);
+  });
+
+  await t.test("board 1 cannot be removed", async () => {
+    const { room, service } = makeContext();
+    const result = await relayHandlers.removeRelayBoard(service, room, 1);
+    assert.equal(result.ok, false);
+    assert.equal(relayHandlers.getRelayStatus(service, room).board.name, BOARD.name);
+  });
+
+  await t.test("a missing service is a message for the new calls too", async () => {
+    const { room } = makeContext();
+    assert.equal((await relayHandlers.removeRelayBoard(null, room, 2)).ok, false);
+    assert.equal((await relayHandlers.saveRelayBoard(null, room, BOARD2, 2)).ok, false);
+  });
+
+  await t.test("a command to a board-2 channel reaches the second board's transport", async () => {
+    const { room, service, transports } = makeContext();
+    await relayHandlers.saveRelayBoard(service, room, { ...BOARD2, password: "pw-two" }, 2);
+    await relayHandlers.saveRelayChannel(service, room, { id: "lock.vault", channel: 4, kind: "lock", board: 2 });
+    const result = await relayHandlers.setRelayChannel(service, room, "lock.vault", "on", ON_SITE);
+    assert.equal(result.ok, true);
+    assert.equal(transports.length, 1);
+    // Channel 4 exists on both boards (lock.bomb is board 1's); the audit says which one was driven.
+    const entry = service.readAudit(room, 5).find((e) => e.semanticChannel === "lock.vault");
+    assert.equal(entry.board, 2);
+  });
+});

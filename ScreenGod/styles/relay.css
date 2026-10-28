@@ -790,3 +790,130 @@
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+/* The arrow that pages between a room's two boards: at the foot of the Relays
+ * panel and of relay settings, and at the end of the strip. Absent with one
+ * board. */
+/* In the panel and settings it is a footer bar across the bottom: where you
+ * are on the left, the way to the other board on the right. The whole bar is
+ * the button, so it is an easy target. Contents built by relayFormat.fillPager. */
+.relay-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 16px;
+  background: var(--surface-1);
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  color: var(--text-2);
+  font: inherit;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.relay-pager.hidden,
+.relay-pager[hidden] {
+  display: none;
+}
+
+.relay-pager-where {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.relay-pager-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.relay-pager-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  transition: background 0.15s ease;
+}
+
+.relay-pager-dots i.is-on {
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.5);
+}
+
+.relay-pager-count {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+  opacity: 0.75;
+}
+
+.relay-pager-here {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.relay-pager-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent-deep);
+  border-radius: var(--radius-pill);
+  color: var(--accent-soft);
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.relay-pager-chevron {
+  font-size: 16px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.relay-pager:hover .relay-pager-go,
+.relay-pager:focus-visible .relay-pager-go {
+  background: rgba(var(--accent-rgb), 0.12);
+  border-color: var(--accent);
+}
+
+.relay-pager:hover .relay-pager-go .relay-pager-chevron:last-child {
+  transform: translateX(2px);
+}
+
+.relay-pager:hover .relay-pager-go .relay-pager-chevron:first-child {
+  transform: translateX(-2px);
+}
+
+.relay-pager:focus-visible {
+  outline: none;
+}
+
+/* In the strip: no bar, just the dots and the pill, after the chips. */
+.relay-strip-pager {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 0;
+  gap: 8px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.relay-strip-pager .relay-pager-count,
+.relay-strip-pager .relay-pager-here {
+  display: none;
+}
+
+.relay-strip-pager .relay-pager-go {
+  padding: 3px 10px;
+}

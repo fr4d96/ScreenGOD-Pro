@@ -1,7 +1,9 @@
 // Phase R6b (RELAY_PLAN.md): the relay settings screen.
 //
 // "Game Masters should not edit JSON." This is the board's address and
-// password, plus the channel map - the list of what each relay channel is
+// password (and a second board's, if the operator chooses to add one - "Add
+// second board" reveals a second form with the same fields), plus the channel
+// map - the list of what each relay channel is
 // wired to - so a board can be set up and channels added after the bench run
 // without a text editor or a restart.
 //
@@ -17,7 +19,15 @@
 //   already has a saved password shows the fixed mask below - eight bullets
 //   that are a UI token and nothing else, never sent anywhere. Leaving the
 //   field untouched omits the `password` key entirely from the saved record,
-//   which is how RelayConfigStore.setBoard() is told to keep what it has.
+//   which is how RelayConfigStore.setBoard() is told to keep what it has. The
+//   second board's password works exactly the same way.
+//
+// TWO BOARDS
+//   The screen shows ONE board at a time - its form and its channels - and an
+//   arrow at the bottom pages to the other once board 2 exists. A new channel
+//   goes on the board being viewed, and editing keeps the channel's board, so
+//   there is no Board field to get wrong. Channel numbers are per board, so
+//   "3" alone no longer names a relay; the page you are on says which.
 //
 // THE SIGN-OFF CHECKBOX
 //   A door channel cannot be driven until it is signed off, and this is the
@@ -49,7 +59,7 @@
     "  - a physical release exists that bypasses the PC, board and network\n\n" +
     "Signing off lets ScreenGod drive a door people walk through.";
 
-  const state = { els: null, open: false, editingId: null, board: null };
+  const state = { els: null, open: false, editingId: null, board: null, board2: null, addingBoard2: false, viewed: 1, roomId: null, status: null, editingBoard: 1 };
 
   function els() {
     if (state.els) return state.els;
@@ -65,6 +75,18 @@
       boardMac: id("relay-field-board-mac"),
       boardPassword: id("relay-field-board-password"),
       boardSave: id("relay-board-save"),
+
+      board2Add: id("relay-board2-add"),
+      board2Section: id("relay-board2-section"),
+      board2Name: id("relay-field-board2-name"),
+      board2Host: id("relay-field-board2-host"),
+      board2Port: id("relay-field-board2-port"),
+      board2Mac: id("relay-field-board2-mac"),
+      board2Password: id("relay-field-board2-password"),
+      board2Save: id("relay-board2-save"),
+      board2Remove: id("relay-board2-remove"),
+      board1Section: id("relay-board1-section"),
+      pager: id("relay-settings-pager"),
 
       rows: id("relay-channel-rows"),
       empty: id("relay-channel-empty"),
@@ -97,6 +119,8 @@
     e.overlay.classList.remove("hidden");
     state.open = true;
     hideForm();
+    state.addingBoard2 = false;
+    state.viewed = 1;
     refresh();
   }
 
@@ -119,10 +143,44 @@
     try {
       const status = await relay.getStatus();
       state.board = status.board || null;
-      renderBoard(status);
-      renderChannels(status.channels || []);
+      state.board2 = status.board2 || null;
+      if (status.roomId !== state.roomId) {
+        state.roomId = status.roomId;
+        state.viewed = 1;
+        state.addingBoard2 = false;
+      }
+      state.status = status;
+      paint();
     } catch (error) {
       setMessage(messageOf(error, "Could not read the relay configuration."), "error");
+    }
+  }
+
+  // Paints the board being viewed: its form, its channels, and the arrow.
+  function paint() {
+    const status = state.status;
+    if (!status) return;
+    const view = window.relayFormat.boardView(status, state.viewed);
+    // An unsaved second board is viewed even though the status has none yet.
+    state.viewed = state.addingBoard2 && !state.board2 ? 2 : view.number;
+    const on2 = state.viewed === 2;
+    const e = els();
+    e.board1Section.classList.toggle("hidden", on2);
+    renderBoard(status);
+    renderBoard2(status);
+    // An unsaved board 2 has no channels yet, and cannot take one until it is
+    // saved - otherwise its page would list board 1's channels under it.
+    const unsaved2 = on2 && !status.board2;
+    renderChannels(unsaved2 ? [] : on2 ? view.channels : window.relayFormat.boardView(status, 1).channels);
+    if (e.add) e.add.disabled = unsaved2;
+    e.pager.classList.toggle("hidden", !view.pager);
+    if (view.pager) {
+      window.relayFormat.fillPager(e.pager, view.pager);
+      e.pager.onclick = () => {
+        state.viewed = view.pager.target;
+        hideForm();
+        paint();
+      };
     }
   }
 
@@ -134,6 +192,24 @@
     e.boardPort.value = board ? board.port : DEFAULT_PORT;
     e.boardMac.value = board && board.mac ? board.mac : "";
     e.boardPassword.value = status.hasPassword ? PASSWORD_MASK : "";
+  }
+
+  // The second board's form is visible when the room has a board 2, or while
+  // the operator has pressed "Add second board" and not yet saved it.
+  function renderBoard2(status) {
+    const e = els();
+    const board = status.board2;
+    // Board 2's form is the viewed page, or the unsaved one just added.
+    e.board2Section.classList.toggle("hidden", state.viewed !== 2);
+    // "Add second board" lives on board 1's page, until board 2 exists.
+    e.board2Add.classList.toggle("hidden", !!board || state.addingBoard2);
+    // Before it is saved, Remove just closes the unsaved form.
+    if (state.addingBoard2 && !board) return; // keep what is being typed
+    e.board2Name.value = board ? board.name : "";
+    e.board2Host.value = board ? board.host : "";
+    e.board2Port.value = board ? board.port : DEFAULT_PORT;
+    e.board2Mac.value = board && board.mac ? board.mac : "";
+    e.board2Password.value = status.hasPassword2 ? PASSWORD_MASK : "";
   }
 
   function renderChannels(channels) {
@@ -191,25 +267,60 @@
 
   // ---- board --------------------------------------------------------------
 
-  async function saveBoard() {
+  // boardNumber 1 or 2; the two forms have the same fields.
+  async function saveBoard(boardNumber = 1) {
     const e = els();
+    const second = boardNumber === 2;
     const record = {
-      name: e.boardName.value.trim(),
-      host: e.boardHost.value.trim(),
-      port: Number(e.boardPort.value) || DEFAULT_PORT,
-      mac: e.boardMac.value.trim(),
+      name: (second ? e.board2Name : e.boardName).value.trim(),
+      host: (second ? e.board2Host : e.boardHost).value.trim(),
+      port: Number((second ? e.board2Port : e.boardPort).value) || DEFAULT_PORT,
+      mac: (second ? e.board2Mac : e.boardMac).value.trim(),
     };
 
     // Untouched mask -> omit the key entirely, which keeps the stored
     // ciphertext. The mask itself is never sent.
-    const typed = e.boardPassword.value;
+    const typed = (second ? e.board2Password : e.boardPassword).value;
     if (typed && typed !== PASSWORD_MASK) record.password = typed;
 
-    const result = await api().saveBoard(record);
+    const result = await api().saveBoard(record, boardNumber);
     if (result && result.ok === false) {
-      return setMessage(errorsOf(result, "The board could not be saved."), "error");
+      return setMessage(errorsOf(result, `${second ? "The second board" : "The board"} could not be saved.`), "error");
     }
-    setMessage("Board saved.", "ok");
+    if (second) state.addingBoard2 = false; // it now exists; stay on its page
+    setMessage(second ? "Second board saved." : "Board saved.", "ok");
+    refresh();
+  }
+
+  function addBoard2() {
+    const e = els();
+    state.addingBoard2 = true;
+    state.viewed = 2;
+    hideForm();
+    e.board2Name.value = "";
+    e.board2Host.value = "";
+    e.board2Port.value = DEFAULT_PORT;
+    e.board2Mac.value = "";
+    e.board2Password.value = "";
+    paint();
+    e.board2Name.focus();
+  }
+
+  async function removeBoard2() {
+    // A board that was never saved only needs its form closed.
+    if (!state.board2) {
+      state.addingBoard2 = false;
+      state.viewed = 1;
+      return refresh();
+    }
+    if (!window.confirm("Remove the second board?\n\nIts password is forgotten. Nothing is sent to the board.")) return;
+    const result = await api().removeBoard(2);
+    if (result && result.ok === false) {
+      return setMessage(errorsOf(result, "The second board could not be removed."), "error");
+    }
+    state.addingBoard2 = false;
+    state.viewed = 1;
+    setMessage("Second board removed.", "ok");
     refresh();
   }
 
@@ -227,6 +338,10 @@
     e.fieldKind.value = channel ? channel.kind : "";
     e.fieldResting.value = channel && channel.restingState ? channel.restingState : "on";
     e.fieldEnabled.checked = channel ? channel.enabled !== false : true;
+
+    // No Board field: a new channel goes on the board being viewed and an
+    // edited one keeps the board it is on.
+    state.editingBoard = channel ? (channel.board === 2 ? 2 : 1) : state.viewed === 2 ? 2 : 1;
     e.fieldSignedOff.checked = !!(channel && channel.signedOff);
 
     onKindChange();
@@ -260,6 +375,7 @@
       label: e.fieldLabel.value.trim(),
       channel: Number(e.fieldChannel.value),
       kind,
+      board: state.editingBoard,
       enabled: e.fieldEnabled.checked,
     };
     if (kind === "lock" || kind === "door") record.restingState = e.fieldResting.value;
@@ -313,7 +429,10 @@
     if (!e.overlay) return;
 
     e.close.addEventListener("click", close);
-    e.boardSave.addEventListener("click", saveBoard);
+    e.boardSave.addEventListener("click", () => saveBoard(1));
+    e.board2Add.addEventListener("click", addBoard2);
+    e.board2Save.addEventListener("click", () => saveBoard(2));
+    e.board2Remove.addEventListener("click", removeBoard2);
     e.add.addEventListener("click", () => showForm(null));
     e.formCancel.addEventListener("click", hideForm);
     e.formSave.addEventListener("click", saveChannel);
@@ -341,6 +460,13 @@
     });
     e.boardPassword.addEventListener("blur", () => {
       if (e.boardPassword.value === "" && state.board) e.boardPassword.value = PASSWORD_MASK;
+    });
+
+    e.board2Password.addEventListener("focus", () => {
+      if (e.board2Password.value === PASSWORD_MASK) e.board2Password.value = "";
+    });
+    e.board2Password.addEventListener("blur", () => {
+      if (e.board2Password.value === "" && state.board2) e.board2Password.value = PASSWORD_MASK;
     });
 
     const openButton = document.getElementById("relay-configure");

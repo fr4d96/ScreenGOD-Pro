@@ -34,7 +34,10 @@
   const SETTLE_ATTEMPTS = 4;
   const SETTLE_GAP_MS = 400;
 
-  const state = { els: null, timer: null, busy: new Set(), channels: [] };
+  // `viewed` is the board whose channels the strip shows (1 or 2); the arrow at
+  // the end pages to the other when the room has one. Reset to board 1 when the
+  // room changes.
+  const state = { els: null, timer: null, busy: new Set(), channels: [], viewed: 1, roomId: null, status: null };
 
   function els() {
     if (state.els) return state.els;
@@ -42,6 +45,7 @@
       strip: document.getElementById("relay-strip"),
       items: document.getElementById("relay-strip-items"),
       refresh: document.getElementById("relay-strip-refresh"),
+      pager: document.getElementById("relay-strip-pager"),
     };
     return state.els;
   }
@@ -79,6 +83,7 @@
   function setRelayFurnitureVisible(visible) {
     const e = els();
     if (e.refresh) e.refresh.hidden = !visible;
+    if (e.pager && !visible) e.pager.hidden = true;
     e.items.hidden = !visible;
     if (!visible) e.items.innerHTML = "";
   }
@@ -111,13 +116,34 @@
     setRelayFurnitureVisible(channels.length > 0);
     if (channels.length === 0) return;
 
+    // All channels stay in state.channels: the settle chase looks a channel up
+    // by id whichever board it is on.
     state.channels = channels;
-    render(channels);
+    if (status.roomId !== state.roomId) {
+      state.roomId = status.roomId;
+      state.viewed = 1;
+    }
+    state.status = status;
+    render(status);
   }
 
-  function render(channels) {
+  function render(status) {
     const e = els();
     e.items.innerHTML = "";
+    const view = fmt().boardView(status, state.viewed);
+    state.viewed = view.number;
+    const channels = view.channels;
+
+    if (e.pager) {
+      e.pager.hidden = !view.pager;
+      if (view.pager) {
+        fmt().fillPager(e.pager, view.pager);
+        e.pager.onclick = () => {
+          state.viewed = view.pager.target;
+          render(state.status);
+        };
+      }
+    }
 
     // Same order as the panel: doors first, then locks.
     for (const group of fmt().groupChannels(channels)) {

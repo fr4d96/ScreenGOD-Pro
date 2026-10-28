@@ -187,8 +187,81 @@
     };
   }
 
+  // ---- one board at a time ------------------------------------------------
+  //
+  // A room has board 1 and, optionally, board 2 (status.board2). The Relays
+  // panel, the strip and relay settings each show ONE board and page to the
+  // other with an arrow at the bottom, so the rule for "what is on screen"
+  // lives here once. `viewed` is what the caller remembers; anything that is
+  // not 2, or 2 when the room has no board 2, is board 1.
+  function boardView(status, viewed) {
+    const hasSecond = !!(status && status.board2);
+    const number = viewed === 2 && hasSecond ? 2 : 1;
+    const channels = ((status && status.channels) || []).filter(
+      (channel) => (channel && channel.board === 2 ? 2 : 1) === number,
+    );
+    return {
+      number,
+      board: (status && (number === 2 ? status.board2 : status.board)) || null,
+      hasPassword: !!(status && (number === 2 ? status.hasPassword2 : status.hasPassword)),
+      channels,
+      // The pager: null with one board, else where the arrow leads.
+      pager: hasSecond ? pagerFor(status, number) : null,
+    };
+  }
+
+  function pagerFor(status, number) {
+    const target = number === 2 ? 1 : 2;
+    const nameOf = (n) => {
+      const board = n === 2 ? status.board2 : status.board;
+      return board && board.name ? board.name : `Board ${n}`;
+    };
+    const name = nameOf(target);
+    return {
+      target,
+      label: target === 2 ? `${name} \u2192` : `\u2190 ${name}`,
+      // For the footer bar: where you are, and where the arrow goes.
+      number,
+      here: nameOf(number),
+      to: name,
+    };
+  }
+
+  // Fills a pager <button> (from boardView().pager): dots and "Board 1 of 2 \u00b7
+  // Front" on the left, "Vault \u203a" on the right. The one DOM helper in this
+  // file, so the panel, the strip and settings cannot drift apart. textContent
+  // only - board names are typed by an operator.
+  function fillPager(button, pager) {
+    const doc = button.ownerDocument;
+    const el = (tag, className, text) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (text) node.textContent = text;
+      return node;
+    };
+    const chevron = pager.target === 2 ? "\u203a" : "\u2039";
+
+    const where = el("span", "relay-pager-where");
+    const dots = el("span", "relay-pager-dots");
+    for (const n of [1, 2]) dots.appendChild(el("i", n === pager.number ? "is-on" : ""));
+    where.appendChild(dots);
+    where.appendChild(el("span", "relay-pager-count", `Board ${pager.number} of 2`));
+    where.appendChild(el("span", "relay-pager-here", pager.here));
+
+    const go = el("span", "relay-pager-go");
+    if (pager.target === 1) go.appendChild(el("span", "relay-pager-chevron", chevron));
+    go.appendChild(el("span", "relay-pager-to", pager.to));
+    if (pager.target === 2) go.appendChild(el("span", "relay-pager-chevron", chevron));
+
+    button.replaceChildren(where, go);
+    button.title = `Show ${pager.to}`;
+    button.setAttribute("aria-label", `Show ${pager.to} (board ${pager.target} of 2)`);
+  }
+
   return {
     GROUPS,
+    boardView,
+    fillPager,
     groupChannels,
     formatSentTime,
     describeHeldState,

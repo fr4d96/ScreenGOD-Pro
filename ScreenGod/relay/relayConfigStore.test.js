@@ -457,3 +457,162 @@ test("nothing dangerous is exposed", async (t) => {
     assert.equal(store.getChannel("lock.bomb").channel, 4);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A second board per room (the Auckland store)
+// ---------------------------------------------------------------------------
+
+const BOARD2 = { name: "Vault board", host: "192.168.1.51", port: 8899 };
+
+function twoBoardContext() {
+  const ctx = makeContext();
+  assert.equal(ctx.store.setBoard({ ...BOARD, password: "pw-one" }).ok, true);
+  assert.equal(ctx.store.setBoard({ ...BOARD2, password: "pw-two" }, 2).ok, true);
+  return ctx;
+}
+
+test("a second board", async (t) => {
+  await t.test("an old single-board file loads unchanged, every channel on board 1", () => {
+    const { store, storePath, room } = (() => {
+      const ctx = makeContext();
+      return { ...ctx, storePath: getRoomStorePath(ctx.room.folderPath) };
+    })();
+    fs.writeFileSync(
+      storePath,
+      JSON.stringify({
+        schemaVersion: 1,
+        enabled: true,
+        board: BOARD,
+        channels: [{ id: "lock.bomb", label: "BOMB", channel: 4, kind: "lock", restingState: "on", enabled: true, signedOff: false }],
+      }),
+    );
+    assert.ok(room);
+    assert.equal(store.getBoard().name, BOARD.name);
+    assert.equal(store.getBoard(2), null);
+    assert.equal(store.listChannels()[0].board, 1);
+  });
+
+  await t.test("board 2 is validated like board 1", () => {
+    const { store } = makeContext();
+    assert.equal(store.setBoard({ ...BOARD2, host: "999.1.1.1" }, 2).ok, false);
+    assert.equal(store.setBoard({ ...BOARD2, name: "" }, 2).ok, false);
+    assert.equal(store.getBoard(2), null);
+    const saved = store.setBoard(BOARD2, 2);
+    assert.equal(saved.ok, true);
+    assert.equal(store.getBoard(2).host, BOARD2.host);
+    assert.equal(store.getBoard(1), null, "board 1 is untouched");
+  });
+
+  await t.test("board 2 persists across a reload", () => {
+    const { store, room, safeStorage, dir } = twoBoardContext();
+    const again = new RelayConfigStore({ userDataPath: dir, safeStorage, room });
+    assert.equal(again.getBoard(2).name, BOARD2.name);
+    assert.equal(again.hasPassword(2), true);
+  });
+
+  await t.test("the two passwords live under separate keys and never mix", () => {
+    const { store, dir } = twoBoardContext();
+    const creds = JSON.parse(fs.readFileSync(path.join(dir, "relay", "credentials.json"), "utf8"));
+    assert.deepEqual(Object.keys(creds.rooms).sort(), ["pow2", "pow2#2"]);
+    assert.equal(store.buildDriverOptions(1).options.password, "pw-one");
+    assert.equal(store.buildDriverOptions(2).options.password, "pw-two");
+    assert.equal(store.buildDriverOptions().options.host, BOARD.host, "default is board 1");
+  });
+
+  await t.test("an existing credentials file (board 1 only) keeps working", () => {
+    const { store, dir, room, safeStorage } = makeContext();
+    store.setBoard({ ...BOARD, password: "old" });
+    const again = new RelayConfigStore({ userDataPath: dir, safeStorage, room });
+    assert.equal(again.buildDriverOptions().options.password, "old");
+    assert.equal(again.hasPassword(2), false);
+    assert.equal(again.buildDriverOptions(2).ok, false);
+  });
+
+  await t.test("KEEP_EXISTING_PASSWORD keeps board 2's password, and an empty string clears only it", () => {
+    const { store } = twoBoardContext();
+    store.setBoard({ ...BOARD2, name: "Renamed", password: KEEP_EXISTING_PASSWORD }, 2);
+    assert.equal(store.buildDriverOptions(2).options.password, "pw-two");
+    store.setBoard({ ...BOARD2, password: "" }, 2);
+    assert.equal(store.hasPassword(2), false);
+    assert.equal(store.hasPassword(1), true);
+  });
+
+  await t.test("the password is never in relay.json or in getBoard()", () => {
+    const { store, room } = twoBoardContext();
+    assert.equal(fs.readFileSync(getRoomStorePath(room.folderPath), "utf8").includes("pw-two"), false);
+    assert.equal(JSON.stringify(store.getBoard(2)).includes("pw-two"), false);
+  });
+
+  await t.test("the same channel number is allowed on different boards, not on the same one", () => {
+    const { store } = twoBoardContext();
+    assert.equal(store.addChannel({ id: "lock.a", channel: 3, kind: "lock", board: 1 }).ok, true);
+    assert.equal(store.addChannel({ id: "lock.b", channel: 3, kind: "lock", board: 2 }).ok, true);
+    const same = store.addChannel({ id: "lock.c", channel: 3, kind: "lock", board: 2 });
+    assert.equal(same.ok, false);
+    assert.match(same.errors[0], /already used by "lock.b"/);
+    // Channel ids stay unique per room, whichever board they are on.
+    assert.equal(store.addChannel({ id: "lock.a", channel: 5, kind: "lock", board: 2 }).ok, false);
+    // updateChannel applies the same per-board rule.
+    assert.equal(store.updateChannel("lock.b", { board: 1 }).ok, false);
+    assert.equal(store.updateChannel("lock.b", { channel: 4 }).ok, true);
+  });
+
+  await t.test("a channel with no board, or a nonsense one, is on board 1", () => {
+    const { store } = makeContext();
+    assert.equal(store.addChannel({ id: "lock.a", channel: 1, kind: "lock" }).channel.board, 1);
+    assert.equal(store.addChannel({ id: "lock.b", channel: 2, kind: "lock", board: "banana" }).channel.board, 1);
+  });
+
+  await t.test("a channel on board 2 is refused while board 2 is not configured", () => {
+    const { store } = makeContext();
+    const added = store.addChannel({ id: "lock.a", channel: 1, kind: "lock", board: 2 });
+    assert.equal(added.ok, false);
+    assert.match(added.errors[0], /second board/);
+    store.addChannel({ id: "lock.b", channel: 1, kind: "lock" });
+    assert.equal(store.updateChannel("lock.b", { board: 2 }).ok, false);
+  });
+
+  await t.test("board 2 cannot be removed while a channel uses it", () => {
+    const { store } = twoBoardContext();
+    store.addChannel({ id: "lock.vault", channel: 1, kind: "lock", board: 2 });
+    const refused = store.removeBoard2();
+    assert.equal(refused.ok, false);
+    assert.match(refused.errors[0], /lock\.vault/);
+    assert.ok(store.getBoard(2), "still there");
+
+    store.deleteChannel("lock.vault");
+    assert.equal(store.removeBoard2().ok, true);
+    assert.equal(store.getBoard(2), null);
+    assert.equal(store.hasPassword(2), false, "its password goes with it");
+    assert.equal(store.hasPassword(1), true);
+  });
+
+  await t.test("buildDriverOptions returns only that board's channels", () => {
+    const { store } = twoBoardContext();
+    store.addChannel({ id: "lock.a", channel: 3, kind: "lock", board: 1 });
+    store.addChannel({ id: "lock.b", channel: 3, kind: "lock", board: 2 });
+    assert.deepEqual(store.buildDriverOptions(1).options.channels, { "lock.a": 3 });
+    assert.deepEqual(store.buildDriverOptions(2).options.channels, { "lock.b": 3 });
+  });
+
+  await t.test("the door gate is as strict on board 2", () => {
+    const { store } = twoBoardContext();
+    store.addChannel({ id: "door.vault.maglock", channel: 1, kind: "door", board: 2 });
+    assert.equal(store.canFire("door.vault.maglock").ok, false);
+    store.updateChannel("door.vault.maglock", { signedOff: true });
+    assert.equal(store.canFire("door.vault.maglock").ok, true);
+  });
+
+  await t.test("a stored board-2 channel with no board 2 loads but cannot fire", () => {
+    const { store, room } = makeContext();
+    fs.writeFileSync(
+      getRoomStorePath(room.folderPath),
+      JSON.stringify({
+        board: BOARD,
+        channels: [{ id: "lock.x", channel: 1, kind: "lock", board: 2, restingState: "on" }],
+      }),
+    );
+    assert.equal(store.listChannels()[0].board, 2);
+    assert.equal(store.canFire("lock.x").ok, false);
+  });
+});

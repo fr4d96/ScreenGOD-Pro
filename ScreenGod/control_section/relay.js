@@ -62,6 +62,11 @@
     // The message is held here instead, and only a later command or a
     // successful one clears it.
     error: null,
+    // Which board the panel is showing (1 or 2) and for which room, so a room
+    // change starts back on board 1. Kept while the panel stays open.
+    viewed: 1,
+    roomId: null,
+    status: null,
   };
 
   function els() {
@@ -76,6 +81,7 @@
       refreshButton: document.getElementById("relay-refresh"),
       body: document.getElementById("relay-body"),
       empty: document.getElementById("relay-empty"),
+      pager: document.getElementById("relay-pager"),
       error: document.getElementById("relay-error"),
       audit: document.getElementById("relay-audit"),
       auditList: document.getElementById("relay-audit-list"),
@@ -155,30 +161,58 @@
     const e = els();
     if (!e.body) return;
 
+    if (status && status.roomId !== state.roomId) {
+      state.roomId = status.roomId;
+      state.viewed = 1;
+    }
+    state.status = status;
+    state.lastAudit = audit;
+
     // A configuration-level problem outranks a stale command error.
     if (status && status.error) state.error = status.error;
     paintError();
 
-    renderBoard(status);
-    renderChannels(status);
+    const view = fmt().boardView(status, state.viewed);
+    state.viewed = view.number;
+    renderBoard(view);
+    renderChannels(view.channels);
+    renderPager(view);
     renderAudit(audit);
   }
 
-  function renderBoard(status) {
+  function renderBoard(view) {
     const e = els();
-    const board = status && status.board;
+    const board = view.board;
     e.boardName.textContent = board ? board.name : "No board configured";
     e.boardAddress.textContent = board ? `${board.host}:${board.port}` : "";
     if (e.test) e.test.disabled = !board;
 
-    if (board && status.hasPassword === false) {
+    // The probe line belongs to the board on screen; a result for the other
+    // board must not linger under this one's name.
+    if (state.probedBoard !== view.number) {
+      e.probe.textContent = "";
+      state.probedBoard = null;
+    }
+    if (board && !view.hasPassword) {
       e.probe.textContent = "No password stored on this computer.";
     }
   }
 
-  function renderChannels(status) {
+  // The arrow at the bottom, present only when the room has a second board.
+  function renderPager(view) {
     const e = els();
-    const channels = (status && status.channels) || [];
+    if (!e.pager) return;
+    e.pager.classList.toggle("hidden", !view.pager);
+    if (!view.pager) return;
+    window.relayFormat.fillPager(e.pager, view.pager);
+    e.pager.onclick = () => {
+      state.viewed = view.pager.target;
+      if (state.status) render(state.status, state.lastAudit || []);
+    };
+  }
+
+  function renderChannels(channels) {
+    const e = els();
 
     e.body.innerHTML = "";
 
@@ -309,7 +343,9 @@
     e.test.disabled = true;
     e.probe.textContent = "Testing...";
     try {
-      const result = await relay.testConnection();
+      const viewed = state.viewed;
+      const result = await relay.testConnection(viewed);
+      state.probedBoard = viewed;
       // The wording matters: a socket opening is not the board agreeing to
       // anything, and this line is where a GM would otherwise assume it was.
       e.probe.textContent = result.ok

@@ -935,7 +935,8 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     reorderCameras: (ids) => invoke("reorder-cameras", ids),
   };
 
-  // RELAY_PLAN.md R5. The LonHand relay boards - one per room.
+  // RELAY_PLAN.md R5. The LonHand relay boards - one per room, or two where
+  // the operator added a second board.
   //
   // Note what is NOT here: there is no way to read a board's state, because the
   // protocol is write-only and the board reports nothing. getStatus returns
@@ -948,13 +949,16 @@ window.mediaUrl = function (dataFolderBase, relativePath) {
     getStatus: () => invoke("get-relay-status"),
 
     // Settings.
-    saveBoard: (board) => invoke("save-relay-board", board),
+    // boardNumber is 1 (the default) or 2, the optional second board.
+    saveBoard: (board, boardNumber = 1) => invoke("save-relay-board", board, boardNumber),
+    // Only board 2 can be removed; refused while a channel still uses it.
+    removeBoard: (boardNumber = 2) => invoke("remove-relay-board", boardNumber),
     saveChannel: (channel) => invoke("save-relay-channel", channel),
     deleteChannel: (id) => invoke("delete-relay-channel", id),
 
     // A TCP connect and nothing more. A success means a socket opened, not
     // that the board understood anything - the reply says so itself.
-    testConnection: () => invoke("test-relay-connection"),
+    testConnection: (boardNumber = 1) => invoke("test-relay-connection", boardNumber),
 
     // The one call here that ASKS THE BOARD. Comes back with what its relays
     // are actually doing, over the HTTP bridge on port 80 rather than the

@@ -556,3 +556,179 @@ test("the service acts only when asked", async (t) => {
     assert.equal(service.drivers.size, 0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A second board per room
+// ---------------------------------------------------------------------------
+
+const BOARD2 = { name: "Vault board", host: "192.168.1.51", port: 8899 };
+
+// A room with two boards. Channel 3 exists on BOTH, which is the whole point:
+// only the board decides which relay "3" is. Transports and status readers are
+// recorders keyed by host, so nothing touches the network.
+function makeTwoBoardContext() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-svc2-"));
+  const safeStorage = fakeSafeStorage();
+  const room = makeRoom(dir, "akl1");
+  const store = new RelayConfigStore({ userDataPath: dir, safeStorage, room });
+  store.setBoard({ ...BOARD, password: "pw-one" });
+  store.setBoard({ ...BOARD2, password: "pw-two" }, 2);
+  for (const channel of [
+    { id: "lock.front", channel: 3, kind: "lock", board: 1 },
+    { id: "lock.vault", channel: 3, kind: "lock", board: 2 },
+    { id: "lock.safe", channel: 5, kind: "lock", board: 2 },
+    { id: "door.exit.maglock", channel: 1, kind: "door", board: 2 },
+  ]) {
+    const added = store.addChannel(channel);
+    assert.equal(added.ok, true, (added.errors || []).join(" "));
+  }
+
+  const transports = new Map();
+  const readers = new Map();
+  const readerOutputs = {
+    [BOARD.host]: { 3: "on", 5: "off" },
+    [BOARD2.host]: { 3: "off", 5: "on" },
+  };
+  const service = new RelayService({
+    userDataPath: dir,
+    safeStorage,
+    createTransport: ({ host, port, password }) => {
+      const recorder = createRecordingTransport();
+      recorder.builtWith = { host, port, password };
+      transports.set(host, recorder);
+      return recorder;
+    },
+    createStatusReader: ({ host, port, password }) => {
+      readers.set(host, { host, port, password });
+      return { read: async () => ({ ok: true, outputs: readerOutputs[host], mask: 0, modes: {} }) };
+    },
+    probe: async () => ({ ok: true, ms: 1 }),
+  });
+  return { dir, room, service, store, transports, readers, readerOutputs };
+}
+
+test("two boards in one room", async (t) => {
+  await t.test("a board-2 channel goes to the board-2 transport, with board 2's password", async () => {
+    const { room, service, transports } = makeTwoBoardContext();
+    const result = await service.setOutput(room, "lock.vault", "on", {});
+    assert.equal(result.ok, true);
+    assert.equal(result.board, 2);
+    assert.equal(transports.has(BOARD.host), false, "board 1 was never even connected");
+    assert.deepEqual(transports.get(BOARD2.host).frames, ["55 aa 00 03 00 02 03 08"]);
+    assert.equal(transports.get(BOARD2.host).builtWith.password, "pw-two");
+  });
+
+  await t.test("the same channel number on each board is sent to its own board", async () => {
+    const { room, service, transports } = makeTwoBoardContext();
+    await service.setOutput(room, "lock.front", "on", {});
+    await service.setOutput(room, "lock.vault", "off", {});
+    assert.deepEqual(transports.get(BOARD.host).frames, ["55 aa 00 03 00 02 03 08"]);
+    assert.deepEqual(transports.get(BOARD2.host).frames, ["55 aa 00 03 00 01 03 07"]);
+    assert.equal(transports.get(BOARD.host).builtWith.password, "pw-one");
+  });
+
+  await t.test("audit entries record which board", async () => {
+    const { room, service } = makeTwoBoardContext();
+    await service.setOutput(room, "lock.front", "on", {});
+    await service.setOutput(room, "lock.vault", "on", {});
+    const byChannel = Object.fromEntries(service.readAudit(room, 20).map((e) => [e.semanticChannel, e.board]));
+    assert.deepEqual(byChannel, { "lock.front": 1, "lock.vault": 2 });
+  });
+
+  await t.test("the door gate still applies to a board-2 door", async () => {
+    const { room, service, transports } = makeTwoBoardContext();
+    const refused = await service.setOutput(room, "door.exit.maglock", "on", {});
+    assert.equal(refused.ok, false);
+    assert.equal(transports.size, 0);
+    // The service reads through its own store instance, so sign off through that.
+    service.storeFor(room).updateChannel("door.exit.maglock", { signedOff: true });
+    assert.equal((await service.setOutput(room, "door.exit.maglock", "on", {})).ok, true);
+  });
+
+  await t.test("the lock sweep covers both boards", async () => {
+    const { room, service, transports } = makeTwoBoardContext();
+    const results = await service.applyRestingStates(room, {});
+    const sent = results.filter((r) => r.ok).map((r) => r.channel).sort();
+    assert.deepEqual(sent, ["lock.front", "lock.safe", "lock.vault"]);
+    assert.equal(transports.get(BOARD.host).frames.length, 1);
+    assert.equal(transports.get(BOARD2.host).frames.length, 2);
+  });
+
+  await t.test("readBoardState reads both boards", async () => {
+    const { room, service, readers } = makeTwoBoardContext();
+    const read = await service.readBoardState(room);
+    assert.equal(read.ok, true);
+    assert.deepEqual(read.outputs, { 3: "on", 5: "off" });
+    assert.deepEqual(read.board2.outputs, { 3: "off", 5: "on" });
+    assert.equal(readers.get(BOARD2.host).port, 80, "the status bridge is port 80 on each board");
+    assert.equal(readers.get(BOARD2.host).password, "pw-two");
+  });
+
+  await t.test("getStatus merges observed state per board", async () => {
+    const { room, service } = makeTwoBoardContext();
+    await service.readBoardState(room);
+    const status = service.getStatus(room);
+    const observed = Object.fromEntries(status.channels.map((c) => [c.id, c.observedState]));
+    // Channel 3 is on for board 1 and off for board 2: each channel takes ITS board's reading.
+    assert.equal(observed["lock.front"], "on");
+    assert.equal(observed["lock.vault"], "off");
+    assert.equal(observed["lock.safe"], "on");
+    assert.equal(status.board2.name, BOARD2.name);
+    assert.equal(status.hasPassword2, true);
+    assert.equal(JSON.stringify(status).includes("pw-two"), false);
+  });
+
+  await t.test("a failed read on board 2 does not hide board 1's readings", async () => {
+    const { room, store, dir } = makeTwoBoardContext();
+    const service = new RelayService({
+      userDataPath: dir,
+      safeStorage: fakeSafeStorage(),
+      createStatusReader: ({ host }) => ({
+        read: async () => (host === BOARD2.host ? { ok: false, error: "no answer" } : { ok: true, outputs: { 3: "on" }, mask: 4, modes: {} }),
+      }),
+    });
+    const read = await service.readBoardState(room);
+    assert.equal(read.ok, false);
+    assert.match(read.error, /Board 2: no answer/);
+    const status = service.getStatus(room);
+    assert.equal(status.observedError2, "no answer");
+    assert.equal(status.channels.find((c) => c.id === "lock.front").observedState, "on");
+    assert.equal(status.channels.find((c) => c.id === "lock.vault").observedState, "unknown");
+    assert.ok(store);
+  });
+
+  await t.test("invalidate drops both drivers", async () => {
+    const { room, service, transports } = makeTwoBoardContext();
+    await service.setOutput(room, "lock.front", "on", {});
+    await service.setOutput(room, "lock.vault", "on", {});
+    assert.equal(service.drivers.size, 2);
+    await service.invalidate(room.id);
+    assert.equal(service.drivers.size, 0);
+    assert.equal(transports.size, 2);
+  });
+
+  await t.test("close() closes both boards' drivers", async () => {
+    const { room, service } = makeTwoBoardContext();
+    await service.setOutput(room, "lock.front", "on", {});
+    await service.setOutput(room, "lock.vault", "on", {});
+    await service.close();
+    assert.equal(service.drivers.size, 0);
+  });
+
+  await t.test("a one-board room is exactly as before", async () => {
+    const { room, service } = makeContext();
+    const status = service.getStatus(room);
+    assert.equal(status.board2, null);
+    assert.equal(status.hasPassword2, false);
+    assert.equal(status.channels[0].board, 1);
+  });
+
+  await t.test("testConnection probes the board asked for", async () => {
+    const probed = [];
+    const { room, service } = makeTwoBoardContext();
+    service.probe = async ({ host }) => (probed.push(host), { ok: true, ms: 1 });
+    await service.testConnection(room);
+    await service.testConnection(room, 2);
+    assert.deepEqual(probed, [BOARD.host, BOARD2.host]);
+  });
+});

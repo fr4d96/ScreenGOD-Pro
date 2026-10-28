@@ -275,3 +275,40 @@ test("the audit tail", async (t) => {
     assert.match(otherDay, /[A-Za-z]{3}/, "and that extra part names a month");
   });
 });
+
+test("boardView shows one board at a time", async (t) => {
+  const { boardView } = require("./relayFormat.js");
+  const status = {
+    board: { name: "Front" },
+    board2: { name: "Vault" },
+    hasPassword: true,
+    hasPassword2: false,
+    channels: [
+      { id: "lock.a", channel: 3, board: 1 },
+      { id: "lock.b", channel: 3, board: 2 },
+      { id: "lock.old", channel: 4 },
+    ],
+  };
+
+  await t.test("board 1 view: its channels (a missing board is board 1) and an arrow to board 2", () => {
+    const view = boardView(status, 1);
+    assert.deepEqual(view.channels.map((c) => c.id), ["lock.a", "lock.old"]);
+    assert.equal(view.hasPassword, true);
+    assert.deepEqual(view.pager, { target: 2, label: "Vault →", number: 1, here: "Front", to: "Vault" });
+  });
+
+  await t.test("board 2 view: only its channels, its password flag, an arrow back", () => {
+    const view = boardView(status, 2);
+    assert.deepEqual(view.channels.map((c) => c.id), ["lock.b"]);
+    assert.equal(view.board.name, "Vault");
+    assert.equal(view.hasPassword, false);
+    assert.deepEqual(view.pager, { target: 1, label: "← Front", number: 2, here: "Vault", to: "Front" });
+  });
+
+  await t.test("a one-board room has no pager and always views board 1", () => {
+    const view = boardView({ board: { name: "Front" }, channels: [{ id: "lock.a", board: 1 }] }, 2);
+    assert.equal(view.number, 1);
+    assert.equal(view.pager, null);
+    assert.equal(view.channels.length, 1);
+  });
+});

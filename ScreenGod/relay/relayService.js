@@ -2,14 +2,15 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 
-const { RelayConfigStore } = require("./relayConfigStore.js");
+const { RelayConfigStore, credentialKey, normalizeBoardNumber } = require("./relayConfigStore.js");
 const { LonhandOutputDriver } = require("./lonhandDriver.js");
 const { createTcpRelayTransport } = require("./lonhandTcp.js");
 const { createHttpStatusReader } = require("./lonhandHttp.js");
 
 // Phase R4 (RELAY_PLAN.md): the relay service.
 //
-// Owns one driver per room, builds them lazily from each room's config store,
+// Owns one driver per BOARD (a room has one board, or two if the operator added
+// a second), builds them lazily from each room's config store,
 // and is the ONLY thing in ScreenGod that constructs a relay transport - which
 // makes it the only place a decrypted board password exists.
 //
@@ -30,7 +31,7 @@ const { createHttpStatusReader } = require("./lonhandHttp.js");
 // resting state at game start - lives in RelayConfigStore.restingStates(),
 // which has no callers today, on purpose.
 //
-// ONE DRIVER PER ROOM, AND WHY IT IS CACHED
+// ONE DRIVER PER BOARD, AND WHY IT IS CACHED
 //
 // The driver serialises commands through a shared lock, so only one frame is
 // in flight to a board at a time. Rebuilding a driver per command would throw
@@ -40,6 +41,16 @@ const { createHttpStatusReader } = require("./lonhandHttp.js");
 //
 // Rooms are independent: a board that is unplugged in Jackpot fails Jackpot's
 // commands and does not touch Gold Heist.
+//
+// TWO BOARDS IN A ROOM. Anything that is per board - the driver and its
+// transport, the HTTP status read, what the board last reported (`observed`) -
+// is keyed by boardKey(): the bare room id for board 1 (as it always was) and
+// "<roomId>#2" for board 2. Anything that is per CHANNEL - `commanded`, the
+// audit's semanticChannel - stays keyed by channel id, because ids are unique
+// per room. A command resolves its channel's board through the store, so a
+// board-2 channel can never be sent down the board-1 socket. Each board has its
+// own lock queue: the two boards are independent devices, so a slow frame to
+// one does not hold up the other.
 
 const LOG_PREFIX = "[Relay]";
 
@@ -49,6 +60,12 @@ const CONNECT_TIMEOUT_MS = 2000;
 // The board's web server, where the status read lives. Not board.port - that is
 // the command socket on 8899, which cannot be asked anything.
 const HTTP_STATUS_PORT = 80;
+
+// Key for per-board maps. Board 1 keeps the bare room id; same convention as
+// the credentials file (see credentialKey in relayConfigStore.js).
+function boardKey(roomId, boardNumber = 1) {
+  return credentialKey(roomId, boardNumber);
+}
 
 const AUDIT_FILENAME = "relay-audit.jsonl";
 
@@ -112,7 +129,7 @@ class RelayService {
 
     // roomId -> RelayConfigStore
     this.stores = new Map();
-    // roomId -> { driver, transport }
+    // boardKey(roomId, board) -> { driver, transport }
     this.drivers = new Map();
     // roomId -> Map(channelId -> { state, at, error? })
     //
@@ -127,7 +144,7 @@ class RelayService {
     // re-locked cabinets a team had already opened.
     this.commanded = new Map();
 
-    // roomId -> { outputs, mask, modes, at } | { error, at }
+    // boardKey(roomId, board) -> { outputs, mask, modes, at } | { error, at }
     //
     // THE OTHER KIND OF FACT. Where `commanded` remembers what we SENT, this
     // holds what the BOARD SAID when it was last asked - over the HTTP bridge
@@ -169,12 +186,14 @@ class RelayService {
   // Builds the driver if this room does not have one. Returns
   // { ok: true, driver } or { ok: false, error } - never throws, so a room with
   // a missing password or a disabled board degrades to a message.
-  driverFor(room) {
-    const cached = this.drivers.get(room.id);
+  driverFor(room, boardNumber = 1) {
+    const number = normalizeBoardNumber(boardNumber);
+    const key = boardKey(room.id, number);
+    const cached = this.drivers.get(key);
     if (cached) return { ok: true, driver: cached.driver };
 
     const store = this.storeFor(room);
-    const built = store.buildDriverOptions();
+    const built = store.buildDriverOptions(number);
     if (!built.ok) return { ok: false, error: built.error };
 
     const transport = this.createTransport({
@@ -186,26 +205,30 @@ class RelayService {
     const driver = new LonhandOutputDriver({
       transport,
       channels: built.options.channels,
-      audit: (entry) => this.#writeAudit(room, entry),
+      // Every line says which board it went to. Stamped here, on the way out,
+      // so it covers every path (a button, the lock sweep) with one line.
+      audit: (entry) => this.#writeAudit(room, { ...entry, board: number }),
       now: this.now,
     });
 
-    this.drivers.set(room.id, { driver, transport });
+    this.drivers.set(key, { driver, transport });
     return { ok: true, driver };
   }
 
-  // Drop a room's cached driver so the next command rebuilds it from current
+  // Drop a room's cached drivers (both boards) so the next command rebuilds it from current
   // configuration. R5 calls this after any config or password change - a driver
   // holds a channel map and a password captured when it was built.
   async invalidate(roomId) {
     this.stores.delete(roomId);
-    const cached = this.drivers.get(roomId);
-    if (!cached) return;
-    this.drivers.delete(roomId);
-    try {
-      await cached.driver.close();
-    } catch (error) {
-      console.error(`${LOG_PREFIX} Could not close the driver for room ${roomId}:`, safeMessage(error));
+    for (const key of [boardKey(roomId, 1), boardKey(roomId, 2)]) {
+      const cached = this.drivers.get(key);
+      if (!cached) continue;
+      this.drivers.delete(key);
+      try {
+        await cached.driver.close();
+      } catch (error) {
+        console.error(`${LOG_PREFIX} Could not close the driver for ${key}:`, safeMessage(error));
+      }
     }
   }
 
@@ -229,7 +252,10 @@ class RelayService {
     const allowed = store.canFire(channelId);
     if (!allowed.ok) return { ok: false, error: allowed.reason };
 
-    const built = this.driverFor(room);
+    // The channel's own board. canFire() above already proved the channel
+    // exists, so this cannot be null.
+    const boardNumber = store.getChannel(channelId).board;
+    const built = this.driverFor(room, boardNumber);
     if (!built.ok) return { ok: false, error: built.error };
 
     // Every field here lands verbatim in the audit line (the driver spreads
@@ -253,7 +279,7 @@ class RelayService {
     try {
       await run(driver);
       this.#remember(room, channelId, { state: endState, at });
-      return { ok: true, channel: channelId, state: endState, at };
+      return { ok: true, channel: channelId, board: boardNumber, state: endState, at };
     } catch (error) {
       // A failed send tells us nothing about what the board did with whatever
       // bytes arrived, so the remembered state becomes unknown rather than
@@ -325,9 +351,9 @@ class RelayService {
   // prove the board understood a frame, that a relay moved, or that anything is
   // wired where the config says it is. There is no status read in this protocol
   // and nothing here should ever imply otherwise.
-  async testConnection(room) {
+  async testConnection(room, boardNumber = 1) {
     const store = this.storeFor(room);
-    const board = store.getBoard();
+    const board = store.getBoard(boardNumber);
     if (!board) return { ok: false, error: "No relay board is configured for this room." };
     const result = await this.probe({ host: board.host, port: board.port });
     return result.ok
@@ -351,12 +377,30 @@ class RelayService {
   // "device password", but that is an assumption, not a measurement - if a board
   // ever 401s while commands still work, that is the assumption breaking, and
   // the config store needs a second field rather than a workaround here.
+  //
+  // Room-wide: reads board 1 and, if the room has one, board 2. The reply is
+  // board 1's own result (outputs, mask, modes, at - the shape callers already
+  // know) with `board2: <that board's result>` added when there is a second
+  // board. `ok` is true only if every configured board was read; a failure on
+  // board 2 alone leaves board 1's readings in place and names board 2 in
+  // `error`.
   async readBoardState(room) {
+    const first = await this.#readOneBoard(room, 1);
+    if (!this.storeFor(room).getBoard(2)) return first;
+
+    const second = await this.#readOneBoard(room, 2);
+    const result = { ...first, board2: second, ok: first.ok && second.ok };
+    if (first.ok && !second.ok) result.error = `Board 2: ${second.error}`;
+    return result;
+  }
+
+  async #readOneBoard(room, boardNumber) {
     const store = this.storeFor(room);
-    const board = store.getBoard();
+    const key = boardKey(room.id, boardNumber);
+    const board = store.getBoard(boardNumber);
     if (!board) return { ok: false, error: "No relay board is configured for this room." };
 
-    const built = store.buildDriverOptions();
+    const built = store.buildDriverOptions(boardNumber);
     if (!built.ok) return { ok: false, error: built.error };
 
     const reader = this.createStatusReader({
@@ -372,12 +416,12 @@ class RelayService {
     const at = this.now().toISOString();
 
     if (!result.ok) {
-      this.observed.set(room.id, { error: result.error, at });
+      this.observed.set(key, { error: result.error, at });
       return { ok: false, error: result.error, at };
     }
 
     const entry = { outputs: result.outputs, mask: result.mask, modes: result.modes, at };
-    this.observed.set(room.id, entry);
+    this.observed.set(key, entry);
     return { ok: true, ...entry };
   }
 
@@ -386,8 +430,10 @@ class RelayService {
   getStatus(room) {
     const store = this.storeFor(room);
     const board = store.getBoard();
+    const board2 = store.getBoard(2);
     const commanded = this.#commandedFor(room);
-    const observed = this.observed.get(room.id) || null;
+    const observed = this.observed.get(boardKey(room.id, 1)) || null;
+    const observed2 = this.observed.get(boardKey(room.id, 2)) || null;
 
     return {
       roomId: room.id,
@@ -395,10 +441,19 @@ class RelayService {
       enabled: store.isServiceEnabled(),
       hasPassword: store.hasPassword(),
       board: board ? { name: board.name, host: board.host, port: board.port, mac: board.mac } : null,
+      // The optional second board, with its own password flag and its own
+      // read result. null when the room has only one board.
+      board2: board2 ? { name: board2.name, host: board2.host, port: board2.port, mac: board2.mac } : null,
+      hasPassword2: board2 ? store.hasPassword(2) : false,
       observedAt: observed ? observed.at : null,
       observedError: observed && observed.error ? observed.error : null,
+      observedAt2: observed2 ? observed2.at : null,
+      observedError2: observed2 && observed2.error ? observed2.error : null,
       channels: store.listChannels().map((channel) => {
         const last = commanded.get(channel.id) || null;
+        // A channel's reading comes from ITS board's read. Channel 3 on board
+        // 2 is a different relay from channel 3 on board 1.
+        const fromBoard = channel.board === 2 ? observed2 : observed;
         return {
           ...channel,
           // "commandedState" and not "state", everywhere, all the way up. It is
@@ -410,8 +465,8 @@ class RelayService {
           // bridge reports. A separate field from commandedState on purpose -
           // see this.observed in the constructor.
           observedState:
-            observed && observed.outputs && observed.outputs[channel.channel]
-              ? observed.outputs[channel.channel]
+            fromBoard && fromBoard.outputs && fromBoard.outputs[channel.channel]
+              ? fromBoard.outputs[channel.channel]
               : "unknown",
           canFire: store.canFire(channel.id).ok,
         };
@@ -473,7 +528,9 @@ class RelayService {
   // ---- lifecycle ----------------------------------------------------------
 
   async close() {
-    const roomIds = [...this.drivers.keys()];
+    // Driver keys are board keys ("<roomId>" or "<roomId>#2"); invalidate()
+    // takes the room id and drops both boards.
+    const roomIds = new Set([...this.drivers.keys()].map((key) => key.replace(/#2$/, "")));
     for (const roomId of roomIds) await this.invalidate(roomId);
     this.stores.clear();
     this.commanded.clear();
@@ -549,4 +606,4 @@ class RelayService {
   }
 }
 
-module.exports = { RelayService, safeMessage, tcpProbe, AUDIT_FILENAME };
+module.exports = { RelayService, boardKey, safeMessage, tcpProbe, AUDIT_FILENAME };

@@ -116,11 +116,14 @@ function getRelayAudit(relayService, room, limit) {
 
 // A saved board invalidates the room's cached driver: it holds the host, port
 // and password captured when it was built.
-async function saveRelayBoard(relayService, room, board) {
+//
+// `boardNumber` is 1 (default) or 2, the optional second board; anything else
+// is board 1, the same reading the store applies to a channel's `board`.
+async function saveRelayBoard(relayService, room, board, boardNumber = 1) {
   if (!relayService) return noService();
   try {
     const store = relayService.storeFor(room);
-    const result = store.setBoard(board || {});
+    const result = store.setBoard(board || {}, boardNumber);
     await relayService.invalidate(room.id);
     if (!result.ok) return { ok: false, errors: safeMessages(result.errors, "Could not save the relay board.") };
     return { ok: true, board: result.board };
@@ -162,10 +165,28 @@ async function deleteRelayChannel(relayService, room, id) {
   }
 }
 
-async function testRelayConnection(relayService, room) {
+// Take the second board away. Only board 2 can be removed - board 1 is the
+// room's board and is replaced, not deleted. The store refuses while any channel
+// still uses board 2, and says which.
+async function removeRelayBoard(relayService, room, boardNumber = 2) {
+  if (!relayService) return noService();
+  if (Number(boardNumber) !== 2) return { ok: false, errors: ["Only the second board can be removed."] };
+  try {
+    const store = relayService.storeFor(room);
+    const result = store.removeBoard2();
+    await relayService.invalidate(room.id);
+    if (!result.ok) return { ok: false, errors: safeMessages(result.errors, "Could not remove the second board.") };
+    return { ok: true };
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Could not remove the second relay board:`, error.message);
+    return { ok: false, errors: [safeMessage(error, "Could not remove the second board.")] };
+  }
+}
+
+async function testRelayConnection(relayService, room, boardNumber = 1) {
   if (!relayService) return noService();
   try {
-    return await relayService.testConnection(room);
+    return await relayService.testConnection(room, boardNumber);
   } catch (error) {
     return { ok: false, error: safeMessage(error, "Could not reach the relay board.") };
   }
@@ -241,6 +262,7 @@ module.exports = {
   prepareRelayScreen,
   getRelayAudit,
   saveRelayBoard,
+  removeRelayBoard,
   saveRelayChannel,
   deleteRelayChannel,
   testRelayConnection,

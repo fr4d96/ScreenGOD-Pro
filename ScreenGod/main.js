@@ -357,7 +357,8 @@ let localServer;
 // `safeStorage` is handed in from here because it is only usable in the main
 // process; camera/cameraConfigStore.js is the single place that touches it, and
 // decrypted passwords never leave the main process.
-// RELAY_PLAN.md R4/R5: the LonHand relay boards, one per room.
+// RELAY_PLAN.md R4/R5: the LonHand relay boards - one per room, or two where a
+// second board was added in relay settings. The service reads and drives both.
 //
 // Constructed here for the same reason CameraService is - it needs userDataPath
 // and safeStorage, which only the main process has. Unlike CameraService it is

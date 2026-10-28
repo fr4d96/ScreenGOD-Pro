@@ -786,6 +786,8 @@
           &#8635;
         </button>
         <div class="relay-strip-items" id="relay-strip-items"></div>
+        <!-- Only when the room has a second board; label set by relayStrip.js. -->
+        <button class="relay-pager relay-strip-pager" id="relay-strip-pager" type="button" hidden></button>
       </div>
 </div>
 
@@ -1898,6 +1900,9 @@
           <p class="relay-audit-title">Recent commands</p>
           <div id="relay-audit-list"></div>
         </div>
+
+        <!-- Only when the room has a second board; label set by relay.js. -->
+        <button class="relay-pager hidden" id="relay-pager" type="button"></button>
       </div>
     </div>
 
@@ -1927,11 +1932,13 @@
           <div class="relay-settings-section">
             <h3>Board</h3>
             <p class="relay-settings-hint">
-              One LonHand board per room. Give it a static DHCP reservation - the
+              One LonHand board per room, plus an optional second board for a room
+              that needs more channels than one board has. Give each a static DHCP reservation - the
               channel map below is useless if its address moves. The MAC is
               optional but worth recording: it is what
               <code>scripts/relay-bench.js arp</code> uses to find a board again.
             </p>
+            <div id="relay-board1-section">
             <div class="relay-grid">
               <label for="relay-field-board-name">Board name</label>
               <input type="text" id="relay-field-board-name" autocomplete="off" />
@@ -1950,6 +1957,34 @@
             </div>
             <div class="relay-settings-actions">
               <button class="relay-btn" id="relay-board-save" type="button">Save board</button>
+              <button class="relay-btn is-secondary" id="relay-board2-add" type="button">Add second board</button>
+            </div>
+            </div>
+
+            <!-- SECOND BOARD. Revealed by "Add second board", or shown already when the
+                 room has one. Same fields and behaviour as board 1. -->
+            <div class="hidden" id="relay-board2-section">
+              <h4>Second board</h4>
+              <div class="relay-grid">
+                <label for="relay-field-board2-name">Board name</label>
+                <input type="text" id="relay-field-board2-name" autocomplete="off" />
+
+                <label for="relay-field-board2-host">IP / hostname</label>
+                <input type="text" id="relay-field-board2-host" autocomplete="off" />
+
+                <label for="relay-field-board2-port">Port</label>
+                <input type="number" id="relay-field-board2-port" min="1" max="65535" />
+
+                <label for="relay-field-board2-mac">MAC (optional)</label>
+                <input type="text" id="relay-field-board2-mac" autocomplete="off" />
+
+                <label for="relay-field-board2-password">Password</label>
+                <input type="password" id="relay-field-board2-password" autocomplete="new-password" />
+              </div>
+              <div class="relay-settings-actions">
+                <button class="relay-btn" id="relay-board2-save" type="button">Save second board</button>
+                <button class="relay-btn is-secondary" id="relay-board2-remove" type="button">Remove second board</button>
+              </div>
             </div>
           </div>
 
@@ -1995,7 +2030,9 @@
 
                 <label for="relay-field-channel">Channel (1-16)</label>
                 <input type="number" id="relay-field-channel" min="1" max="16" />
+              </div>
 
+              <div class="relay-grid">
                 <label for="relay-field-kind">Kind</label>
                 <select id="relay-field-kind">
                   <option value="">Choose a kind</option>
@@ -2033,6 +2070,10 @@
             </div>
           </div>
         </div>
+
+        <!-- Pages between the boards (board section + channel list); only when the room has two.
+             Outside the scrolling body so it stays pinned at the foot of the panel. -->
+        <button class="relay-pager hidden" id="relay-settings-pager" type="button"></button>
       </div>
     </div>
 

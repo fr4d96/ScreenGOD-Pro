@@ -1582,14 +1582,17 @@ function buildInvokeHandlers({
     // They need to know where the request came from, and a handler in this
     // table cannot - see buildRelayCommandHandlers below.
     "get-relay-status": async (room) => relayHandlers.getRelayStatus(relayService(), room),
-    "save-relay-board": async (room, board) =>
-      relayHandlers.saveRelayBoard(relayService(), room, board),
+    // boardNumber is 1 (default) or 2, the optional second board.
+    "save-relay-board": async (room, board, boardNumber) =>
+      relayHandlers.saveRelayBoard(relayService(), room, board, boardNumber),
+    "remove-relay-board": async (room, boardNumber) =>
+      relayHandlers.removeRelayBoard(relayService(), room, boardNumber),
     "save-relay-channel": async (room, channel) =>
       relayHandlers.saveRelayChannel(relayService(), room, channel),
     "delete-relay-channel": async (room, id) =>
       relayHandlers.deleteRelayChannel(relayService(), room, id),
-    "test-relay-connection": async (room) =>
-      relayHandlers.testRelayConnection(relayService(), room),
+    "test-relay-connection": async (room, boardNumber) =>
+      relayHandlers.testRelayConnection(relayService(), room, boardNumber),
     "get-relay-audit": async (room, limit) =>
       relayHandlers.getRelayAudit(relayService(), room, limit),
     "read-relay-board-state": async (room) =>

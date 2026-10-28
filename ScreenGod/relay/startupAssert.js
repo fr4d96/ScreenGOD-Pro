@@ -41,6 +41,23 @@
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
+// Logs one board's reading and returns its { on, off } counts. `which` is ""
+// for a one-board room (the log line it always had) and "board 1 "/"board 2 "
+// when a room has two, so the operator knows which board to walk over to.
+function logBoard(label, reading, which) {
+  const on = Object.values(reading.outputs || {}).filter((v) => v === "on").length;
+  const off = Object.values(reading.outputs || {}).filter((v) => v === "off").length;
+  console.log(`${label} ${which}Board state read: ${on} on, ${off} off (mask ${reading.mask})`);
+
+  // WHICH channels are sitting released, not just how many. A count tells an
+  // operator nothing; naming the channel tells them what to walk over and
+  // check before a team goes in.
+  for (const [channel, value] of Object.entries(reading.outputs || {})) {
+    if (value === "off") console.log(`${label}   ${which}channel ${channel} is OFF (released)`);
+  }
+  return { on, off };
+}
+
 // Per room, so one unreachable board cannot hold up the others or the app.
 async function assertRoom(relayService, room, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const label = `[relay:${room.id}]`;
@@ -68,6 +85,14 @@ async function assertRoom(relayService, room, { timeoutMs = DEFAULT_TIMEOUT_MS }
       return { roomId: room.id, timedOut: true, read: false, sent: 0, skipped: 0, failed: 0 };
     }
 
+    // A room with a second board comes back as board 1's result with
+    // `board2` attached. Board 1's readings are still good when board 2 alone
+    // failed, so log what was read before deciding the whole read failed.
+    const second = outcome && outcome.board2 ? outcome.board2 : null;
+    if (outcome && outcome.outputs && second && second.ok !== true) {
+      logBoard(label, outcome, "");
+    }
+
     if (!outcome || outcome.ok !== true) {
       // A board that is off, unreachable, or rejecting the web password. Not
       // fatal and not worth acting on: an unread board leaves every channel
@@ -77,15 +102,12 @@ async function assertRoom(relayService, room, { timeoutMs = DEFAULT_TIMEOUT_MS }
       return { roomId: room.id, read: false, error: why, sent: 0, skipped: 0, failed: 0 };
     }
 
-    const on = Object.values(outcome.outputs || {}).filter((v) => v === "on").length;
-    const off = Object.values(outcome.outputs || {}).filter((v) => v === "off").length;
-    console.log(`${label} Board state read: ${on} on, ${off} off (mask ${outcome.mask})`);
-
-    // WHICH channels are sitting released, not just how many. A count tells an
-    // operator nothing; naming the channel tells them what to walk over and
-    // check before a team goes in.
-    for (const [channel, value] of Object.entries(outcome.outputs || {})) {
-      if (value === "off") console.log(`${label}   channel ${channel} is OFF (released)`);
+    const first = logBoard(label, outcome, second ? "board 1 " : "");
+    let { on, off } = first;
+    if (second) {
+      const other = logBoard(label, second, "board 2 ");
+      on += other.on;
+      off += other.off;
     }
     return { roomId: room.id, read: true, on, off, sent: 0, skipped: 0, failed: 0 };
   } catch (error) {
