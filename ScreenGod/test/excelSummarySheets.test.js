@@ -876,3 +876,80 @@ test("the Most Used Clues sheet is written, over finished games only", async () 
     ["Default Room", 3, "Vault Door — Try the four digits in reverse", 1, 1, "16.7%"],
   ]);
 });
+
+test("the Summary sheet opens the workbook, and its tiles match the Analytics sheet", async () => {
+  freshDataFolder();
+  await seed();
+
+  const { workbookPath } = await excelExporter.exportWorkbook();
+  const workbook = await readWorkbook(workbookPath);
+  assert.equal(workbook.worksheets[0].name, "Summary");
+
+  const analytics = new Map();
+  workbook.getWorksheet("Analytics").eachRow((row, n) => {
+    if (n > 1) analytics.set(row.getCell(1).value, row.getCell(2).value);
+  });
+
+  const summary = workbook.getWorksheet("Summary");
+  const labels = ["Games Played", "Escape Rate", "Median Completion Time", "Average Hints Per Game", "No-Hint Escapes", "Aborted"];
+  for (const label of labels) {
+    let found = null;
+    summary.eachRow((row, n) => {
+      row.eachCell((cell, col) => {
+        if (cell.value === label.toUpperCase()) found = summary.getRow(n + 1).getCell(col).value;
+      });
+    });
+    assert.equal(found, analytics.get(label), label);
+  }
+});
+
+test("the Summary's by-room table has one row per room with that room's numbers", () => {
+  const sessions = [
+    { sessionId: "a", roomId: "gh", roomName: "GH", result: "ESCAPED", completionSeconds: 3000, leaderboardEligible: true },
+    { sessionId: "b", roomId: "gh", roomName: "GH", result: "FAILED" },
+    { sessionId: "c", roomId: "jp", roomName: "JP", result: "ABORTED", aborted: true },
+  ];
+  const content = excelExporter.buildSummaryContent(sessions, new Map(), new Date(2026, 9, 29, 13, 55));
+
+  assert.equal(content.roomHeaders[0], "Room");
+  assert.deepEqual(content.roomRows.map((r) => r.slice(0, 5)), [
+    ["GH", 2, 1, 1, 0],
+    ["JP", 1, 0, 0, 1],
+  ]);
+  assert.match(content.subtitle, /^All rooms · All time · Exported 29 Oct 2026/);
+  assert.equal(content.tiles[0].value, 3);
+});
+
+test("the data sheets keep their header on row 1, under the dark-and-gold band", async () => {
+  freshDataFolder();
+  await seed();
+
+  const { workbookPath } = await excelExporter.exportWorkbook();
+  const workbook = await readWorkbook(workbookPath);
+
+  for (const name of excelExporter.SHEET_NAMES.filter((n) => n !== "Summary")) {
+    const header = workbook.getWorksheet(name).getRow(1).getCell(1);
+    assert.equal(header.fill.fgColor.argb, "FF1A1713", name);
+    assert.equal(header.font.color.argb, "FFD6A84C", name);
+  }
+  assert.equal(workbook.getWorksheet("Game Sessions").getRow(1).getCell(1).value, "Session ID");
+
+  // Results read at a glance: the escaped game's cell is green, not just text.
+  const sessions = workbook.getWorksheet("Game Sessions");
+  const resultCol = sessions.getRow(1).values.indexOf("Result");
+  let escapedFill = null;
+  sessions.eachRow((row, n) => {
+    if (n > 1 && row.getCell(resultCol).value === "ESCAPED") escapedFill = row.getCell(resultCol).fill.fgColor.argb;
+  });
+  assert.equal(escapedFill, "FFE3F1E9");
+});
+
+test("Most Used Clues shades Uses with a colour scale, never an extension data bar", async () => {
+  freshDataFolder();
+  await seed();
+
+  const { workbookPath } = await excelExporter.exportWorkbook();
+  const sheet = (await readWorkbook(workbookPath)).getWorksheet("Most Used Clues");
+  const rules = sheet.conditionalFormattings.flatMap((cf) => cf.rules.map((r) => r.type));
+  assert.deepEqual(rules, ["colorScale"]);
+});

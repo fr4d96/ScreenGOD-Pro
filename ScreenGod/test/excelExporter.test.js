@@ -126,7 +126,7 @@ function headersOf(sheet) {
   return out;
 }
 
-test("exportWorkbook writes all six sheets with the plan's headers", async () => {
+test("exportWorkbook writes every sheet, Summary first, with the plan's headers", async () => {
   const dir = freshDataFolder();
   await seed();
 
@@ -140,7 +140,7 @@ test("exportWorkbook writes all six sheets with the plan's headers", async () =>
 
   assert.deepEqual(
     workbook.worksheets.map((s) => s.name),
-    ["Game Sessions", "Hint Events", "Staff", "Leaderboard", "Analytics", "Most Used Clues"]
+    ["Summary", "Game Sessions", "Hint Events", "Staff", "Leaderboard", "Analytics", "Most Used Clues"]
   );
 
   // §6

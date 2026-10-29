@@ -60,6 +60,7 @@ const sessionStore = require("./sessionStore.js");
 // in-console modal, so the workbook and the screen cannot disagree about who
 // won. It is pure (no fs, no Electron), so requiring it costs nothing.
 const analyticsService = require("../analytics/analyticsService.js");
+const workbookStyle = require("./workbookStyle.js");
 
 const WORKBOOK_FILE_NAME = "ScreenGOD_Data.xlsx";
 
@@ -356,6 +357,76 @@ function toDateOnly(session) {
   return analyticsService.sessionDateKey(session);
 }
 
+// The Summary sheet's content: the leaderboard's tiles over every finished
+// game, then one row per room. Each value goes through the same getter the
+// Analytics sheet uses (ANALYTICS_METRICS), so the two cannot disagree.
+const SUMMARY_TILES = [
+  ["Games Played", "Aborts included"],
+  ["Escape Rate", "Of escaped and failed games"],
+  ["Median Completion Time", "Ranked escapes"],
+  ["Average Hints Per Game", "Escaped and failed games"],
+  ["No-Hint Escapes", "Escapes without a single hint"],
+  ["Aborted", "Games ended early"],
+];
+
+const SUMMARY_ROOM_COLUMNS = [
+  "Games Played",
+  "Escaped",
+  "Failed",
+  "Aborted",
+  "Escape Rate",
+  "Median Completion Time",
+  "Average Hints Per Game",
+];
+
+function metricValue(metrics, label) {
+  const entry = ANALYTICS_METRICS.find(([name]) => name === label);
+  const value = entry ? entry[1](metrics) : null;
+  return value === null || value === undefined ? EMPTY_METRIC : value;
+}
+
+/**
+ * Exported so a test can check it against computeMetrics() directly.
+ *
+ * @param {object[]} finished finished games, every room.
+ * @param {Map<string, object[]>} hintEventsBySession
+ * @param {Date} now
+ */
+function buildSummaryContent(finished, hintEventsBySession, now) {
+  const metrics = analyticsService.computeMetrics(finished, hintEventsBySession);
+
+  const rooms = new Map(); // roomId -> { name, sessions }
+  for (const session of finished) {
+    const roomId = String(session.roomId || "");
+    if (!rooms.has(roomId)) rooms.set(roomId, { name: "", sessions: [] });
+    const room = rooms.get(roomId);
+    room.sessions.push(session);
+    if (session.roomName) room.name = session.roomName;
+  }
+  const roomRows = Array.from(rooms.entries())
+    .map(([roomId, room]) => ({ name: room.name || roomId, sessions: room.sessions }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((room) => {
+      const roomMetrics = analyticsService.computeMetrics(room.sessions, hintEventsBySession);
+      return [room.name, ...SUMMARY_ROOM_COLUMNS.map((label) => metricValue(roomMetrics, label))];
+    });
+
+  const exported = now.toLocaleString("en-NZ", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  return {
+    subtitle: `All rooms · All time · Exported ${exported}`,
+    tiles: SUMMARY_TILES.map(([label, note]) => ({ label, value: metricValue(metrics, label), note })),
+    roomHeaders: ["Room", ...SUMMARY_ROOM_COLUMNS],
+    roomRows,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Sheet builders
 // ---------------------------------------------------------------------------
@@ -533,6 +604,13 @@ async function runExport(options = {}) {
   workbook.created = now;
   workbook.modified = now;
 
+  // First, so the workbook opens on it. Same population as the Analytics
+  // sheet below: every finished game, unfiltered.
+  workbookStyle.addSummarySheet(
+    workbook,
+    buildSummaryContent(sessions.filter(analyticsService.isFinished), hintEventsBySession, now)
+  );
+
   const sessionsSheet = addTableSheet(
     workbook,
     "Game Sessions",
@@ -547,13 +625,12 @@ async function runExport(options = {}) {
   // are wide free text in a fixed-width column; without wrapping, Excel shows
   // the first few words and hides the rest behind the next cell. Nothing about
   // the VALUE changes — this is display only.
-  for (const header of ["Hint Sequence", "Notes"]) {
-    const column = sessionsSheet.getColumn(header);
-    if (!column) continue;
-    column.width = 48;
-    column.alignment = { wrapText: true, vertical: "top" };
-  }
-  addTableSheet(
+  workbookStyle.styleTable(sessionsSheet, {
+    tab: workbookStyle.COLOURS.goldStrong,
+    wrap: ["Hint Sequence", "Notes", "Abort Reason"],
+  });
+  workbookStyle.colourResults(sessionsSheet, "Result");
+  const hintSheet = addTableSheet(
     workbook,
     "Hint Events",
     HINT_EVENT_COLUMNS,
@@ -566,7 +643,9 @@ async function runExport(options = {}) {
       ),
     ctx
   );
-  addTableSheet(workbook, "Staff", STAFF_COLUMNS, staff, ctx);
+  workbookStyle.styleTable(hintSheet, { tab: workbookStyle.COLOURS.goldStrong, wrap: ["Clue Name", "Clue Text"] });
+  const staffSheet = addTableSheet(workbook, "Staff", STAFF_COLUMNS, staff, ctx);
+  workbookStyle.styleTable(staffSheet, { tab: workbookStyle.COLOURS.muted });
 
   const leaderboard = workbook.addWorksheet("Leaderboard");
   leaderboard.columns = LEADERBOARD_COLUMNS.map((header) => ({
@@ -579,6 +658,8 @@ async function runExport(options = {}) {
   for (const row of buildLeaderboardRows(sessions, hintEventsBySession)) {
     leaderboard.addRow(row);
   }
+  workbookStyle.styleTable(leaderboard, { tab: workbookStyle.COLOURS.gold });
+  workbookStyle.markMedals(leaderboard, "Rank");
 
   const analytics = workbook.addWorksheet("Analytics");
   analytics.columns = [
@@ -603,18 +684,19 @@ async function runExport(options = {}) {
   for (const row of buildAnalyticsRows(metrics)) {
     analytics.addRow(row);
   }
+  workbookStyle.styleTable(analytics, { tab: workbookStyle.COLOURS.gold });
 
   const clues = workbook.addWorksheet("Most Used Clues");
   clues.columns = MOST_USED_CLUES_COLUMNS;
-  clues.getRow(1).font = { bold: true };
-  clues.views = [{ state: "frozen", ySplit: 1 }];
-  clues.getColumn("Clue").alignment = { wrapText: true, vertical: "top" };
   for (const row of buildMostUsedClueRows(
     sessions.filter(analyticsService.isFinished),
     hintEventsBySession
   )) {
     clues.addRow(row);
   }
+  workbookStyle.styleTable(clues, { tab: workbookStyle.COLOURS.gold, wrap: ["Clue"], maxWidth: 70 });
+  workbookStyle.markMedals(clues, "Rank");
+  workbookStyle.addGoldScale(clues, "Uses");
 
   const backupPath = await backupIfFirstExportToday(
     workbookPath,
@@ -711,9 +793,11 @@ module.exports = {
   yesNo,
   buildAnalyticsRows,
   buildMostUsedClueRows,
+  buildSummaryContent,
   ANALYTICS_METRIC_LABELS: ANALYTICS_METRICS.map(([label]) => label),
   EMPTY_METRIC,
   SHEET_NAMES: [
+    "Summary",
     "Game Sessions",
     "Hint Events",
     "Staff",
