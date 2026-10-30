@@ -19,10 +19,10 @@ same protocol.
 
 | | |
 |---|---|
-| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v3.0.0) |
+| **Server + console** | Electron 34 · Node 22 · `ScreenGod/` (v3.2.9) |
 | **Room PC client** | Electron kiosk · `ScreenGod/kiosk/` (v1.1.3, versioned separately) |
 | **Transport** | HTTP + WebSocket, LAN or Tailscale — no remote desktop, ever |
-| **Video** | Foscam RTSP → bundled MediaMTX → WebRTC/WHEP in the browser |
+| **Video** | Home Assistant WebRTC, or Foscam RTSP → bundled MediaMTX → WebRTC/WHEP |
 | **Ships as** | Unsigned Windows portable `.exe`, published by GitHub Actions |
 
 > **Running a room?** The Game Master manual is
@@ -43,7 +43,6 @@ same protocol.
 - [Access control](#access-control)
 - [Getting started](#getting-started)
 - [Running at a venue](#running-at-a-venue)
-- [Configuration](#configuration)
 - [Repository layout](#repository-layout)
 - [Testing](#testing)
 - [Releasing](#releasing)
@@ -58,18 +57,22 @@ or on an iPad — and from that one page can:
 
 - **Brief the team** from the console's **Rules** button: the escape room rules, read out before they go in.
 - **Run the clock** for a room: start, pause, add or remove time, and finish a game.
-- **Send hints** to the players' screen, from a per-room clue board with images, text and audio.
+- **Send hints** to the players' screen, from a per-room clue board with images, text and audio,
+  with each puzzle's solution one **i** button away.
 - **Watch and steer the cameras**, up to four per room, with pan/tilt/zoom, and record any of
   them to the server PC on demand.
 - **Fire the relays**: release a maglock, open an egress door, with the safety rules that
-  distinguish the two.
+  distinguish the two — up to two relay boards per room.
+- **Set the mood**: sound effects, Thunder, Mine lights and a Cleaning light from the console's
+  Special Effects page, driving the room's Home Assistant bulbs and smart plugs.
 - **Drive the guest display**: intro video, background music, volumes, the escaped/failed screen.
 - **Record the game**: team, staff, result, true active-play duration, every hint that actually
-  reached the players — as a durable session record, a leaderboard, and an `.xlsx` workbook.
+  reached the players — as a durable session record, a leaderboard, and a styled `.xlsx` workbook.
 - **Watch every room at once** from the command centre: a camera grid plus a live guest-display
   preview per room, click any room to drop into its real console.
 - **Run seasonal versions of a room**: assign a clue file such as `Jackpot Halloween.json` and the
-  room switches its hints, intro video, sound, music, console theme and colour in one step.
+  room switches its hints, intro video, sound, music, console theme, colour, the figure walking
+  the console's time bar, and whether its special effects run, in one step.
 - **Keep the venue running**: report and resolve room faults, keep a to-do list per room and
   venue-wide, count each room's spare parts, and back everything up nightly.
 
@@ -128,6 +131,7 @@ flowchart TB
   CAM --> MTX
   MTX -.WHEP.-> CON
   MTX -.WHEP.-> CMD
+  HA -.WebRTC.-> CON
   MAIN <--> REL
   MAIN <--> HA
 ```
@@ -179,13 +183,19 @@ hints:
 }
 ```
 
-Assigning the file applies the record — console theme, theme colour, intro video, sound effect
-and music — and assigning a file without one puts back what the room had. A plain list of
+Assigning the file applies the record — console theme, theme colour, intro video, sound effect,
+music, the time bar's walking figure and the Special effects switch — and assigning a file
+without one puts back what the room had. A plain list of
 hints is still a valid clue file; only `server/room.js` opens clue files, and it reads both
 shapes. The Rooms page edits all of it without touching JSON: **Settings** picks the record's
 values from the files actually in the room folder, **New file** can start as a copy of another
 clue file's hints, and **Edit hints** opens `hints.html` — the console's own clue board, not
 live, on any clue file of the room.
+
+**Solutions.** Each clue section has an **i** button showing that puzzle's solution, so a new
+game master can check an answer mid-game. `data/` never ships, so the GH, JP and POW solutions
+travel in the exe as `seed/puzzle-solutions.json` and are added once per room at boot — never
+over a solution already written, and one staff delete on purpose stays deleted.
 
 **Themes** (`styles/seasonal.css`, decorations in `styles/<theme>/`) are code: a name in
 `ROOM_THEMES` in `server/room.js` plus a block of token overrides. **The theme colour** is
@@ -206,13 +216,16 @@ the LAN requires a password, and the app refuses to write a network-bound config
 
 A camera can instead **stream from Home Assistant** — how Tapo cameras join, with pan/tilt
 and a presence badge discovered from HA — so not every picture goes through this machine's
-MediaMTX. Any tile can be rotated 90/180/270° (the pan/tilt pad follows the rotation), and
+MediaMTX. At the venue every camera now streams this way, over WebRTC negotiated through HA's
+websocket. Each tile asks HA about its own entity only and the answer is cached for a minute,
+shared by tiles starting together; a tile HA could not answer for retries on a 5 → 30 s
+backoff instead of sitting on Error, and the console's **↻** button reconnects the whole wall. Any tile can be rotated 90/180/270° (the pan/tilt pad follows the rotation), and
 every disconnect is written to `data/camera-disconnects.log` with when, why and for how long.
 A picture only counts as frozen when no new frames arrive, not merely when the playback clock
 stops.
 
 ### Relays
-LonHand boards, one per room, driven directly so nobody alt-tabs to a vendor utility
+LonHand boards, one per room with an optional **second board**, driven directly so nobody alt-tabs to a vendor utility
 mid-game. Every channel is typed `lock` or `door`, and that type is enforced, not decorative:
 a `door` channel — an egress a person walks through — is gated by an explicit safety check,
 and a channel whose id starts `door.` may not be re-typed as a lock. On startup each board is
@@ -222,8 +235,14 @@ configuration rather than wherever the last power cut left them.
 ### Sessions, leaderboard and analytics
 Every game produces one structured record: team, staff, result, accurate active-play
 duration, overtime, and the ordered list of hints that actually reached the players. Surfaced
-as a leaderboard and analytics view in the console, and exported as a human-readable `.xlsx`
-workbook.
+as a leaderboard and analytics view in the console, and exported to `data/ScreenGOD_Data.xlsx`
+on the server PC — after every finished game, and on demand from the leaderboard's Export
+button. The workbook opens on a **Summary** sheet (the leaderboard's stat tiles and a by-room
+table), then the raw Game Sessions, Hint Events and Staff, the Leaderboard, Analytics and
+**Most Used Clues** (every clue, ranked within its room). It is styled in ScreenGOD's dark and
+gold (`storage/workbookStyle.js`), but no value, header or row number moves for the styling —
+a GM's VLOOKUPs point at them. The first export of each day keeps the previous workbook as
+`ScreenGOD_Data_YYYY-MM-DD.xlsx`.
 
 ### Languages
 A room's translation is a **code** (`nl`), not a file path — so the console can show
@@ -239,14 +258,28 @@ add, tick and delete, deleted items are kept, and the lists live in `data/todos.
 props, spares and equipment per room, with low-stock alerts and a venue-wide "last reviewed"
 date that reminds when the next review is due.
 
-### Lights and AI Assist
-A room's Home Assistant bulbs can be switched and dimmed from its console. The **AI Assist**
-drawer asks the Base44 support agent about operations and equipment; with no
-`BASE44_AGENT_API_KEY` the button is simply greyed out.
+### Lights and special effects
+A room's Home Assistant bulbs and smart plugs are switched and dimmed from the console's
+**Lights** panel, where **Configure** (admin) picks which ones belong to the room. The Game
+history box flips to a **Special Effects** page:
 
-**Hidden since 2.9.0** — neither is in use at the venue. Panels, handlers and saved settings
-are untouched; each comes back by removing its `style="display: none"` (console buttons in
-`index.html`) or `hidden` (the AI Assist settings group in `rooms.html`).
+- **Sounds** — creepy laugh, ghost moan, knocking, scratching — looping through the room's
+  speakers at its sound-effects volume.
+- **Thunder** plays the room's `Thunder.mp3` and flashes the light strip on each clap; it rests
+  in storm blue.
+- **Mine lights** flicker the room's bulbs, each with its own on/off and min/max brightness.
+- **Cleaning** turns every light on full for a reset; **Reset lights** puts them back to normal.
+- **Stop all** ends every sound and effect at once.
+
+A clue file's **Special effects** switch turns the room's effects on or off with the season,
+and switching it on starts Mine lights on the bulbs that are lit. Only the server PC starts
+Mine lights by itself, so a second copy of ScreenGOD (a dev laptop, say) does not fight the
+venue's over the same bulbs. Sounds and Thunder play through the players' screen, so the room
+PC has to be running.
+
+The **AI Assist** drawer (the Base44 support agent) is **hidden since 2.9.0**: its handlers and
+saved settings are untouched, and it comes back by removing `style="display: none"` from its
+console button in `index.html` and `hidden` from its settings group in `rooms.html`.
 
 ### Backups
 A **daily** local backup of room state at 03:00, with restore from the Rooms admin area
@@ -261,11 +294,23 @@ private — the robot account sees only that one sheet. See
 [`ScreenGod/BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md).
 
 ### Updates
-The venue PC checks GitHub Releases and **reports** a newer version on the Rooms admin page.
-It does not download and cannot install on its own: applying an update is an admin action,
-gated on every room being clear, and the file swap belongs to the launcher, which runs while
-the app does not. With no update repo configured, the page says update checking is off —
-rather than showing "up to date", which would be a claim nothing had checked.
+The server PC checks GitHub Releases and reports a newer version on the Rooms admin page's
+**Update** tab. Installing it is an admin action, refused while any room has a game running:
+the new `ScreenGOD-server.exe` is downloaded and checked against `SHA256SUMS`, then
+**Restart & update** quits ScreenGOD and hands the swap to a small PowerShell script
+(`server/applyUpdate.js`), because Windows will not overwrite a running exe. The old exe is
+moved to `data/backup/`, never deleted, and a failed swap starts it again; everything is
+logged to `data/update/apply-update.log`. Room PCs are not touched — they load every page from
+the server. With no update repo configured, the tab says update checking is off rather than
+"up to date", which would be a claim nothing had checked.
+
+### Settings
+The Rooms admin page's **Settings** tab holds what used to mean editing `.env` on the server
+PC: Home Assistant's address and token, camera streaming, the update repo and token, backups
+and startup. Each value falls back to `.env` field by field, so an install that never opens
+the tab behaves as before, and secrets are stored encrypted with `safeStorage`. The server's
+port, host, access token and certificates stay in `.env` only, because a wrong value set from
+the page would lock you out of the page that fixes it.
 
 ## Access control
 
@@ -280,7 +325,9 @@ Two secrets with deliberately opposite properties, plus an approval queue.
 | **Loopback** | Trusted by default | **Not** trusted — being on the server PC grants nothing |
 
 The server refuses to bind anything other than loopback unless `ACCESS_TOKEN` is set: the
-token also gates the media upload endpoint, which is a remote file write if left open.
+token also gates the media upload endpoint, which is a remote file write if left open. Before
+signing in, a browser can reach only the sign-in page, its theme stylesheet and fonts, the
+icons and the PWA manifest (`isPublicAsset` in `server/localServer.js`).
 
 Admin actions split into two kinds:
 
@@ -379,7 +426,9 @@ ScreenGod/
 ├── relay/                   LonHand protocol, TCP + HTTP drivers, config, startup assert
 ├── ipc/                     Request handlers shared by every transport
 ├── analytics/               Sessions, staff, analytics
-├── storage/                 Session store and Excel export
+├── storage/                 Session store, Excel export and its styling
+├── settings/                Settings-tab values, with .env as the fallback
+├── seed/                    Puzzle solutions added once at boot
 ├── automation/              Home Assistant client and UI
 ├── kiosk/                   The room-PC app — its own Electron project and version
 ├── scripts/                 Soak tests, benchmarks, vendor checks
@@ -395,10 +444,10 @@ manual/                      Game Master manual and New Starter Guide (HTML → 
 cd ScreenGod && npm test
 ```
 
-81 test files run under `node --test`, most sitting directly beside the module they cover.
+96 test files (about 1,450 tests) run under `node --test`, most sitting directly beside the module they cover.
 
-> **Test on Windows.** CI runs the suite on `windows-latest`, and the venue is a Windows
-> venue. A green run on macOS is encouraging, not proof — path handling, `safeStorage` and
+> **Test on Windows.** CI runs the suite on `windows-latest` — and only on a push to
+> `release`; pushing `main` or a branch runs nothing. The venue is a Windows venue. A green run on macOS is encouraging, not proof — path handling, `safeStorage` and
 > the packaging tests are exactly where the two diverge.
 
 A release will not publish a failing suite: the workflow runs `npm test` before it builds.
@@ -418,6 +467,11 @@ a bump **fails the build loudly** rather than silently replacing what a venue al
 [`.github/workflows/release.yml`](.github/workflows/release.yml) then runs the tests, builds
 both exes on Windows, and publishes `ScreenGOD-server.exe`, `ScreenGOD-room.exe` and a
 `SHA256SUMS` in `sha256sum`'s own format so a staged download verifies with standard tools.
+When nothing under `kiosk/` changed, the previous release's `ScreenGOD-room.exe` is reused
+byte for byte. Write the release notes for the venue, not for developers: what changed, what
+staff will notice, and anything they must do first — `.claude/skills/release-notes` has the
+house style. A green build is not proof the exe starts: open the new server exe once before
+updating the room PCs.
 
 Both exes are **unsigned**: SmartScreen warns on Windows (*More info → Run anyway*), and
 macOS needs *right-click → Open* the first time.
