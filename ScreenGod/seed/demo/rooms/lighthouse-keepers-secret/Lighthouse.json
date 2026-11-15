@@ -1,0 +1,177 @@
+[
+  {
+    "uniqueID": 1,
+    "name": "60 - 48 The logbook",
+    "clues": [
+      {
+        "uniqueID": 101,
+        "container": 1,
+        "value": 1,
+        "type": "text",
+        "text": "The keeper's logbook is locked in the chest by the door."
+      },
+      {
+        "uniqueID": 102,
+        "container": 1,
+        "value": 2,
+        "type": "text",
+        "text": "The chest lock takes a word, and the words on the wall are all ships."
+      },
+      {
+        "uniqueID": 103,
+        "container": 1,
+        "value": 3,
+        "type": "text",
+        "text": "Only one ship on the wall appears in the logbook's last entry."
+      },
+      {
+        "uniqueID": 104,
+        "container": 1,
+        "value": 4,
+        "type": "image",
+        "path": "hint-1.png"
+      }
+    ],
+    "solution": "Logbook chest. Word: HERON\nThe last entry mentions the schooner Heron."
+  },
+  {
+    "uniqueID": 2,
+    "name": "48 - 36 Knots",
+    "clues": [
+      {
+        "uniqueID": 201,
+        "container": 2,
+        "value": 1,
+        "type": "text",
+        "text": "The ropes on the wall are tied in different knots."
+      },
+      {
+        "uniqueID": 202,
+        "container": 2,
+        "value": 2,
+        "type": "text",
+        "text": "Count the loops in each knot."
+      },
+      {
+        "uniqueID": 203,
+        "container": 2,
+        "value": 3,
+        "type": "text",
+        "text": "The loop counts, top to bottom, are the code for the tide clock."
+      },
+      {
+        "uniqueID": 204,
+        "container": 2,
+        "value": 4,
+        "type": "image",
+        "path": "hint-2.png"
+      }
+    ],
+    "solution": "Knot puzzle. Code: 2631\nLoops from top to bottom: 2, 6, 3, 1."
+  },
+  {
+    "uniqueID": 3,
+    "name": "36 - 24 Tide clock",
+    "clues": [
+      {
+        "uniqueID": 301,
+        "container": 3,
+        "value": 1,
+        "type": "text",
+        "text": "The tide clock only turns one way."
+      },
+      {
+        "uniqueID": 302,
+        "container": 3,
+        "value": 2,
+        "type": "text",
+        "text": "Set it to high tide, shown on the chart in the keeper's coat pocket."
+      },
+      {
+        "uniqueID": 303,
+        "container": 3,
+        "value": 3,
+        "type": "text",
+        "text": "High tide is at 11, which unlocks the cellar door."
+      },
+      {
+        "uniqueID": 304,
+        "container": 3,
+        "value": 4,
+        "type": "image",
+        "path": "hint-3.png"
+      }
+    ],
+    "solution": "Tide clock. Set the pointer to 11\nOpens the cellar door."
+  },
+  {
+    "uniqueID": 4,
+    "name": "24 - 12 Cellar charts",
+    "clues": [
+      {
+        "uniqueID": 401,
+        "container": 4,
+        "value": 1,
+        "type": "text",
+        "text": "Four charts are pinned in the cellar, each with a coloured pin."
+      },
+      {
+        "uniqueID": 402,
+        "container": 4,
+        "value": 2,
+        "type": "text",
+        "text": "Lay the charts over each other against the lamp."
+      },
+      {
+        "uniqueID": 403,
+        "container": 4,
+        "value": 3,
+        "type": "text",
+        "text": "The pins line up to spell a word. Say it aloud to the cellar speaker."
+      },
+      {
+        "uniqueID": 404,
+        "container": 4,
+        "value": 4,
+        "type": "image",
+        "path": "hint-4.png"
+      }
+    ],
+    "solution": "Charts overlay. Word: BEACON\nThe speaker accepts the word and releases the lamp room hatch."
+  },
+  {
+    "uniqueID": 5,
+    "name": "12 - 0 Relight the lamp",
+    "clues": [
+      {
+        "uniqueID": 501,
+        "container": 5,
+        "value": 1,
+        "type": "text",
+        "text": "The great lamp needs its lens and its oil."
+      },
+      {
+        "uniqueID": 502,
+        "container": 5,
+        "value": 2,
+        "type": "text",
+        "text": "The lens is in the cellar; the oil is in the logbook chest."
+      },
+      {
+        "uniqueID": 503,
+        "container": 5,
+        "value": 3,
+        "type": "text",
+        "text": "Place both in the lamp and pull the lever to escape."
+      },
+      {
+        "uniqueID": 504,
+        "container": 5,
+        "value": 4,
+        "type": "image",
+        "path": "hint-5.png"
+      }
+    ],
+    "solution": "Final lamp. Lens and oil go in the lamp; pull the lever.\nOpens the exit door."
+  }
+]

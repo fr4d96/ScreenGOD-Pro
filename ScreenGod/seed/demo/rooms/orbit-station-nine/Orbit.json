@@ -1,0 +1,177 @@
+[
+  {
+    "uniqueID": 1,
+    "name": "60 - 48 Power panel",
+    "clues": [
+      {
+        "uniqueID": 101,
+        "container": 1,
+        "value": 1,
+        "type": "text",
+        "text": "The station is on emergency power. The panel by the airlock has four switches."
+      },
+      {
+        "uniqueID": 102,
+        "container": 1,
+        "value": 2,
+        "type": "text",
+        "text": "The wall poster shows the correct start-up order as pictures."
+      },
+      {
+        "uniqueID": 103,
+        "container": 1,
+        "value": 3,
+        "type": "text",
+        "text": "Flip the switches in the poster's order: sun, moon, star, planet."
+      },
+      {
+        "uniqueID": 104,
+        "container": 1,
+        "value": 4,
+        "type": "image",
+        "path": "hint-1.png"
+      }
+    ],
+    "solution": "Power panel. Order: switch 3, 1, 4, 2\nRestores main power and unlocks the lab locker."
+  },
+  {
+    "uniqueID": 2,
+    "name": "48 - 36 Lab locker",
+    "clues": [
+      {
+        "uniqueID": 201,
+        "container": 2,
+        "value": 1,
+        "type": "text",
+        "text": "The locker wants a 5-digit code."
+      },
+      {
+        "uniqueID": 202,
+        "container": 2,
+        "value": 2,
+        "type": "text",
+        "text": "The sample jars each have a label with a number and a chemical symbol."
+      },
+      {
+        "uniqueID": 203,
+        "container": 2,
+        "value": 3,
+        "type": "text",
+        "text": "Order the jars by atomic number, lowest first, and read their labels."
+      },
+      {
+        "uniqueID": 204,
+        "container": 2,
+        "value": 4,
+        "type": "image",
+        "path": "hint-2.png"
+      }
+    ],
+    "solution": "Lab locker. Code: 71284 (5-digit lock)\nThe jar labels in atomic-number order give 7, 1, 2, 8, 4."
+  },
+  {
+    "uniqueID": 3,
+    "name": "36 - 24 Star map",
+    "clues": [
+      {
+        "uniqueID": 301,
+        "container": 3,
+        "value": 1,
+        "type": "text",
+        "text": "The bridge screen shows a star map with one star missing."
+      },
+      {
+        "uniqueID": 302,
+        "container": 3,
+        "value": 2,
+        "type": "text",
+        "text": "The locker holds a transparent sheet with dots on it."
+      },
+      {
+        "uniqueID": 303,
+        "container": 3,
+        "value": 3,
+        "type": "text",
+        "text": "Hold the sheet to the screen; the dots mark the missing star's coordinates."
+      },
+      {
+        "uniqueID": 304,
+        "container": 3,
+        "value": 4,
+        "type": "image",
+        "path": "hint-3.png"
+      }
+    ],
+    "solution": "Star map. Coordinates: B7, D3\nEnter on the navigation console to unlock it."
+  },
+  {
+    "uniqueID": 4,
+    "name": "24 - 12 Last transmission",
+    "clues": [
+      {
+        "uniqueID": 401,
+        "container": 4,
+        "value": 1,
+        "type": "text",
+        "text": "The radio replays a broken message."
+      },
+      {
+        "uniqueID": 402,
+        "container": 4,
+        "value": 2,
+        "type": "text",
+        "text": "Some words are repeated. They are the important ones."
+      },
+      {
+        "uniqueID": 403,
+        "container": 4,
+        "value": 3,
+        "type": "text",
+        "text": "The repeated words, in order, are the airlock password."
+      },
+      {
+        "uniqueID": 404,
+        "container": 4,
+        "value": 4,
+        "type": "image",
+        "path": "hint-4.png"
+      }
+    ],
+    "solution": "Radio message. Password: DRIFT HOME NOW\nUnlocks the airlock door."
+  },
+  {
+    "uniqueID": 5,
+    "name": "12 - 0 Escape pod",
+    "clues": [
+      {
+        "uniqueID": 501,
+        "container": 5,
+        "value": 1,
+        "type": "text",
+        "text": "The pod bay door needs the navigation console and a launch key."
+      },
+      {
+        "uniqueID": 502,
+        "container": 5,
+        "value": 2,
+        "type": "text",
+        "text": "The launch key is in the lab locker's lower shelf."
+      },
+      {
+        "uniqueID": 503,
+        "container": 5,
+        "value": 3,
+        "type": "text",
+        "text": "Insert the key, enter the star map coordinates, and launch."
+      },
+      {
+        "uniqueID": 504,
+        "container": 5,
+        "value": 4,
+        "type": "image",
+        "path": "hint-5.png"
+      }
+    ],
+    "solution": "Escape pod. Insert key, enter B7 D3, press launch.\nOpens the pod bay door."
+  }
+]

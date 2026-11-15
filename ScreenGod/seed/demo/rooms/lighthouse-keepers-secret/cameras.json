@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "cameras": [
+    {
+      "id": "lamp-room",
+      "name": "Lamp room",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-2-1.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "cellar",
+      "name": "Cellar",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-2-2.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    }
+  ]
+}

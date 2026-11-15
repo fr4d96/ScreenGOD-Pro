@@ -37,6 +37,10 @@ const roomTimer = require("./roomTimer.js");
 const auth = require("./auth.js");
 const pendingChanges = require("./pendingChanges.js");
 const updater = require("./updater.js");
+// Hosted demo mode (demo/demoMode.js): every hook below is a no-op unless
+// DEMO_MODE=1, so a normal start behaves exactly as it did.
+const demoMode = require("../demo/demoMode.js");
+const { buildDemoCameraChannels } = require("../demo/demoChannels.js");
 
 // Phase 1 proved the HTTP+WebSocket transport, running ALONGSIDE the existing
 // Electron IPC path (not replacing it). Binds to localhost only - no
@@ -1040,6 +1044,10 @@ function etagMatches(req, etag) {
 }
 
 function serveFile(req, res, absolutePath) {
+  // Demo mode: the venue's logo file is never sent (demo/demoMode.js).
+  if (demoMode.isVenueLogo(absolutePath)) {
+    absolutePath = path.join(path.dirname(absolutePath), "icon-192.png");
+  }
   fs.stat(absolutePath, async (err, stats) => {
     if (err || !stats.isFile()) {
       res.writeHead(404);
@@ -1049,6 +1057,35 @@ function serveFile(req, res, absolutePath) {
 
     const ext = path.extname(absolutePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+    // Demo mode: every page carries the DEMO badge, injected here once rather
+    // than edited into each page. Sent uncached and uncompressed so the badge
+    // can never be skipped by a stale copy.
+    if (ext === ".html" && demoMode.isDemo()) {
+      fs.readFile(absolutePath, "utf8", (readError, html) => {
+        if (readError) {
+          res.writeHead(404);
+          res.end("Not found");
+          return;
+        }
+        let reqSearch = "";
+        try {
+          reqSearch = new URL(req.url || "/", "http://x").search;
+        } catch {
+          /* no query */
+        }
+        const page = demoMode.injectBadge(demoMode.debrand(html));
+        const body = Buffer.from(demoMode.injectTour(page, path.basename(absolutePath), reqSearch), "utf8");
+        res.writeHead(200, {
+          "Content-Type": contentType,
+          "Content-Length": body.length,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(body);
+      });
+      return;
+    }
 
     // no-cache (not max-age): the browser may keep a copy but must revalidate
     // every time, so after an app update clients get the new code at once and
@@ -1157,6 +1194,10 @@ function handleLogin(req, res) {
 // them: behind the gate, theme.css came back as a redirect to the sign-in
 // page itself, and the page drew white with Times (2026-10-29). Colours and a
 // font say nothing the sign-in page does not already show.
+// WebSocket close code for "this demo has expired" (the 4xxx range is private
+// use; 4401 is "authenticate", see webShim.js).
+const DEMO_EXPIRED_CLOSE_CODE = 4410;
+
 const PUBLIC_PATHS = new Set([
   "/login.html",
   "/manifest.webmanifest",
@@ -1203,7 +1244,15 @@ function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
   }
 
   if (req.method === "POST") {
-    if (urlPath.startsWith("/upload/")) return handleUpload(req, res, urlPath);
+    if (urlPath.startsWith("/upload/")) {
+      const demoRefusal = demoMode.uploadLockMessage();
+      if (demoRefusal) {
+        // Drain the body so the browser sees the answer, not a reset.
+        req.resume();
+        return sendJson(res, 403, { success: false, error: demoRefusal, demoLocked: true });
+      }
+      return handleUpload(req, res, urlPath);
+    }
     if (url.pathname.startsWith("/camera-recording/")) {
       return handleRecordingChunk(req, res, url, getCameraService ? getCameraService() : null);
     }
@@ -1212,6 +1261,12 @@ function handleHttpRequest(req, res, { appRootPath, getCameraService }) {
 
   if (url.pathname.startsWith("/camera-recordings/")) {
     return handleRecordingDownload(req, res, url, getCameraService ? getCameraService() : null);
+  }
+
+  // Demo mode only: the guided tour script (demo/tour.js). Any other request
+  // for this path is a 404, as it always was.
+  if (demoMode.isDemo() && url.pathname === demoMode.TOUR_SCRIPT_URL) {
+    return serveFile(req, res, path.join(appRootPath, "demo", "tour.js"));
   }
 
   const mediaPath = urlPath.startsWith("/media/") ? resolveMediaFile(urlPath) : null;
@@ -2805,7 +2860,7 @@ function startLocalServer({
     resolveButtons: (entityId) => cameraControlsDirectory.ptzButtons(entityId),
   });
 
-  const invokeHandlers = buildInvokeHandlers({
+  const realInvokeHandlers = buildInvokeHandlers({
     getHaClient,
     getCameraService,
     getRelayService,
@@ -2819,11 +2874,32 @@ function startLocalServer({
     installUpdate,
     restartApp,
   });
+  // Demo mode: the camera channels that would dial a camera or Home Assistant
+  // (PTZ, controls, presets, stream URLs, connection tests) are answered from
+  // the fake camera service instead - see demo/demoChannels.js.
+  const invokeHandlers = demoMode.isDemo()
+    ? { ...realInvokeHandlers, ...buildDemoCameraChannels({ getCameraService }) }
+    : realInvokeHandlers;
   const relayCommandHandlers = buildRelayCommandHandlers({ getRelayService });
   const eventHandlers = buildEventHandlers();
 
   const scheme = tls ? "https" : "http";
-  const onRequest = (req, res) => handleHttpRequest(req, res, { appRootPath, getCameraService });
+  const onRequest = (req, res) => {
+    // Demo mode: once DEMO_EXPIRES has passed, every request gets the expiry
+    // page and nothing else is served.
+    if (demoMode.isExpired()) {
+      const page = Buffer.from(demoMode.expiredPageHtml(), "utf8");
+      req.resume();
+      res.writeHead(503, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": page.length,
+        "Cache-Control": "no-store",
+      });
+      res.end(page);
+      return;
+    }
+    handleHttpRequest(req, res, { appRootPath, getCameraService });
+  };
   const httpServer = tls
     ? https.createServer({ cert: tls.cert, key: tls.key }, onRequest)
     : http.createServer(onRequest);
@@ -2842,6 +2918,11 @@ function startLocalServer({
   // pause when a room is idle.
   const HEARTBEAT_INTERVAL_MS = 5000;
   const heartbeatInterval = setInterval(() => {
+    // Demo mode: sockets that were open when the demo expired are closed.
+    if (demoMode.isExpired()) {
+      for (const client of wss.clients) client.close(DEMO_EXPIRED_CLOSE_CODE, "This demo has expired");
+      return;
+    }
     const payload = JSON.stringify({ type: "heartbeat" });
     for (const client of wss.clients) {
       if (client.readyState === WebSocket.OPEN) client.send(payload);
@@ -2850,6 +2931,11 @@ function startLocalServer({
 
   wss.on("connection", (ws, req) => {
     const url = new URL(req.url, "http://localhost");
+
+    if (demoMode.isExpired()) {
+      ws.close(DEMO_EXPIRED_CLOSE_CODE, "This demo has expired");
+      return;
+    }
 
     // Same gate as HTTP. 4401 is a private close code the client recognises as
     // "authenticate and try again" (see webShim.js).
@@ -2940,6 +3026,11 @@ function startLocalServer({
         return;
       }
 
+      if (demoMode.isExpired()) {
+        ws.close(DEMO_EXPIRED_CLOSE_CODE, "This demo has expired");
+        return;
+      }
+
       // A message may target a different room than the socket's default -
       // the admin page uses this to act on rooms it isn't connected to.
       // An override is honoured only for channels that are safe to aim
@@ -3024,6 +3115,30 @@ function startLocalServer({
             result: { success: true },
           })
         );
+      }
+
+      // --- demo locks ---------------------------------------------------
+      //
+      // Refused here, before the admin gate and before any handler, so a
+      // locked channel can never run - elevated or not - and the answer is
+      // the same sentence everywhere. A no-op outside demo mode.
+      const demoLock = demoMode.lockMessageFor(msg.channel);
+      if (demoLock) {
+        console.warn(`[localServer] Demo mode refused "${msg.channel}"`);
+        if (msg.type === "invoke") {
+          return ws.send(
+            JSON.stringify({ type: "invoke-reply", id: msg.id, ok: true, result: demoMode.lockedResult(demoLock) })
+          );
+        }
+        if (msg.channel === "save-clues") {
+          return displayHub.sendEventToClient(ws, "clues-saved", {
+            ok: false,
+            pending: false,
+            message: demoLock,
+            roomId: room.id,
+          });
+        }
+        return;
       }
 
       if (ADMIN_ONLY_CHANNELS.has(msg.channel) && needsApproval) {

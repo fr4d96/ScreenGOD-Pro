@@ -1,0 +1,7 @@
+[
+  {
+    "entityId": "switch.demo_conservatory_fog",
+    "label": "Mist machine",
+    "onAtStop": false
+  }
+]

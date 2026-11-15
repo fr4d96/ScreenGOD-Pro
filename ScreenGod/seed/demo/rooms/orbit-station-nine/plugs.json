@@ -1,0 +1,7 @@
+[
+  {
+    "entityId": "switch.demo_station_steam",
+    "label": "Steam vent",
+    "onAtStop": false
+  }
+]

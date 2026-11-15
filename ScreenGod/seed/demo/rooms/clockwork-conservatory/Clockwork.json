@@ -1,0 +1,177 @@
+[
+  {
+    "uniqueID": 1,
+    "name": "60 - 48 The stopped clock",
+    "clues": [
+      {
+        "uniqueID": 101,
+        "container": 1,
+        "value": 1,
+        "type": "text",
+        "text": "Look at the big clock above the workbench. One hand is missing."
+      },
+      {
+        "uniqueID": 102,
+        "container": 1,
+        "value": 2,
+        "type": "text",
+        "text": "Three smaller clocks around the room each show a different time. They give the missing hand's position."
+      },
+      {
+        "uniqueID": 103,
+        "container": 1,
+        "value": 3,
+        "type": "text",
+        "text": "Add the hours shown on the three small clocks together."
+      },
+      {
+        "uniqueID": 104,
+        "container": 1,
+        "value": 4,
+        "type": "image",
+        "path": "hint-1.png"
+      }
+    ],
+    "solution": "Brass cabinet. Code: 4172\nThe three small clocks show 4, 1 and 7; the sum of the hour hands on the fourth, 2, finishes the code.\nOpens the brass cabinet, which holds the watering can and a pressed flower."
+  },
+  {
+    "uniqueID": 2,
+    "name": "48 - 36 Thirsty plants",
+    "clues": [
+      {
+        "uniqueID": 201,
+        "container": 2,
+        "value": 1,
+        "type": "text",
+        "text": "The plants on the shelf look wilted. Something is missing from the watering can."
+      },
+      {
+        "uniqueID": 202,
+        "container": 2,
+        "value": 2,
+        "type": "text",
+        "text": "Each plant has a numbered tag. The order of the tags matters."
+      },
+      {
+        "uniqueID": 203,
+        "container": 2,
+        "value": 3,
+        "type": "text",
+        "text": "Water the plants in tag order, lowest to highest."
+      },
+      {
+        "uniqueID": 204,
+        "container": 2,
+        "value": 4,
+        "type": "image",
+        "path": "hint-2.png"
+      }
+    ],
+    "solution": "Watering order puzzle. Order: fern, orchid, cactus, ivy\nCorrect order drops the seed drawer key into the tray."
+  },
+  {
+    "uniqueID": 3,
+    "name": "36 - 24 Seed drawer",
+    "clues": [
+      {
+        "uniqueID": 301,
+        "container": 3,
+        "value": 1,
+        "type": "text",
+        "text": "The seed packets hide a pattern in their picture borders."
+      },
+      {
+        "uniqueID": 302,
+        "container": 3,
+        "value": 2,
+        "type": "text",
+        "text": "Match each packet's border colour to a colour on the wall chart."
+      },
+      {
+        "uniqueID": 303,
+        "container": 3,
+        "value": 3,
+        "type": "text",
+        "text": "The chart gives the digits, read left to right."
+      },
+      {
+        "uniqueID": 304,
+        "container": 3,
+        "value": 4,
+        "type": "image",
+        "path": "hint-3.png"
+      }
+    ],
+    "solution": "Seed drawer. Code: 3085 (4-digit lock)\nPacket borders match the wall chart: blue 3, red 0, green 8, yellow 5."
+  },
+  {
+    "uniqueID": 4,
+    "name": "24 - 12 Pendulum",
+    "clues": [
+      {
+        "uniqueID": 401,
+        "container": 4,
+        "value": 1,
+        "type": "text",
+        "text": "The pendulum case has no lock, only a glass front and a small dial."
+      },
+      {
+        "uniqueID": 402,
+        "container": 4,
+        "value": 2,
+        "type": "text",
+        "text": "Set the dial to the number of times the pendulum swings in one chime."
+      },
+      {
+        "uniqueID": 403,
+        "container": 4,
+        "value": 3,
+        "type": "text",
+        "text": "The chime sheet in the workbook says six chimes at the hour."
+      },
+      {
+        "uniqueID": 404,
+        "container": 4,
+        "value": 4,
+        "type": "image",
+        "path": "hint-4.png"
+      }
+    ],
+    "solution": "Pendulum dial. Set the dial to 6\nOpens the pendulum case and releases the glasshouse door."
+  },
+  {
+    "uniqueID": 5,
+    "name": "12 - 0 The last invention",
+    "clues": [
+      {
+        "uniqueID": 501,
+        "container": 5,
+        "value": 1,
+        "type": "text",
+        "text": "The unfinished machine needs all three of its parts."
+      },
+      {
+        "uniqueID": 502,
+        "container": 5,
+        "value": 2,
+        "type": "text",
+        "text": "The parts are a cog, a spring and a lens, found in the earlier puzzles."
+      },
+      {
+        "uniqueID": 503,
+        "container": 5,
+        "value": 3,
+        "type": "text",
+        "text": "Place the parts in the machine and turn the handle to escape."
+      },
+      {
+        "uniqueID": 504,
+        "container": 5,
+        "value": 4,
+        "type": "image",
+        "path": "hint-5.png"
+      }
+    ],
+    "solution": "Final machine. Cog, spring and lens go in the three slots; turn the handle.\nOpens the exit door."
+  }
+]

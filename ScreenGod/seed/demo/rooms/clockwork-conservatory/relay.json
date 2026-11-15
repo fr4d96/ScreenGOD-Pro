@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "board": {
+    "name": "Conservatory board",
+    "host": "demo-relay-1.invalid",
+    "port": 8899,
+    "mac": null
+  },
+  "channels": [
+    {
+      "id": "lock.brass-cabinet",
+      "label": "Brass cabinet",
+      "channel": 1,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "lock.seed-drawer",
+      "label": "Seed drawer",
+      "channel": 2,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "lock.pendulum-case",
+      "label": "Pendulum case",
+      "channel": 3,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "door.glasshouse",
+      "label": "Glasshouse door",
+      "channel": 4,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    },
+    {
+      "id": "door.exit",
+      "label": "Exit door",
+      "channel": 5,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    }
+  ]
+}

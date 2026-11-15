@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "cameras": [
+    {
+      "id": "airlock",
+      "name": "Airlock",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-3-1.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "lab",
+      "name": "Lab",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-3-2.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "bridge",
+      "name": "Bridge",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-3-3.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "pod-bay",
+      "name": "Pod bay",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-3-4.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    }
+  ]
+}

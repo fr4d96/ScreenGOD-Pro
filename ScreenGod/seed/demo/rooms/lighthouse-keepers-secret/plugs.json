@@ -1,0 +1,7 @@
+[
+  {
+    "entityId": "switch.demo_lighthouse_wind",
+    "label": "Wind machine",
+    "onAtStop": false
+  }
+]

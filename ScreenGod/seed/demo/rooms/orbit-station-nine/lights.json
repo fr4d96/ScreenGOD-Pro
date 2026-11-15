@@ -1,0 +1,19 @@
+[
+  {
+    "entityId": "light.demo_station_main",
+    "label": "Main lights"
+  },
+  {
+    "entityId": "light.demo_station_alarm",
+    "label": "Alarm strip",
+    "effect": {
+      "name": "Strobe",
+      "strikeSeconds": 0.5,
+      "pauseSeconds": 0.5
+    }
+  },
+  {
+    "entityId": "light.demo_station_pod",
+    "label": "Pod bay"
+  }
+]

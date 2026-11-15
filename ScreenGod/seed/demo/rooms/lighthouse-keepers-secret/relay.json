@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "board": {
+    "name": "Lighthouse board",
+    "host": "demo-relay-2.invalid",
+    "port": 8899,
+    "mac": null
+  },
+  "channels": [
+    {
+      "id": "lock.logbook-chest",
+      "label": "Logbook chest",
+      "channel": 1,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "lock.tide-clock",
+      "label": "Tide clock",
+      "channel": 2,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "door.cellar",
+      "label": "Cellar door",
+      "channel": 3,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    },
+    {
+      "id": "door.exit",
+      "label": "Exit door",
+      "channel": 4,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    }
+  ]
+}

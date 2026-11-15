@@ -1,0 +1,15 @@
+[
+  {
+    "entityId": "light.demo_lighthouse_main",
+    "label": "Main light"
+  },
+  {
+    "entityId": "light.demo_lighthouse_beacon",
+    "label": "Beacon",
+    "effect": {
+      "name": "Pulse",
+      "strikeSeconds": 1.5,
+      "pauseSeconds": 1.5
+    }
+  }
+]

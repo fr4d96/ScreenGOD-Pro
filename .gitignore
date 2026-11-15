@@ -21,3 +21,6 @@ logs
 
 # Editor junk
 *.swp
+
+# Hosted demo data (ScreenGod/demo-data/, built from ScreenGod/seed/demo/).
+ScreenGod/demo-data/

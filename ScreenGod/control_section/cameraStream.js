@@ -206,6 +206,8 @@
   function hasPlayableStream(streamInfo) {
     if (!streamInfo) return false;
     if (streamInfo.streamKind === "webrtc") return true;
+    // Demo mode: drawn by the page itself, no url to ask for.
+    if (streamInfo.streamKind === "simulated") return true;
     // Either path counts: forcing the main stream means a camera is playable
     // through mainWhepUrl alone.
     return !!(streamInfo.mainWhepUrl || streamInfo.subWhepUrl);
@@ -302,6 +304,105 @@
 
   // -------------------------------------------------------------------------
   // Home Assistant WebRTC reader
+  // -------------------------------------------------------------------------
+  // Simulated camera reader (demo mode only)
+  // -------------------------------------------------------------------------
+  //
+  // The demo has no cameras, so server/localServer.js answers
+  // get-camera-stream-info with streamKind "simulated" (demo/demoChannels.js)
+  // and this draws the picture in the browser: an animated canvas labelled
+  // "Simulated camera", captured as a MediaStream. It offers CameraStream the
+  // same surface as the other readers - onTrack with a stream, close() - so
+  // the reconnect, stall-watchdog and frozen-frame machinery all run
+  // unchanged against it. It opens no connection of any kind.
+
+  const SIMULATED_FPS = 15;
+
+  class SimulatedCameraReader {
+    constructor({ label, onTrack, onError }) {
+      this.closed = false;
+      this.name = String(label || "camera")
+        .replace(/[-_]+/g, " ")
+        .replace(/^./, (c) => c.toUpperCase());
+      this.started = Date.now();
+      this.canvas = document.createElement("canvas");
+      this.canvas.width = 640;
+      this.canvas.height = 360;
+      this.ctx = this.canvas.getContext("2d");
+
+      if (!this.ctx || typeof this.canvas.captureStream !== "function") {
+        window.setTimeout(() => {
+          if (!this.closed) onError("This browser cannot draw the simulated camera.");
+        }, 0);
+        return;
+      }
+
+      this.draw();
+      this.timer = window.setInterval(() => this.draw(), Math.round(1000 / SIMULATED_FPS));
+      const stream = this.canvas.captureStream(SIMULATED_FPS);
+      // Next tick: CameraStream assigns this.reader after the constructor
+      // returns, and its "playing" handler needs it.
+      window.setTimeout(() => {
+        if (!this.closed) onTrack({ streams: [stream], track: stream.getVideoTracks()[0] });
+      }, 0);
+    }
+
+    draw() {
+      const { ctx, canvas } = this;
+      const t = (Date.now() - this.started) / 1000;
+      const w = canvas.width;
+      const h = canvas.height;
+
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, "#1b2230");
+      sky.addColorStop(1, "#0d1118");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      // A room: floor line and a window that drifts in brightness.
+      ctx.fillStyle = "#161c27";
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+      ctx.fillStyle = "rgba(120,160,210," + (0.18 + 0.08 * Math.sin(t * 0.7)) + ")";
+      ctx.fillRect(w * 0.1, h * 0.14, w * 0.2, h * 0.3);
+
+      // Someone walking back and forth.
+      const x = w * (0.5 + 0.38 * Math.sin(t * 0.6));
+      const bob = Math.abs(Math.sin(t * 3.2)) * 5;
+      ctx.fillStyle = "#3b4558";
+      ctx.fillRect(x - 14, h * 0.5 - bob, 28, 70);
+      ctx.beginPath();
+      ctx.arc(x, h * 0.46 - bob, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sensor noise, so a still scene still reads as live video.
+      for (let i = 0; i < 90; i += 1) {
+        ctx.fillStyle = "rgba(255,255,255," + (Math.random() * 0.08).toFixed(3) + ")";
+        ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+      }
+
+      // A scan line sweeping down the picture.
+      const scan = (t * 90) % h;
+      ctx.fillStyle = "rgba(255,255,255,0.05)";
+      ctx.fillRect(0, scan, w, 3);
+
+      ctx.font = "bold 20px sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.92)";
+      ctx.fillText("Simulated camera", 16, 32);
+      ctx.font = "16px sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.7)";
+      ctx.fillText(this.name, 16, 56);
+      ctx.textAlign = "right";
+      ctx.fillText(new Date().toLocaleTimeString(), w - 16, h - 16);
+      ctx.textAlign = "left";
+    }
+
+    close() {
+      this.closed = true;
+      if (this.timer) window.clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
   // -------------------------------------------------------------------------
   //
   // A Home Assistant camera has no MediaMTX/WHEP path - the offer/answer
@@ -617,7 +718,14 @@
         return;
       }
 
-      if (this.streamKind === "webrtc") {
+      if (this.streamKind === "simulated") {
+        // Demo mode: no network, the page draws the picture itself.
+        this.reader = new SimulatedCameraReader({
+          label: this.cameraId,
+          onTrack: fenced((event) => this.handleTrack(event)),
+          onError: fenced((error) => this.fail(error)),
+        });
+      } else if (this.streamKind === "webrtc") {
         try {
           this.reader = new HomeAssistantWebrtcReader({
             cameraId: this.cameraId,
@@ -1036,6 +1144,7 @@
   window.ScreenGodCameraKit = {
     CameraStream,
     HomeAssistantWebrtcReader,
+    SimulatedCameraReader,
     resolveWhepUrl,
     attachFrozenFrame,
     tileView,

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "cameras": [
+    {
+      "id": "workshop",
+      "name": "Workshop",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-1-1.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "greenhouse",
+      "name": "Greenhouse",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-1-2.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    },
+    {
+      "id": "attic",
+      "name": "Attic",
+      "enabled": true,
+      "source": "mediamtx",
+      "haEntityId": null,
+      "host": "demo-cam-1-3.invalid",
+      "rtspPort": 554,
+      "httpPort": null,
+      "username": "demo",
+      "subStreamPath": "videoSub",
+      "mainStreamPath": "videoMain",
+      "transport": "tcp",
+      "rotation": 0
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "staff": [
+    {
+      "staffId": "S001",
+      "staffName": "Alex Demo",
+      "active": true
+    },
+    {
+      "staffId": "S002",
+      "staffName": "Sam Sample",
+      "active": true
+    },
+    {
+      "staffId": "S003",
+      "staffName": "Jo Placeholder",
+      "active": true
+    }
+  ]
+}

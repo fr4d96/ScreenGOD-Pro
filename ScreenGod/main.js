@@ -20,6 +20,21 @@
 const { app: electronApp } = require("electron");
 const envBootstrap = require("./envBootstrap.js");
 
+// Hosted demo mode (DEMO_MODE=1, see demo/demoMode.js and DEMO.md). Decided
+// before anything else: a demo with no valid DEMO_EXPIRES must not start at
+// all, and the network guard goes in before any module that could open a
+// socket. With DEMO_MODE unset none of this does anything.
+const demoMode = require("./demo/demoMode.js");
+const isDemo = demoMode.isDemo();
+{
+  const demoProblem = demoMode.startupProblem();
+  if (demoProblem) {
+    console.error(`\nScreenGod cannot start in demo mode.\n\n  ${demoProblem}\n`);
+    process.exit(1);
+  }
+  if (isDemo) require("./demo/networkGuard.js").install();
+}
+
 // The product was renamed from "Screen Human" to "ScreenGOD", and Electron
 // names the userData folder after productName. Left alone, the first start of
 // a renamed build would open an empty %APPDATA%\ScreenGOD: every saved camera
@@ -45,6 +60,15 @@ let firstRunEnv = null;
 let envDir = null;
 
 (() => {
+  // Demo mode reads no .env at all - not the Home Assistant, camera or relay
+  // lines, and it never writes one. Anything it needs (LOCAL_SERVER_PORT,
+  // LOCAL_SERVER_HOST, ACCESS_TOKEN, DEMO_EXPIRES) comes from the real
+  // environment.
+  if (isDemo) {
+    console.log("[env] Demo mode: .env is not read.");
+    return;
+  }
+
   const { join, dirname } = require("path");
   const dotenv = require("dotenv");
 
@@ -158,9 +182,17 @@ const isDev = !app.isPackaged; // true if running with `electron .`
 // the startup switches just below are read at module scope. Safe before
 // app.whenReady(): the constructor only reads a file, and safeStorage is not
 // touched until a secret is actually decrypted, long after ready.
+// Demo mode: settings and credentials live inside demo-data/ (never the
+// real userData folder), nothing is read from .env-derived environment, and
+// the keychain is replaced by a stand-in - see demo/fakeSafeStorage.js.
+const demoSafeStorage = isDemo ? require("./demo/fakeSafeStorage.js") : null;
+const demoUserDataPath = isDemo
+  ? require("./demo/demoData.js").userDataDir(getDataFolderPath())
+  : null;
 const appSettings = new AppSettingsStore({
-  userDataPath: app.getPath("userData"),
-  safeStorage,
+  userDataPath: isDemo ? demoUserDataPath : app.getPath("userData"),
+  safeStorage: isDemo ? demoSafeStorage : safeStorage,
+  ...(isDemo ? { env: {} } : {}),
 });
 const startupSettings = appSettings.getStartup();
 
@@ -365,10 +397,17 @@ let localServer;
 // NOT started, because there is nothing to start: it opens no connection, runs
 // no timer and sends nothing until a human asks it to. Rooms are passed per
 // call rather than injected, so it needs no registry getter.
-const relayService = new RelayService({
-  userDataPath: app.getPath("userData"),
-  safeStorage,
-});
+// DEMO MODE SWAP (relay boards): the real RelayService, driven through pretend
+// boards instead of sockets - see demo/fakeRelay.js.
+const relayService = isDemo
+  ? new (require("./demo/fakeRelay.js").DemoRelayService)({
+      userDataPath: demoUserDataPath,
+      safeStorage: demoSafeStorage,
+    })
+  : new RelayService({
+      userDataPath: app.getPath("userData"),
+      safeStorage,
+    });
 
 // AI Assist reads its key at every question, so pointing it at the store is
 // all it takes for a key saved in the Settings tab to apply at once.
@@ -377,25 +416,35 @@ require("./ipc/agentHandlers.js").setConfigSource(() => appSettings.getAgent());
 // Home Assistant sockets; they must follow the Settings tab like haClient.
 require("./ipc/cameraHandlers.js").setHaConfigSource(() => appSettings.getHomeAssistant());
 
-const cameraService = new CameraService({
-  userDataPath: app.getPath("userData"),
-  appRootPath: __dirname,
-  resourcesPath: process.resourcesPath,
-  packaged: app.isPackaged,
-  safeStorage,
-  // Cameras belong to a room, so the service needs the registry. Passed as
-  // getters, like getHaClient elsewhere: the registry initialises lazily on
-  // first use and there are no rooms yet at module scope.
-  //
-  // MediaMTX streams EVERY room's cameras, because every room can be playing at
-  // the same time - the venue runs one server PC holding all rooms with a thin
-  // control PC per room. `getActiveRoom` remains only for the one-off .env
-  // camera migration and for resolving a default room folder.
-  getActiveRoom: () => roomRegistry.getActiveRoom(),
-  listRooms: () => roomRegistry.listRooms(),
-  // Recordings go under the same data folder as hint-events.json.
-  getDataDir: getDataFolderPath,
-});
+// DEMO MODE SWAP (cameras): an in-memory service with simulated feeds. It
+// never locates or spawns MediaMTX and never contacts a camera - see
+// demo/fakeCameras.js. The real service is not even constructed.
+const cameraService = isDemo
+  ? new (require("./demo/fakeCameras.js").FakeCameraService)({
+      userDataPath: demoUserDataPath,
+      safeStorage: demoSafeStorage,
+      getActiveRoom: () => roomRegistry.getActiveRoom(),
+      listRooms: () => roomRegistry.listRooms(),
+    })
+  : new CameraService({
+    userDataPath: app.getPath("userData"),
+    appRootPath: __dirname,
+    resourcesPath: process.resourcesPath,
+    packaged: app.isPackaged,
+    safeStorage,
+    // Cameras belong to a room, so the service needs the registry. Passed as
+    // getters, like getHaClient elsewhere: the registry initialises lazily on
+    // first use and there are no rooms yet at module scope.
+    //
+    // MediaMTX streams EVERY room's cameras, because every room can be playing at
+    // the same time - the venue runs one server PC holding all rooms with a thin
+    // control PC per room. `getActiveRoom` remains only for the one-off .env
+    // camera migration and for resolving a default room folder.
+    getActiveRoom: () => roomRegistry.getActiveRoom(),
+    listRooms: () => roomRegistry.listRooms(),
+    // Recordings go under the same data folder as hint-events.json.
+    getDataDir: getDataFolderPath,
+    });
 
 // Camera streams are loopback-only unless explicitly exposed, and exposure
 // requires a password - mediamtxConfig refuses to write a LAN-bound config
@@ -698,14 +747,21 @@ app.whenReady().then(async () => {
   // Add the shipped puzzle solutions to the clue files once, BEFORE the first
   // roomRegistry call below loads them. A failure here must never stop boot.
   try {
-    seedSolutions({ dataDir: getDataFolderPath() });
+    // The demo's clue files already carry their own (invented) solutions.
+    if (!isDemo) seedSolutions({ dataDir: getDataFolderPath() });
   } catch (err) {
     console.error("[solutions] seeding failed:", err);
   }
 
   // Initialize Home Assistant client
   // Saved in the Settings tab, else the HA_* lines in .env.
-  haClient = new HomeAssistantClient(appSettings.getHomeAssistant());
+  //
+  // DEMO MODE SWAP (Home Assistant): an in-memory client with pretend lights
+  // and plugs - no host, no token, no socket. See demo/fakeHomeAssistant.js.
+  const fakeHomeAssistant = isDemo ? require("./demo/fakeHomeAssistant.js") : null;
+  haClient = isDemo
+    ? new fakeHomeAssistant.FakeHomeAssistantClient()
+    : new HomeAssistantClient(appSettings.getHomeAssistant());
 
   // Same Home Assistant connection details, but a second, separate object:
   // haClient is the long-lived reconnecting client for state/events/services,
@@ -713,7 +769,9 @@ app.whenReady().then(async () => {
   // camera's WebRTC session (ipc/cameraHandlers.js startWebrtc/closeWebrtc).
   // One instance for the whole app, same as cameraService/relayService above,
   // so every room's sessions are tracked (and torn down) in one place.
-  haWebrtcSessions = new HomeAssistantWebrtcSessions(appSettings.getHomeAssistant());
+  haWebrtcSessions = isDemo
+    ? new fakeHomeAssistant.FakeHaWebrtcSessions()
+    : new HomeAssistantWebrtcSessions(appSettings.getHomeAssistant());
 
   // Handle Home Assistant events
   haClient.on("event", async (event) => {
@@ -859,7 +917,8 @@ app.whenReady().then(async () => {
       envPath: envDir ? path.join(envDir, ".env") : null,
       appVersion: app.getVersion(),
     });
-    backupScheduler.start();
+    // Demo mode has no scheduled backups (backups are locked as well).
+    if (!isDemo) backupScheduler.start();
   } catch (error) {
     console.error("[backup] Failed to start the backup scheduler:", error);
   }
@@ -878,7 +937,10 @@ app.whenReady().then(async () => {
     installUpdate,
     restartApp,
     tls: serverTls,
-    autoMineLights: require("./ipc/lightHandlers.js").mineAutoStartAllowed({ packaged: app.isPackaged, env: process.env }),
+    // Never in the demo: nothing there should react to a (pretend) bulb.
+    autoMineLights: isDemo
+      ? false
+      : require("./ipc/lightHandlers.js").mineAutoStartAllowed({ packaged: app.isPackaged, env: process.env }),
   });
 
   // PLAN.md Phase 8a. Watching for a newer release is unattended and safe at
@@ -887,16 +949,22 @@ app.whenReady().then(async () => {
   //
   // app.getVersion() rather than package.json: in a packaged build it is the
   // version that was actually shipped.
-  updater.configure({
-    // Saved in the Settings form on the Update tab, else the UPDATE_* lines
-    // in .env - see settings/appSettingsStore.js.
-    ...appSettings.getUpdate(),
-    currentVersion: app.getVersion(),
-    applyUnavailableReason: portableExePath()
-      ? null
-      : "Updates can only be installed from the packaged portable build.",
-  });
-  updater.start();
+  // Demo mode never checks for or installs updates (it would be a request to
+  // GitHub, and the update buttons are locked).
+  if (!isDemo) {
+    updater.configure({
+      // Saved in the Settings form on the Update tab, else the UPDATE_* lines
+      // in .env - see settings/appSettingsStore.js.
+      ...appSettings.getUpdate(),
+      currentVersion: app.getVersion(),
+      applyUnavailableReason: portableExePath()
+        ? null
+        : "Updates can only be installed from the packaged portable build.",
+    });
+    updater.start();
+  } else {
+    updater.configure({ repo: "", currentVersion: app.getVersion() });
+  }
 
   // Get the primary display (screen)
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -994,7 +1062,9 @@ app.whenReady().then(async () => {
     });
 
   const menu = createMenu(mainWindow, secondWindow, localServer.origin);
-  Menu.setApplicationMenu(menu); // Set the custom menu
+  // The native menu opens file dialogs that create and import clue files on
+  // this PC; the demo has no menu (clue files are locked).
+  Menu.setApplicationMenu(isDemo ? null : menu); // Set the custom menu
 
   if (isDev) {
     mainWindow.webContents.openDevTools(); // Open dev tools for debugging

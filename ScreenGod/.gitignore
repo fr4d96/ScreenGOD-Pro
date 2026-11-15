@@ -24,3 +24,5 @@ data/
 
 # Ignore build / distribution folder
 dist/
+# Hosted demo: generated from seed/demo/ on the first demo start (npm run demo:reset rebuilds it).
+demo-data/

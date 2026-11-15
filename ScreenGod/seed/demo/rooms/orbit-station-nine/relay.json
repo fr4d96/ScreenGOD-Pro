@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "board": {
+    "name": "Station board",
+    "host": "demo-relay-3.invalid",
+    "port": 8899,
+    "mac": null
+  },
+  "channels": [
+    {
+      "id": "lock.power-panel",
+      "label": "Power panel",
+      "channel": 1,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "lock.lab-locker",
+      "label": "Lab locker",
+      "channel": 2,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "lock.nav-console",
+      "label": "Navigation console",
+      "channel": 3,
+      "kind": "lock",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": false
+    },
+    {
+      "id": "door.airlock",
+      "label": "Airlock door",
+      "channel": 4,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    },
+    {
+      "id": "door.pod",
+      "label": "Pod bay door",
+      "channel": 5,
+      "kind": "door",
+      "restingState": "on",
+      "enabled": true,
+      "signedOff": true
+    }
+  ]
+}

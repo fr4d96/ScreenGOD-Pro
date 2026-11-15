@@ -12,6 +12,8 @@
     "build": "electron-builder",
     "kiosk": "electron kiosk",
     "build:kiosk": "electron-builder --projectDir kiosk",
+    "demo": "node demo/start.js",
+    "demo:reset": "node scripts/demo-reset.js",
     "test": "node --test \"**/*.test.js\""
   },
   "build": {
@@ -27,6 +29,7 @@
       "assets/icons/**/*",
       "assets/sfx/**/*",
       "!data",
+      "!demo-data",
       "!.env",
       "!**/*.pem",
       "!**/*.key",

@@ -1,0 +1,25 @@
+[
+  {
+    "entityId": "light.demo_conservatory_ceiling",
+    "label": "Ceiling"
+  },
+  {
+    "entityId": "light.demo_conservatory_lamp",
+    "label": "Brass lamp",
+    "effect": {
+      "name": "Candle",
+      "strikeSeconds": 2,
+      "pauseSeconds": 1
+    }
+  },
+  {
+    "entityId": "light.demo_conservatory_storm",
+    "label": "Storm light",
+    "effect": {
+      "kind": "thunder",
+      "name": "Thunder",
+      "sound": "Thunder.wav",
+      "leadMs": 400
+    }
+  }
+]
