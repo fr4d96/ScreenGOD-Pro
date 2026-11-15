@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#0f1b24"/>
+  <g stroke="#1e3646" stroke-width="2"><path d="M0 120H1280M0 240H1280M0 360H1280M0 480H1280M0 600H1280M160 0V720M400 0V720M640 0V720M880 0V720M1120 0V720"/></g>
+  <path d="M120 580L360 580L520 420L760 420L900 260L1160 260" fill="none" stroke="#9fd3e8" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M120 580L360 580L520 420L760 420L900 260L1160 260" fill="none" stroke="#0f1b24" stroke-width="5" stroke-dasharray="26 26"/>
+  <g fill="#0f1b24" stroke="#ecc97f" stroke-width="8"><circle cx="120" cy="580" r="22"/><circle cx="360" cy="580" r="22"/><circle cx="520" cy="420" r="22"/><circle cx="760" cy="420" r="22"/><circle cx="900" cy="260" r="22"/><circle cx="1160" cy="260" r="22"/></g>
+  <g font-family="Georgia, serif" font-size="34" fill="#f3ebdb" text-anchor="middle">
+    <text x="120" y="640">Alder</text><text x="360" y="640">Birch</text><text x="520" y="380">Cedar</text><text x="760" y="380">Dunmore</text><text x="900" y="220">Elm</text><text x="1160" y="220">Fenwick</text>
+  </g>
+  <text x="80" y="90" font-family="Georgia, serif" font-size="44" fill="#ecc97f" font-style="italic">Line 3 - the night route</text>
+</svg>

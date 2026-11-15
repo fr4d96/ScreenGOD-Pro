@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#ddd0b3"/>
+  <rect x="24" y="24" width="1232" height="672" fill="none" stroke="#4a4237" stroke-width="6"/>
+  <g fill="none" stroke="#7d6e52" stroke-width="3" opacity=".7">
+    <path d="M60 140q60-30 120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0"/>
+    <path d="M60 200q60-30 120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0"/>
+    <path d="M60 600q60-30 120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0t120 0"/>
+  </g>
+  <path d="M520 300q60-70 160-40t120 90q20 80-60 110t-150 20q-90-30-70-180z" fill="#bfb193" stroke="#4a4237" stroke-width="5"/>
+  <path d="M700 330v-70l30 20-30 20" fill="#963a2e" stroke="#1d170f" stroke-width="3"/>
+  <circle cx="680" cy="400" r="14" fill="#1d170f"/>
+  <path d="M150 560C300 520 380 470 500 440" fill="none" stroke="#963a2e" stroke-width="6" stroke-dasharray="4 14" stroke-linecap="round"/>
+  <g transform="translate(1060 170)" stroke="#1d170f" fill="#ece2cb" stroke-width="4">
+    <circle r="90" fill="none"/><path d="M0 -110L18 -18L110 0L18 18L0 110L-18 18L-110 0L-18 -18Z"/>
+    <text y="-122" text-anchor="middle" font-family="Georgia, serif" font-size="34" fill="#1d170f" stroke="none">N</text>
+  </g>
+  <g font-family="Georgia, serif" font-size="30" fill="#1d170f">
+    <rect x="110" y="610" width="60" height="38" fill="#b8483a"/><rect x="170" y="610" width="60" height="38" fill="#ece2cb"/><rect x="230" y="610" width="60" height="38" fill="#2c6f8a"/>
+    <text x="310" y="640">Red, white, blue: raise in that order</text>
+    <text x="110" y="100" font-style="italic" font-size="38">Chart of the northern shoals</text>
+  </g>
+</svg>
