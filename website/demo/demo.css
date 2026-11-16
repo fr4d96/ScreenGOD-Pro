@@ -137,3 +137,18 @@ canvas.sgd-feed { background: #0d1118; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Narrow frames (tablet, or the site's embed on a small laptop). The product
+   gives the guest-display preview a 16:9 box here, but in this demo it has no
+   iframe inside to give it a width, so it collapsed to nothing. Demo only.
+   The camera wall is left exactly as the product lays it out. */
+@media (max-width: 1023px) {
+  .sgd-view .display-column .virtual-screen-section { width: 100% !important; height: auto !important; aspect-ratio: 16 / 9; flex: none !important; }
+  .sgd-view .display-column .virtual-screen { width: 100% !important; height: 100% !important; }
+}
+
+/* Phone widths: keep both strip buttons on screen. */
+@media (max-width: 599px) {
+  .sgd-strip-note, .sgd-strip-label { display: none; }
+  #sgd-strip button { white-space: nowrap; }
+}

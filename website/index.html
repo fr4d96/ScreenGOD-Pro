@@ -4,116 +4,383 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ScreenGOD | Game-master control software for escape venues</title>
-  <meta name="description" content="ScreenGOD runs every room of a multi-room escape venue from one server: clocks, hints, guest screens, cameras and doors. Try the interactive demo.">
-  <meta name="theme-color" content="#0d0b09">
+  <meta name="description" content="ScreenGOD runs every room of a multi-room escape venue from one server: clocks, hints, guest screens, cameras, maglocks and doors. Try the interactive demo.">
+  <meta name="theme-color" content="#07080a">
+  <script>document.documentElement.classList.add('js');</script>
   <link rel="stylesheet" href="site.css">
-<link rel="icon" href="demo/assets/screengod-logo.png">
+  <link rel="icon" href="demo/assets/screengod-logo.png">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
+<div class="progress" aria-hidden="true"><i></i></div>
 
-<header class="bar">
+<header class="bar" id="bar">
   <div class="wrap bar-in">
     <a class="brand" href="#top" aria-label="ScreenGOD, back to the top">
       <img src="demo/assets/screengod-logo.png" alt="" width="36" height="36">
       <span>ScreenGOD</span>
     </a>
     <nav aria-label="Sections">
+      <a href="#story">A game</a>
       <a href="#demo">Demo</a>
       <a href="#features">What it does</a>
       <a href="#built">How it is built</a>
-      <a class="nav-cta" href="#contact">Request a live demo</a>
+      <a class="nav-cta" href="#contact" data-mailto aria-label="Request a free live demo"><span class="cta-long">Request a free live demo</span><span class="cta-short" aria-hidden="true">Free live demo</span></a>
     </nav>
   </div>
 </header>
 
 <main id="main">
   <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="glow g1" aria-hidden="true"></div>
+    <div class="glow g2" aria-hidden="true"></div>
     <div class="wrap hero-in">
-      <p class="eyebrow">For multi-room escape venues</p>
-      <h1 id="hero-title">One screen to run every room.</h1>
-      <p class="lead">ScreenGOD is game-master control software that runs the clocks, hints, guest screens, cameras and doors of every room in your venue from a single server PC.</p>
-      <div class="hero-actions">
-        <a class="btn primary" href="#demo-frame">Try the interactive demo</a>
-        <a class="btn ghost" href="#features">See what it does</a>
-      </div>
-      <p class="used-by">Used by <strong>Thrillzone Queenstown</strong> to manage their escape rooms.</p>
-    </div>
-  </section>
-
-  <section class="demo" id="demo" aria-labelledby="demo-title">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2 id="demo-title">Try it yourself</h2>
-        <p>An interactive simulation with sample data. The rooms, teams, cameras and times are made up, and nothing here controls real hardware. Explore it freely, or press <strong>Start guided tour</strong> at the top of the demo to be walked through running a game, the cameras and relays, the command centre and the leaderboard export. You can stop the tour at any time.</p>
-      </div>
-
-      <div class="frame" id="demo-frame">
-        <div class="frame-bar">
-          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="frame-title">ScreenGOD interactive demo <em>Simulation, sample data</em></span>
-          <a class="open-link" href="demo/index.html" target="_blank" rel="noopener">Open full screen<span class="sr-only"> (opens in a new tab)</span></a>
+      <div class="hero-copy">
+        <p class="kicker rv"><span class="pulse" aria-hidden="true"></span>Game-master control software</p>
+        <h1 id="hero-title" class="rv">Every room.<br><em>Every clock.</em><br>One screen.</h1>
+        <p class="lead rv">One server PC runs the clocks, hints, guest screens, camera walls, maglocks and doors of every room in your venue. Your game masters work from a console, a laptop or an iPad.</p>
+        <div class="hero-actions rv">
+          <a class="btn primary" href="#demo-frame">Try the interactive demo</a>
+          <a class="btn ghost" href="#features">See what it does</a>
         </div>
-        <iframe class="frame-view" src="demo/index.html" title="ScreenGOD interactive demo: a simulation with sample data"></iframe>
-        <div class="frame-card">
-          <p><strong>The demo needs a larger screen.</strong> It is an interactive simulation with sample data, and it works best full screen on a laptop or tablet.</p>
-          <a class="btn primary" href="demo/index.html" target="_blank" rel="noopener">Open the interactive demo<span class="sr-only"> (opens in a new tab)</span></a>
+        <p class="proof rv"><span class="proof-mark" aria-hidden="true"></span><span>Used by <a class="used-by-link" href="https://www.google.com/maps/search/?api=1&amp;query=Thrillzone+Queenstown" target="_blank" rel="noopener">Thrillzone Queenstown<span class="sr-only"> (opens Google Maps in a new tab)</span></a> to manage their escape rooms.</span></p>
+      </div>
+
+      <div class="hv rv" data-parallax>
+        <div class="console anim" role="img" aria-label="Animated illustration of ScreenGOD running a game: a clock counting down from 60:00, a hint appearing on the guest screen, a maglock changing from Locked to Released, and three rooms running at once.">
+          <div class="c-top" aria-hidden="true">
+            <span class="live-dot"></span><span class="c-room">Room 2</span><span class="c-state" id="hState">Running</span>
+          </div>
+          <div class="c-main" aria-hidden="true">
+            <div class="c-clock">
+              <span class="lbl">Time left</span>
+              <span class="big" id="hClock">42:17</span>
+              <div class="c-btns"><i class="b start" id="hStart">Start</i><i class="b">Pause</i><i class="b add">+5:00</i><i class="b stop">Stop</i></div>
+            </div>
+            <div class="guest">
+              <span class="lbl">Guest screen</span>
+              <div class="g-screen">
+                <span class="g-clock" id="hGClock">42:17</span>
+                <p class="g-hint"><span id="hHint">Read the spines in order.</span><span class="caret"></span></p>
+              </div>
+            </div>
+          </div>
+          <div class="c-relay" aria-hidden="true">
+            <svg class="lock-ico" viewBox="0 0 48 56" id="hLock"><path class="shackle" d="M14 26V16a10 10 0 0 1 20 0v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><rect x="6" y="26" width="36" height="26" rx="6" fill="currentColor"/><circle cx="24" cy="38" r="4" fill="#07080a"/></svg>
+            <span class="r-name">Maglock 2</span>
+            <span class="chip" id="hChip" data-on="1"><b class="c-locked">Locked</b><b class="c-open">Released</b></span>
+          </div>
+          <div class="c-rooms" aria-hidden="true">
+            <b class="rooms-title">3 rooms running</b>
+            <div class="mini"><span>Room 1</span><em class="hr" data-start="2472">41:12</em></div>
+            <div class="mini"><span>Room 2</span><em class="hr" data-start="2537">42:17</em></div>
+            <div class="mini warn"><span>Room 3</span><em class="hr" data-start="425">07:05</em></div>
+          </div>
         </div>
       </div>
     </div>
+    <div class="hero-edge" aria-hidden="true"></div>
   </section>
 
-  <section class="features" id="features" aria-labelledby="features-title">
+  <section class="story" id="story" aria-labelledby="story-title">
     <div class="wrap">
-      <div class="sec-head">
-        <h2 id="features-title">What it does</h2>
-        <p>A game master sits at a console on the server PC, on a room PC, on a laptop across town or on an iPad, and from that one page can do all of this.</p>
+      <div class="sec-head rv">
+        <p class="kicker">An example game</p>
+        <h2 id="story-title">One game,<br><em>minute by minute.</em></h2>
+        <p>Here is what the console does for you between the briefing and the result. The times are an example.</p>
       </div>
-      <ul class="cards">
-        <li class="card"><h3>Brief the team</h3><p>Read out the escape room rules from the console's Rules button before the team goes in.</p></li>
-        <li class="card"><h3>Run the clock</h3><p>Start, pause, add or remove time, and finish a game, for each room independently.</p></li>
-        <li class="card"><h3>Send hints</h3><p>Pick from a per-room clue board of images, text and audio. Each puzzle's solution is one button away.</p></li>
-        <li class="card"><h3>Watch and steer the cameras</h3><p>Up to four cameras per room with pan, tilt and zoom, and a record button that saves to the server PC on demand.</p></li>
-        <li class="card"><h3>Fire the relays</h3><p>Release a maglock or open an egress door, with safety rules that treat the two differently. Up to two relay boards per room.</p></li>
-        <li class="card"><h3>Set the mood</h3><p>Sound effects, thunder, special lighting and a cleaning light, driving the room's bulbs and smart plugs through Home Assistant.</p></li>
-        <li class="card"><h3>Drive the guest display</h3><p>Intro video, background music, volumes, and the escaped or failed screen, all from the console.</p></li>
-        <li class="card"><h3>Record the game</h3><p>Team, staff, result, true active-play time and every hint that reached the players, kept as a session record, a leaderboard and a styled Excel workbook.</p></li>
-        <li class="card"><h3>Watch every room at once</h3><p>The command centre shows a camera grid and a live guest-display preview per room. Click a room to drop into its real console.</p></li>
-        <li class="card"><h3>Run seasonal versions</h3><p>Assign a clue file and the room switches its hints, intro video, sound, music, console theme and special effects in one step.</p></li>
-        <li class="card"><h3>Keep the venue running</h3><p>Report and resolve room faults, keep to-do lists per room and venue-wide, count spare parts, and back everything up nightly.</p></li>
-        <li class="card"><h3>Use any device</h3><p>Every console, display and tablet in the building is a client of the one server, so a game master can work from wherever suits.</p></li>
-      </ul>
-    </div>
-  </section>
+      <ol class="tl" id="tl">
+        <li class="rail" aria-hidden="true"><i id="railFill"></i></li>
 
-  <section class="built" id="built" aria-labelledby="built-title">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2 id="built-title">How it is built</h2>
-        <p>Three decisions shape everything else, and each one protects the game that is running in your rooms.</p>
-      </div>
-      <ol class="pillars">
-        <li>
-          <h3>Remote access can never disturb a running game</h3>
-          <p>Remote desktop tools can blank or redirect a machine's physical screen the moment someone connects, which would kill the in-room display at the worst moment. ScreenGOD makes remote control an ordinary web page instead, so the guest display is never in the remote operator's path and cannot be hijacked.</p>
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">Before the game</span>
+            <h3>Brief the team.</h3>
+            <p>Press Rules and read the escape room rules out before the team goes in.</p>
+          </div>
+          <div class="vis v-rules" aria-hidden="true">
+            <div class="paper"><b>Rules</b><i></i><i></i><i></i><i class="short"></i></div>
+            <span class="pill-btn">Rules</span>
+          </div>
         </li>
-        <li>
-          <h3>On-site operation does not need the internet</h3>
-          <p>Everything on site runs over your own network. Remote access is an optional extra, so an internet outage cannot stop a game.</p>
+
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">00:00</span>
+            <h3>Start the clock. Roll the intro.</h3>
+            <p>One press starts the room's clock. The guest display plays the intro video and the background music.</p>
+          </div>
+          <div class="vis v-start" aria-hidden="true">
+            <div class="vclock">60:00</div>
+            <span class="go-btn">Start</span>
+            <div class="vtv"><i class="play"></i></div>
+          </div>
         </li>
-        <li>
-          <h3>The guest screen is synced, not streamed</h3>
-          <p>A countdown with some text and a picture does not need video encoding. The display receives small updates and draws the screen itself, which keeps it sharp, light and quick. A preview is only a mirror and never reports back, so looking at one cannot start a clock.</p>
+
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">12:30</span>
+            <h3>A hint lands on the guest screen.</h3>
+            <p>Pick it from the room's clue board: image, text or audio. Stuck yourself? The puzzle's solution is one i button away.</p>
+          </div>
+          <div class="vis v-hint" aria-hidden="true">
+            <div class="vscreen"><span class="vs-clock">47:30</span><div class="bubble"><span class="dots3"><i></i><i></i><i></i></span><span class="btxt">Read the spines in order.</span></div></div>
+          </div>
+        </li>
+
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">31:00</span>
+            <h3>Release the maglock.</h3>
+            <p>Click the lock on the console. Locks and doors are different channel types, and a door passes a safety check first.</p>
+          </div>
+          <div class="vis v-lock" aria-hidden="true">
+            <svg class="lock-big" viewBox="0 0 48 56"><path class="shackle" d="M14 26V16a10 10 0 0 1 20 0v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><rect x="6" y="26" width="36" height="26" rx="6" fill="currentColor"/><circle cx="24" cy="38" r="4" fill="#07080a"/></svg>
+            <span class="chip big" data-on="1"><b class="c-locked">Locked</b><b class="c-open">Released</b></span>
+          </div>
+        </li>
+
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">44:00</span>
+            <h3>Add time when the room earns it.</h3>
+            <p>Add or remove minutes on the running clock. Pause it if the team needs a moment.</p>
+          </div>
+          <div class="vis v-add" aria-hidden="true">
+            <div class="swap"><span class="t-old">16:00</span><span class="t-new">21:00</span></div>
+            <span class="plus">+5:00</span>
+          </div>
+        </li>
+
+        <li class="step rv">
+          <span class="mk" aria-hidden="true"></span>
+          <div class="step-txt">
+            <span class="at">The end</span>
+            <h3>They escape. The result is on record.</h3>
+            <p>Finish the game and the escaped screen goes up. Team, staff, result, true active-play time and every hint the players saw are saved.</p>
+          </div>
+          <div class="vis v-end" aria-hidden="true">
+            <div class="record"><div><span>Team</span><i></i></div><div><span>Staff</span><i></i></div><div><span>Result</span><i></i></div><div><span>Hints</span><i></i></div></div>
+            <div class="stamp">Escaped</div>
+          </div>
         </li>
       </ol>
     </div>
   </section>
 
+  <section class="demo" id="demo" aria-labelledby="demo-title">
+    <div class="wrap">
+      <div class="sec-head rv">
+        <p class="kicker">The real console, simulated</p>
+        <h2 id="demo-title">Run a game <em>yourself.</em></h2>
+        <p>An interactive simulation with sample data. The rooms, teams, cameras and times are made up, and nothing here controls real hardware. Explore it freely, or press <strong>Start guided tour</strong> at the top of the demo to be walked through running a game, the cameras and relays, the command centre and the leaderboard export. You can stop the tour at any time.</p>
+      </div>
+
+      <div class="bezel anim rv">
+        <div class="frame" id="demo-frame">
+          <div class="frame-bar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="frame-title">ScreenGOD interactive demo <em>Simulation, sample data</em></span>
+            <a class="open-link" href="demo/index.html" target="_blank" rel="noopener">Open full screen<span class="sr-only"> (opens in a new tab)</span></a>
+          </div>
+          <iframe class="frame-view" src="demo/index.html" title="ScreenGOD interactive demo: a simulation with sample data"></iframe>
+          <div class="frame-card">
+            <p><strong>The demo needs a larger screen.</strong> It is an interactive simulation with sample data, and it works best full screen on a laptop or tablet.</p>
+            <a class="btn primary" href="demo/index.html" target="_blank" rel="noopener">Open the interactive demo<span class="sr-only"> (opens in a new tab)</span></a>
+          </div>
+        </div>
+      </div>
+      <div class="stand" aria-hidden="true"><i></i></div>
+    </div>
+  </section>
+
+  <section class="features" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="sec-head rv">
+        <p class="kicker">What it does</p>
+        <h2 id="features-title">Everything else <em>a game master touches.</em></h2>
+        <p>The console is one page. It runs on the server PC, on a room PC, on a laptop across town or on an iPad, and every one of them is a client of the same server.</p>
+      </div>
+
+      <div class="bento" data-stagger>
+        <article class="tile t-cam spot anim rv">
+          <div class="viz cam-viz" aria-hidden="true">
+            <div class="feeds">
+              <div class="feed"><svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMid slice"><g class="scene" fill="none" stroke="#7d8a99" stroke-width="1.5"><path d="M0 92H200"/><rect x="24" y="30" width="40" height="62"/><rect x="120" y="58" width="56" height="34"/><path d="M120 58l8-14h40l8 14"/></g></svg><span class="tag">CAM 1</span><i class="sweep"></i></div>
+              <div class="feed"><svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMid slice"><g class="scene" fill="none" stroke="#7d8a99" stroke-width="1.5"><path d="M0 88H200"/><rect x="14" y="20" width="60" height="68"/><path d="M14 44H74M14 66H74"/><circle cx="140" cy="62" r="24"/><path d="M140 86v6"/></g></svg><span class="tag">CAM 2</span><i class="sweep d2"></i></div>
+              <div class="feed"><svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMid slice"><g class="scene" fill="none" stroke="#7d8a99" stroke-width="1.5"><path d="M0 96H200"/><path d="M30 96V40l30-16 30 16v56"/><rect x="120" y="44" width="46" height="52"/><path d="M143 44v52"/></g></svg><span class="tag">CAM 3</span><span class="rec"><i></i>REC</span><i class="sweep d3"></i></div>
+              <div class="feed"><svg viewBox="0 0 200 120" preserveAspectRatio="xMidYMid slice"><g class="scene" fill="none" stroke="#7d8a99" stroke-width="1.5"><path d="M0 90H200"/><rect x="34" y="52" width="70" height="38"/><path d="M44 52V36h50v16"/><rect x="130" y="28" width="38" height="62"/></g></svg><span class="tag">CAM 4</span><i class="sweep d4"></i></div>
+            </div>
+            <div class="ptz"><i class="up"></i><i class="lf"></i><i class="ctr"></i><i class="rt"></i><i class="dn"></i></div>
+          </div>
+          <div class="txt"><h3>Camera wall</h3><p>Up to four cameras per room. Pan, tilt and zoom from the console, and record any feed to the server PC on demand.</p></div>
+        </article>
+
+        <article class="tile t-cmd spot anim rv">
+          <div class="viz cmd-viz" aria-hidden="true">
+            <div class="cmd-grid">
+              <div class="rm"><span>Room 1</span><em class="tick" data-clock="2472">41:12</em><i class="bar-s"></i></div>
+              <div class="rm"><span>Room 2</span><em class="tick" data-clock="2537">42:17</em><i class="bar-s"></i></div>
+              <div class="rm hint"><span>Room 3</span><em class="tick" data-clock="425">07:05</em><i class="bar-s"></i></div>
+              <div class="rm"><span>Room 4</span><em class="tick" data-clock="1788">29:48</em><i class="bar-s"></i></div>
+              <div class="rm idle"><span>Room 5</span><em>Ready</em><i class="bar-s"></i></div>
+              <div class="rm"><span>Room 6</span><em class="tick" data-clock="3302">55:02</em><i class="bar-s"></i></div>
+            </div>
+          </div>
+          <div class="txt"><h3>Command centre</h3><p>Every room on one page, each with a camera grid and a live guest-screen preview. Click a room to drop into its real console.</p></div>
+        </article>
+
+        <article class="tile t-clue spot anim rv">
+          <div class="viz clue-viz" aria-hidden="true">
+            <div class="crow r1"><span class="ci"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 17l5-6 4 4 2-2 3 4" fill="none" stroke="currentColor" stroke-width="2"/></svg></span><span class="cl">Image hint</span><span class="sent">Sent</span><span class="info">i</span></div>
+            <div class="crow r2"><span class="ci"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="cl">Text hint</span><span class="sent">Sent</span><span class="info">i</span></div>
+            <div class="crow r3"><span class="ci"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 11v2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="cl">Audio hint</span><span class="sent">Sent</span><span class="info">i</span></div>
+          </div>
+          <div class="txt"><h3>Clue board</h3><p>A board per room of image, text and audio hints. Each puzzle's solution is one i button away.</p></div>
+        </article>
+
+        <article class="tile t-rel spot anim rv">
+          <div class="viz rel-viz" aria-hidden="true">
+            <div class="rrow">
+              <svg class="lock-ico" viewBox="0 0 48 56"><path class="shackle" d="M14 26V16a10 10 0 0 1 20 0v10" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><rect x="6" y="26" width="36" height="26" rx="6" fill="currentColor"/><circle cx="24" cy="38" r="4" fill="#07080a"/></svg>
+              <span class="r-name">Maglock</span>
+              <span class="chip loop" data-on="1"><b class="c-locked">Locked</b><b class="c-open">Released</b></span>
+            </div>
+            <div class="rrow door">
+              <svg class="door-ico" viewBox="0 0 48 56"><rect x="6" y="4" width="36" height="48" rx="2" fill="none" stroke="currentColor" stroke-width="3"/><g class="leaf"><rect x="6" y="4" width="36" height="48" rx="2" fill="currentColor"/><circle cx="35" cy="30" r="3" fill="#07080a"/></g></svg>
+              <span class="r-name">Egress door</span>
+              <span class="safety"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" fill="none" stroke="currentColor" stroke-width="2"/><path class="tick-p" d="M8 12l3 3 5-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>Safety check</span>
+            </div>
+          </div>
+          <div class="txt"><h3>Locks and doors</h3><p>Release a maglock or open an egress door. A door goes through a safety check a lock never needs. Up to two relay boards per room.</p></div>
+        </article>
+
+        <article class="tile t-mood spot anim rv">
+          <div class="viz mood-viz" aria-hidden="true">
+            <i class="flash"></i>
+            <svg class="bolt" viewBox="0 0 40 64"><path d="M24 2L6 36h12l-4 26 20-36H22z" fill="currentColor"/></svg>
+            <div class="bulb"><i class="halo"></i><svg viewBox="0 0 40 56"><path d="M20 3a14 14 0 0 0-8 25c2 2 3 4 3 7h10c0-3 1-5 3-7A14 14 0 0 0 20 3z" fill="currentColor"/><rect x="14" y="40" width="12" height="4" rx="2" fill="#5a6270"/><rect x="16" y="47" width="8" height="4" rx="2" fill="#5a6270"/></svg></div>
+            <div class="fx"><span class="f1">Thunder</span><span class="f2">Mine lights</span><span class="f3">Cleaning light</span></div>
+          </div>
+          <div class="txt"><h3>Special effects</h3><p>Sound effects, Thunder, Mine lights and a Cleaning light. The room's bulbs and smart plugs follow, through Home Assistant.</p></div>
+        </article>
+
+        <article class="tile t-season spot anim rv">
+          <div class="viz season-viz" aria-hidden="true">
+            <div class="sv sv-a"><span class="sv-name">Clockwork</span><div class="sv-bars"><i></i><i></i><i></i></div><div class="sw"><i></i><i></i><i></i></div></div>
+            <div class="sv sv-b"><span class="sv-name">Clockwork Halloween</span><div class="sv-bars"><i></i><i></i><i></i></div><div class="sw"><i></i><i></i><i></i></div></div>
+          </div>
+          <div class="txt"><h3>Seasonal versions</h3><p>Assign a clue file such as Clockwork Halloween and the room switches hints, intro video, sound, music, console theme and effects in one step.</p></div>
+        </article>
+
+        <article class="tile t-lb spot anim rv">
+          <div class="viz lb-viz" aria-hidden="true">
+            <div class="lrow l1"><b>1</b><i class="nm"></i><em>38:12</em></div>
+            <div class="lrow l2"><b>2</b><i class="nm w2"></i><em>41:07</em></div>
+            <div class="lrow l3"><b>3</b><i class="nm w3"></i><em>44:30</em></div>
+            <div class="lrow l4"><b>4</b><i class="nm w4"></i><em>47:55</em></div>
+            <span class="xl">Export .xlsx</span>
+          </div>
+          <div class="txt"><h3>Every game on record</h3><p>Team, staff, result, true active-play time and every hint that reached the players. A leaderboard in the console and a styled Excel workbook on the server PC.</p></div>
+        </article>
+
+        <article class="tile t-ops spot anim rv">
+          <div class="viz ops-viz" aria-hidden="true">
+            <div class="orow o1"><span class="cb"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span><span>Report the fault</span></div>
+            <div class="orow o2"><span class="cb"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span><span>Resolve it with a note</span></div>
+            <div class="orow o3"><span class="cb"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span><span>Count the spare parts</span></div>
+            <div class="orow o4"><span class="cb"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></span><span>Nightly backup</span></div>
+          </div>
+          <div class="txt"><h3>Keep the venue running</h3><p>Report room faults and resolve them with a note of what was fixed. Keep to-do lists per room and venue-wide. Count spare parts. Back up every night.</p></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="built" id="built" aria-labelledby="built-title">
+    <div class="wrap">
+      <div class="sec-head rv">
+        <p class="kicker">How it is built</p>
+        <h2 id="built-title">Three decisions that <em>protect the game.</em></h2>
+        <p>Most of ScreenGOD follows from these. Each one exists so that nothing breaks while a team is in the room.</p>
+      </div>
+
+      <div class="rules">
+        <article class="rule rv anim">
+          <div class="rule-txt">
+            <h3>Remote control is a web page.</h3>
+            <p>No remote desktop tool can blank the in-room screen, because the guest display is never in the remote operator's path.</p>
+          </div>
+          <svg class="dia" viewBox="0 0 480 260" role="img" aria-label="Diagram: one server in the middle. A console, a tablet, a guest display and a remote laptop each connect to it as equal clients.">
+            <g class="ln" fill="none" stroke="#2a313b" stroke-width="2"><path d="M75 40L240 130"/><path d="M75 220L240 130"/><path d="M405 40L240 130"/><path class="dash" d="M405 220L240 130"/></g>
+            <circle class="pk" r="4.5" style="offset-path:path('M75 40L240 130')"/>
+            <circle class="pk p2" r="4.5" style="offset-path:path('M240 130L75 220')"/>
+            <circle class="pk p3" r="4.5" style="offset-path:path('M240 130L405 40')"/>
+            <circle class="pk p4 rm" r="4.5" style="offset-path:path('M405 220L240 130')"/>
+            <g class="nd"><rect x="20" y="20" width="110" height="40" rx="8"/><text x="75" y="45" text-anchor="middle">Console</text></g>
+            <g class="nd"><rect x="20" y="200" width="110" height="40" rx="8"/><text x="75" y="225" text-anchor="middle">Tablet</text></g>
+            <g class="nd ok"><rect x="350" y="20" width="110" height="40" rx="8"/><text x="405" y="45" text-anchor="middle">Guest display</text></g>
+            <g class="nd rmt"><rect x="350" y="200" width="110" height="40" rx="8"/><text x="405" y="225" text-anchor="middle">Remote laptop</text></g>
+            <g class="nd srv"><rect x="185" y="100" width="110" height="60" rx="10"/><text x="240" y="136" text-anchor="middle">Server</text></g>
+          </svg>
+        </article>
+
+        <article class="rule flip rv anim">
+          <div class="rule-txt">
+            <h3>The internet is optional.</h3>
+            <p>Everything on site runs on your own network. Remote access is an add-on, so an outage cannot stop a game.</p>
+          </div>
+          <svg class="dia" viewBox="0 0 480 260" role="img" aria-label="Diagram: the server and its clients run inside the venue network. A dashed link to remote access drops out and the game keeps running.">
+            <rect class="venue" x="14" y="26" width="300" height="208" rx="16" fill="none" stroke="#3b4350" stroke-width="2" stroke-dasharray="6 6"/>
+            <text class="cap" x="30" y="52">Your network</text>
+            <g class="ln" fill="none" stroke="#2a313b" stroke-width="2"><path d="M130 130L215 78"/><path d="M130 130L215 130"/><path d="M130 130L215 182"/></g>
+            <path class="wan" d="M175 130L370 130" fill="none" stroke="#ffd23f" stroke-width="2" stroke-dasharray="5 6"/>
+            <circle class="pk" r="4.5" style="offset-path:path('M130 130L215 78')"/>
+            <circle class="pk p2" r="4.5" style="offset-path:path('M215 130L130 130')"/>
+            <circle class="pk p3" r="4.5" style="offset-path:path('M130 130L215 182')"/>
+            <g class="nd srv"><rect x="40" y="100" width="90" height="60" rx="10"/><text x="85" y="136" text-anchor="middle">Server</text></g>
+            <g class="nd"><rect x="215" y="62" width="82" height="32" rx="8"/><text x="256" y="83" text-anchor="middle">Console</text></g>
+            <g class="nd"><rect x="215" y="114" width="82" height="32" rx="8"/><text x="256" y="135" text-anchor="middle">Display</text></g>
+            <g class="nd"><rect x="215" y="166" width="82" height="32" rx="8"/><text x="256" y="187" text-anchor="middle">Tablet</text></g>
+            <g class="nd rmt"><rect x="370" y="100" width="96" height="60" rx="10"/><text x="418" y="127" text-anchor="middle">Remote</text><text x="418" y="145" text-anchor="middle" class="sm">add-on</text></g>
+            <g class="down"><rect x="330" y="60" width="130" height="28" rx="14"/><text x="395" y="79" text-anchor="middle">Internet down</text></g>
+            <g class="running"><rect x="40" y="196" width="130" height="28" rx="14"/><text x="105" y="215" text-anchor="middle">Game running</text></g>
+          </svg>
+        </article>
+
+        <article class="rule rv anim">
+          <div class="rule-txt">
+            <h3>Synced, not streamed.</h3>
+            <p>The guest screen receives small events and draws itself, so it stays sharp and quick. A preview never reports back, so looking cannot start a clock.</p>
+          </div>
+          <svg class="dia" viewBox="0 0 480 260" role="img" aria-label="Diagram: the server sends small events to the guest screen and to a preview. The preview sends nothing back. A video stream is crossed out.">
+            <g class="film"><rect x="20" y="24" width="96" height="40" rx="4"/><path d="M36 24v40M52 24v40M68 24v40M84 24v40M100 24v40"/><path class="strike" d="M12 70L124 18"/></g>
+            <text class="cap" x="68" y="88" text-anchor="middle">Video: not used</text>
+            <g class="ln" fill="none" stroke="#2a313b" stroke-width="2"><path d="M110 148L270 98"/><path d="M110 148L270 200"/></g>
+            <rect class="ev" width="12" height="8" rx="2" style="offset-path:path('M110 148L270 98')"/>
+            <rect class="ev e2" width="12" height="8" rx="2" style="offset-path:path('M110 148L270 98')"/>
+            <rect class="ev e3" width="12" height="8" rx="2" style="offset-path:path('M110 148L270 200')"/>
+            <g class="nd srv"><rect x="20" y="118" width="90" height="60" rx="10"/><text x="65" y="153" text-anchor="middle">Server</text></g>
+            <g class="scr"><rect x="270" y="30" width="190" height="110" rx="10"/><text class="g-t tick" data-clock="2472" x="365" y="84" text-anchor="middle">41:12</text><rect x="304" y="104" width="122" height="6" rx="3"/><rect x="320" y="118" width="90" height="6" rx="3"/><text class="cap" x="365" y="22" text-anchor="middle">Guest screen</text></g>
+            <g class="scr pv"><rect x="270" y="170" width="120" height="70" rx="8"/><text class="g-t sm2 tick" data-clock="2472" x="330" y="212" text-anchor="middle">41:12</text><text class="cap" x="330" y="162" text-anchor="middle">Preview</text></g>
+            <g class="noret"><path d="M395 205L440 205" stroke-dasharray="4 5"/><path d="M426 193l24 24M450 193l-24 24"/><text x="418" y="236" text-anchor="middle">Nothing back</text></g>
+          </svg>
+        </article>
+      </div>
+    </div>
+  </section>
+
   <section class="cta" id="contact" aria-labelledby="contact-title">
+    <div class="marquee" aria-hidden="true"><div class="mq"><span>Request a free live demo</span><span>Request a free live demo</span><span>Request a free live demo</span><span>Request a free live demo</span></div></div>
     <div class="wrap cta-in">
-      <h2 id="contact-title">Request a live demo</h2>
-      <p>Want to see ScreenGOD on your own rooms? Send us a note and we will set up a walkthrough.</p>
-      <a class="btn primary big" id="contact-link" href="#contact">Request a live demo</a>
+      <h2 id="contact-title">Put it on <em>your</em> rooms.</h2>
+      <p>Tell us how many rooms you run. We will set up a live walkthrough.</p>
+      <a class="btn big dark" id="contact-link" href="#contact" data-mailto>Request a free live demo</a>
       <noscript><p class="small">This button needs JavaScript to build the email link.</p></noscript>
     </div>
   </section>
