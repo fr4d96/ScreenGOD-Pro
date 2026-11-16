@@ -8,6 +8,24 @@
   <strong>Game-master control software for multi-room escape venues.</strong>
 </p>
 
+<p align="center">
+  <a href="https://exquisite-melba-457f8b.netlify.app"><strong>Website</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://exquisite-melba-457f8b.netlify.app/demo/"><strong>Interactive demo</strong></a>
+  &nbsp;·&nbsp;
+  <a href="manual/ScreenGOD-Manual.pdf">Game Master manual</a>
+  &nbsp;·&nbsp;
+  <a href="SETUP.md">Setup checklist</a>
+  &nbsp;·&nbsp;
+  <a href="#getting-started">Getting started</a>
+</p>
+
+<p align="center">
+  <a href="https://exquisite-melba-457f8b.netlify.app">
+    <img src=".github/website-hero.png" alt="The ScreenGOD website: a live miniature console beside the headline Every room. Every clock. One screen." width="860">
+  </a>
+</p>
+
 One server PC runs every room at once — clocks, hints, guest screens, camera walls,
 maglocks and doors — and every console, display and tablet in the building is a client
 of it.
@@ -25,6 +43,7 @@ same protocol.
 | **Video** | Home Assistant WebRTC, or Foscam RTSP → bundled MediaMTX → WebRTC/WHEP |
 | **Ships as** | Unsigned Windows portable `.exe`, published by GitHub Actions |
 
+> [!NOTE]
 > **Running a room?** The Game Master manual is
 > [`manual/ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf): running a game, hints,
 > cameras and recordings, locks and doors, issues and to-dos, inventory, clue files and backups, with screenshots. New game masters start
@@ -36,6 +55,7 @@ same protocol.
 ## Contents
 
 - [What it does](#what-it-does)
+- [Website and demos](#website-and-demos)
 - [Design constraints](#design-constraints)
 - [Architecture](#architecture)
 - [The three things you install](#the-three-things-you-install)
@@ -75,6 +95,78 @@ or on an iPad — and from that one page can:
   the console's time bar, and whether its special effects run, in one step.
 - **Keep the venue running**: report and resolve room faults, keep a to-do list per room and
   venue-wide, count each room's spare parts, and back everything up nightly.
+
+## Website and demos
+
+There are three ways to show ScreenGOD to someone who has never seen it, from "send a
+link" to "let them drive the real thing". None of them touches a venue.
+
+| | What it is | Where | Needs a server? |
+|---|---|---|---|
+| **Website** | The public product page | [exquisite-melba-457f8b.netlify.app](https://exquisite-melba-457f8b.netlify.app) · [`website/`](website/) | No, static files |
+| **Interactive demo** | A simulation of the console, embedded in the website | [`/demo/`](https://exquisite-melba-457f8b.netlify.app/demo/) · [`website/demo/`](website/demo/) | No, runs in the browser |
+| **Hosted demo mode** | The real ScreenGOD with simulated hardware | `npm run demo` · [`DEMO.md`](ScreenGod/DEMO.md) | Yes, a PC you run |
+
+<p align="center">
+  <a href="https://exquisite-melba-457f8b.netlify.app/demo/">
+    <img src=".github/demo-console.png" alt="The interactive demo: the game console for a sample room, with a running clock, a hint on the guest display and the relay bar" width="860">
+  </a>
+</p>
+
+### The website
+
+[`website/`](website/) is a single static page with no build step and no dependencies: open
+`website/index.html`, or serve the folder from any static host. It makes no network
+requests; the only outside link is the customer's Google Maps page.
+
+- **What it says** is limited to what this README supports. No pricing, statistics or
+  testimonials.
+- **The contact button** is built from one constant, `CONTACT_EMAIL`, at the top of
+  [`website/site.js`](website/site.js).
+- **Motion** switches off for visitors who ask their browser for reduced motion.
+
+### The interactive demo
+
+[`website/demo/`](website/demo/) rebuilds the Rooms page, the game console, the command
+centre and the leaderboard from the product's own markup and stylesheets, so it looks like
+ScreenGOD, but it loads none of the product's scripts. Behaviour is a small simulation in
+[`demo.js`](website/demo/demo.js) over three invented sample rooms.
+
+- A **guided tour** (19 steps) starts only when the visitor presses **Start guided tour**,
+  and can be stopped and resumed.
+- A visitor's own game appears on the leaderboard but is left out of the summary figures.
+- Controls outside the demo's scope show "Not part of this demo".
+
+When the product's styling changes, copy the changed files from `ScreenGod/styles/` into
+`website/demo/styles/` to keep the two in step.
+
+### Publishing the website
+
+The site is hosted on Netlify by drag and drop. To update it, open the project's
+**Deploys** page and drag the **`website` folder** onto it.
+
+> [!CAUTION]
+> Drag `website/`, never the repository folder. A drag uploads everything inside it,
+> including files Git ignores: the product's source and `ScreenGod/data/` (real sessions,
+> staff and clue files with puzzle solutions) would become public.
+
+### Hosted demo mode
+
+`DEMO_MODE=1` starts the real server with three sample rooms and in-memory stand-ins for
+Home Assistant, the relay boards and the cameras. It reads no `.env`, keeps its data in
+its own `demo-data/` folder, and refuses any outbound connection that is not to the
+machine itself.
+
+```bash
+cd ScreenGod
+DEMO_EXPIRES=2026-12-31 npm run demo     # required: the last day the demo works
+npm run demo:reset                       # restore the sample data between visitors
+```
+
+Every page carries a DEMO badge, and the venue's name and logo are swapped for ScreenGOD's.
+The rooms, console, command centre and leaderboard pages also load a 20-step guided tour. Clue and media saves, uploads, room edits, updates, backups
+and hardware settings are refused. [`DEMO.md`](ScreenGod/DEMO.md) covers expiry, serving
+it to someone outside the building, and what is locked.
 
 ## Design constraints
 
@@ -428,7 +520,8 @@ ScreenGod/
 ├── analytics/               Sessions, staff, analytics
 ├── storage/                 Session store, Excel export and its styling
 ├── settings/                Settings-tab values, with .env as the fallback
-├── seed/                    Puzzle solutions added once at boot
+├── seed/                    Puzzle solutions added once at boot; seed/demo/ holds the demo rooms
+├── demo/                    Hosted demo mode: fakes, network guard, badge, guided tour
 ├── automation/              Home Assistant client and UI
 ├── kiosk/                   The room-PC app — its own Electron project and version
 ├── scripts/                 Soak tests, benchmarks, vendor checks
@@ -436,6 +529,15 @@ ScreenGod/
 └── data/rooms/<id>/         Per-room state: clues, config, cameras, relay, history
 
 manual/                      Game Master manual and New Starter Guide (HTML → PDF)
+
+website/
+├── index.html               The public product page (site.css, site.js beside it)
+├── assets/                  Site-only artwork
+└── demo/                    The interactive demo: a simulation built on the product's styles
+    ├── index.html           Rooms, console, command centre and leaderboard in one page
+    ├── demo.js              The simulation and the guided tour
+    ├── demo-data.js         Three invented sample rooms
+    └── styles/              A copy of ScreenGod/styles/, scoped to the demo
 ```
 
 ## Testing
@@ -491,6 +593,7 @@ decision was taken and what was measured. Read the relevant one before changing 
 | [`LEADERBOARD_INTEGRATION.md`](ScreenGod/LEADERBOARD_INTEGRATION.md) | How it landed in the console |
 | [`BREAK-TEST-FINDINGS.md`](ScreenGod/BREAK-TEST-FINDINGS.md) | Adversarial testing and what it proved sound |
 | [`BOOKING_SHEET_SETUP.md`](ScreenGod/BOOKING_SHEET_SETUP.md) | Google service account, step by step |
+| [`DEMO.md`](ScreenGod/DEMO.md) | Hosted demo mode: starting it, expiry, reset, what is simulated and locked |
 | [`ScreenGOD-Manual.pdf`](manual/ScreenGOD-Manual.pdf) | **The Game Master manual** — how to run a room, for staff |
 | [`ScreenGOD-New-Starter-Guide.pdf`](manual/ScreenGOD-New-Starter-Guide.pdf) | The cut-down manual for a new game master's first shifts |
 | [`manual/README.md`](manual/README.md) | How both manuals are built and how to rebuild the PDFs |
