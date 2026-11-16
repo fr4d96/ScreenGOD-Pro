@@ -1,0 +1,28 @@
+
+.brand-logo {
+  height: 36px;
+  width: auto;
+  flex: 0 0 auto;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.cc-header .brand-logo {
+  height: 28px;
+}
+.brand-logo--corner {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+}
+@media (max-width: 820px) {
+  .brand-logo--corner {
+    position: static;
+    margin: 0 0 12px;
+  }
+}
+.brand-logo--poster {
+  width: 36px;
+  object-fit: cover;
+  border-radius: 3px;
+}

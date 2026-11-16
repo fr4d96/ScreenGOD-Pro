@@ -1,0 +1,130 @@
+
+#finish-game-dialog.game-setup-overlay {
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 16px;
+}
+#finish-game-dialog .game-setup-panel {
+  width: min(440px, 92vw);
+  max-height: min(88vh, 620px);
+}
+.finish-game-context {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+}
+.finish-game-context dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.finish-game-context dd {
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+#finish-game-time {
+  font-weight: bold;
+  font-size: 1rem;
+}
+#finish-game-overtime.is-over {
+  color: var(--warning-soft);
+  font-weight: bold;
+}
+.finish-game-form {
+  align-items: start;
+}
+.finish-game-form label {
+  padding-top: 6px;
+}
+.finish-game-form textarea {
+  width: 100%;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  resize: vertical;
+}
+.finish-game-form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.finish-game-row {
+  display: contents;
+}
+.finish-game-row.hidden {
+  display: none;
+}
+.finish-game-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.finish-game-results.error {
+  outline: 1px solid var(--danger);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+.finish-game-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.finish-game-choice:hover {
+  border-color: var(--line-bright);
+  background: var(--surface-2);
+}
+.finish-game-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--surface-3);
+  box-shadow: var(--highlight);
+}
+.finish-game-choice input {
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+.finish-game-choice span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.finish-game-choice strong {
+  font-size: 0.9rem;
+  color: var(--text);
+}
+.finish-game-choice em {
+  font-style: normal;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.finish-game-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.finish-game-check input {
+  accent-color: var(--accent);
+}
+.finish-game-check input:disabled + span {
+  color: var(--faint);
+}

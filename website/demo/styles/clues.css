@@ -1,0 +1,300 @@
+.clue-container {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1), var(--highlight);
+}
+.clue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, max-content));
+  gap: 10px;
+  padding: 10px;
+  justify-content: start; 
+  overflow: hidden;
+}
+.name-and-btn {
+  display: flex; 
+  justify-content: space-between; 
+  padding: 5px;
+}
+.clue-name {
+  width: 200px;
+  overflow: hidden; 
+  text-overflow: ellipsis; 
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background-color: transparent;
+  border-left: 3px solid var(--accent);
+  border-radius: 0;
+  padding: 3px 0 3px 9px;
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}
+.name-and-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.clue-info {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background-color: transparent;
+  color: var(--accent);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.clue-info:hover {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+.clue-info.empty {
+  opacity: 0.4;
+}
+.btn-min-and-del {
+  display: flex;
+  gap: 10px;
+}
+.btn-minimize,
+.btn-del,
+.btn-arrow {
+  width: 30px;
+  height: 26px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-3);
+  color: var(--text-2);
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s, color 0.15s;
+}
+.btn-minimize:hover,
+.btn-del:hover,
+.clue-name:hover,
+.btn-new-clue-container:hover,
+.btn-arrow:hover {
+  background-color: var(--surface-4);
+  color: var(--accent-soft);
+}
+.clue-box,
+.btn-plus {
+  position: relative;
+  width: 100px; 
+  height: 70px; 
+  background-color: var(--paper);
+  padding: 5px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  cursor: pointer;
+  color: var(--ink);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease;
+}
+.clue-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.clue-box p {
+  min-width: 0;
+  max-width: 100%;
+}
+.btn-plus {
+  font-size: 22px;
+  font-weight: 400;
+  display: flex;
+  justify-content: center; 
+  align-items: center; 
+  background-color: transparent;
+  border: 1px dashed var(--line-bright);
+  box-shadow: none;
+  color: var(--muted);
+}
+.clue-box p {
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box; 
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  display: box; 
+  box-orient: vertical;
+  line-clamp: 3; 
+  line-height: 1.2em;
+  max-height: calc(1.2em * 3); 
+  pointer-events: none; 
+}
+.clue-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover; 
+  object-position: center; 
+  pointer-events: none; 
+}
+.btn-plus:hover {
+  background-color: var(--accent-deep);
+  border-color: var(--accent);
+  color: var(--accent-soft);
+}
+.tooltip {
+  position: absolute;
+  background-color: color-mix(in srgb, var(--surface-3) 96%, transparent);
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.3;
+  z-index: 9999;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  white-space: normal; 
+  word-wrap: break-word; 
+  max-width: 250px; 
+}
+.tooltip.visible {
+  opacity: 1;
+}
+.clue-box.clicked {
+  background-color: var(--success); 
+  color: var(--text);
+  border-color: var(--success-strong);
+}
+.clue-box.clicked-before {
+  background-color: var(--accent); 
+  color: var(--on-accent);
+  border-color: var(--accent-strong);
+}
+.clue-box.dragging {
+  opacity: 0.5;
+  background-color: var(--paper);
+  border: 2px dashed var(--line-bright);
+  color: var(--ink);
+}
+.clue-box.drop-left {
+  border-left: 4px solid var(--accent);
+  background-color: rgba(var(--accent-rgb), 0.14);
+}
+.clue-box.drop-right {
+  border-right: 4px solid var(--accent);
+  background-color: rgba(var(--accent-rgb), 0.14);
+}
+.btn-new-clue-container {
+  width: 100%; 
+  padding: 10px; 
+  text-align: center; 
+  background-color: transparent;
+  border: 1px dashed var(--line-strong);
+  font-weight: 500;
+  color: var(--muted);
+  border-radius: var(--radius-md);
+}
+.clue-container.dragging {
+  opacity: 0.5;
+  background-color: var(--paper);
+  border: 2px dashed var(--line-bright);
+  color: var(--ink);
+}
+.clue-container.drop-above {
+  border-top: 4px solid var(--accent);
+  background-color: rgba(var(--accent-rgb), 0.14);
+}
+.clue-container.drop-below {
+  border-bottom: 4px solid var(--accent);
+  background-color: rgba(var(--accent-rgb), 0.14);
+}
+.translated-blue {
+  color: var(--accent-soft);
+}
+.btn-save-clues {
+  width: 100%;
+  padding: 10px;
+  margin-top: 6px;
+  text-align: center;
+  background-color: var(--success-deep);
+  color: var(--success-soft);
+  font-weight: 600;
+  border: 1px solid var(--success-strong);
+  border-radius: var(--radius-md);
+  transition: background-color 0.2s;
+}
+.btn-save-clues:hover {
+  background-color: var(--success-strong);
+  color: var(--text);
+}
+.clues-changed-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2147483646;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, 90vw);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-4);
+  color: var(--accent-soft);
+  border: 1px solid var(--accent);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+  font: 14px var(--font-ui);
+}
+.clues-changed-bar button {
+  padding: 6px 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.clues-changed-reload {
+  background-color: var(--success-deep);
+}
+.clues-changed-reload:hover {
+  background-color: var(--success-strong);
+}
+.clues-changed-dismiss {
+  background-color: var(--surface-6);
+}
+.clues-changed-dismiss:hover {
+  background-color: var(--surface-6);
+}
+.clue-box:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.clue-box img {
+  border-radius: var(--radius-sm);
+}
+.btn-new-clue-container:hover {
+  border-color: var(--accent);
+  color: var(--accent-soft);
+  background-color: var(--accent-deep);
+}

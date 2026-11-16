@@ -1,0 +1,300 @@
+
+.room-inv-panel.todo-panel {
+  width: min(860px, 94vw);
+  max-height: 85vh;
+  min-height: min(520px, 85vh);
+}
+.todo-panel .todo-text {
+  font-size: 15px;
+}
+.todo-panel .todo-check {
+  width: 18px;
+  height: 18px;
+}
+.todo-panel .todo-add-input {
+  height: 34px;
+  font-size: 0.95rem;
+}
+.todo-tabs {
+  margin-bottom: 14px;
+}
+.todo-section {
+  margin-bottom: 18px;
+}
+.todo-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.todo-section-head h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+.todo-add {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.todo-add-input {
+  box-sizing: border-box;
+  height: 30px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  padding: 0 8px;
+}
+.todo-add-input {
+  flex: 1;
+  min-width: 0;
+}
+.todo-add-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-xs);
+  margin-bottom: 6px;
+}
+.todo-check {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+.todo-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.todo-main {
+  flex: 1;
+  min-width: 0;
+}
+.todo-main .todo-text {
+  display: block;
+}
+.todo-row button {
+  flex: 0 0 auto;
+}
+.todo-due {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface-4);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+button.todo-due {
+  cursor: pointer;
+}
+.todo-due.is-overdue {
+  background: var(--danger-strong);
+  border-color: var(--danger);
+  color: #fff;
+}
+.todo-due.is-today {
+  background: var(--warning-deep);
+  border-color: var(--warning);
+  color: var(--warning-soft);
+}
+.todo-due.is-muted {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+}
+.todo-due.is-add {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+}
+.todo-due.is-add:hover {
+  color: var(--text);
+}
+.todo-add-due,
+.todo-due-edit {
+  box-sizing: border-box;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  color-scheme: dark;
+}
+.todo-add-due {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 6px;
+}
+.todo-panel .todo-add-due {
+  height: 34px;
+}
+.todo-due-edit {
+  display: block;
+  margin-top: 4px;
+  height: 32px;
+  padding: 0 6px;
+}
+.todo-add-due:focus,
+.todo-due-edit:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+@media (max-width: 520px) {
+  .todo-add {
+    flex-wrap: wrap;
+  }
+  .todo-add-input {
+    flex-basis: 100%;
+  }
+}
+.todo-row .todo-history {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  cursor: pointer;
+}
+.todo-row .todo-history:hover,
+.todo-row .todo-history[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--surface-4);
+}
+.todo-history-pop {
+  position: fixed;
+  z-index: 2100;
+  max-width: min(280px, 90vw);
+  padding: 8px 10px;
+  background: var(--surface-4);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.is-overdue-badge {
+  background: var(--danger-strong) !important;
+  color: #fff !important;
+}
+.todo-overdue-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.todo-row.is-done {
+  opacity: 0.62;
+  border-left-color: var(--success-strong);
+}
+.todo-row.is-done .todo-text {
+  text-decoration: line-through;
+  text-decoration-color: var(--line-bright);
+}
+.todo-row.is-deleted {
+  opacity: 0.5;
+  border-left-color: var(--line-bright);
+}
+.todo-row.is-deleted .todo-text {
+  cursor: default;
+  text-decoration: line-through;
+  text-decoration-color: var(--line-bright);
+}
+.todo-done,
+.todo-deleted {
+  margin-top: 8px;
+}
+.todo-done summary,
+.todo-deleted summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.todo-empty {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.todo-plain-buttons .camera-btn {
+  background: var(--surface-4);
+  color: var(--text-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+.todo-plain-buttons .camera-btn:hover {
+  background: var(--surface-5);
+  color: var(--text);
+}
+.todo-plain-buttons .camera-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.todo-plain-buttons .camera-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dock-icon-btn {
+  position: relative;
+}
+.dock-icon-btn::after {
+  content: attr(data-label);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  padding: 3px 8px;
+  background: var(--surface-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  z-index: 10;
+}
+.dock-icon-btn:hover::after,
+.dock-icon-btn:focus-visible::after {
+  opacity: 1;
+}

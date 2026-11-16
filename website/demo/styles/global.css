@@ -1,0 +1,116 @@
+
+* {
+  box-sizing: border-box;
+}
+.sgd-view {
+  font-family: var(--font-ui);
+  background-color: var(--bg);
+  margin: 0px;
+  border: 5px solid transparent; 
+  height: 100%;
+  overflow: hidden;
+  min-width: 750px;
+}
+button {
+  cursor: pointer;
+  border: none;
+  font-family: var(--font-ui);
+  font-size: 15px;
+}
+textarea {
+  background-color: var(--bg);
+  color: var(--text);
+}
+.app-section {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 10px;
+  padding: 5px;
+  box-sizing: border-box;
+}
+.flash-green {
+  border-color: rgba(60, 238, 60, 0.7);
+  animation: flash-border 0.6s ease-out;
+}
+@keyframes flash-border {
+  0% {
+    border-color: rgba(100, 200, 100, 0.7);
+  }
+  100% {
+    border-color: transparent;
+  }
+}
+.control-section {
+  flex: 0 0 auto; 
+  display: flex;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.left-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.right-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.separator-line {
+  height: 7px;
+  background-color: #000000;
+}
+.clue-section {
+  flex: 1 1 auto; 
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto; 
+  gap: 10px;
+  min-height: 0; 
+  padding-right: 10px;
+}
+.clue-section::-webkit-scrollbar {
+  width: 15px;
+  height: 10px;
+}
+.clue-section::-webkit-scrollbar-track {
+  background: var(--surface-2); 
+}
+.clue-section::-webkit-scrollbar-thumb {
+  background-color: var(--surface-6); 
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--line); 
+}
+.clue-section::-webkit-scrollbar-thumb:hover {
+  background-color: var(--paper-3);
+  color: var(--ink);
+}
+.clue-section::-webkit-scrollbar-button {
+  display: none; 
+}
+.flash-red {
+  border-color: rgba(238, 60, 60, 0.85);
+  animation: flash-border-red 0.6s ease-out;
+}
+@keyframes flash-border-red {
+  0% {
+    border-color: rgba(200, 60, 60, 0.9);
+  }
+  100% {
+    border-color: transparent;
+  }
+}
+.flash-amber {
+  border-color: rgba(230, 180, 60, 0.85);
+  animation: flash-border-amber 0.6s ease-out;
+}
+@keyframes flash-border-amber {
+  0% {
+    border-color: rgba(210, 160, 50, 0.9);
+  }
+  100% {
+    border-color: transparent;
+  }
+}

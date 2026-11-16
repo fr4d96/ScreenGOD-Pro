@@ -1,0 +1,221 @@
+.popup-container,
+.name-popup-container,
+.solution-popup-container,
+.confirm-popup-container {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 2200;
+}
+.popup-content {
+  background: var(--surface-2);
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px; 
+  color: var(--text);
+}
+.popup-container .popup-content {
+  width: 400px;
+  padding: 20px;
+}
+.name-popup-container .popup-content {
+  width: 400px;
+  padding: 20px;
+}
+.solution-popup-container .popup-content {
+  width: 520px;
+  max-width: 90vw;
+  max-height: 80vh;
+  padding: 20px;
+  text-align: left;
+}
+.solution-title {
+  margin: 0;
+  color: var(--accent-soft);
+  font-size: 16px;
+}
+.solution-text {
+  white-space: pre-wrap;
+  overflow-y: auto;
+  line-height: 1.5;
+  font-size: 15px;
+  user-select: text;
+}
+.solution-text.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+.solution-input {
+  height: 260px;
+  max-height: 55vh;
+  padding: 8px 10px;
+  resize: vertical;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface-1);
+  color: var(--text);
+}
+.solution-close {
+  background-color: var(--surface-4);
+  border-color: var(--line-strong) !important;
+  color: var(--text-2);
+}
+.confirm-popup-container .popup-content {
+  width: 400px;
+  padding: 20px;
+}
+.popup-content h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 600;
+}
+.clueText {
+  height: 4.5em; 
+  line-height: 1.5em; 
+  padding: 0.5em;
+  resize: none; 
+  overflow: hidden; 
+  box-sizing: border-box;
+  width: 100%; 
+  font-family: inherit; 
+  border-radius: var(--radius-sm); 
+  border: 1px solid var(--line-strong);
+  background-color: var(--surface-1);
+  color: var(--text);
+}
+.popup-container .clueText {
+  flex: auto;
+  height: 85px;
+}
+textarea.error {
+  border: 2px solid var(--danger);
+}
+.image-select {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.imageSelectBtn {
+  padding: 8px 16px;
+  font-size: 14px;
+  background-color: var(--accent);
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-1), var(--highlight);
+  color: var(--on-accent);
+}
+.imageSelectBtn-hint:hover {
+  background-color: var(--accent-strong); ;
+  color: var(--on-accent);
+}
+.imagePathDisplay {
+  font-size: 12px;
+  color: var(--text-2);
+}
+select.clueLevel {
+  padding: 6px;
+  font-size: 14px;
+  background-color: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.popup-buttons {
+  display: flex;
+  justify-content: space-between;
+}
+.popup-buttons {
+  margin-top: 16px;
+}
+.confirm-popup-container .popup-buttons {
+  margin-top: 0;
+}
+.popup-buttons button {
+  width: 100px;
+  height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.confirm-popup-container button,
+.name-popup-container button {
+  font-size: 15px;
+}
+.cancelBtn {
+  background-color: var(--surface-4);
+  border-color: var(--line-strong) !important;
+  color: var(--text-2);
+}
+.confirmBtn {
+  background: linear-gradient(180deg, var(--success), var(--success-strong));
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.cancelBtn:hover {
+  background-color: var(--surface-5);
+  color: var(--text);
+}
+.confirmBtn:hover {
+  filter: brightness(1.1);
+}
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none; 
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
+}
+.name-input {
+  font-size: 18px;
+  background-color: var(--surface-1);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+}
+.clue-context-menu {
+  position: absolute;
+  background-color: var(--surface-3);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-3), var(--highlight);
+  padding: 4px;
+  z-index: 1000;
+  border-radius: var(--radius-md);
+  width: 140px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.context-item {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.context-item:hover {
+  background-color: var(--surface-5);
+  color: var(--text);
+}
+.hidden {
+  display: none;
+}

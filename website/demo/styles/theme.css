@@ -1,0 +1,172 @@
+
+@font-face {
+  font-family: "Playfair Display";
+  src: url("fonts/PlayfairDisplay-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display";
+  src: url("fonts/PlayfairDisplay-Italic-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: italic;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --bg: #0d0b09;
+  --surface-1: #14110e;
+  --surface-2: #1a1713;
+  --surface-3: #221e19;
+  --surface-4: #2c2721;
+  --surface-5: #38322a;
+  --surface-6: #4a4237;
+  --paper: #ece2cb;
+  --paper-2: #ddd0b3;
+  --paper-3: #bfb193;
+  --ink: #1d170f;
+  --line: rgba(240, 214, 160, 0.08);
+  --line-strong: rgba(240, 214, 160, 0.16);
+  --line-bright: rgba(240, 214, 160, 0.3);
+  --text: #f3ebdb;
+  --text-2: #d8cdb7;
+  --muted: #a4987f;
+  --faint: #756a5a;
+  --accent-deep: #3a2d14;
+  --accent-strong: #b8892f;
+  --accent: #d6a84c;
+  --accent-soft: #ecc97f;
+  --on-accent: #1d170f;
+  --accent-rgb: 214, 168, 76;
+  --success-deep: #16291e;
+  --success-strong: #256b47;
+  --success: #2f8a5c;
+  --success-soft: #86d3a6;
+  --danger-deep: #321612;
+  --danger-strong: #963a2e;
+  --danger: #b8483a;
+  --danger-soft: #f0a194;
+  --warning-deep: #36240f;
+  --warning-strong: #b86a1f;
+  --warning: #d9822b;
+  --warning-soft: #f5bf7a;
+  --info-deep: #12262e;
+  --info-strong: #2c6f8a;
+  --info: #3d8fae;
+  --info-soft: #9fd3e8;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 1px rgba(0, 0, 0, 0.2);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-3: 0 18px 50px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --highlight: inset 0 1px 0 rgba(255, 240, 210, 0.07);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(var(--accent-rgb), 0.7);
+  --panel: var(--surface-2);
+  --panel-2: var(--surface-3);
+  --border: var(--line-strong);
+  --green: var(--success);
+  --red: var(--danger);
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system,
+    BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas,
+    "Courier New", monospace;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+  --radius-round: 50%;
+}
+.sgd-view {
+  background: var(--bg);
+}
+.sgd-view {
+  font-family: var(--font-ui);
+  color: var(--text);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(1200px 500px at 50% -180px, rgba(var(--accent-rgb), 0.07), transparent 70%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+::selection {
+  background: rgba(var(--accent-rgb), 0.35);
+  color: var(--text);
+}
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+button {
+  transition: background-color 0.15s ease, border-color 0.15s ease,
+    color 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease,
+    transform 0.08s ease;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+button:disabled {
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
+}
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"],
+progress {
+  accent-color: var(--accent);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-6) transparent;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--surface-5);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--surface-6);
+}
+h1 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.tabular-nums,
+.timer,
+.timer-display,
+.countdown {
+  font-variant-numeric: tabular-nums;
+}

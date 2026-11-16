@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 140">
+<g opacity="0.45">
+  <g stroke="#efe6d6" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- spine -->
+    <path d="M40 30 V82"/>
+    <!-- ribs -->
+    <path d="M40 38 Q27 39 26 47 M40 38 Q53 39 54 47"/>
+    <path d="M40 45 Q28 46 27 54 M40 45 Q52 46 53 54"/>
+    <path d="M40 52 Q30 53 29 60 M40 52 Q50 53 51 60"/>
+    <!-- shoulders -->
+    <path d="M26 33 H54"/>
+    <!-- left arm, hanging -->
+    <path d="M26 33 L19 56 L22 78"/>
+    <!-- right arm, waving -->
+    <path d="M54 33 L66 22 L70 6"/>
+    <path d="M70 6 l-4 -4 M70 6 l0 -6 M70 6 l4 -4"/>
+    <!-- pelvis -->
+    <path d="M29 82 Q40 92 51 82 Q49 94 40 94 Q31 94 29 82 Z"/>
+    <!-- legs -->
+    <path d="M34 92 L31 114 L29 134 H22"/>
+    <path d="M46 92 L49 114 L51 134 H58"/>
+  </g>
+  <g fill="#efe6d6">
+    <circle cx="19" cy="56" r="2.6"/><circle cx="66" cy="22" r="2.6"/>
+    <circle cx="31" cy="114" r="2.6"/><circle cx="49" cy="114" r="2.6"/>
+    <circle cx="22" cy="78" r="2.4"/>
+  </g>
+  <!-- skull -->
+  <path d="M40 3C31 3 25 9 25 17c0 5 2 8 6 10v4h18v-4c4-2 6-5 6-10C55 9 49 3 40 3z" fill="#efe6d6"/>
+  <ellipse cx="34" cy="17" rx="4" ry="4.5" fill="#1a0f14"/>
+  <ellipse cx="46" cy="17" rx="4" ry="4.5" fill="#1a0f14"/>
+  <circle cx="34" cy="17.5" r="1.5" fill="#f57c1f"/>
+  <circle cx="46" cy="17.5" r="1.5" fill="#f57c1f"/>
+  <path d="M40 21 l-2 4 h4 z" fill="#1a0f14"/>
+  <path d="M35 28v3M40 28v3M45 28v3" stroke="#1a0f14" stroke-width="1.2"/>
+</g>
+</svg>

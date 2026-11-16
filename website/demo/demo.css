@@ -1,0 +1,139 @@
+/* ScreenGOD interactive demo shell.
+   The screens themselves use the product's own stylesheets (styles/), copied as they are with
+   html/body rules re-pointed at .sgd-view. This file holds only what the product does not have:
+   the demo strip, the stage, the simulated guest display, the tour, the toast and the workbook preview. */
+
+#sgd-strip, #sgd-strip * { box-sizing: border-box; }
+#sgd-strip {
+  position: fixed; z-index: 90; left: 0; right: 0; top: 0; height: 38px;
+  display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  background: #0a0a0c; border-bottom: 2px solid #ffd400; color: #e8e8ec;
+  font: 600 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.01em;
+}
+.sgd-strip-label { text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; color: #ffd400; white-space: nowrap; }
+.sgd-strip-note { font-weight: 400; color: #9a9aa4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sgd-strip-spacer { flex: 1 1 0; }
+#sgd-strip button {
+  appearance: none; margin: 0; cursor: pointer; font: 700 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  height: 26px; padding: 0 12px; border-radius: 6px; white-space: nowrap;
+}
+#sgd-strip .sgd-tour-toggle { background: #ffd400; color: #000; border: 2px solid #000; }
+#sgd-strip .sgd-tour-toggle:hover { background: #ffe55c; }
+#sgd-strip .sgd-tour-toggle.is-on { background: #000; color: #ffd400; border-color: #ffd400; }
+#sgd-strip .sgd-reset { background: transparent; color: #d4d4da; border: 1px solid #55555e; }
+#sgd-strip .sgd-reset:hover { background: #1c1c22; }
+#sgd-strip button:focus-visible { outline: 3px solid #0057d9; outline-offset: 1px; }
+@media (max-width: 760px) { .sgd-strip-note { display: none; } }
+
+/* The stage: where the product's screens live. The transform makes position:fixed inside it
+   (the product's dock and dialogs) relative to the stage rather than the browser window. */
+#sgd-stage { position: fixed; z-index: 1; left: 0; right: 0; top: 38px; bottom: 0; overflow: hidden; transform: translateZ(0); background: var(--bg, #121111); }
+.sgd-view { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.sgd-view[hidden] { display: none !important; }
+#view-rooms { overflow: auto; }
+#view-console { overflow: auto; }
+#view-leaderboard { overflow: auto; display: block; background: var(--bg); }
+#view-command { overflow: hidden; }
+#view-command .cc-grid { overflow: auto; }
+#view-leaderboard .game-setup-overlay { position: absolute; }
+#view-rooms { padding-bottom: 24px; }
+.sgd-view a[href="#"] { cursor: pointer; }
+
+/* The simulated guest display. A 1920x1080 page scaled to fit its frame, like the product's iframe. */
+.sgd-guest { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: top left; background: #000; color: #fff;
+  font-family: "Playfair Display", serif; overflow: hidden; pointer-events: none; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8), 0 0 8px rgba(0, 0, 0, 0.5); }
+.sgd-guest .g-timer { height: 216px; font-size: 162px; display: flex; justify-content: center; align-items: center; transition: color 1.5s ease; }
+.sgd-guest .g-timer.amber { color: #ffb347; }
+.sgd-guest .g-timer.red { color: red; }
+.sgd-guest .g-clue { height: 864px; width: 100%; display: flex; justify-content: center; align-items: center; padding: 38px; overflow: hidden; }
+.sgd-guest .g-clue p { margin: 0; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; text-align: center;
+  word-break: break-word; overflow-wrap: break-word; font-size: 97px; line-height: 1.3; overflow: hidden; }
+.sgd-guest .g-clue p.is-long { font-size: 72px; }
+.sgd-guest .g-image { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 1; background: #000; }
+.sgd-guest .g-image img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.sgd-guest .g-image[hidden] { display: none; }
+.sgd-guest .g-image .g-image-time { position: absolute; left: 0; right: 0; top: 0; height: 216px; display: flex; justify-content: center; align-items: center; font-size: 162px; text-shadow: 2px 2px 8px #000; }
+.sgd-guest .g-vignette { position: absolute; inset: 0; box-shadow: inset 0 0 190px 40px rgba(255, 0, 0, 0.55); opacity: 0; z-index: 2; }
+.sgd-guest.is-final .g-vignette { opacity: 0.6; }
+.cc-display .sgd-guest { z-index: 1; }
+
+/* Simulated feeds are canvases: stop the product's focus ring rules leaking onto them. */
+canvas.sgd-feed { background: #0d1118; }
+
+/* Small things the product draws elsewhere */
+.sgd-you { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent-soft, var(--accent)); font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: middle; }
+.leaderboard-table tr.is-mine td { background: rgba(214, 168, 76, 0.1); }
+.sgd-hidden-note { display: none; }
+.camera-tile.is-selected { cursor: default; }
+.sgd-sfx-note { display: none; }
+.room-desc-text { margin: 0; }
+.sgd-room-head-spacer { flex: 1; }
+.cc-room .cc-cam .camera-frozen { display: none; }
+
+/* Toast */
+#sgd-toast { position: fixed; z-index: 120; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: calc(100vw - 24px);
+  background: #111; color: #fff; border: 2px solid #ffd400; border-radius: 10px; padding: 9px 16px; font: 600 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6); pointer-events: none; }
+#sgd-toast[hidden] { display: none; }
+
+/* Export: the workbook preview. */
+#sgd-modal { position: absolute; z-index: 5000; inset: 0; display: grid; place-items: center; padding: 14px; background: rgba(0, 0, 0, 0.6); }
+#sgd-modal[hidden] { display: none; }
+.sgd-dialog { width: min(100%, 880px); max-height: 100%; overflow: auto; background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--line-bright, var(--line-strong)); border-radius: var(--radius-lg); box-shadow: var(--shadow-3, 0 10px 40px rgba(0, 0, 0, 0.6)); padding: 18px; }
+.sgd-dialog h2 { margin: 0 0 6px; font-family: var(--font-display); font-size: 1.25rem; }
+.sgd-dialog p { margin: 0 0 12px; color: var(--text-2); font-size: 14px; }
+.sgd-dialog .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.xl { border: 1px solid #c9c2b0; border-radius: 4px; overflow: hidden; background: #fff; color: #222; margin: 10px 0; }
+.xl-bar { background: #217346; color: #fff; padding: 5px 10px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.xl-grid { overflow: auto; max-height: 44vh; font-size: 13px; }
+.xl table { border-collapse: collapse; width: 100%; min-width: 520px; }
+.xl th.col { background: #eceae4; color: #555; font-weight: 600; border: 1px solid #d6d2c6; padding: 2px 8px; text-align: center; font-size: 11px; }
+.xl td, .xl th.row { border: 1px solid #e3e0d6; padding: 4px 8px; }
+.xl th.row { background: #eceae4; color: #555; font-weight: 600; text-align: center; width: 28px; font-size: 11px; }
+.xl .title { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; background: #14110e; color: #ecc97f; padding: 8px 10px; }
+.xl .hd { background: #d6a84c; color: #1d170f; font-weight: 700; }
+.xl tr.band td { background: #f7f1e1; }
+.xl .n { text-align: right; font-variant-numeric: tabular-nums; }
+.xl .bar { display: inline-block; height: 10px; background: #d6a84c; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.xl-tabs { display: flex; gap: 2px; background: #eceae4; padding: 4px 6px 0; border-top: 1px solid #c9c2b0; }
+.xl-tabs button { border: 1px solid #c9c2b0; border-bottom: 0; background: #dcd8cb; color: #333; padding: 5px 14px; border-radius: 4px 4px 0 0; font-size: 13px; cursor: pointer; }
+.xl-tabs button[aria-selected="true"] { background: #fff; font-weight: 700; color: #217346; }
+
+/* Guided tour: dimmed page, ring, card beside the control. */
+.sgt-spot { position: fixed; z-index: 100; pointer-events: none; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(8, 6, 4, 0.74); }
+.sgt-ring { position: fixed; z-index: 101; pointer-events: none; border-radius: 10px; border: 4px solid #ffd400; box-shadow: 0 0 0 3px #000, 0 0 18px 6px rgba(255, 212, 0, 0.85); animation: sgt-pulse 1.3s ease-in-out infinite; }
+@keyframes sgt-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px #000, 0 0 10px 3px rgba(255, 212, 0, 0.7); }
+  50% { box-shadow: 0 0 0 3px #000, 0 0 30px 12px rgba(255, 212, 0, 1); }
+}
+.sgt-card { position: fixed; z-index: 110; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow: auto; background: #fff; color: #111;
+  border: 4px solid #ffd400; border-radius: 14px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.65); font: 400 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: left; }
+.sgt-card * { box-sizing: border-box; }
+.sgt-head { background: #111; color: #fff; padding: 8px 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.sgt-step { font-weight: 800; font-size: 18px; color: #ffd400; }
+.sgt-chapter { font-weight: 600; font-size: 15px; text-align: right; }
+.sgt-bar { height: 8px; background: #ddd; }
+.sgt-bar i { display: block; height: 100%; background: #0a7d2c; transition: width 0.25s; }
+.sgt-body { padding: 12px 16px 4px; }
+.sgt-title { margin: 0 0 6px; font-weight: 800; font-size: 21px; line-height: 1.25; color: #000; }
+.sgt-text { margin: 0 0 8px; font-size: 16px; line-height: 1.45; color: #1a1a1a; }
+.sgt-status { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; font-weight: 800; font-size: 16px; line-height: 1.3; color: #000; background: #fff3b0; border: 2px solid #111; }
+.sgt-status.done { background: #c9f2d4; border-color: #0a7d2c; }
+.sgt-buttons { display: flex; gap: 10px; padding: 6px 16px 10px; }
+.sgt-btn { flex: 1; min-height: 46px; padding: 8px 12px; border-radius: 10px; border: 3px solid #111; font-weight: 800; font-size: 17px; line-height: 1.2; cursor: pointer; font-family: inherit; }
+.sgt-back { background: #fff; color: #000; }
+.sgt-back:disabled { opacity: 0.45; cursor: not-allowed; }
+.sgt-next { background: #ffd400; color: #000; }
+.sgt-next:hover { background: #ffe55c; }
+.sgt-foot { padding: 2px 16px 12px; display: flex; justify-content: center; }
+.sgt-link { background: none; border: 0; padding: 6px 8px; color: #00408f; font-weight: 700; font-size: 15px; text-decoration: underline; cursor: pointer; font-family: inherit; }
+.sgt-card button:focus-visible, .sgt-fab:focus-visible { outline: 4px solid #0057d9; outline-offset: 2px; }
+.sgt-fab { position: fixed; z-index: 105; left: 0; top: calc(50% - 60px); writing-mode: vertical-rl; background: #ffd400; color: #000; border: 2px solid #000; border-left: 0;
+  border-radius: 0 8px 8px 0; padding: 14px 8px; font: 800 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.06em; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); cursor: pointer; }
+.sgt-fab:hover { background: #ffe55c; }
+.sgt-fab[hidden], .sgt-card[hidden], .sgt-spot[hidden], .sgt-ring[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

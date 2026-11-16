@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ScreenGOD | Game-master control software for escape venues</title>
+  <meta name="description" content="ScreenGOD runs every room of a multi-room escape venue from one server: clocks, hints, guest screens, cameras and doors. Try the interactive demo.">
+  <meta name="theme-color" content="#0d0b09">
+  <link rel="stylesheet" href="site.css">
+<link rel="icon" href="demo/assets/screengod-logo.png">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar">
+  <div class="wrap bar-in">
+    <a class="brand" href="#top" aria-label="ScreenGOD, back to the top">
+      <img src="demo/assets/screengod-logo.png" alt="" width="36" height="36">
+      <span>ScreenGOD</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#demo">Demo</a>
+      <a href="#features">What it does</a>
+      <a href="#built">How it is built</a>
+      <a class="nav-cta" href="#contact">Request a live demo</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <div class="wrap hero-in">
+      <p class="eyebrow">For multi-room escape venues</p>
+      <h1 id="hero-title">One screen to run every room.</h1>
+      <p class="lead">ScreenGOD is game-master control software that runs the clocks, hints, guest screens, cameras and doors of every room in your venue from a single server PC.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="#demo-frame">Try the interactive demo</a>
+        <a class="btn ghost" href="#features">See what it does</a>
+      </div>
+      <p class="used-by">Used by <strong>Thrillzone Queenstown</strong> to manage their escape rooms.</p>
+    </div>
+  </section>
+
+  <section class="demo" id="demo" aria-labelledby="demo-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 id="demo-title">Try it yourself</h2>
+        <p>An interactive simulation with sample data. The rooms, teams, cameras and times are made up, and nothing here controls real hardware. Explore it freely, or press <strong>Start guided tour</strong> at the top of the demo to be walked through running a game, the cameras and relays, the command centre and the leaderboard export. You can stop the tour at any time.</p>
+      </div>
+
+      <div class="frame" id="demo-frame">
+        <div class="frame-bar">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="frame-title">ScreenGOD interactive demo <em>Simulation, sample data</em></span>
+          <a class="open-link" href="demo/index.html" target="_blank" rel="noopener">Open full screen<span class="sr-only"> (opens in a new tab)</span></a>
+        </div>
+        <iframe class="frame-view" src="demo/index.html" title="ScreenGOD interactive demo: a simulation with sample data"></iframe>
+        <div class="frame-card">
+          <p><strong>The demo needs a larger screen.</strong> It is an interactive simulation with sample data, and it works best full screen on a laptop or tablet.</p>
+          <a class="btn primary" href="demo/index.html" target="_blank" rel="noopener">Open the interactive demo<span class="sr-only"> (opens in a new tab)</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="features" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 id="features-title">What it does</h2>
+        <p>A game master sits at a console on the server PC, on a room PC, on a laptop across town or on an iPad, and from that one page can do all of this.</p>
+      </div>
+      <ul class="cards">
+        <li class="card"><h3>Brief the team</h3><p>Read out the escape room rules from the console's Rules button before the team goes in.</p></li>
+        <li class="card"><h3>Run the clock</h3><p>Start, pause, add or remove time, and finish a game, for each room independently.</p></li>
+        <li class="card"><h3>Send hints</h3><p>Pick from a per-room clue board of images, text and audio. Each puzzle's solution is one button away.</p></li>
+        <li class="card"><h3>Watch and steer the cameras</h3><p>Up to four cameras per room with pan, tilt and zoom, and a record button that saves to the server PC on demand.</p></li>
+        <li class="card"><h3>Fire the relays</h3><p>Release a maglock or open an egress door, with safety rules that treat the two differently. Up to two relay boards per room.</p></li>
+        <li class="card"><h3>Set the mood</h3><p>Sound effects, thunder, special lighting and a cleaning light, driving the room's bulbs and smart plugs through Home Assistant.</p></li>
+        <li class="card"><h3>Drive the guest display</h3><p>Intro video, background music, volumes, and the escaped or failed screen, all from the console.</p></li>
+        <li class="card"><h3>Record the game</h3><p>Team, staff, result, true active-play time and every hint that reached the players, kept as a session record, a leaderboard and a styled Excel workbook.</p></li>
+        <li class="card"><h3>Watch every room at once</h3><p>The command centre shows a camera grid and a live guest-display preview per room. Click a room to drop into its real console.</p></li>
+        <li class="card"><h3>Run seasonal versions</h3><p>Assign a clue file and the room switches its hints, intro video, sound, music, console theme and special effects in one step.</p></li>
+        <li class="card"><h3>Keep the venue running</h3><p>Report and resolve room faults, keep to-do lists per room and venue-wide, count spare parts, and back everything up nightly.</p></li>
+        <li class="card"><h3>Use any device</h3><p>Every console, display and tablet in the building is a client of the one server, so a game master can work from wherever suits.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="built" id="built" aria-labelledby="built-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 id="built-title">How it is built</h2>
+        <p>Three decisions shape everything else, and each one protects the game that is running in your rooms.</p>
+      </div>
+      <ol class="pillars">
+        <li>
+          <h3>Remote access can never disturb a running game</h3>
+          <p>Remote desktop tools can blank or redirect a machine's physical screen the moment someone connects, which would kill the in-room display at the worst moment. ScreenGOD makes remote control an ordinary web page instead, so the guest display is never in the remote operator's path and cannot be hijacked.</p>
+        </li>
+        <li>
+          <h3>On-site operation does not need the internet</h3>
+          <p>Everything on site runs over your own network. Remote access is an optional extra, so an internet outage cannot stop a game.</p>
+        </li>
+        <li>
+          <h3>The guest screen is synced, not streamed</h3>
+          <p>A countdown with some text and a picture does not need video encoding. The display receives small updates and draws the screen itself, which keeps it sharp, light and quick. A preview is only a mirror and never reports back, so looking at one cannot start a clock.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="cta" id="contact" aria-labelledby="contact-title">
+    <div class="wrap cta-in">
+      <h2 id="contact-title">Request a live demo</h2>
+      <p>Want to see ScreenGOD on your own rooms? Send us a note and we will set up a walkthrough.</p>
+      <a class="btn primary big" id="contact-link" href="#contact">Request a live demo</a>
+      <noscript><p class="small">This button needs JavaScript to build the email link.</p></noscript>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>ScreenGOD. The interactive demo is a simulation with sample data.</p>
+    <p><a href="#top">Back to the top</a></p>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>

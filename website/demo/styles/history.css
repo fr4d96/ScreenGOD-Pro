@@ -1,0 +1,127 @@
+
+.game-history {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 10px;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.game-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.game-history-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap; 
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.game-history-hints {
+  flex: 0 0 auto;
+  margin-right: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  color: var(--accent-soft);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.game-history-hints[hidden] {
+  display: none;
+}
+.game-history-title:has(+ .game-history-hints[hidden]) {
+  flex: 1;
+}
+.game-history-clear {
+  flex: 0 0 auto;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 0.75rem;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.game-history-clear:hover {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+.game-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.history-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.history-clock {
+  flex: 0 0 auto;
+  width: 52px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.history-label {
+  flex: 0 0 auto;
+  color: var(--text-2);
+}
+.history-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-time-add .history-label {
+  color: var(--success-soft);
+}
+.history-time-sub .history-label {
+  color: var(--warning-soft);
+}
+.history-hint .history-label {
+  color: var(--accent-soft);
+}
+.history-hint-off .history-label {
+  color: var(--muted);
+}
+.history-game .history-label {
+  color: var(--text);
+  font-weight: bold;
+}
+.game-history-list::-webkit-scrollbar {
+  width: 10px;
+}
+.game-history-list::-webkit-scrollbar-track {
+  background: var(--surface-3);
+}
+.game-history-list::-webkit-scrollbar-thumb {
+  background-color: var(--surface-6);
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--line);
+}
+.game-history-list::-webkit-scrollbar-thumb:hover {
+  background-color: var(--paper-3);
+  color: var(--ink);
+}

@@ -1,0 +1,229 @@
+
+.game-history.is-sounds-page .game-history-leaderboard,
+.game-history.is-sounds-page .game-history-clear,
+.game-history.is-sounds-page .game-history-hints {
+  display: none;
+}
+.game-history.is-sounds-page .game-history-title {
+  flex: 1;
+}
+.game-history-pager {
+  flex: 0 0 auto;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 3px 10px 5px;
+  cursor: pointer;
+}
+.game-history-pager:hover {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+}
+.sfx-page {
+  min-height: 0;
+  overflow-y: auto;
+}
+.sfx-page[hidden] {
+  display: none;
+}
+.sfx-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.sfx-effects {
+  display: contents;
+}
+.sfx-btn {
+  min-width: 0;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sfx-icon {
+  margin-right: 5px;
+  font-size: 0.95rem;
+  line-height: 1;
+  vertical-align: -1px;
+}
+.sfx-cleaning .sfx-icon {
+  margin-right: 2px;
+}
+.sfx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.sfx-btn:hover:not(:disabled) {
+  background: var(--surface-5);
+  color: var(--text);
+}
+.sfx-btn.is-active {
+  background: var(--accent, #c8892b);
+  border-color: var(--accent, #c8892b);
+  color: #1a1208;
+  font-weight: 600;
+}
+.sfx-stop-all {
+  display: none;
+  flex: 0 0 auto;
+  background: var(--danger);
+  border: 1px solid var(--danger-strong);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  padding: 3px 7px;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.sfx-settings-btn {
+  display: none;
+  flex: 0 0 auto;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  padding: 3px 7px;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.game-history.is-sounds-page .sfx-stop-all,
+.game-history.is-sounds-page .sfx-settings-btn {
+  display: inline-flex;
+  align-items: center;
+}
+.sfx-stop-all:hover {
+  background: var(--danger-strong);
+}
+.sfx-settings-btn:hover,
+.sfx-settings-btn[aria-expanded="true"] {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+.sfx-settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 6, 4, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.sfx-settings-overlay[hidden] {
+  display: none;
+}
+.sfx-settings-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(420px, 100%);
+  padding: 16px 18px 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--highlight);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+.sfx-settings-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sfx-settings-head h2 {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.sfx-settings-close {
+  background: none;
+  border: none;
+  color: var(--text-2);
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.sfx-settings-close:hover {
+  background: var(--surface-5);
+  color: var(--text);
+}
+.sfx-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+}
+.sfx-setting input {
+  width: 110px;
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+}
+.sfx-setting-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.sfx-settings-message {
+  margin: 0;
+  color: #e88;
+  font-size: 0.8rem;
+}
+.sfx-settings-message.hidden {
+  display: none;
+}
+.sfx-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sfx-settings-cancel,
+.sfx-settings-save {
+  border-radius: var(--radius-sm);
+  padding: 6px 16px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sfx-settings-cancel {
+  background: var(--surface-4);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+.sfx-settings-save {
+  background: var(--accent-strong);
+  border: 1px solid var(--accent-strong);
+  color: var(--on-accent);
+}
+.sfx-error {
+  margin: 6px 0 0;
+  color: #e88;
+  font-size: 0.78rem;
+}
+.sfx-error.hidden {
+  display: none;
+}
