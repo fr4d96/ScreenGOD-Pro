@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#121111" />
     <!-- iPadOS ignores the manifest's display mode; these are what make an
@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="/styles/brand.css" />
     <!-- The room's seasonal look, if its clue file switches one on. -->
     <link rel="stylesheet" href="styles/seasonal.css" />
+    <link rel="stylesheet" href="/styles/mobile.css" />
   </head>
   <body>
     <!-- Everything under the Menu strip.
@@ -2274,5 +2275,6 @@
     <!-- The update download button is not mounted here. It lives only in the
          Rooms page's Admin section, behind the admin password. The room console
          has no admin section, so it does not offer update control at all. -->
+    <script src="/control_section/mobileShell.js"></script>
   </body>
 </html>

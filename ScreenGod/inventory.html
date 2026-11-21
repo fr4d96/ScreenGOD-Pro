@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#121111" />
     <!-- iPadOS ignores the manifest's display mode; these are what make an
@@ -179,6 +179,7 @@
       .ask-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
     </style>
     <link rel="stylesheet" href="/styles/brand.css" />
+    <link rel="stylesheet" href="/styles/mobile.css" />
   </head>
   <body>
     <!-- Title row: page name, its one action as an icon beside it (Add item),
@@ -333,7 +334,7 @@
 
     <div class="inv-empty" id="empty-state" hidden>
       <p>There is nothing in the inventory yet.</p>
-      <p>Use <strong>Add item</strong> above to start tracking props.</p>
+      <p>Use the <strong>+</strong> button above to add an item and start tracking props.</p>
     </div>
 
     <div id="status"></div>
@@ -1707,5 +1708,6 @@
 
       loadAll().catch((err) => setStatus(err.message, "error"));
     </script>
+    <script src="/control_section/mobileShell.js"></script>
   </body>
 </html>

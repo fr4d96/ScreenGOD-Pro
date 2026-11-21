@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#121111" />
     <!-- iPadOS ignores the manifest's display mode; these are what make an
@@ -1524,6 +1524,7 @@
     <link rel="stylesheet" href="/styles/brand.css" />
     <link rel="stylesheet" href="/styles/seasonal.css" />
     <script src="/control_section/accentColor.js"></script>
+    <link rel="stylesheet" href="/styles/mobile.css" />
   </head>
   <body>
     <!-- Title row: the page name, then its two actions as icons beside it.
@@ -5807,5 +5808,6 @@
         .then(() => setInterval(tick, 1000))
         .catch((err) => setStatus(err.message, "error"));
     </script>
+    <script src="/control_section/mobileShell.js"></script>
   </body>
 </html>

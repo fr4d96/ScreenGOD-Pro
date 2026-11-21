@@ -1,0 +1,903 @@
+/* ---------------------------------------------------------------------------
+ * Phone shell (2026-11-21)
+ *
+ * Loaded by every page an operator moves between - Rooms, the console,
+ * Command centre, Leaderboard, Inventory - together with
+ * control_section/mobileShell.js, which builds the tab bar this styles.
+ *
+ * Everything that changes layout is behind max-width: 599px, the same phone
+ * breakpoint console-layout.css stacks at. The Electron window cannot get
+ * that narrow (main.js stops it at 1024), so the venue PC never sees any of
+ * this; it is for a game master on a phone, in Safari or installed to the
+ * home screen.
+ * ------------------------------------------------------------------------ */
+
+:root {
+  /* One pair of numbers for the bar and everything that has to stay clear of
+     it, so they cannot drift apart. */
+  --tab-bar-height: 58px;
+  --tab-bar-gap: 10px;
+  --tab-bar-clearance: 0px;
+  --sg-tab-ink: var(--text, #f2ede4);
+  --sg-tab-muted: var(--text-muted, #a59e92);
+  --sg-tab-accent: var(--accent, #e3b851);
+}
+
+/* The bar exists in the DOM at every size; it only shows on a phone. */
+.sg-tab-bar {
+  display: none;
+}
+
+/* Cross-page fades instead of a white flash between pages. Browsers without
+   cross-document view transitions simply navigate as before. */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
+
+@media (max-width: 599px) {
+  :root {
+    --tab-bar-clearance: calc(
+      var(--tab-bar-height) + var(--tab-bar-gap) * 2 + env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  /* global.css pins the body to min-width: 750px for the 1920x1080 console.
+     The console page undoes that below 1024px; Leaderboard, which also loads
+     global.css, never did, so on a phone it scrolled sideways off-screen. */
+  body {
+    min-width: 0;
+    /* No grey flash on every tap; :active states below give the feedback. */
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* The room the tab bar and the status bar need goes on <html>, not <body>:
+     every page already sets its own body padding, and overriding it pushed
+     the Rooms and Inventory headers up under the top edge. */
+  html {
+    overflow-x: hidden;
+    padding-bottom: var(--tab-bar-clearance);
+  }
+
+  /* Pages without the console's own dock draw under the status bar once
+     viewport-fit=cover is on (the status bar style is black-translucent), so
+     they need the inset themselves. The console's dock already adds it. */
+  html:not(:has(.console-dock)) {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  /* Inputs under 16px make iOS Safari zoom the page on focus and leave it
+     zoomed. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+
+  /* ---- the floating tab bar ------------------------------------------- */
+
+  .sg-tab-bar {
+    position: fixed;
+    z-index: 900;
+    left: var(--tab-bar-gap);
+    right: var(--tab-bar-gap);
+    bottom: calc(var(--tab-bar-gap) + env(safe-area-inset-bottom, 0px));
+    height: var(--tab-bar-height);
+
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding: 4px;
+
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--sg-tab-ink) 14%, transparent);
+    background: color-mix(in srgb, var(--surface-1, #1b1918) 72%, transparent);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 color-mix(in srgb, var(--sg-tab-ink) 10%, transparent);
+
+    transition:
+      transform 220ms ease,
+      opacity 220ms ease;
+  }
+
+  /* While the keyboard is up the bar would sit on top of it. */
+  body.sg-typing .sg-tab-bar {
+    transform: translateY(calc(100% + 40px));
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .sg-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    border-radius: 999px;
+    color: var(--sg-tab-muted);
+    text-decoration: none;
+    font: 600 10.5px/1.1 var(--font-ui, system-ui, sans-serif);
+    letter-spacing: 0.01em;
+    transition:
+      color 160ms ease,
+      background-color 160ms ease,
+      transform 120ms ease;
+  }
+
+  .sg-tab svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .sg-tab span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The glass bubble behind the current page. */
+  .sg-tab[aria-current="page"] {
+    color: var(--sg-tab-accent);
+    background: color-mix(in srgb, var(--sg-tab-ink) 11%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--sg-tab-ink) 12%, transparent);
+  }
+
+  .sg-tab:active {
+    transform: scale(0.92);
+  }
+
+  .sg-tab:focus-visible {
+    outline: 2px solid var(--sg-tab-accent);
+    outline-offset: -2px;
+  }
+
+  /* ---- Console: the top dock --------------------------------------------
+     One 44px row held the logo, room name, language and every route out, so
+     on a phone the room name - the page's title - was cut to "The C...". Two
+     rows: who/what on top, the routes-out scroller underneath. --dock-height
+     is the number console-layout.css pads the body by, so raising it keeps
+     the console out from under the taller dock. */
+  :root {
+    --dock-height: 86px;
+  }
+
+  .console-dock {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    row-gap: 6px;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 6px);
+  }
+
+  .console-dock-room {
+    flex: 1 1 0;
+    /* 17px cut a typical room name by its last two letters; 16px fits it. */
+    font-size: 16px;
+  }
+
+  .console-dock-actions {
+    /* A row of its own, under the toggle's lane too: nothing sits there on
+       this row, so the routes-out get the full width. */
+    flex: 0 0 calc(100% + var(--dock-toggle-size) + 10px);
+    margin-left: 0;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .console-dock-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Centred on the first row, beside the room name, not between the rows. */
+  .console-dock-toggle {
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+  }
+
+  /* The Rooms route out is the Rooms tab in the bar below. */
+  .console-dock-rooms {
+    display: none;
+  }
+
+  /* The dock walker (seasonal.css) rides the dock's bottom edge, which on a
+     one-row dock is empty space. Here the bottom row is the routes-out
+     scroller, so the miner's cart ran behind its buttons and read as an icon
+     stuck under the refresh button. The same figure still walks the time
+     bar, so the room keeps its character. The attribute selectors match
+     seasonal.css's per-theme and per-figure rules, which would otherwise
+     outrank a plain .console-dock::before; this file loads after it. */
+  .console-dock::before,
+  :root[data-theme] .console-dock::before,
+  :root[data-figure] .console-dock::before {
+    content: none;
+  }
+
+  /* ---- Console: camera tiles -------------------------------------------
+     Two tiles across leave ~186px for a name, the Live state and Record, so
+     "Workshop" was cut to "Work...". The state keeps its dot and drops the
+     word, the way the Command centre's thumbnails do; the dot's colour
+     still says live or not. (Spanning an odd last camera across both
+     columns was tried: the grid's rows are equal, so every tile grew to
+     that one's height and letterboxed.) */
+  .camera-tile-bar {
+    gap: 6px;
+    padding: 4px 6px;
+  }
+
+  .camera-tile-bar .camera-state {
+    font-size: 0;
+    gap: 0;
+  }
+
+  .camera-tile-bar .camera-record-btn {
+    padding: 1px 6px;
+  }
+
+  /* ---- Console: hint section headers -----------------------------------
+     The name had a fixed 200px, so the name, the info button and four
+     30px buttons came to ~380px in a 358px row and the delete button hung
+     off the edge. The name now gives way instead. */
+  .name-and-info {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .name-and-info .clue-name {
+    width: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .btn-min-and-del {
+    flex: none;
+    gap: 6px;
+  }
+
+  /* ---- Console: camera controls ----------------------------------------
+     The steering pad and game history share one strip side by side, which
+     left each ~188px on a phone: the Fire / Slow / No hints flags were 38px
+     wide with their words spilling over their icons, and the pad's keys were
+     fingertip-small. Stacked, the pad gets the full width and the flags
+     their labels; the camera panel grows to fit instead of clipping. */
+  .camera-panel {
+    height: auto;
+  }
+
+  .camera-controls {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .camera-steer-body {
+    height: 150px;
+  }
+
+  .team-flag-btn {
+    height: 28px;
+  }
+
+  /* ---- Rooms: the title bar --------------------------------------------
+     On a phone the bar held the logo, title, three icons and five page
+     links in one wrapping row, which broke into three ragged lines. Three of
+     those links - Inventory, Leaderboard, Command centre - are tabs in the
+     bar at the bottom of the screen, so here they are dropped, and what
+     is left is laid out in two rows: who/what on top (logo, title, icons
+     pushed right), then Issues and To-do sharing the second row evenly.
+
+     Inventory comes back while it carries an alert badge: the tab bar has no
+     badge of its own, and that count is the reason the link sits here. */
+  .title-bar {
+    margin: -24px -24px 16px;
+    padding: 12px 16px 14px;
+    column-gap: 8px;
+    row-gap: 6px;
+  }
+
+  .title-bar .brand-logo {
+    width: 40px;
+    height: auto;
+  }
+
+  .title-bar h1 {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 24px;
+  }
+
+  .title-bar .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* A zero-height, full-width item that forces the row break. ::before is
+     the first child, so order moves it after the logo, title and icons
+     (order 0) and in front of the links (order 2). */
+  .title-bar::before {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+    height: 0;
+  }
+
+  .title-bar > .inv-entry,
+  .title-bar > .issues-entry,
+  .title-bar > .cc-entry {
+    order: 2;
+    flex: 1 1 0;
+    margin-left: 0;
+  }
+
+  .title-bar .issues-entry .cc-entry,
+  .title-bar .inv-entry .cc-entry {
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 40px;
+  }
+
+  .title-bar > a.cc-entry[href="/leaderboard.html"],
+  .title-bar > a.cc-entry[href="/command.html"],
+  .title-bar > a.cc-entry[href="/rooms.html"],
+  .title-bar > .inv-entry:not(:has(.inv-badge:not([hidden]))) {
+    display: none;
+  }
+
+  /* ---- Inventory: the title bar -----------------------------------------
+     inventory.html shares the .title-bar above. Its two labelled buttons
+     join the second row - Analytics at its own width, the review date
+     taking the rest - instead of Analytics squeezing the title and the
+     review date wrapping onto a row of its own. "← Rooms" goes with the
+     other duplicated routes (rule above). */
+  .title-bar > #analytics-btn,
+  .title-bar > #review-btn {
+    order: 2;
+    height: 40px;
+  }
+
+  .title-bar > #review-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ---- Inventory: item rows as cards ------------------------------------
+     Below 800px inventory.css already drops Puzzle, Notes and Last updated,
+     which still left five columns - one headed "Spares NOT incl. room" -
+     and three action buttons in 354px. The same card treatment as the
+     leaderboard instead:
+
+       Brass key                                         [OK] [Low stock]
+       Spares 3 · Min 2 · Clock puzzle · Updated 12 Nov     Edit Design Remove
+
+     Puzzle and Last updated come back as small details, which a card has
+     room for; Notes stays out (it is one tap away in Edit, as before). A
+     dash - no puzzle, no minimum set - is left out rather than labelled,
+     so venue-wide stock does not read "Puzzle — · Min —". */
+  #inventory-table,
+  #inventory-table tbody {
+    display: block;
+  }
+
+  #inventory-table thead {
+    display: none;
+  }
+
+  #inventory-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 4px;
+    padding: 10px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  #inventory-table tr::before {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+    height: 0;
+  }
+
+  #inventory-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+    max-width: none;
+    background: none;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* Headline: name, then status and any low-stock badge. */
+  #inventory-table td:nth-child(1) {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  #inventory-table td:nth-child(5) {
+    order: 0;
+    display: flex;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  /* Details, in this order: spares (with its breakdown), min, puzzle,
+     last updated. */
+  #inventory-table td:nth-child(3) {
+    order: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    text-align: left;
+  }
+
+  #inventory-table td:nth-child(3)::before {
+    content: "Spares";
+  }
+
+  #inventory-table td:nth-child(3) > div:first-child {
+    color: var(--text-2);
+  }
+
+  #inventory-table td:nth-child(3) .inv-detail-note::before {
+    content: "(";
+  }
+
+  #inventory-table td:nth-child(3) .inv-detail-note::after {
+    content: ")";
+  }
+
+  #inventory-table td:nth-child(4) {
+    order: 3;
+    text-align: left;
+  }
+
+  #inventory-table td:nth-child(4)::before {
+    content: "· Min ";
+  }
+
+  #inventory-table td.inv-puzzle {
+    order: 4;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #inventory-table td.inv-puzzle::before {
+    content: "· ";
+  }
+
+  #inventory-table td.inv-updated {
+    order: 5;
+    display: block;
+  }
+
+  #inventory-table td.inv-updated:not(:empty)::before {
+    content: "· Updated ";
+  }
+
+  #inventory-table td:nth-child(4):has(.inv-min-none),
+  #inventory-table td.inv-puzzle:has(.inv-min-none),
+  #inventory-table td.inv-notes {
+    display: none;
+  }
+
+  #inventory-table td.is-action {
+    order: 6;
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  #inventory-table td:nth-child(3) .inv-detail-note {
+    font-size: inherit;
+    margin: 0;
+  }
+
+  /* ---- Command centre ---------------------------------------------------
+     command.css already stacks the rooms below 1024px; these rules make
+     each stacked card fit a phone rather than a narrow tablet. */
+
+  /* Header: title and summary on one row, the two actions sharing the next.
+     The Rooms link goes: it is the Rooms tab in the bar below. The same
+     zero-height ::before trick as the Rooms title bar forces the break. */
+  .cc-header {
+    padding: 10px 16px 12px;
+    gap: 8px;
+  }
+
+  .cc-header::before {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+    height: 0;
+    margin-top: -4px;
+  }
+
+  .cc-header .cc-summary {
+    margin-left: auto;
+    font-size: 13px;
+  }
+
+  .cc-header .cc-spacer,
+  .cc-header .cc-link {
+    display: none;
+  }
+
+  .cc-header .cc-picker,
+  .cc-header #refresh {
+    order: 2;
+    flex: 1 1 0;
+  }
+
+  .cc-header #picker-toggle,
+  .cc-header #refresh {
+    width: 100%;
+    height: 36px;
+  }
+
+  /* Room name on its own row, so it is no longer cut to "The Clockwork
+     Conser..."; the clock, state and Open room share the row under it. */
+  .cc-room-head {
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 2px;
+  }
+
+  .cc-room-name {
+    flex: 0 0 100%;
+    font-size: 17px;
+  }
+
+  .cc-room-open {
+    padding: 6px 12px;
+  }
+
+  /* Cameras: the big feed full width, the thumbnails sharing the row under
+     it at their real count. On a desk monitor an empty dashed slot says
+     "three of four"; at phone size it only reads as a broken tile, and
+     dropping it lets two thumbnails take half the width each. A lone
+     thumbnail stops at half, so it never grows into a second main feed. */
+  .cc-cams {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+    aspect-ratio: auto;
+  }
+
+  .cc-cams > .cc-cam.is-main {
+    flex: 0 0 100%;
+    aspect-ratio: 4 / 3;
+  }
+
+  .cc-cams > .cc-cam.is-small {
+    flex: 1 1 0;
+    max-width: calc(50% - 3px);
+    aspect-ratio: 4 / 3;
+  }
+
+  .cc-cams > .cc-cam.is-empty {
+    display: none;
+  }
+
+  /* Controls straight under the cameras - Start, Stop and the hint box are
+     what a game master reaches for - and the guest display, a check rather
+     than a control, smaller underneath. */
+  .cc-stage > .cc-controls {
+    order: -1;
+  }
+
+  .cc-stage > .cc-display {
+    width: min(70%, 240px);
+  }
+
+  .cc-ctl {
+    min-height: 40px;
+  }
+
+  /* Before a section is chosen the hint box only holds its picker; the
+     110px floor left an empty band under it. It sizes to its content
+     (capped by command.css's max-height) instead: the panel's flex: 1 1 0
+     still applies here, and with no floor a zero basis collapses it. */
+  .cc-hints {
+    flex: none;
+    min-height: 0;
+  }
+
+  /* ---- Leaderboard page ------------------------------------------------
+     leaderboard.html reuses the console's leaderboard DIALOG as the whole
+     page (data-lb-standalone). On a phone a dimmed dialog floating over an
+     empty page, with the tab bar greyed out behind its scrim, reads as
+     "something is open, close it first". Make it the page instead: full
+     bleed, no scrim, ending where the tab bar begins. Dialogs on the console
+     page keep covering the bar - they really are dialogs there. */
+  #leaderboard-modal[data-lb-standalone] {
+    bottom: var(--tab-bar-clearance);
+    padding-top: env(safe-area-inset-top, 0px);
+    align-items: stretch;
+    background: var(--bg, #121111);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  #leaderboard-modal[data-lb-standalone] .game-setup-panel {
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* As a page, the close button and "Back to rooms" have nothing to close:
+     the Rooms tab is the way back. The console's dialog keeps both. */
+  #leaderboard-modal[data-lb-standalone] #leaderboard-close,
+  #leaderboard-modal[data-lb-standalone] #leaderboard-done {
+    display: none;
+  }
+
+  /* Filters: a flat label/select run that wrapped wherever it ran out of
+     room, leaving "PERIOD" at the end of one line and its select starting
+     the next. Two columns instead - each label beside its own select, the
+     two buttons sharing the last row. The Room pair is hidden element by
+     element on the console (.hidden); the grid just closes up around it. */
+  .leaderboard-filters {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 12px;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .leaderboard-filters select {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+
+  .leaderboard-filters .camera-btn,
+  .leaderboard-filters .camera-btn + .camera-btn {
+    justify-self: start;
+    margin: 0;
+    height: 36px;
+  }
+
+  /* ---- Leaderboard and History: rows as cards --------------------------
+     Nine columns in a 370px scroller showed Rank, Team, a sliver of Room
+     and the actions - the finishing time, the score itself, was off to
+     the side. Each row becomes a two-line card instead:
+
+       1  Clue Crew                                   40:52
+          The Clockwork Conservatory · Hints 2 · Alex Demo · ...  Edit Delete
+
+     The cells keep their order and classes, so leaderboard.js and the
+     export are untouched; the header row goes, so the meta cells carry
+     their own labels where a bare number would be ambiguous. The analytics
+     table (four columns) still fits as a table and is left alone. */
+  :is(#leaderboard-table, #leaderboard-history-table),
+  :is(#leaderboard-table, #leaderboard-history-table) tbody {
+    display: block;
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) thead {
+    display: none;
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 6px;
+    row-gap: 3px;
+    padding: 10px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  #leaderboard-table tr {
+    /* Room for the rank, which sits in the margin so both lines align. */
+    padding-left: 32px;
+  }
+
+  /* The line break between the headline and the details. ::before is the
+     first child; order puts it after the order-0 headline cells. */
+  :is(#leaderboard-table, #leaderboard-history-table) tr::before {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+    height: 0;
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) td {
+    order: 2;
+    display: block;
+    padding: 0;
+    border: 0;
+    max-width: none;
+    background: none;
+    font-size: 12px;
+  }
+
+  /* Muted details only: the headline cells keep leaderboard.css's colours
+     (gold, silver and bronze for the top three, green and red results),
+     which an id-weighted colour here would otherwise override. */
+  :is(#leaderboard-table, #leaderboard-history-table)
+    td:not(.is-rank):not(.is-team):not(.is-result) {
+    color: var(--muted);
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) tbody tr:hover td {
+    background: none;
+  }
+
+  /* Headline: rank (leaderboard) or result (history), team, time. */
+  #leaderboard-table td.is-rank {
+    position: absolute;
+    left: 4px;
+    top: 10px;
+    width: 22px;
+    text-align: right;
+    font-size: 14px;
+  }
+
+  #leaderboard-history-table td.is-result {
+    order: 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) td.is-team {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 15px;
+  }
+
+  #leaderboard-table td:nth-child(4),
+  #leaderboard-history-table td:nth-child(3) {
+    order: 0;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  /* Details: room (leaderboard only), then hints, overtime, staff, date,
+     notes - separated by dots, labelled where a number alone says nothing. */
+  #leaderboard-table td:nth-child(3) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #leaderboard-table td.is-hints::before {
+    content: "· Hints ";
+  }
+
+  #leaderboard-history-table td.is-hints::before {
+    content: "Hints ";
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) td.is-overtime::before {
+    content: "· Overtime ";
+  }
+
+  #leaderboard-table td:nth-child(7)::before,
+  #leaderboard-history-table td:nth-child(6)::before,
+  :is(#leaderboard-table, #leaderboard-history-table) td.is-when::before {
+    content: "· ";
+  }
+
+  #leaderboard-history-table td.is-notes {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #leaderboard-history-table td.is-notes::before {
+    content: "· Notes ";
+  }
+
+  :is(#leaderboard-table, #leaderboard-history-table) td.is-action {
+    margin-left: auto;
+  }
+
+  /* ---- pull to refresh (installed app only, see mobileShell.js) ------- */
+
+  .sg-ptr {
+    position: fixed;
+    z-index: 901;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    left: 50%;
+    width: 36px;
+    height: 36px;
+    margin-left: -18px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--surface-1, #1b1918);
+    border: 1px solid var(--line-strong, #3a3532);
+    color: var(--sg-tab-accent);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+    transform: translateY(-60px);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .sg-ptr svg {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+  }
+
+  .sg-ptr.is-armed svg {
+    transform: rotate(180deg);
+    transition: transform 160ms ease;
+  }
+
+  .sg-ptr.is-loading svg {
+    animation: sg-spin 0.8s linear infinite;
+  }
+}
+
+/* Translucency off: a solid bar, still legible. */
+@media (max-width: 599px) and (prefers-reduced-transparency: reduce) {
+  .sg-tab-bar {
+    background: var(--surface-1, #1b1918);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* The installed app should feel like an app: no rubber-band page zoom from a
+   stray double tap. Pinch zoom on the page is cancelled in mobileShell.js;
+   iOS's own accessibility Zoom still works. */
+@media (display-mode: standalone) and (max-width: 599px) {
+  html {
+    touch-action: pan-x pan-y;
+    overscroll-behavior-y: none;
+  }
+}
+
+@keyframes sg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
