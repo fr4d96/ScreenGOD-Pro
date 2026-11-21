@@ -107,7 +107,9 @@ test("every locked channel name is a real channel somewhere in the server", () =
 });
 
 test("main.js swaps every hardware client for its fake behind isDemo", () => {
-  const main = fs.readFileSync(path.join(APP_ROOT, "main.js"), "utf8");
+  // Line endings normalised: two needles span a line break, and the Windows
+  // release runner checks main.js out with CRLF, so "\n" never matched there.
+  const main = fs.readFileSync(path.join(APP_ROOT, "main.js"), "utf8").replace(/\r\n/g, "\n");
   for (const needle of [
     "isDemo\n  ? new (require(\"./demo/fakeRelay.js\").DemoRelayService)",
     "isDemo\n  ? new (require(\"./demo/fakeCameras.js\").FakeCameraService)",
